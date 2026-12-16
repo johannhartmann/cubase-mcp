@@ -2157,6 +2157,8 @@ static json exportDelivery (const json& a)
 			continue;
 		}
 		tStage = (int)i;
+		bool written = false;
+		fs::path tmp = folder / (".writing-" + v.file);
 		try
 		{
 			json ra = {{"from", seconds (from)}, {"to", seconds (to + tail)}};
@@ -2165,7 +2167,6 @@ static json exportDelivery (const json& a)
 			auto rendered = renderMix (ra, tm, "wav");
 			if (!overwrite && fs::exists (file, ec))
 				throw std::runtime_error ("'" + file.string () + "' appeared meanwhile; not replaced");
-			fs::path tmp = folder / (".writing-" + v.file);
 			if (v.gainDb != 0)
 				Audio::writeFloatWav (tmp.string (), Audio::withGain (Audio::read (rendered.file), v.gainDb));
 			else
@@ -2177,6 +2178,7 @@ static json exportDelivery (const json& a)
 			fs::rename (tmp, file, ec);
 			if (ec)
 				throw std::runtime_error ("cannot write " + file.string () + ": " + ec.message ());
+			written = true;
 			Audio::Buffer buf;
 			json res;
 			r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
@@ -2187,10 +2189,19 @@ static json exportDelivery (const json& a)
 		catch (const Cancelled&)
 		{
 			cancelled = true;
-			r["status"] = "cancelled while rendering: no file";
+			if (written)
+			{ // the file is complete; only its check or previews were stopped
+				Audio::Buffer buf;
+				json res;
+				r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
+				r["status"] = "written; previews cancelled";
+			}
+			else
+				r["status"] = "cancelled while rendering: no file";
 		}
 		catch (const std::exception& e)
 		{
+			fs::remove (tmp, ec); // never leave a half-written file behind
 			r["status"] = "failed";
 			r["problems"] = json::array ({e.what ()});
 			r["verified"] = false;
