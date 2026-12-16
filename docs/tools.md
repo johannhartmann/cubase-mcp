@@ -1087,11 +1087,11 @@ Keep a track's sound available while the user tweaks a plug-in by hand, then com
 
 **Audition takes blind**
 
-Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) and, blind (default), shuffles the takes once and hides names and metrics behind numbers. vote: a choice (and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: what each take was, with its votes. status: the same without revealing. Kept across restarts. Plays nothing and changes nothing in the project: the companion or the client plays the files at the given gains.
+Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C ... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a choice (and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: what each take was, with its votes; a blind audition is revealed only after a choice. status: the same without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in the project.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `action` | `prepare` \| `vote` \| `reveal` \| `status` | yes |  |
+| `action` | `prepare` \| `vote` \| `reveal` \| `status` \| `list` | yes |  |
 | `audition` | string |  | vote, reveal, status: the audition id |
 | `blind` | boolean |  | prepare: hide names and metrics until reveal (default true) |
 | `feedback` | string |  | vote: optional words about the choice |

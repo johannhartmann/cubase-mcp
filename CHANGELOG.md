@@ -130,7 +130,10 @@ checkout: README, Quick start).
   (issue #64).
 - `audition_takes`: 2 to 8 existing renders of one passage bound to their revisions, level-matched by turning
   down (never up), blind by default (shuffled once, names and metrics hidden until `reveal`), votes with feedback
-  against the exact take heard (refused once a take was re-rendered), kept across restarts (issue #51).
+  against the exact take heard (refused once a take was re-rendered), kept across restarts (issue #51). Takes are
+  also named by letter (A, B, C ... as in the companion); a blind audition is revealed only after a choice (a vote
+  or the companion's pick); `status` shows the pick, its ranking and notes, what it was, that it was revealed only
+  after the choice and how to keep it (`create_variations` `apply`); `list` shows the kept auditions (issue #51).
 
 ### Companion: listening and setup
 - The demo song starts only after a successful check that the open project is empty and unchanged, stops if
@@ -148,10 +151,13 @@ checkout: README, Quick start).
   project, bars and tracks before rendering A (issue #39).
 - The demo's first suggested edit is a measurable velocity change in the chorus, with a Check Demo Keys button and
   a hint when A is silent; the chorus hi-hats are swung, so the groove dry run shows a timing difference (issue #40).
-- Core for auditions of several takes (the player UI is not built yet): an `audition_takes` answer as the player's
-  state (numbers until reveal), one loop clock over the shortest take that keeps the position when switching, keys
-  1 to 9, arrows and space, votes bound to the take's revision and refused once it was re-rendered, N-take level
-  matching that only turns down (issue #51).
+- Auditions page: plays a blind audition prepared with `audition_takes` like the A/B player, every take in sync
+  on one clock (switching is gapless and keeps the position), each at its matched gain (never above 0 dB, can be
+  turned off), looped over the shortest take or a range set at the playhead (I, O, L), keys A to H or 1 to 9,
+  arrows and space. Only letters and no waveform or metrics until the pick; a missing, unreadable, silent or
+  re-rendered take is explained and a re-rendered one is not played. The pick (with an optional ranking and notes)
+  is written to `audition-choices/<id>.json`, where `audition_takes` reads it against the exact revision heard;
+  only then the page shows which take was which (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the
   compatibility and regression issue forms can be filled in when the extension does not load and `diagnostics`
   cannot run (issue #44).

@@ -40,6 +40,17 @@ enum Snapshots {
             "locators": ["left": "9.1.1.0", "right": "17.1.1.0"],
             "tracks": ["list": ["items": [["name": "Demo Keys"], ["name": "Demo Bass"], ["name": "Demo Drums"]]]]]
         m.summaryProject = "prj_1"
+        // a blind audition of three takes, waiting for the pick (the files do not exist: the page explains that)
+        let take: (String, String, Double) -> JSON = { f, l, lufs in
+            ["file": "/nonexistent/\(f).wav", "revision": "rv_\(f)", "label": l, "candidate": NSNull(),
+             "metrics": ["integrated_lufs": lufs, "true_peak_dbtp": -1.0, "length_s": 8.0, "silent": false]]
+        }
+        if let au = try? Audition(record: ["id": "aud_5f2c9e01aa", "created": "2026-12-16T10:04:11", "blind": true, "revealed": false,
+                                           "takes": [take("a", "original", -14), take("b", "var 1", -12), take("c", "var 2", -13)],
+                                           "order": [1, 2, 0], "gain_db": [-2.0, -1.0, 0.0],
+                                           "level_note": "Matched by turning take 1 down 2.0 dB and take 2 down 1.0 dB.", "votes": [JSON]()]) {
+            m.auditions = [au]
+        }
         m.testResult = state == .ready ? ["HTTP http://127.0.0.1:7720/mcp: 63 tools, cubase_status from Cubase", "stdio bridge: 63 tools, cubase_status from Cubase"] : []
         return m
     }

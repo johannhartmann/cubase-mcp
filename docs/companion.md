@@ -17,6 +17,7 @@ nothing for connected clients. It talks to the extension through the same MCP en
 | Setup | The five steps from installation to a connected assistant, each checked live. Shown on first launch until the extension answered once |
 | Activity | Change sets, newest first: name, client, time, each change with its recovery kind and undo steps. **Revert this…** shows the plan first (`revert_changes` without `confirm`) |
 | Listen | A/B comparison of an edit and the demo song (below) |
+| Auditions | Blind auditions of several takes an assistant prepared with `audition_takes` (below) |
 | Access | Pause, the default mode, consents in Assist, a mode per assistant (`access.json`, see the README) |
 | Connect | Install in Claude Desktop (the bundled `.mcpb`), add the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing Cubase MCP entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`), the Claude Code command, HTTP and stdio configurations to copy, and a test of both transports |
 | Updates | Installed and loaded versions, the version kept for rollback, the latest release and its notes on request, **Roll back** |
@@ -58,6 +59,34 @@ Checked against Cubase by `companion-live-test` (see CONTRIBUTING): the chorus o
 edit and a channel EQ change by another client, A/B, revert, and a render after the revert that matches A within
 the render-to-render difference of the instruments (Groove Agent and HALion vary by about 0.2 dB between two
 renders of the same chorus), with the velocities and the EQ band exactly as before.
+
+## Blind auditions of several takes
+
+Ask your assistant to compare takes blind, for example "make three variations of the bass in the chorus and let me
+pick one blind". It renders them and prepares an audition with `audition_takes`; the extension binds each take to
+its exact render (file and revision), matches the levels and shuffles the takes once, and keeps the audition in
+`~/Library/Application Support/cubase-mcp/auditions.json`. The **Auditions** page shows the newest audition that
+waits for your pick (older ones in the menu).
+
+1. **Play**. All takes play at the same time from the same position, looped, like A and B on Listen; **A**, **B**,
+   **C** … (or 1, 2, 3 …, ← and →) switch what you hear without a gap and without losing the position. **Match
+   loudness** plays each take at the gain the extension matched: the louder ones turned down to the quietest, never
+   up, so nothing clips that did not; the files stay as they are.
+2. **Loop** a passage: **Loop start** (I) and **Loop end** (O) at the playhead, **Whole passage** (L). Click the bar to
+   move the playhead. The loop is never longer than the shortest take.
+3. While the audition is blind the page shows only letters: no names, metrics or waveforms. A missing or silent
+   take, takes of different lengths and a take re-rendered since the audition was prepared (not played: it is not
+   the audio that was measured) are explained.
+4. **Pick** the take you hear, optionally with a ranking (best first, e.g. `B C A`) and notes. The pick is written to
+   `~/Library/Application Support/cubase-mcp/audition-choices/<id>.json`; only then the page shows which take was
+   which, with loudness and your ranking. One pick per audition.
+5. Tell your assistant. Its next `audition_takes` call reads the pick against the exact revision you heard (a take
+   re-rendered in between is refused, and the page says so), reveals the audition and answers what you chose and
+   how to keep it: `create_variations` `apply` for a variation; the original needs nothing.
+
+A blind audition is revealed through MCP only after a choice (your pick or a vote), so the names cannot sway it.
+The companion never writes `auditions.json`; the extension never writes the choice files except to remove one it
+has read.
 
 ## The demo song
 

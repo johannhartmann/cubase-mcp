@@ -347,6 +347,59 @@ try:
     notes = " ".join(au2.get("notes", []))
     report(not err and "differ in length" in notes and "silent" in notes and au2["takes"][0].get("label"),
            "open audition: names shown; different lengths and a silent take explained", notes[:300])
+
+    # --- issue #51: the companion's pick (audition-choices/<id>.json), reveal only after a choice -----------------
+    picks = [render("3010-0", 2.0, tone(440, -9, 0)), render("3011-0", 2.0, tone(550, -9, 0)), render("3012-0", 2.0, tone(660, -9, 0))]
+    err, text, au3 = tool("audition_takes", {"action": "prepare", "takes": [{"file": picks[0], "label": "original"},
+                                                                          {"file": picks[1], "label": "var 1", "candidate": "var_1"},
+                                                                          {"file": picks[2], "label": "var 2", "candidate": "var_2"}]})
+    aid3 = au3.get("audition", "")
+    heard3 = au3.get("takes", [])
+
+    def py_revision(path):  # the extension's fileRevision, as the companion computes it (renderRevision in Audition.swift)
+        st = os.stat(path)
+        key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}"
+        h = 1469598103934665603
+        for c in key.encode():
+            h = ((h ^ c) * 1099511628211) & (2**64 - 1)
+        return "rv_" + f"{h:016x}"[:12]
+    report(not err and [t["letter"] for t in heard3] == ["A", "B", "C"] and all(py_revision(t["file"]) == t["revision"] for t in heard3),
+           "prepare: letters A to C, revisions the companion can compute", text[:300])
+    err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aid3})
+    report(err and "after the choice" in text, "a blind audition is not revealed before a choice", text[:200])
+    err, text, s3 = tool("audition_takes", {"action": "status", "audition": aid3})
+    report(not err and s3["revealed"] is False and "choice" not in s3 and "Waiting for a choice" in s3.get("next", "") and
+           "var 1" not in text, "status before the pick: waiting, still blind", text[:200])
+    choices = os.path.join(support, "audition-choices")
+    os.makedirs(choices, exist_ok=True)
+    chosen = next(t for t in heard3 if t["take"] == 2)
+
+    def write_choice(c):
+        with open(os.path.join(choices, aid3 + ".json"), "w") as f:
+            json.dump(dict(c, audition=aid3, by="companion", at="2026-12-16T12:00:00"), f)
+    write_choice({"take": 2, "revision": "rv_000000000000", "ranking": [2]})
+    err, text, s3 = tool("audition_takes", {"action": "status", "audition": aid3})
+    report(not err and s3["revealed"] is False and "another render" in s3.get("choice_refused", {}).get("why", "") and "choice" not in s3 and
+           not os.path.exists(os.path.join(choices, aid3 + ".json")), "a pick of another render than prepared is refused, nothing revealed", text[:300])
+    write_choice({"take": 2, "revision": chosen["revision"], "ranking": [2, 3, 2, 9], "notes": "warmer"})
+    err, text, s3 = tool("audition_takes", {"action": "status", "audition": aid3})
+    c3 = s3.get("choice", {})
+    label2 = next((t.get("label") for t in s3.get("takes", []) if t["take"] == 2), None)
+    report(not err and s3["revealed"] is True and c3.get("take") == 2 and c3.get("letter") == "B" and c3.get("ranking") == ["B", "C"] and
+           c3.get("notes") == "warmer" and c3.get("label") == label2 and c3.get("revision") == chosen["revision"] and "choice_refused" not in s3 and
+           "chose take 2 (B)" in s3.get("next", "") and "revealed only after the choice" in s3.get("next", "") and
+           not os.path.exists(os.path.join(choices, aid3 + ".json")),
+           "the companion's pick: merged once, revealed with it, the result says what was chosen and that it was revealed after", text[:400])
+    cand = c3.get("candidate")
+    report((cand is None and "not a create_variations candidate" in s3["next"]) or (cand and f"apply: {cand}" in s3["next"]),
+           "the result tells how to keep the chosen take", s3.get("next", "")[:200])
+    report(sum(1 for v in s3.get("votes", []) if v["take"] == 2 and v["revision"] == chosen["revision"]) == 1,
+           "the pick counts as a vote for the exact take heard", json.dumps(s3.get("votes"))[:200])
+    write_choice({"take": 1, "revision": next(t["revision"] for t in heard3 if t["take"] == 1)})
+    err, text, s3b = tool("audition_takes", {"action": "list"})
+    mine = next((x for x in s3b.get("auditions", []) if x["audition"] == aid3), {})
+    report(not err and mine.get("chosen") == "B" and s3b["auditions"][0]["audition"] == aid3 and
+           not os.path.exists(os.path.join(choices, aid3 + ".json")), "list: newest first; a second pick is not taken", text[:300])
 finally:
     host.terminate()
     try:
