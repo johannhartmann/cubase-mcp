@@ -44,5 +44,39 @@ vfunc +0x540.
 5. Sends: the device names below the channel's `PDeviceNode` (debug_inspect walk), then the secondary interface with
    `create = 0` on a send automated by hand.
 
+### Live results, 2026-12-16 (steps 2, 3, 5; hand-written automation, nothing called but known slots)
+
+Track A57: DJ-Eq in insert slots 1 and 2, send 1 to an FX channel. Written by hand: MidGain in both DJ-Eqs, HiGain in
+slot 1, the level of send 1.
+
+* **No `PPlugAutomationNode` exists** for these lanes: none of the 46 children (count at IAutomation+0x28, array at
+  +0x30, as slot 12 iterates them) has bit 5 of the byte at +0x110. Slots 12/13 would find nothing, so they are not
+  needed (and were not called). Step 3 is moot for VST3 inserts on this build.
+* The children are **`MAutomationTrack` entries, one per device of the channel**: the channel itself, quick controls,
+  input filter, panners, the EQ, 8+ send slots (`ASendSlot`) and one per automated plug-in instance
+  (`VstCtrlInternalEffect`, appended when its first lane is written). The owner device is at entry+216.
+* **The lanes are the node's list** (`MAutomationTrackEvent`): head at node+176, tail at node+184, next at lane+16,
+  previous at lane+24. Per lane: entry (`MAutomationTrack`) at +80, tag at +0x170 (uint32), current normalized value
+  at +0x178 (double).
+
+| Lane | Tag | Owner (entry+216) |
+|---|---|---|
+| volume | 0x401 | `VSTAudioChannel` |
+| DJ-Eq slot 1 MidGain (param_id 1) | 0x106a | `VstCtrlInternalEffect` of slot 1 |
+| DJ-Eq slot 2 MidGain (param_id 1) | 0x106a | `VstCtrlInternalEffect` of slot 2 |
+| DJ-Eq slot 1 HiGain (param_id 2) | 0x106b | `VstCtrlInternalEffect` of slot 1 |
+| send 1 level | 0x1001 | `ASendSlot` of send 1 |
+
+* **Plug-in lanes are per instance** (step 2): two DJ-Eqs give two entries with different owners and the same tag. A
+  plug-in lane is identified by (owner = the slot's `VstCtrlInternalEffect`, tag); no FUID is involved.
+* The plug-in tag follows the parameter: id 1 → 0x106a, id 2 → 0x106b. Whether it is 0x1069 + param id or + index
+  (equal for these two) needs one parameter where they differ (DJ-Eq LoCut: index 3, param_id 9).
+* **Sends** (step 5): the send level lane is tag 0x1001 with the send's `ASendSlot` as owner; the secondary interface
+  (`IAutomationEx`) is not needed to find it.
+* Reading needs no unknown call: walk the list, match owner and tag. The owner objects are reachable by RTTI as for
+  instrument parameters (an insert's effectType → `APluginSlot` → `VstCtrlInternalEffect`; a send's values →
+  `ASendSlot`). Every lane checked (volume, plug-in, send) has `IAutomationTrack` at lane+0x160 with the same vtable
+  (0x3e60170), so the existing `pointsOf` applies. Creating lanes (step 4) stays open.
+
 If any step differs from the expectation, the target stays read-only as today (`list_automation_targets` already
 lists sends and plug-in parameters with their identity).
