@@ -987,8 +987,8 @@ BandFrames bandFrames (const Buffer& b)
 		out.bands.push_back (band.name);
 	if (b.sampleRate <= 0 || b.channels.empty ())
 		return out;
-	size_t n = 2048;
-	while (n < 65536 && n < 0.09 * b.sampleRate)
+	size_t n = 2048; // about 85-93 ms at 44.1 to 192 kHz (4096 at 44.1 and 48 kHz)
+	while (n < 65536 && n * 2 <= 0.1 * b.sampleRate)
 		n <<= 1;
 	const size_t hop = n / 2;
 	out.hopSeconds = hop / b.sampleRate;

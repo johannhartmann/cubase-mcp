@@ -61,7 +61,7 @@ struct Onset
     'minGap' seconds apart, then placed on the first sample of the attack. sensitivity 0..1 (0.5 = an 8 dB jump). */
 std::vector<Onset> onsets (const Buffer& b, double sensitivity = 0.5, double minGap = 0.05);
 
-/** Band levels over time (issue #47): frames of about 93 ms at a 46 ms hop, Hann-windowed, channels averaged, in
+/** Band levels over time (issue #47): frames of about 85-93 ms at half that hop, Hann-windowed, channels averaged, in
  *  the bands of analyze's spectrum. level[frame][band] in dBFS (power of the band, -inf for none). */
 struct BandFrames
 {

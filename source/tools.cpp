@@ -601,6 +601,14 @@ static std::filesystem::path renderCache ()
 	return std::filesystem::path (home ? home : "/tmp") / "Library/Caches/cubase-mcp/renders";
 }
 
+/** a render deleted on purpose (a probe, a cancelled export): its sidecar goes with it (cache eviction lists audio only) */
+static void removeRender (const std::string& file)
+{
+	std::error_code ec;
+	std::filesystem::remove (file, ec);
+	std::filesystem::remove (file + ".json", ec);
+}
+
 static std::string moveToRenderCache (const std::string& rendered)
 {
 	namespace fs = std::filesystem;
@@ -719,7 +727,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	if (cancelled)
 	{ // a cancelled export answers "Success" too; Cubase removes the partial file, a finished one goes as well
 		if (!r.file.empty ())
-			std::filesystem::remove (r.file, ec);
+			removeRender (r.file);
 		throw Cancelled ();
 	}
 	if (r.file.empty ())
@@ -937,7 +945,7 @@ static json compareTracks (const json& a)
 	if (!alternating.empty ())
 			              out["alternating"] = alternating;
 	out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
-	                        "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
+	                        "its own loudest moment there (frames of about 85-93 ms, half of that apart); overlap_fraction = time both "
 	                        "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
 	                        "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
 	for (auto& t : perTrack)
@@ -1061,16 +1069,22 @@ static json previewAudio (const json& a)
 	json meta = renderMeta (file);
 	const bool metaOk = meta.is_object () && meta.value ("revision", "") == rev;
 	// project scope: a render of another project is not sent (nor one whose project cannot be confirmed)
+	std::string open; // the open project ("" when none is open, or it cannot be read)
+	try
+	{
+		open = P::projectId ();
+	}
+	catch (const std::exception&)
+	{
+	}
+	// media (audio or pictures entering the chat) of a render whose project is not recorded (rendered before 1.0) is
+	// not sent while a project is open: it may be another project's. Text and numbers are still given.
+	if ((!metaOk || !meta["project"].is_object ()) && !open.empty () && a.value ("media", false) == true)
+		throw std::runtime_error ("the project this render belongs to is not known (rendered before 1.0, or its record is missing), so it "
+		                          "may not be the open project's: no media was sent. Render it again with export_mix, or ask without "
+		                          "media for the numbers.");
 	if (metaOk && meta["project"].is_object ())
 	{
-		std::string open;
-		try
-		{
-			open = P::projectId ();
-		}
-		catch (const std::exception&)
-		{
-		}
 		if (open != meta["project"].value ("id", ""))
 			throw std::runtime_error ("this render belongs to the project '" + meta["project"].value ("name", std::string ("?")) + "', " +
 			                          (open.empty () ? std::string ("and the open project cannot be read") : "which is not the open project") +
@@ -2146,7 +2160,7 @@ static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, c
 		auto buf = Audio::read (r.file);
 		for (auto& o : Audio::onsets (buf, std::clamp (a.value ("sensitivity", 0.5), 0.0, 1.0)))
 			hits.push_back ({tm.secondsToBeats (r.from + o.at), 0});
-		std::remove (r.file.c_str ());
+		removeRender (r.file);
 		return hits;
 	}
 	if (type != "midi" && type != "instrument")
@@ -3409,11 +3423,24 @@ static json auditionSounds (const json& a)
 		if (context)
 		{
 			std::vector<std::pair<std::string, double>> mutes; // what to put back
-			std::vector<std::string> ids = {srcId};
+			std::vector<std::string> ids = {srcId}, others; // others: previews of auditions not finished yet, silent here
 			for (auto& pv : au.previews)
 				ids.push_back (pv.track);
+			{
+				std::lock_guard<std::mutex> l (gSoundAuditionMutex);
+				for (auto& [id, other] : gSoundAuditions)
+					if (other.project == au.project)
+						for (auto& pv : other.previews)
+							ids.push_back (pv.track), others.push_back (pv.track);
+			}
 			for (auto& id : ids)
-				mutes.push_back ({id, mixerValue (id, "mute", 0) != 0 ? 1.0 : 0.0});
+				try
+				{
+					mutes.push_back ({id, mixerValue (id, "mute", 0) != 0 ? 1.0 : 0.0});
+				}
+				catch (...)
+				{ // a preview of an earlier audition that was deleted by hand
+				}
 			auto restore = [&] {
 				for (auto& [id, m] : mutes)
 					try
@@ -3427,6 +3454,14 @@ static json auditionSounds (const json& a)
 			try
 			{
 				bool sourceMuted = type == "instrument" && !P::setMixer ({{"track", srcId}, {"mute", true}}).contains ("error");
+				for (auto& o : others)
+					try
+					{
+						P::setMixer ({{"track", o}, {"mute", true}});
+					}
+					catch (...)
+					{ // deleted by hand meanwhile
+					}
 				for (auto& c : cands)
 				{
 					if (c.value ("status", "") == "unavailable")
@@ -3514,6 +3549,19 @@ static Audio::SoundDescriptors descriptorsFrom (const json& j)
 	d.centroidHz = j.value ("brightness_hz", 0.0);
 	d.lowDb = j.value ("low_db", 0.0);
 	return d;
+}
+
+/** deletes a temporary track; false when that failed (the caller says so instead of hiding the first error) */
+static bool dropProbe (const std::string& tid)
+{
+	try
+	{
+		return !P::updateTrack ({{"track", tid}, {"delete", true}}).contains ("error");
+	}
+	catch (...)
+	{
+		return false;
+	}
 }
 
 static json findSimilarSounds (const json& a)
@@ -3607,7 +3655,7 @@ static json findSimilarSounds (const json& a)
 				{
 					auto r = renderMix ({{"from", std::to_string (startS) + "s"}, {"to", std::to_string (startS + 4) + "s"}, {"tracks", json::array ({tid})}}, tm, "wav");
 					d = Audio::describeSound (Audio::read (r.file));
-					std::filesystem::remove (r.file, ec);
+					removeRender (r.file);
 					if (d.valid || std::chrono::duration<double> (std::chrono::steady_clock::now () - loaded).count () >= waitS)
 						break;
 					for (int i = 0; i < 30; ++i)
@@ -3621,15 +3669,15 @@ static json findSimilarSounds (const json& a)
 			}
 			catch (const Cancelled&)
 			{
-				if (!tid.empty ())
-					P::updateTrack ({{"track", tid}, {"delete", true}});
+				if (!tid.empty () && !dropProbe (tid))
+					throw std::runtime_error ("cancelled; the temporary track 'Sound probe' (" + tid + ") could not be deleted: delete it by hand");
 				throw;
 			}
 			catch (const std::exception& e)
 			{
-				if (!tid.empty ())
-					P::updateTrack ({{"track", tid}, {"delete", true}});
 				entry["why"] = std::string ("not measured: ") + e.what ();
+				if (!tid.empty () && !dropProbe (tid))
+					entry["why"] = entry["why"].get<std::string> () + "; the temporary track 'Sound probe' (" + tid + ") could not be deleted: delete it by hand";
 				unmeasured.push_back (entry);
 				++tStage;
 				continue;
@@ -9951,6 +9999,9 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			char buf[40];
 			snprintf (buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec, ms);
 			gClientActivity[tClient] = {buf, name};
+			while (gClientActivity.size () > 20) // the newest 20 clients (labels come from the clients themselves)
+				gClientActivity.erase (std::min_element (gClientActivity.begin (), gClientActivity.end (),
+				                                         [] (const auto& x, const auto& y) { return x.second.first < y.second.first; }));
 		}
 	}
 	log ("tool %s -> %s", name.c_str (), r.isError ? r.text.c_str () : "ok");
