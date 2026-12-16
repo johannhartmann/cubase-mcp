@@ -172,13 +172,13 @@ inline json dipExperiment (const std::string& id, const std::string& name, doubl
 	return e;
 }
 
-/** a channel EQ cut on a free band: whole track, so the preview says so and the call needs confirm_whole_track */
+/** a channel EQ cut (a free band, else the one doing least): whole track, so the preview says so and the call needs confirm_whole_track */
 inline json eqCutExperiment (const std::string& id, const std::string& name, const std::string& band, double hz, double amount,
                              const std::string& from, const std::string& to, const std::string& why)
 {
 	return {{"kind", "eq_cut"}, {"track", id}, {"band", band}, {"freq_hz", hz}, {"amount", amount}, {"from", from}, {"to", to}, {"why", why},
 	        {"preview", {{"tracks", json::array ({trackRef (id, name)})},
-	                     {"parameters", {{"eq", "a free band of the channel EQ, Parametric II, " + json (hz).dump () + " Hz, " + json (r1 (amount)).dump () + " dB, Q 1.4"}}},
+	                     {"parameters", {{"eq", "a free band of the channel EQ (else the one doing least, put back by the revert), Parametric II, " + json (hz).dump () + " Hz, " + json (r1 (amount)).dump () + " dB, Q 1.4"}}},
 	                     {"scope", "WHOLE TRACK: a channel EQ is not limited to " + from + " to " + to + "; only that range is measured"},
 	                     {"whole_track", true},
 	                     {"needs", "confirm_whole_track: true (without it, try_mix_experiment only shows this preview)"}}}};

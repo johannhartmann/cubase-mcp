@@ -435,7 +435,8 @@ A review of what the tools answer and do (not whether they hold up) found these,
   peak, the one out of phase on its own, the one that rises or carries the band), so more findings get an
   experiment. Every finding says what to listen for; every experiment carries a preview of the tracks, parameters
   and time scope; at most three findings of a kind. `try_mix_experiment` gains `kind: eq_cut`: a cut on a channel
-  EQ band that is off (never one in use); it changes the whole track, so without `confirm_whole_track` it only
+  EQ band that is off, or, when all are on, the one doing least or the `eq_band` asked for (the preview says a band in
+  use is taken over and shows its setting, which the revert puts back exactly); it changes the whole track, so without `confirm_whole_track` it only
   returns a preview and changes nothing; revert_changes puts the band back, or reports a conflict and keeps a
   later hand edit. Both kinds now also report peak, crest and stereo correlation before and after.
 

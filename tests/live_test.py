@@ -1339,6 +1339,24 @@ def main():
                "try_mix_experiment: a later edit of the band is a conflict, the edit is kept", json.dumps(rb["plan"])[:300])
         tool("set_channel_eq", {"track": Y, "bands": [{k: v for k, v in x.items() if k in ("band", "on", "type", "freq_hz", "gain_db", "q")}
                                                        for x in eq0["bands"] if x["band"] == used]})
+        # all four bands in use: the one doing least is taken over, disclosed, and put back exactly by the revert
+        busy = [{"band": 1, "on": True, "gain_db": 2}, {"band": 2, "on": True, "type": "Parametric II", "freq_hz": 300, "gain_db": 1.5, "q": 1},
+                {"band": 3, "on": True, "type": "Parametric II", "freq_hz": 2500, "gain_db": 0.5, "q": 1}, {"band": 4, "on": True, "gain_db": -3}]
+        tool("set_channel_eq", {"track": Y, "bands": busy})
+        eqb = tool("get_channel_strip", {"track": Y, "params": False})["eq"]
+        pv = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6})
+        report(pv.get("applied") is False and pv["preview"].get("replaces_band_in_use") is True and pv["preview"]["would_set"]["band"] == 3
+               and "band_note" in pv["preview"], "eq_cut with every band on: the preview takes over the band doing least (3) and says so",
+               json.dumps(pv["preview"])[:300])
+        ex = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6, "confirm_whole_track": True})
+        report(ex["written"]["eq_band"] == 3, "eq_cut confirmed on the occupied band 3", json.dumps(ex.get("written"))[:200])
+        rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
+        report(rb.get("complete") and tool("get_channel_strip", {"track": Y, "params": False})["eq"] == eqb,
+               "eq_cut on a band in use reverted: the user's band is back exactly", json.dumps(rb["plan"])[:200])
+        pv = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "eq_band": 2})
+        report(pv["preview"]["would_set"]["band"] == 2 and pv["preview"]["replaces_band_in_use"] is True, "eq_band picks the band", json.dumps(pv["preview"])[:200])
+        tool("set_channel_eq", {"track": Y, "bands": [{k: v for k, v in x.items() if k in ("band", "on", "type", "freq_hz", "gain_db", "q")}
+                                                       for x in eq0["bands"]]})
         # dismissing: a review and an unused suggestion leave the project as it was
         n1 = tool("list_changes", {"limit": 1}).get("total")
         tool("review_mix", {"tracks": [X, Y], "from": 1, "to": 5})

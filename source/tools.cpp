@@ -7243,8 +7243,10 @@ t.push_back ({"list_presets",
 	              "(loudness change, difference_db, peak, crest, stereo correlation and, with 'band', that band's level). "
 	              "kind dip (default): lower one track by 'amount' dB (default -2, -0.5 to -12) only in the passage with "
 	              "volume automation (one undo step; the lane is kept outside the range). kind eq_cut: a cut of 'amount' "
-	              "(default -3) at freq_hz (or the centre of 'band') on a channel EQ band that is off, Parametric II, Q "
-	              "1.4; never a band that is on. It changes the WHOLE track, so without confirm_whole_track: true it only "
+	              "(default -3) at freq_hz (or the centre of 'band') on a channel EQ band, Parametric II, Q 1.4: a band "
+	              "that is off; when all are on, the one doing least (smallest gain), or eq_band. A band in use is taken "
+	              "over for the experiment: the preview says so and shows its setting, which revert_changes puts back "
+	              "exactly. It changes the WHOLE track, so without confirm_whole_track: true it only "
 	              "returns a preview and changes nothing. The answer has a loop to listen to and how to decide: keep it "
 	              "(nothing to do) or revert_changes with the answer's change_set (the lane or EQ band goes back as it "
 	              "was; a band changed by hand since is reported as a conflict and kept; inside begin_changes that is the "
@@ -7257,6 +7259,7 @@ t.push_back ({"list_presets",
 	                    {"amount", number ("Change in dB, -0.5 to -12 (default -2 for dip, -3 for eq_cut)")},
 	                    {"band", oneOf ({"sub", "bass", "low_mid", "mid", "high_mid", "presence", "brilliance"}, "Band to report before and after (eq_cut: where to cut without freq_hz)")},
 	                    {"freq_hz", number ("eq_cut: centre of the cut, 20 to 20000 Hz")},
+	                    {"eq_band", integer ("eq_cut: the channel EQ band to use, 1-4 (default: a free band, else the one doing least)")},
 	                    {"confirm_whole_track", boolean ("eq_cut: apply it although it changes the whole track (else a preview only)")}},
 	                   {"track", "from", "to"}),
 	              {false, false, false},
@@ -8281,14 +8284,27 @@ static json channelEqExact (const json& track)
 	return checked (P::getChannelStrip ({{"track", track}, {"params", false}, {"_exact", true}})).value ("eq", json::object ());
 }
 
-/** an eq_cut experiment takes a band of the channel EQ that is off (never one the user set): 2 and 3 first (the
- *  parametric middle), then 1 and 4. 0 = none free. */
-static int freeEqBand (const json& eq)
+/** the band an eq_cut experiment takes: one that is off first (2 and 3, the parametric middle, then 1 and 4); when
+ *  all four are on, the one that does least now (smallest |gain|, the middle bands first on a tie). Its old setting is
+ *  put back exactly by the recovery. 0 = no band (a malformed EQ read). */
+static int eqCutBand (const json& eq, bool* occupied)
 {
+	const json bands = eq.value ("bands", json::array ());
+	*occupied = false;
 	for (int n : {2, 3, 1, 4})
-		if (auto b = findIn (eq.value ("bands", json::array ()), "band", n); b && !b->value ("on", true))
+		if (auto b = findIn (bands, "band", n); b && !b->value ("on", true))
 			return n;
-	return 0;
+	int best = 0;
+	double least = 1e9;
+	for (int n : {2, 3, 1, 4})
+		if (auto b = findIn (bands, "band", n))
+		{
+			double g = std::fabs (b->value ("gain_db", 0.0));
+			if (g < least - 1e-9)
+				least = g, best = n;
+		}
+	*occupied = best != 0;
+	return best;
 }
 
 constexpr double kExperimentQ = 1.4; // about one octave: wide enough to be heard as tone, narrow enough to stay in the band
@@ -8299,7 +8315,7 @@ static json tryMixExperiment (const json& a)
 {
 	const std::string kind = a.value ("kind", std::string ("dip"));
 	if (kind != "dip" && kind != "eq_cut")
-		throw std::runtime_error ("kind: dip (a level dip in the passage) or eq_cut (a cut on a free channel EQ band, whole track)");
+		throw std::runtime_error ("kind: dip (a level dip in the passage) or eq_cut (a cut on a channel EQ band, whole track)");
 	if (!a.contains ("track") || !a.contains ("from") || !a.contains ("to"))
 		throw std::runtime_error ("track, from and to (or section): the passage to try it in");
 	double amount = a.value ("amount", kind == "dip" ? -2.0 : -3.0);
@@ -8331,10 +8347,18 @@ static json tryMixExperiment (const json& a)
 		eqBefore = channelEqExact (a["track"]);
 		if (eqBefore.value ("bypass", false))
 			throw std::runtime_error ("the channel EQ of this track is bypassed: a cut there would not be heard. Nothing was changed");
-		eqBand = freeEqBand (eqBefore);
+		bool occupied = false;
+		if (a.contains ("eq_band"))
+		{ // the client's choice (e.g. the musician names the band to use)
+			eqBand = (int)num (a["eq_band"], 0);
+			if (eqBand < 1 || eqBand > 4 || !findIn (eqBefore.value ("bands", json::array ()), "band", eqBand))
+				throw std::runtime_error ("eq_band: 1 to 4, a band of the channel EQ. Nothing was changed");
+			occupied = findIn (eqBefore["bands"], "band", eqBand)->value ("on", false);
+		}
+		else
+			eqBand = eqCutBand (eqBefore, &occupied);
 		if (!eqBand)
-			throw std::runtime_error ("all bands of this track's channel EQ are on: the experiment does not take over a band you set. "
-			                          "Nothing was changed; use set_channel_eq yourself, or try kind dip");
+			throw std::runtime_error ("the channel EQ of this track could not be read. Nothing was changed");
 		oldBand = *findIn (eqBefore["bands"], "band", eqBand);
 		change = {{"band", eqBand}, {"on", true}, {"type", "Parametric II"}, {"freq_hz", freq}, {"gain_db", amount}, {"q", kExperimentQ}};
 		json shownOld = oldBand;
@@ -8343,8 +8367,13 @@ static json tryMixExperiment (const json& a)
 		                {"track", a["track"]},
 		                {"would_set", change},
 		                {"band_now", shownOld},
+		                {"replaces_band_in_use", occupied},
 		                {"scope", "WHOLE TRACK: the channel EQ acts on every bar, not only " + fromS + " to " + toS + " (only that range is measured)"},
 		                {"measured_range", {{"from", fromS}, {"to", toS}}}};
+		if (occupied)
+			preview["band_note"] = "All bands are on (or this band was asked for): band " + std::to_string (eqBand) +
+			                       " is taken over while the experiment lasts, so its current setting (band_now) is not heard "
+			                       "and the measurement includes losing it. revert_changes puts it back exactly.";
 		if (!confirmed)
 			return {{"applied", false},
 			        {"preview", preview},
