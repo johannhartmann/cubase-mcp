@@ -295,6 +295,14 @@ A review of what the tools answer and do (not whether they hold up) found these,
   listening range with pre-roll and tail; `apply` writes one undo step and checks the value after the end. Only
   volume and pan lanes are written today: send and plug-in gestures are previews, a send gesture offers the return
   channel's volume (disclosed as affecting every track sending there).
+- `tune_to_target` (issue #60): one gain-like control (fader, send level or a plug-in parameter) tuned to a
+  measured outcome, e.g. the bass stem 2 LU down in the chorus within 0.5 LU. The control is resolved and checked
+  first (one writable parameter, no fader driven by automation), the scope and render cost are in the answer, and
+  every render counts against `max_renders` (baseline, optional repeat for the render spread, optional full mix
+  before and after). Bounded steps (slope guess, then bracketing and interpolation), each written, read back and
+  measured; stops on convergence, silence, budget, an unreachable target (range limit or saturation), a response
+  that is not monotone, cancellation, a hand move of the control or another project. Trace, best result, final
+  value read back and verified flag; not reached or interrupted puts back only what the trial still owns.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

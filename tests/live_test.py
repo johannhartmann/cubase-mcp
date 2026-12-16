@@ -1139,7 +1139,7 @@ def main():
         report(refused and "not applied" in msg, "gesture throw apply on a send: refused, nothing written", msg[:120])
         ri = tool("automation_gesture", {"track": A, "gesture": "rise", "from": 6, "to": 8, "level": 1.0})
         report(ri["target"]["kind"] == "plugin" and "cut" in ri["target"]["name"].lower(), "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
-        refused, msg = tool_error("automation_gesture", {"track": PREFIX + "Bass", "gesture": "throw", "from": 6, "to": 7, "level": -6})
+        refused, msg = tool_error("automation_gesture", {"track": D, "gesture": "throw", "from": 6, "to": 7, "level": -6})
         report(refused and "missing effect" in msg, "gesture on a track without a delay send: missing effect", msg[:120])
         lane0 = tool("get_automation", {"track": A, "param": "volume"})["points"]
         base, _ = lufs(5.25, 5.75)
@@ -1163,6 +1163,36 @@ def main():
         expect_lufs("after the gesture checks: back to -20 LUFS", -20)
         del D
     step("gestures", gestures)
+
+    # --- tune one control to a measured target (issue #60) ----------------------------------------
+    def tune():
+        refused, msg = tool_error("tune_to_target", {"track": A, "change": -2, "from": 1, "to": 3})
+        report(refused and "automation" in msg, "tune_to_target: a fader driven by automation is refused", msg[:120])
+        T = PREFIX + "Tune"
+        tool("import_audio", {"track_name": T, "files": [{"path": wav, "pos": 1}]})
+        created.append(T)
+        tool("set_mixer", {"track": A, "mute": True})
+        cs = tool("begin_changes", {"name": "LiveTest tune"})["change_set"]
+        r = tool("tune_to_target", {"track": T, "change": -2, "tolerance": 0.3, "from": 1, "to": 3, "max_renders": 4,
+                                    "repeat_baseline": True})
+        tool("end_changes")
+        fin = r["final"]
+        report(r["stop"]["reason"] == "converged" and fin["verified"] and abs(fin["value"] + 2) < 0.4 and r["renders"]["used"] <= 4,
+               "tune_to_target: linear gain, -2 LU in two or three renders", json.dumps({k: r[k] for k in ("stop", "final", "renders", "trace")})[:400])
+        report(isinstance(r.get("render_spread"), dict) and r["render_spread"]["value"] < 0.1, "tune_to_target: the render spread of a sine is ~0",
+               json.dumps(r.get("render_spread")))
+        expect_lufs("the tuned level measures in the render", r["target"], tol=0.4)
+        far = tool("tune_to_target", {"track": T, "change": 20, "from": 1, "to": 3, "max_renders": 4})
+        now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
+        report(far["stop"]["reason"] == "unreachable" and far["final"]["changed"] is False and abs(now - fin["value"]) < 0.05,
+               "tune_to_target: an out-of-range target stops at the limit and puts the fader back", json.dumps(far["stop"]))
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
+        report(rv.get("complete") and abs(now) < 0.05, "tune_to_target rejected: revert puts the fader back to 0 dB", json.dumps(rv["plan"])[:200])
+        tool("set_mixer", {"track": A, "mute": False})
+        tool("update_track", {"track": T, "delete": True})
+        created.remove(T)
+    step("tune", tune)
 
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"

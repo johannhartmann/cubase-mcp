@@ -8,6 +8,8 @@
 #include "music_analysis.h"
 #include "note_selection.h"
 #include "variations.h"
+#include "tune_search.h"
+#include "automation_shapes.h"
 #include "host_bridge.h"
 #include "introspect.h"
 #include "macui.h"
@@ -1515,6 +1517,367 @@ static json compareReference (const json& a)
 	return out;
 }
 
+static std::optional<json> findIn (const json& list, const char* key, const json& value);
+static std::string lower (std::string s);
+
+//------------------------------------------------------------------------
+// tune_to_target (issue #60): one gain-like control tuned to a measured outcome within a render budget
+//------------------------------------------------------------------------
+/** A control the tuning writes: the track's fader, a send level or an insert plug-in parameter (normalized). */
+struct TuneControl
+{
+	std::string kind = "volume"; // volume | send | plugin
+	json track;
+	int slot = 0;
+	json param;                  // plugin: {index} after resolution
+	std::string label, unit;
+
+	/** the value now, exact (dB; normalized for a plug-in parameter); -inf for a silent fader or send */
+	double read () const
+	{
+		if (kind == "volume")
+		{
+			json m = checked (P::getMixer ({{"track", track}, {"_exact", true}}));
+			const json& v = m["channels"].at (0)["volume_db"];
+			return v.is_number () ? v.get<double> () : -INFINITY;
+		}
+		if (kind == "send")
+		{
+			json s = checked (P::getSends ({{"track", track}, {"_exact", true}}));
+			for (auto& e : s.value ("sends", json::array ()))
+				if (e.value ("slot", 0) == slot)
+					return e.value ("volume_db", json ()).is_number () ? e["volume_db"].get<double> () : -INFINITY;
+			throw std::runtime_error ("send " + std::to_string (slot) + " is no longer routed");
+		}
+		json p = checked (P::getPluginParams ({{"track", track}, {"slot", slot}, {"_exact", true}}));
+		for (auto& e : p.value ("params", json::array ()))
+			if (e.value ("index", -1) == param.value ("index", -2))
+				return e.value ("normalized", 0.0);
+		throw std::runtime_error ("the parameter is gone (another plug-in in slot " + std::to_string (slot) + "?)");
+	}
+	void write (double v) const
+	{
+		if (kind == "volume")
+			checked (P::setMixer ({{"track", track}, {"volume_db", v}}));
+		else if (kind == "send")
+			checked (P::setSend ({{"track", track}, {"slot", slot}, {"volume_db", v}}));
+		else
+			checked (P::setPluginParams ({{"track", track}, {"slot", slot}, {"params", json::array ({{{"index", param["index"]}, {"normalized", v}}})}}));
+	}
+	double eps () const { return kind == "plugin" ? 1e-4 : 0.01; }
+	/** the call that puts a value back (the recovery's restore) */
+	json restoreCall (double v) const
+	{
+		if (kind == "volume")
+			return {{"tool", "set_mixer"}, {"arguments", {{"track", track}, {"volume_db", std::isfinite (v) ? json (v) : json ("-inf")}}}};
+		if (kind == "send")
+			return {{"tool", "set_send"}, {"arguments", {{"track", track}, {"slot", slot}, {"volume_db", std::isfinite (v) ? json (v) : json ("-inf")}}}};
+		return {{"tool", "set_plugin_params"}, {"arguments", {{"track", track}, {"slot", slot}, {"params", json::array ({{{"index", param["index"]}, {"normalized", v}}})}}}};
+	}
+};
+
+/** Resolves and checks the control before anything is written (issue #28): the track, slot and parameter exist once,
+ *  a plug-in parameter is writable, the fader is not driven by automation. */
+static TuneControl tuneControl (const json& a)
+{
+	TuneControl c;
+	c.track = a["track"];
+	json ctl = a.value ("control", json {{"kind", "volume"}});
+	c.kind = ctl.value ("kind", "volume");
+	json brief = checked (P::getMixer ({{"track", c.track}}));
+	std::string name = brief["channels"].at (0).value ("track", std::string ());
+	c.track = brief["channels"].at (0).value ("id", c.track); // the id: a rename during the trial does not move it
+	if (c.kind == "volume")
+	{
+		json lane = checked (P::getAutomation ({{"track", c.track}, {"param", "volume"}}, timeMap ()));
+		if (lane.value ("read", false) && !lane.value ("points", json::array ()).empty ())
+			throw std::runtime_error ("the fader of '" + name + "' follows its volume automation (" + std::to_string (lane["points"].size ()) +
+			                          " points, read on): a static change would be overridden. Nothing was changed. Tune a send or a plug-in "
+			                          "gain instead, or switch automation read off first.");
+		c.label = "the fader of '" + name + "'";
+		c.unit = "dB";
+	}
+	else if (c.kind == "send")
+	{
+		c.slot = ctl.value ("slot", 0);
+		json s = checked (P::getSends ({{"track", c.track}}));
+		auto e = findIn (s.value ("sends", json ()), "slot", c.slot);
+		if (!e)
+			throw std::runtime_error ("send " + std::to_string (c.slot) + " of '" + name + "' is not routed. Nothing was changed.");
+		c.label = "send " + std::to_string (c.slot) + " of '" + name + "' to '" + e->value ("destination", std::string ()) + "'";
+		c.unit = "dB";
+	}
+	else if (c.kind == "plugin")
+	{
+		c.slot = ctl.value ("slot", 0);
+		json p = checked (P::getPluginParams ({{"track", c.track}, {"slot", c.slot}}));
+		std::vector<json> hits;
+		for (auto& e : p.value ("params", json::array ()))
+		{
+			bool match = ctl.contains ("param_id") ? e.value ("param_id", json ()) == ctl["param_id"]
+			             : ctl.contains ("index")  ? e.value ("index", -1) == ctl.value ("index", -2)
+			                                       : lower (e.value ("name", std::string ())) == lower (ctl.value ("param", std::string ("~")));
+			if (match)
+				hits.push_back (e);
+		}
+		if (hits.empty ())
+			throw std::runtime_error ("no such parameter in " + p.value ("plugin", std::string ()) + " (get_plugin_params lists them). Nothing was changed.");
+		if (hits.size () > 1)
+			throw std::runtime_error ("the parameter name is ambiguous in " + p.value ("plugin", std::string ()) + "; give index or param_id. Nothing was changed.");
+		if (hits[0].value ("read_only", false))
+			throw std::runtime_error ("'" + hits[0].value ("name", std::string ()) + "' is read-only (a meter or display). Nothing was changed.");
+		c.param = {{"index", hits[0]["index"]}};
+		c.label = "'" + hits[0].value ("name", std::string ()) + "' of " + p.value ("plugin", std::string ()) + " (insert " + std::to_string (c.slot) + ") on '" + name + "'";
+		c.unit = "normalized";
+	}
+	else
+		throw std::runtime_error ("control.kind: volume, send or plugin");
+	return c;
+}
+
+static json tuneToTarget (const json& a)
+{
+	auto tm = timeMap ();
+	TuneControl c = tuneControl (a);
+	const std::string project = P::projectId ();
+	const double v0 = c.read ();
+	if (!std::isfinite (v0))
+		throw std::runtime_error (c.label + " is at -inf: there is no level to tune from. Nothing was changed.");
+	// --- the plan, disclosed: what is written, what is measured, what it costs ------------------------------
+	const std::string metric = a.value ("metric", "loudness");
+	const std::string measure = a.value ("measure", "track");
+	if (measure != "track" && measure != "mix")
+		throw std::runtime_error ("measure: track (its stem) or mix");
+	if (a.contains ("change") == a.contains ("target"))
+		throw std::runtime_error ("give 'change' (relative to the measured baseline, e.g. -2 for 2 LU down) or 'target' (absolute)");
+	const double tolerance = a.value ("tolerance", 0.5);
+	if (!(tolerance > 0))
+		throw std::runtime_error ("tolerance must be > 0");
+	const int budget = std::clamp (a.value ("max_renders", 6), 1, 16);
+	const bool repeat = a.value ("repeat_baseline", false), mixCompare = a.value ("compare_mix", false);
+	const int fixed = 1 + (repeat ? 1 : 0) + (mixCompare ? 2 : 0); // baseline, its repeat, mix before and after
+	if (budget < fixed + 1)
+		throw std::runtime_error ("max_renders " + std::to_string (budget) + " leaves no trial: the baseline" + (repeat ? ", its repeat" : "") +
+		                          (mixCompare ? ", the mix before and after" : "") + " take " + std::to_string (fixed) + ". Nothing was changed.");
+	double lo, hi;
+	if (a.contains ("range"))
+	{
+		if (!a["range"].is_array () || a["range"].size () != 2 || !a["range"][0].is_number () || !a["range"][1].is_number ())
+			throw std::runtime_error ("range: [lowest, highest] in the control's unit");
+		lo = a["range"][0], hi = a["range"][1];
+	}
+	else if (c.kind == "plugin")
+		lo = 0, hi = 1;
+	else
+		lo = std::max (v0 - 12.0, -60.0), hi = std::min (v0 + 12.0, 6.0);
+	if (c.kind != "plugin")
+		hi = std::min (hi, 6.0);
+	else
+		lo = std::max (lo, 0.0), hi = std::min (hi, 1.0);
+	if (!(hi > lo))
+		throw std::runtime_error ("the permitted range is empty");
+	json renderArgs = json::object ();
+	for (const char* k : {"from", "to"})
+		if (a.contains (k))
+			renderArgs[k] = a[k];
+	if (measure == "track")
+		renderArgs["tracks"] = json::array ({c.track});
+	auto measureOf = [&] (const Audio::Buffer& buf, json* full = nullptr) -> std::optional<double> {
+		json r = Audio::analyze (buf);
+		if (full)
+			*full = r;
+		if (metric == "loudness")
+		{
+			const json& l = r["loudness"]["integrated_lufs"];
+			return l.is_number () ? std::optional<double> (l.get<double> ()) : std::nullopt;
+		}
+		for (auto& b : r["spectrum"]["bands"])
+			if (b.value ("band", "") == metric)
+				return b["level_db"].is_number () ? std::optional<double> (b["level_db"].get<double> ()) : std::nullopt;
+		throw std::runtime_error ("metric: loudness or a band of analyze_audio's spectrum (sub, bass, low_mid, mid, high_mid, presence, brilliance)");
+	};
+	const char* unitM = metric == "loudness" ? "LU" : "dB";
+	int renders = 0;
+	tStages = budget;
+	tStage = 0;
+	json trace = json::array ();
+	auto render = [&] (const json& args) {
+		auto r = renderMix (args, tm, "wav");
+		++renders;
+		tStage = renders;
+		return r;
+	};
+	json mixBefore, mixBeforeRes;
+	Audio::Buffer mixBeforeBuf;
+	double lastWritten = v0;
+	bool owned = true; // the control still holds what the trial wrote (or the original value)
+	std::string conflict;
+	auto restore = [&] () -> json {
+		// only a value the trial still owns goes back; a hand move since stays
+		try
+		{
+			double now = c.read ();
+			if (std::fabs (now - lastWritten) > c.eps ())
+				return {{"restored", false}, {"why", "the control was moved since the last write (" + Tune::fmt1 (now) + "): left as it is"}};
+			c.write (v0);
+			return {{"restored", true}, {"value", std::fabs (c.read () - v0) <= c.eps () ? json (v0) : json (c.read ())}};
+		}
+		catch (const std::exception& e)
+		{
+			return {{"restored", false}, {"why", e.what ()}};
+		}
+	};
+	std::vector<Tune::Trial> trials;
+	Tune::Spec spec;
+	spec.tolerance = tolerance;
+	spec.lo = lo, spec.hi = hi;
+	spec.slopeGuess = c.kind == "plugin" ? 0.0 : (measure == "track" ? 1.0 : 0.5);
+	spec.probeStep = c.kind == "plugin" ? 0.1 : 3.0;
+	Tune::Next stop;
+	json result;
+	double baseline = 0, spread = -1;
+	try
+	{
+		if (mixCompare)
+		{
+			json m = renderArgs;
+			m.erase ("tracks");
+			auto r = render (m);
+			mixBeforeBuf = Audio::read (r.file);
+			mixBeforeRes = Audio::analyze (mixBeforeBuf);
+			mixBefore = {{"file", r.file}, {"integrated_lufs", mixBeforeRes["loudness"]["integrated_lufs"]}};
+		}
+		auto r0 = render (renderArgs);
+		auto m0 = measureOf (Audio::read (r0.file));
+		trace.push_back ({{"value", v0}, {"measured", m0 ? json (std::round (*m0 * 100) / 100) : json (nullptr)}, {"file", r0.file}, {"baseline", true}});
+		if (!m0)
+		{
+			result = {{"stop", "silence"}, {"why", "the baseline render is silent in this range: nothing to tune. Nothing was changed."}};
+			hintIfLoading (result);
+			throw std::runtime_error (result["why"].get<std::string> ());
+		}
+		baseline = *m0;
+		if (repeat)
+		{
+			auto m1 = measureOf (Audio::read (render (renderArgs).file));
+			spread = m1 ? std::fabs (*m1 - *m0) : -1;
+			spec.noise = std::max (spread, 0.0);
+		}
+		spec.target = a.contains ("change") ? baseline + a["change"].get<double> () : a["target"].get<double> ();
+		spec.maxTrials = budget - fixed;
+		trials.push_back ({v0, baseline});
+		for (;;)
+		{
+			stop = Tune::next (spec, trials);
+			if (stop.stop != Tune::Stop::None)
+				break;
+			throwIfCancelled ();
+			if (P::projectId () != project)
+			{
+				conflict = "another project was opened during the trial";
+				owned = false;
+				break;
+			}
+			double now = c.read ();
+			if (std::fabs (now - lastWritten) > c.eps ())
+			{
+				conflict = "the control was moved by hand during the trial (" + Tune::fmt1 (now) + " " + c.unit + ", the trial had set " + Tune::fmt1 (lastWritten) + ")";
+				owned = false;
+				break;
+			}
+			c.write (stop.value);
+			double got = c.read ();
+			lastWritten = got;
+			auto r = render (renderArgs);
+			auto m = measureOf (Audio::read (r.file));
+			trace.push_back ({{"value", std::round (got * 1000) / 1000}, {"measured", m ? json (std::round (*m * 100) / 100) : json (nullptr)}, {"file", r.file}});
+			if (std::fabs (got - stop.value) > c.eps ())
+				trace.back ()["note"] = "asked for " + Tune::fmt1 (stop.value) + ", the control took " + Tune::fmt1 (got);
+			if (!m)
+			{
+				stop.stop = Tune::Stop::Unreachable;
+				stop.why = "the render went silent at " + Tune::fmt1 (got) + " " + c.unit;
+				break;
+			}
+			trials.push_back ({got, *m});
+		}
+	}
+	catch (...)
+	{ // cancelled, paused, a failed render: put back what the trial still owns, then report the failure
+		if (owned && std::fabs (lastWritten - v0) > c.eps ())
+		{
+			json rs = restore ();
+			log ("tune_to_target stopped: control %s", rs.value ("restored", false) ? "restored" : "left as it is");
+		}
+		throw;
+	}
+	// --- the outcome --------------------------------------------------------------------------------------
+	const Tune::Trial& best = Tune::best (trials, spec.target);
+	const bool converged = std::fabs (best.measured - spec.target) <= tolerance;
+	const bool keep = conflict.empty () && (converged || a.value ("keep_best", false));
+	json out = {{"control", {{"label", c.label}, {"kind", c.kind}, {"unit", c.unit}, {"before", v0}, {"range", {lo, hi}}}},
+	            {"metric", metric},
+	            {"measured_on", measure == "track" ? "the track on its own (its stem, with its sends and groups)" : "the full mix"},
+	            {"baseline", std::round (baseline * 100) / 100},
+	            {"target", std::round (spec.target * 100) / 100},
+	            {"tolerance", tolerance},
+	            {"unit", unitM},
+	            {"trace", trace},
+	            {"renders", {{"used", renders}, {"budget", budget}}},
+	            {"best", {{"value", std::round (best.value * 1000) / 1000}, {"measured", std::round (best.measured * 100) / 100}}}};
+	out["stop"] = conflict.empty () ? json ({{"reason", Tune::stopName (stop.stop)}, {"why", stop.why}}) : json ({{"reason", "conflict"}, {"why", conflict}});
+	if (spread >= 0)
+		out["render_spread"] = {{"value", std::round (spread * 100) / 100},
+		                        {"note", spread > tolerance / 2 ? "two renders of the same state differ by more than half the tolerance: the output varies "
+		                                                          "(random modulation, a sampler's round robin); a measured change this small is not proof"
+		                                                        : "two renders of the same state agree; a change bigger than this spread is real"}};
+	else
+		out["render_spread"] = "not measured (repeat_baseline: true measures it with one more render; issue #54 would give it without one)";
+	if (!conflict.empty ())
+	{ // a hand move or another project: the trial owns nothing any more, nothing is written or put back
+		out["final"] = {{"value", nullptr}, {"verified", false}, {"note", "left as it is: " + conflict}};
+		return out;
+	}
+	if (keep)
+	{
+		if (std::fabs (lastWritten - best.value) > c.eps ())
+		{
+			c.write (best.value);
+			lastWritten = c.read ();
+		}
+		double fin = c.read ();
+		out["final"] = {{"value", std::round (fin * 1000) / 1000},
+		                {"changed", std::fabs (fin - v0) > c.eps ()},
+		                {"verified", converged && std::fabs (fin - best.value) <= c.eps ()},
+		                {"note", converged ? "the value that measured within the tolerance, read back" : "keep_best: the closest value, not within the tolerance"}};
+	}
+	else
+	{
+		json rs = std::fabs (lastWritten - v0) > c.eps () ? restore () : json {{"restored", true}, {"value", v0}};
+		out["final"] = {{"value", rs.value ("restored", false) ? json (v0) : json (nullptr)},
+		                {"changed", false},
+		                {"verified", false},
+		                {"note", rs.value ("restored", false) ? "not reached: the control is back where it was" : "not reached, and " + rs.value ("why", std::string ())}};
+		if (!rs.value ("restored", false))
+			out["final"]["changed"] = true;
+	}
+	if (mixCompare && out["final"].value ("changed", false) && renders < budget)
+	{ // the full mix after, the same range: what changed there
+		json m = renderArgs;
+		m.erase ("tracks");
+		auto r = render (m);
+		Audio::Buffer after = Audio::read (r.file);
+		json afterRes = Audio::analyze (after);
+		json cmp = Audio::compare (mixBeforeBuf, mixBeforeRes, after, afterRes);
+		out["mix"] = {{"before", mixBefore},
+		              {"after", {{"file", r.file}, {"integrated_lufs", afterRes["loudness"]["integrated_lufs"]}}},
+		              {"change", cmp}};
+	}
+	out["renders"]["used"] = renders;
+	out["listen"] = "analyze_audio or the companion's Listen with the same range: keep it, or revert_changes with this call's change set";
+	return out;
+}
+
 //------------------------------------------------------------------------
 // project_summary (issue #12): a bounded, deterministic overview of a large project
 //------------------------------------------------------------------------
@@ -2928,6 +3291,47 @@ t.push_back ({"list_presets",
 		              return out;
 	              }});
 
+	t.push_back ({"tune_to_target",
+	              "Tune a level to a measured target",
+	              "Reach a measured outcome with one gain-like control, within a render budget: e.g. the bass 2 LU down in "
+	              "the chorus, within 0.5 LU. control: the track's fader (default), a send level (kind send, slot) or an "
+	              "insert plug-in parameter (kind plugin, slot, param / index / param_id; normalized). metric: loudness "
+	              "(integrated LUFS) or a spectrum band (bass, low_mid ...); measure: the track on its own (default) or "
+	              "the full mix; change (relative to the measured baseline) or target (absolute); tolerance (default 0.5); "
+	              "range (default: ±12 dB around the current value, at most +6; 0..1 for a parameter). Checked before "
+	              "anything changes: the parameter exists once and is writable, the fader is not driven by automation. "
+	              "Then: a baseline render, bounded steps (each written, read back and measured with a new render), stop "
+	              "on convergence, silence, budget, an unreachable target (range limit, saturation such as a limiter), "
+	              "a response that is not monotone, cancellation, a hand move of the control or another project. Every "
+	              "render counts against max_renders (default 6): the baseline, repeat_baseline (measures the "
+	              "render-to-render spread) and compare_mix (the full mix before and after). The answer has the trace, "
+	              "the best result, the final value read back and whether the target was verified. Not reached: the "
+	              "control goes back (keep_best keeps the closest); cancelled or failed: it goes back if it still holds "
+	              "what the trial wrote; a hand move is never overwritten. Not an undo step: the recovery puts the old "
+	              "value back (revert_changes rejects the result).",
+	              obj ({{"track", kTrack},
+	                    {"control", obj ({{"kind", oneOf ({"volume", "send", "plugin"}, "default volume (the fader)")},
+	                                      {"slot", integer ("send 1-8 or insert slot 1-16")},
+	                                      {"param", str ("plugin: parameter name")},
+	                                      {"index", integer ("plugin: parameter index")},
+	                                      {"param_id", integer ("plugin: the plug-in's parameter id")}})},
+	                    {"change", number ("Change of the measurement from the baseline (LU, or dB for a band), e.g. -2")},
+	                    {"target", number ("Instead of change: the absolute measurement to reach (LUFS, or dB for a band)")},
+	                    {"metric", str ("loudness (default) or a band: sub, bass, low_mid, mid, high_mid, presence, brilliance")},
+	                    {"measure", oneOf ({"track", "mix"}, "default track: render the track on its own")},
+	                    {"tolerance", number ("Default 0.5")},
+	                    {"range", {{"type", "array"}, {"items", {{"type", "number"}}}, {"description", "[lowest, highest] the control may take (its unit)"}}},
+	                    {"max_renders", integer ("Every render counts (default 6, at most 16)")},
+	                    {"repeat_baseline", boolean ("Render the baseline twice to measure the render spread (one more render)")},
+	                    {"compare_mix", boolean ("Render the full mix before and after (two more renders)")},
+	                    {"keep_best", boolean ("Keep the closest value when the target is not reached (default: put the control back)")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name as the range")}},
+	                   {"track"}),
+	              {false, true, false},
+	              [] (const json& a) { return tuneToTarget (a); }});
+
 	t.push_back ({"locators",
 	              "Get or set the locators",
 	              "Get the left and right locators, or set them when both 'left' and 'right' are given.",
@@ -3430,7 +3834,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "tune_to_target"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -3929,6 +4333,13 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      return;
 		      }
 		      autoLaneAfter (gestureLane (a), b, out["written"], rec);
+	      }}},
+	    {"tune_to_target", // mixer and plug-in values are not undo steps: the old value is put back with its setter
+	     {[] (const json& a) { return json {{"value", tuneControl (a).read ()}}; },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      if (!out.value ("final", json::object ()).value ("changed", false))
+			      return; // not reached and put back, or left alone after a hand move: nothing of the trial's remains
+		      addRestore (rec, tuneControl (a).restoreCall (b["value"].get<double> ()));
 	      }}},
 	    {"import_audio", // Cubase's CreateTracks service records one undo step (checked with Cubase 16.0.5); the
 	                     // counter only sees the extension's own transactions

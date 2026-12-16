@@ -81,6 +81,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
+| [`tune_to_target`](#tune_to_target) | Tune a level to a measured target | destructive |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
 | [`transport`](#transport) | Transport and play position |  |
 | [`run_command`](#run_command) | Run a Cubase command | destructive |
@@ -954,6 +955,30 @@ Render each of the given tracks on its own over [from, to) (default: between the
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] | yes | 2 to 12 tracks (names, ids or indexes) |
+
+## tune_to_target
+
+**Tune a level to a measured target**
+
+Reach a measured outcome with one gain-like control, within a render budget: e.g. the bass 2 LU down in the chorus, within 0.5 LU. control: the track's fader (default), a send level (kind send, slot) or an insert plug-in parameter (kind plugin, slot, param / index / param_id; normalized). metric: loudness (integrated LUFS) or a spectrum band (bass, low_mid ...); measure: the track on its own (default) or the full mix; change (relative to the measured baseline) or target (absolute); tolerance (default 0.5); range (default: ±12 dB around the current value, at most +6; 0..1 for a parameter). Checked before anything changes: the parameter exists once and is writable, the fader is not driven by automation. Then: a baseline render, bounded steps (each written, read back and measured with a new render), stop on convergence, silence, budget, an unreachable target (range limit, saturation such as a limiter), a response that is not monotone, cancellation, a hand move of the control or another project. Every render counts against max_renders (default 6): the baseline, repeat_baseline (measures the render-to-render spread) and compare_mix (the full mix before and after). The answer has the trace, the best result, the final value read back and whether the target was verified. Not reached: the control goes back (keep_best keeps the closest); cancelled or failed: it goes back if it still holds what the trial wrote; a hand move is never overwritten. Not an undo step: the recovery puts the old value back (revert_changes rejects the result).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `change` | number |  | Change of the measurement from the baseline (LU, or dB for a band), e.g. -2 |
+| `compare_mix` | boolean |  | Render the full mix before and after (two more renders) |
+| `control` | object |  |  |
+| `from` | number or string |  | Position (format: see instructions) |
+| `keep_best` | boolean |  | Keep the closest value when the target is not reached (default: put the control back) |
+| `max_renders` | integer |  | Every render counts (default 6, at most 16) |
+| `measure` | `track` \| `mix` |  | default track: render the track on its own |
+| `metric` | string |  | loudness (default) or a band: sub, bass, low_mid, mid, high_mid, presence, brilliance |
+| `range` | array of number |  | [lowest, highest] the control may take (its unit) |
+| `repeat_baseline` | boolean |  | Render the baseline twice to measure the render spread (one more render) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `target` | number |  | Instead of change: the absolute measurement to reach (LUFS, or dB for a band) |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tolerance` | number |  | Default 0.5 |
+| `track` | string or integer | yes | Track id, index or name |
 
 ## locators
 

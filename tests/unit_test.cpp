@@ -5,6 +5,7 @@
 #include "audio_analysis.h"
 #include "automation_shapes.h"
 #include "note_selection.h"
+#include "tune_search.h"
 #include "variations.h"
 #include "verified_builds.h"
 #include "window_choice.h"
@@ -395,8 +396,66 @@ static void automationShapes ()
 	                                        }).empty ());
 }
 
+static void tuneSearch ()
+{
+	using namespace Tune;
+	// runs a search against a response curve; returns the stop and the trials
+	auto run = [] (Spec s, double start, const std::function<double (double)>& f, std::vector<Trial>& trials) {
+		trials = {{start, f (start)}};
+		for (int guard = 0; guard < 50; ++guard)
+		{
+			Next n = next (s, trials);
+			if (n.stop != Stop::None)
+				return n;
+			trials.push_back ({n.value, f (n.value)});
+		}
+		return Next {};
+	};
+	std::vector<Trial> tr;
+	Spec lin;
+	lin.target = -22;
+	lin.lo = -12, lin.hi = 6;
+	lin.slopeGuess = 1;
+	auto n = run (lin, 0, [] (double v) { return v - 20; }, tr);
+	check ("tune: linear gain converges with one render after the baseline", n.stop == Stop::Converged && tr.size () == 2 && std::fabs (tr[1].value + 2) < 1e-9,
+	       n.why);
+	Spec lim = lin;
+	lim.target = -10;
+	lim.hi = 12;
+	n = run (lim, 0, [] (double v) { return std::min (v - 20, -14.0); }, tr);
+	check ("tune: a limiter that holds the level is reported unreachable, not chased", n.stop == Stop::Unreachable && tr.size () <= 4, n.why);
+	Spec far = lin;
+	far.target = -40;
+	n = run (far, 0, [] (double v) { return v - 20; }, tr);
+	check ("tune: a target beyond the permitted range stops at the limit", n.stop == Stop::Unreachable && tr.back ().value == -12, n.why);
+	Spec rnd = lin;
+	rnd.target = -25;
+	rnd.maxTrials = 6;
+	n = next (rnd, {{0, -20}, {-2, -21}, {-1, -23.5}});
+	check ("tune: a response that is not monotone stops the search", n.stop == Stop::NonMonotone, n.why);
+	Spec bud = lin;
+	bud.maxTrials = 1;
+	n = run (bud, 0, [] (double v) { return -20 + 0.3 * v; }, tr);
+	check ("tune: the render budget is respected", n.stop == Stop::Budget && tr.size () == 2, n.why);
+	Spec plug;
+	plug.target = -16;
+	plug.lo = 0, plug.hi = 1;
+	plug.probeStep = 0.1;
+	n = run (plug, 0.5, [] (double v) { return -30 + 20 * v; }, tr);
+	check ("tune: an unknown slope is probed, then followed", n.stop == Stop::Converged && tr.size () == 3, n.why + " " + std::to_string (tr.size ()));
+	Spec curve = lin;
+	curve.target = -26;
+	curve.tolerance = 0.1;
+	curve.maxTrials = 8;
+	n = run (curve, 0, [] (double v) { return -20 + 0.6 * v - 0.02 * v * v; }, tr);
+	check ("tune: a curved response is bracketed and narrowed", n.stop == Stop::Converged && tr.size () <= 6, std::to_string (tr.size ()) + " " + n.why);
+	n = next (lin, {{0, -21.8}});
+	check ("tune: the baseline itself can already be within tolerance", n.stop == Stop::Converged);
+}
+
 int main ()
 {
+	tuneSearch ();
 	automationShapes ();
 	variations ();
 	bandOverlap ();
