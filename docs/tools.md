@@ -79,6 +79,8 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_structure`](#compare_structure) | Compare the song form with a reference | idempotent |
+| [`export_delivery`](#export_delivery) | Export a delivery set of named versions |  |
+| [`check_delivery`](#check_delivery) | Check delivery files and codec previews | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
 | [`transport`](#transport) | Transport and play position |  |
@@ -924,6 +926,41 @@ Map the form of a reference recording and of the project, align their sections a
 | `sections[].to` | number or string | yes |  |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+
+## export_delivery
+
+**Export a delivery set of named versions**
+
+Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by afconvert in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `confirm` | boolean |  | Render and write (default false: preview only) |
+| `encode` | array of string |  | Codec previews to make and check |
+| `folder` | string |  | Output folder (absolute; default ~/Music/Cubase MCP Deliveries/<project>) |
+| `from` | number or string |  | Position (format: see instructions) |
+| `overwrite` | boolean |  | Replace existing files of the same name (default false: refused) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `tail_s` | number |  | Seconds rendered after 'to' for reverb and delay tails (0..60, default 0), the same for every version |
+| `to` | number or string |  | Position (format: see instructions) |
+| `versions` | array of objects | yes | 1 to 8 versions; none of tracks/without = the whole mix |
+| `versions[].gain_db` | number |  | Gain applied to the written file (-24..+12 dB); the file becomes 32-bit float |
+| `versions[].name` | string | yes | Version name, e.g. "Instrumental"; it becomes the file name |
+| `versions[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
+| `versions[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these |
+
+## check_delivery
+
+**Check delivery files and codec previews**
+
+Measure audio files meant for delivery without rendering: per file the sample rate, channels, length (against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by afconvert in its own process, decoded again and compared with the source (codec delay, padding, coding error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is reported as unavailable. The files are only read.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `encode` | array of string |  | Codec previews to make and check |
+| `expected_seconds` | number |  | Expected length of every file |
+| `files` | array of ['string', 'object'] | yes | WAV or AIFF files |
+| `preview_folder` | string |  | Where previews go (default ~/Library/Caches/cubase-mcp/previews) |
 
 ## compare_tracks
 

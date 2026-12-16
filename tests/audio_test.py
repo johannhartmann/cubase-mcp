@@ -434,5 +434,57 @@ try:
 except RuntimeError as e:
     check_true("overlapping sections are refused", "overlap" in str(e), str(e)[:80])
 
+# --- check_delivery (issue #66): delivery files and codec previews, decoded and compared -------------------
+def delivery(**args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "check_delivery", "arguments": args}}
+    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=600))["result"]
+    if r.get("isError"):
+        raise RuntimeError(r["content"][0]["text"])
+    return r["structuredContent"]
+
+
+import hashlib  # noqa: E402
+rnd = random.Random(5)
+music = [0.35 * math.sin(2 * math.pi * 220 * i / 48000) + 0.1 * rnd.uniform(-1, 1) for i in range(48000 * 6)]
+vocal = [0.3 * math.sin(2 * math.pi * (600 + 40 * math.sin(i / 9000)) * i / 48000) for i in range(48000 * 6)]
+full_d = write("dl-full.wav", [[a + b for a, b in zip(music, vocal)]] * 2, kind="float32")
+inst_d = write("dl-instrumental.wav", [music] * 2, kind="float32")
+gain_d = write("dl-full-6db.wav", [[0.5 * (a + b) for a, b in zip(music, vocal)]] * 2, kind="float32")
+hot_d = write("dl-hot.wav", [[max(-0.995, min(0.995, 1.6 * (a + b))) for a, b in zip(music, vocal)]] * 2, kind="float32")
+silent_d = write("dl-silent.wav", [[0.0] * (48000 * 6)] * 2, kind="float32")
+digest = {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in (full_d, inst_d, hot_d)}
+prev = os.path.join(DIR, "previews")
+r = delivery(files=[{"name": "Full", "file": full_d}, {"name": "Instrumental", "file": inst_d}, gain_d, silent_d], expected_seconds=6)
+v = {x["name"]: x for x in r["versions"]}
+check_true("delivery: full mix and instrumental verified, the same length", v["Full"]["verified"] and v["Instrumental"]["verified"]
+           and v["Full"]["frames"] == v["Instrumental"]["frames"] == 288000, json.dumps(v["Full"])[:200])
+check("delivery: gain-only version is 6 dB quieter", v["dl-full-6db"]["integrated_lufs"] - v["Full"]["integrated_lufs"], -6.0, 0.1)
+check_true("delivery: the silent file fails with the reason", not v["dl-silent"]["verified"] and any("silent" in p for p in v["dl-silent"]["problems"]),
+           json.dumps(v["dl-silent"]["problems"]))
+check_true("delivery: the verified versions line up", r["alignment"]["aligned"], json.dumps(r["alignment"]))
+r = delivery(files=[full_d], expected_seconds=7)
+check_true("delivery: a wrong length is a problem", not r["versions"][0]["verified"] and "expected" in r["versions"][0]["problems"][0], json.dumps(r["versions"][0]["problems"]))
+r = delivery(files=[{"name": "Full", "file": full_d}, {"name": "Hot", "file": hot_d}], encode=["aac", "mp3", "opus"], preview_folder=prev)
+pv = {x["name"]: {p["codec"]: p for p in x["previews"]} for x in r["versions"]}
+aac = pv["Full"]["aac"]
+check_true("delivery: AAC preview made outside the process and decoded", aac["available"] and os.path.exists(aac["file"]), json.dumps(aac)[:200])
+check_true("delivery: AAC codec delay and padding accounted for (aligned, same length)", abs(aac["delay_samples"]) <= 1 and aac["length_difference_samples"] == 0
+           and aac["match"] > 0.95, json.dumps(aac)[:300])
+check("delivery: AAC keeps the loudness", aac["loudness_change_lu"], 0.0, 0.3)
+check_true("delivery: a hot master clips after AAC decoding", pv["Hot"]["aac"]["clips"] and pv["Hot"]["aac"]["decoded"]["samples_at_or_over_full_scale"] > 0,
+           json.dumps(pv["Hot"]["aac"])[:300])
+check_true("delivery: the quieter master does not clip after decoding", not aac["clips"], json.dumps(aac["decoded"]))
+mp3 = pv["Full"]["mp3"]
+check_true("delivery: a codec this Mac cannot encode is reported (or measured if it can)",
+           (mp3["available"] is False and mp3.get("why")) or (mp3["available"] and "loudness_change_lu" in mp3), json.dumps(mp3)[:200])
+check_true("delivery: Opus preview reported (made or unavailable with a reason)", pv["Full"]["opus"]["available"] or pv["Full"]["opus"].get("why"), json.dumps(pv["Full"]["opus"])[:200])
+check_true("delivery: the WAVs are untouched", all(hashlib.sha256(open(f, "rb").read()).hexdigest() == h for f, h in digest.items()))
+try:
+    delivery(files=["relative.wav"])
+    check_true("delivery: a relative path is refused", False)
+except RuntimeError as e:
+    check_true("delivery: a relative path is refused", "absolute" in str(e), str(e)[:80])
+
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

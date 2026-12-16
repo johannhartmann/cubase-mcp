@@ -147,4 +147,13 @@ nlohmann::json compareForms (const Form& ref, const Form& mix);
  *  verse, chorus". Only with bar grids on both sides. */
 void matchRepeats (Form& a, Form& b);
 
+/** Delivery checks (issue #66). writeFloatWav writes a 32-bit float WAV (RF64 above 4 GB); throws. */
+void writeFloatWav (const std::string& path, const Buffer& b);
+/** Every sample times the gain (dB). */
+Buffer withGain (const Buffer& b, double db);
+/** A decoded codec preview against its PCM source: the codec delay found by cross-correlation (samples the decoded
+ *  file is late; negative: early), the length difference (padding), and after alignment the level of the coding error,
+ *  sample peak, true peak, samples at or over full scale and the loudness change. */
+nlohmann::json compareDecoded (const Buffer& source, const nlohmann::json& sourceResult, const Buffer& decoded);
+
 } // namespace CubaseMcp::Audio

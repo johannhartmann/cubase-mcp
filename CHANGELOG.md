@@ -96,6 +96,19 @@ checkout: README, Quick start).
   split to align with chorus, verse, chorus), the low-end entry and the tempo, in the project with ranges, the parts
   at risk and the calls that would do it. Tested with generated songs: known sections, a gain-only copy, a gain step,
   a missing verse, an ambiguous boundary, a pickup and a sparse instrumental.
+- `export_delivery` (issue #66): a delivery set of up to eight named versions (the whole mix, `tracks` only, or
+  `without` some audio and instrument tracks, optionally with `gain_db` applied to the written file) rendered with
+  the same start, end and tail. Without `confirm` a preview that writes nothing: the resolved range, the tracks of
+  each version by id, the output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or
+  warnings (muted tracks, solo already on, MIDI tracks). With `confirm` the files go to a folder outside the render
+  cache (default `~/Music/Cubase MCP Deliveries/<project>`), each measured (expected and actual length, sample rate,
+  channels, integrated loudness, true peak, silence, clipping) and verified or listed with its problems; a failure
+  does not stop the set, a cancel keeps what was written and a `delivery.json` manifest names it; solo buttons are
+  restored after each render, mutes, routing and locators are not touched, and the result says whether the
+  project's content, mutes and solos are as before. `check_delivery` measures existing files the same way.
+  `encode`: AAC, MP3 or Opus previews made by `afconvert` in its own process, decoded and compared with the WAV
+  (codec delay by cross-correlation, padding, coding error, peak, true peak, samples over full scale, loudness
+  change); a codec the Mac cannot encode (MP3 on current macOS) is reported as unavailable. The WAVs are only read.
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
 
 ### Companion: listening and setup

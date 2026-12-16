@@ -1981,3 +1981,205 @@ json compareForms (const Form& ref, const Form& mix)
 }
 
 } // namespace CubaseMcp::Audio
+
+//------------------------------------------------------------------------
+// Delivery checks (issue #66)
+//------------------------------------------------------------------------
+namespace CubaseMcp::Audio {
+
+void writeFloatWav (const std::string& path, const Buffer& b)
+{
+	const uint16_t nch = (uint16_t)b.channels.size ();
+	if (!nch || b.sampleRate <= 0)
+		throw std::runtime_error ("nothing to write");
+	const uint64_t frames = b.frames (), data = frames * nch * 4;
+	const bool rf64 = data + 100 > 0xFFFFFFFFull;
+	FILE* f = fopen (path.c_str (), "wb");
+	if (!f)
+		throw std::runtime_error ("cannot write " + path);
+	auto u32 = [&] (uint32_t v) { unsigned char c[4] = {(unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16), (unsigned char)(v >> 24)}; fwrite (c, 1, 4, f); };
+	auto u16 = [&] (uint16_t v) { unsigned char c[2] = {(unsigned char)v, (unsigned char)(v >> 8)}; fwrite (c, 1, 2, f); };
+	auto u64 = [&] (uint64_t v) { u32 ((uint32_t)v); u32 ((uint32_t)(v >> 32)); };
+	fwrite (rf64 ? "RF64" : "RIFF", 1, 4, f);
+	u32 (rf64 ? 0xFFFFFFFFu : (uint32_t)(4 + 8 + 16 + 8 + data));
+	fwrite ("WAVE", 1, 4, f);
+	if (rf64)
+	{
+		fwrite ("ds64", 1, 4, f);
+		u32 (28);
+		u64 (4 + 8 + 28 + 8 + 16 + 8 + data);
+		u64 (data);
+		u64 (frames);
+		u32 (0);
+	}
+	fwrite ("fmt ", 1, 4, f);
+	u32 (16);
+	u16 (3); // IEEE float
+	u16 (nch);
+	u32 ((uint32_t)b.sampleRate);
+	u32 ((uint32_t)b.sampleRate * nch * 4);
+	u16 (nch * 4);
+	u16 (32);
+	fwrite ("data", 1, 4, f);
+	u32 (rf64 ? 0xFFFFFFFFu : (uint32_t)data);
+	std::vector<float> buf;
+	const size_t chunk = 65536;
+	for (size_t i = 0; i < frames; i += chunk)
+	{
+		size_t n = std::min<size_t> (chunk, frames - i);
+		buf.resize (n * nch);
+		for (size_t k = 0; k < n; ++k)
+			for (size_t c = 0; c < nch; ++c)
+				buf[k * nch + c] = b.channels[c][i + k];
+		if (fwrite (buf.data (), sizeof (float), buf.size (), f) != buf.size ())
+		{
+			fclose (f);
+			throw std::runtime_error ("cannot write " + path + " (disk full?)");
+		}
+	}
+	if (fclose (f) != 0)
+		throw std::runtime_error ("cannot write " + path);
+}
+
+Buffer withGain (const Buffer& b, double db)
+{
+	Buffer out = b;
+	const float g = (float)std::pow (10.0, db / 20);
+	for (auto& ch : out.channels)
+		for (auto& v : ch)
+			v *= g;
+	return out;
+}
+
+json compareDecoded (const Buffer& src, const json& sr, const Buffer& dec)
+{
+	json out;
+	if (dec.frames () == 0)
+		return {{"ok", false}, {"why", "the decoded file has no samples"}};
+	if (dec.sampleRate != src.sampleRate)
+		out["sample_rate_changed"] = {{"source", src.sampleRate}, {"decoded", dec.sampleRate}};
+	auto mono = [] (const Buffer& b, size_t from, size_t n) {
+		std::vector<double> m (n, 0.0);
+		for (auto& ch : b.channels)
+			for (size_t i = 0; i < n && from + i < ch.size (); ++i)
+				m[i] += ch[from + i];
+		return m;
+	};
+	// --- codec delay: cross-correlation of about 5 s from the first sound, lags up to +-8192 samples ------------
+	long lag = 0;
+	double corr = 0;
+	if (dec.sampleRate == src.sampleRate)
+	{
+		size_t start = 0;
+		for (size_t i = 0; i < src.frames () && !start; ++i)
+			for (auto& ch : src.channels)
+				if (std::fabs (ch[i]) > 1e-3)
+				{
+					start = i;
+					break;
+				}
+		const long maxLag = 8192;
+		size_t n = 1;
+		while (n < std::min<size_t> (src.frames () - std::min (start, src.frames ()), 262144))
+			n <<= 1;
+		size_t N = 1;
+		while (N < n + 2 * (size_t)maxLag)
+			N <<= 1;
+		auto a = mono (src, start, std::min (n, src.frames () - std::min (start, src.frames ())));
+		size_t decFrom = start > (size_t)maxLag ? start - maxLag : 0;
+		auto d = mono (dec, decFrom, std::min<size_t> (N, dec.frames () > decFrom ? dec.frames () - decFrom : 0));
+		std::vector<std::complex<double>> A (N), D (N);
+		for (size_t i = 0; i < a.size (); ++i)
+			A[i] = a[i];
+		for (size_t i = 0; i < d.size () && i < N; ++i)
+			D[i] = d[i];
+		fft (A);
+		fft (D);
+		for (size_t i = 0; i < N; ++i)
+			D[i] = std::conj (A[i]) * D[i];
+		// inverse FFT by conjugation
+		for (auto& x : D)
+			x = std::conj (x);
+		fft (D);
+		double best = -1e300, ea = 0;
+		for (double v : a)
+			ea += v * v;
+		long off = (long)start - (long)decFrom; // decoded index of the source start, at zero lag
+		std::vector<double> c (2 * maxLag + 1, -1e300);
+		for (long L = -maxLag; L <= maxLag; ++L)
+		{
+			long k = off + L;
+			if (k <= -(long)N || k >= (long)N)
+				continue;
+			c[(size_t)(L + maxLag)] = D[(size_t)(k < 0 ? k + (long)N : k)].real () / N;
+			best = std::max (best, c[(size_t)(L + maxLag)]);
+		}
+		// periodic material correlates almost as well a period away: the smallest delay within 1 % of the best
+		long ties = 0;
+		for (long d = 0; d <= maxLag; ++d)
+		{
+			for (long L : {d, -d})
+				if (c[(size_t)(L + maxLag)] >= best - 0.01 * std::fabs (best))
+				{
+					if (!ties)
+						lag = L;
+					++ties;
+				}
+		}
+		if (ties > 2)
+			out["delay_note"] = "the material repeats itself: several delays fit about as well; the smallest is given";
+		double ed = 0;
+		for (size_t i = 0; i < a.size (); ++i)
+		{
+			long j = (long)(start + i) + lag - (long)decFrom;
+			if (j >= 0 && j < (long)d.size ())
+				ed += d[(size_t)j] * d[(size_t)j];
+		}
+		corr = (ea > 0 && ed > 0) ? best / std::sqrt (ea * ed) : 0;
+		out["delay_samples"] = lag;
+		out["delay_ms"] = std::round (lag / src.sampleRate * 10000) / 10;
+		out["match"] = std::round (corr * 1000) / 1000;
+	}
+	out["length_difference_samples"] = (long)dec.frames () - (long)src.frames ();
+	// --- after alignment: the coding error ------------------------------------------------------------------
+	if (dec.sampleRate == src.sampleRate && dec.channels.size () == src.channels.size ())
+	{
+		double err = 0, ref = 0;
+		for (size_t c = 0; c < src.channels.size (); ++c)
+			for (size_t i = 0; i < src.frames (); ++i)
+			{
+				long j = (long)i + lag;
+				double x = src.channels[c][i], y = (j >= 0 && j < (long)dec.frames ()) ? dec.channels[c][(size_t)j] : 0.0;
+				err += (y - x) * (y - x);
+				ref += x * x;
+			}
+		out["coding_error_db"] = ref > 0 && err > 0 ? json (std::round (10 * std::log10 (err / ref) * 10) / 10) : json (nullptr);
+	}
+	Buffer d2 = dec;
+	d2.clipLevel = 1.0; // a float decode keeps overs: count samples at or beyond full scale
+	json dr = analyze (d2);
+	auto num = [] (const json& v) { return v.is_number () ? v.get<double> () : NAN; };
+	double tpS = num (sr["level"]["true_peak_dbtp"]), tpD = num (dr["level"]["true_peak_dbtp"]);
+	double pkD = num (dr["level"]["peak_dbfs"]);
+	double lS = num (sr["loudness"]["integrated_lufs"]), lD = num (dr["loudness"]["integrated_lufs"]);
+	long clipped = dr["level"]["clipped_samples"].get<long> ();
+	out["decoded"] = {{"peak_dbfs", dr["level"]["peak_dbfs"]}, {"true_peak_dbtp", dr["level"]["true_peak_dbtp"]},
+	                  {"integrated_lufs", dr["loudness"]["integrated_lufs"]}, {"samples_at_or_over_full_scale", clipped}};
+	out["true_peak_change_db"] = std::isnan (tpS) || std::isnan (tpD) ? json (nullptr) : json (std::round ((tpD - tpS) * 10) / 10);
+	out["loudness_change_lu"] = std::isnan (lS) || std::isnan (lD) ? json (nullptr) : json (std::round ((lD - lS) * 10) / 10);
+	bool clips = clipped > 0 || (!std::isnan (pkD) && pkD >= 0.0);
+	out["clips"] = clips;
+	json notes = json::array ();
+	if (clips)
+		notes.push_back ("the decoded preview reaches or exceeds full scale (" + std::to_string (clipped) +
+		                 " samples): it clips in a fixed-point player; lower the level or use a true-peak limit around -1 dBTP");
+	else if (!std::isnan (tpD) && tpD > 0)
+		notes.push_back ("decoded true peak above 0 dBTP: it may clip after the player's conversion");
+	if (dec.sampleRate == src.sampleRate && corr < 0.5)
+		notes.push_back ("the decoded audio does not match its source well (match " + std::to_string ((int)std::lround (corr * 100)) +
+		                 "%): delay and error values are unreliable");
+	out["notes"] = notes;
+	return out;
+}
+
+} // namespace CubaseMcp::Audio

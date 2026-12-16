@@ -1521,6 +1521,56 @@ def main():
                f"status {status}, final {str(final)[:80]}, solo {solo}")
     step("long renders", long_renders)
 
+    # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
+    def delivery():
+        import glob
+        import shutil
+        folder = tempfile.mkdtemp(prefix="cubase-mcp-delivery-")
+        mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+        sets = tool("list_changes", {"limit": 1})["total"]
+        ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
+                            {"name": "Full -6", "gain_db": -6}],
+               "from": 1, "to": 3, "tail_s": 1, "folder": folder}
+        try:
+            pv = tool("export_delivery", ask)
+            report(pv.get("preview") is True and not os.listdir(folder) and all("errors" not in v for v in pv["versions"]),
+                   "export_delivery: the preview resolves every version and writes nothing", json.dumps(pv["versions"])[:300])
+            report(pv["versions"][2].get("track_ids") and A not in pv["versions"][1]["plays"],
+                   "export_delivery: track membership by id, 'without' leaves the track out", json.dumps(pv["versions"][1:3])[:300])
+            r = tool("export_delivery", dict(ask, confirm=True, encode=["aac", "mp3"]), timeout=900)
+            v = {x["name"]: x for x in r["versions"]}
+            report(v["Full"]["verified"] and v["Only A"]["verified"] and abs(v["Full"]["seconds"] - (2 * 2 + 1)) < 0.01,
+                   "export_delivery: versions written and verified, range plus tail", json.dumps({k: x.get("status") for k, x in v.items()}))
+            report(v["Without A"]["verified"] or any("silent" in p for p in v["Without A"].get("problems", [])),
+                   "export_delivery: a version without the only sounding track is verified or reported silent", json.dumps(v["Without A"])[:200])
+            report(abs(v["Full -6"]["integrated_lufs"] - v["Full"]["integrated_lufs"] + 6) < 0.2, "export_delivery: gain-only version 6 dB quieter",
+                   f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
+            frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
+            report(len(frames) == 1 and r["alignment"]["aligned"], "export_delivery: every written version has the same length (aligns on import)", str(frames))
+            aac = [p for p in v["Full"].get("previews", []) if p["codec"] == "aac"]
+            report(aac and aac[0]["available"] and abs(aac[0]["delay_samples"]) <= 1 and aac[0]["length_difference_samples"] == 0,
+                   "export_delivery: AAC preview decoded and aligned with its WAV", json.dumps(aac)[:300])
+            report(r["session"]["unchanged"] is True and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before
+                   and tool("list_changes", {"limit": 1})["total"] == sets, "export_delivery: content, mutes and solos as before, no change recorded",
+                   json.dumps(r["session"]))
+            report(os.path.exists(r["manifest"]) and not r["folder"].startswith(os.path.expanduser("~/Library/Caches")),
+                   "export_delivery: outside the render cache, with a manifest", r["manifest"])
+            again = tool("export_delivery", ask)
+            report(any("exists" in e for x in again["versions"] for e in x.get("errors", [])), "export_delivery: existing files are refused before export")
+            # cancellation in the middle of a set: files written before stay, solo restored
+            events, final = stream_call("export_delivery", dict(ask, folder=os.path.join(folder, "cancel"), confirm=True, to="400s", tail_s=0,
+                                                                versions=[{"name": "One", "tracks": [A]}, {"name": "Two"}]),
+                                        token="lt-delivery", close_after=4)
+            time.sleep(2)
+            report(final == "closed" and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before,
+                   "export_delivery: cancelled mid-set, mutes and solos as before")
+            man = glob.glob(os.path.join(folder, "cancel", "*delivery.json"))
+            report(bool(man) and all(x["status"] != "written and verified" or os.path.exists(x["file"]) for x in json.load(open(man[0]))["versions"]),
+                   "export_delivery: the manifest lists what a cancelled set wrote", man[0] if man else "no manifest")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    step("export_delivery", delivery)
+
     # --- issue #65: song form against a reference; cycle markers are the project's sections ----------
     def structure():
         ref = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")

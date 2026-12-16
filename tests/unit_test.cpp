@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
+#include "delivery.h"
 #include "note_selection.h"
 #include "variations.h"
 #include "verified_builds.h"
@@ -299,8 +300,75 @@ static void variations ()
 	check ("variations: sparse around the snare keeps every snare and clears around it first", snares == 16 && nearHalf < 16, std::to_string (nearHalf));
 }
 
+static void delivery ()
+{
+	using namespace Delivery;
+	using nlohmann::json;
+	std::vector<Track> t = {{"trk_1", "Drums", "instrument", 1}, {"trk_2", "Bass", "audio", 2}, {"trk_3", "Lead Vocal", "audio", 3},
+	                        {"trk_4", "Keys", "midi", 4},       {"trk_5", "Reverb", "fx", 5},    {"trk_6", "Vox", "audio", 6},
+	                        {"trk_7", "Vox", "audio", 7, true}, {"trk_8", "Band", "folder", 8}};
+	std::vector<std::string> setErr;
+	auto p = plan (t, json::parse (R"([{"name": "Full mix"}, {"name": "Instrumental", "without": ["Lead Vocal", "trk_6", 7]},
+	                                   {"name": "Backing", "without": ["lead vocal"], "gain_db": -3}])"), "My: Song", setErr);
+	check ("delivery: three versions, no set errors", p.size () == 3 && setErr.empty ());
+	check ("delivery: the full mix solos nothing", p[0].fullMix && p[0].ids.empty () && p[0].errors.empty ());
+	check ("delivery: file names without characters a file system refuses", p[0].file == "My_ Song - Full mix.wav", p[0].file);
+	check ("delivery: the instrumental plays every audio and instrument track but the vocals",
+	       p[1].ids == std::vector<std::string> ({"trk_1", "trk_2"}) && p[1].leftOut.size () == 3 && p[1].errors.empty (),
+	       std::to_string (p[1].ids.size ()));
+	bool midiWarned = false;
+	for (auto& w : p[1].warnings)
+		midiWarned = midiWarned || w.find ("Keys") != std::string::npos;
+	check ("delivery: MIDI tracks are not soloed and named in a warning", midiWarned);
+	check ("delivery: a name matches ignoring case; gain kept", p[2].ids.size () == 5 - 1 && p[2].gainDb == -3, std::to_string (p[2].ids.size ()));
+	p = plan (t, json::parse (R"([{"name": "Vocals", "tracks": ["Vox"]}])"), "", setErr);
+	check ("delivery: a name shared by two tracks is ambiguous and names their ids",
+	       p[0].errors.size () == 1 && p[0].errors[0].find ("trk_6, trk_7") != std::string::npos, p[0].errors.empty () ? "" : p[0].errors[0]);
+	p = plan (t, json::parse (R"([{"name": "Keys", "tracks": ["Keys", "Band"]}, {"name": "keys"}, {"name": "X", "tracks": ["trk_7"]},
+	                             {"name": "Y", "tracks": ["Drums"], "without": ["Bass"]}, {"name": "Z", "without": ["Reverb"]}])"), "", setErr);
+	check ("delivery: MIDI and folder tracks have no channel to solo", p[0].errors.size () == 2, std::to_string (p[0].errors.size ()));
+	check ("delivery: two versions writing the same file are refused", p[1].errors.size () == 1, std::to_string (p[1].errors.size ()));
+	check ("delivery: a muted track is a warning, not an error", p[2].errors.empty () && p[2].warnings.size () == 1);
+	check ("delivery: tracks and without together are refused", !p[3].errors.empty ());
+	check ("delivery: 'without' an FX channel is refused (leave out what feeds it)", !p[4].errors.empty ());
+	setErr.clear ();
+	plan (t, json::array (), "", setErr);
+	check ("delivery: an empty set is refused", setErr.size () == 1);
+
+	// gain-only variation, written and read back; a decoded copy delayed by 100 samples is found
+	Audio::Buffer b;
+	b.sampleRate = 48000;
+	b.channels.assign (2, std::vector<float> (48000 * 2));
+	uint32_t seed = 1;
+	for (size_t i = 0; i < b.frames (); ++i)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		float v = 0.3f * (float)std::sin (2 * M_PI * 440 * i / 48000.0) + 0.1f * ((seed >> 8) / 8388608.0f - 1.0f);
+		b.channels[0][i] = b.channels[1][i] = v;
+	}
+	std::string path = std::string (getenv ("TMPDIR") ? getenv ("TMPDIR") : "/tmp") + "/cubase-mcp-unit-gain.wav";
+	Audio::writeFloatWav (path, Audio::withGain (b, -6));
+	auto back = Audio::read (path);
+	auto r0 = Audio::analyze (b), r1 = Audio::analyze (back);
+	check ("delivery: gain_db -6 written as float reads back 6 dB quieter, same length",
+	       back.frames () == b.frames () && std::fabs (r1["loudness"]["integrated_lufs"].get<double> () - r0["loudness"]["integrated_lufs"].get<double> () + 6) < 0.05);
+	std::remove (path.c_str ());
+	Audio::Buffer late = b;
+	for (auto& ch : late.channels)
+	{
+		ch.insert (ch.begin (), 100, 0.0f);
+		ch.resize (b.frames ());
+	}
+	auto c = Audio::compareDecoded (b, r0, late);
+	check ("delivery: a decoded copy 100 samples late is found by cross-correlation", c["delay_samples"] == 100 && c["match"].get<double> () > 0.99, c.dump ());
+	Audio::Buffer hot = Audio::withGain (b, 9);
+	auto h = Audio::compareDecoded (b, r0, hot);
+	check ("delivery: a decoded copy over full scale clips", h["clips"] == true && h["loudness_change_lu"].get<double> () > 8, h.dump ().substr (0, 200));
+}
+
 int main ()
 {
+	delivery ();
 	variations ();
 	bandOverlap ();
 	verifiedBuilds ();
