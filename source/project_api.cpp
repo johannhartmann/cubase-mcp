@@ -4185,6 +4185,16 @@ json getPluginParams (const json& args)
 		Session s;
 		Node* t = nullptr;
 		void* ctl = insertController (s, args, &t);
+		if (args.contains ("_lookup") && std::getenv ("CUBASE_MCP_DEBUG"))
+		{ // reverse engineering (debug builds of the environment only): which value names the channel resolves
+			json found = json::object ();
+			for (auto& n : args["_lookup"])
+			{
+				void* v = lookupValue (ctl, n.get<std::string> (), nullptr);
+				found[n.get<std::string> ()] = v ? json (Introspect::className (v) + " = " + valueString (v)) : json (nullptr);
+			}
+			return json {{"lookup", found}};
+		}
 		int slot = fxSlotArg (args);
 		void* et = loadedFx (ctl, t, slot);
 		std::string filter = lower (args.value ("filter", ""));

@@ -13,5 +13,8 @@ void stop ();
     counted from Cubase's change notifications, also when the content ends up as it was (an edit and its undo).
     withPending: also a notification not yet taken by the watcher (read right before deciding on an undo). */
 unsigned long long handEdits (bool withPending);
+/** Waits (at most a second, never on the main thread) until Cubase's late notifications for the last tool change
+ *  have come, so a count taken now does not later grow by them and read as a hand edit. */
+void settleClientChange ();
 
 } // namespace CubaseMcp::Watch

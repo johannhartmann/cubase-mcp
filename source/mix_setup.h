@@ -240,7 +240,9 @@ inline json planChannel (const json& src, const json& dst, const json& track, co
 	if (inc ("strip"))
 		for (auto& m : src.value ("strip", json::array ()))
 		{
-			std::string kind = m.value ("kind", std::string ()), module = m.value ("module", std::string ());
+			if (!m.value ("module", json ()).is_string ())
+				continue; // an empty strip slot in the recipe: nothing to load there (an occupied one here stays)
+			std::string kind = m.value ("kind", std::string ()), module = m["module"].get<std::string> ();
 			const json* d = bySlot (dstStrip, "kind", json (kind));
 			std::string have = d && d->value ("module", json ()).is_string () ? (*d)["module"].get<std::string> () : "";
 			bool same = lower (have) == lower (module);

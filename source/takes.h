@@ -255,6 +255,9 @@ inline Candidate combine (const Donor& base, const std::vector<Donor>& donors, s
 	              {"controllers", "the part keeps its own controllers; a donor part's controllers are not copied"}};
 	if (ambiguous)
 		out.notes_.push_back (std::to_string (ambiguous) + " join(s) to listen to: see detail.joins (loop)");
+	if ((int)out.notes.size () == baseKept && baseRemoved == 0)
+		out.notes_.push_back ("the same notes as " + base.label + ": no note of another take starts in these ranges (notes are taken "
+		                      "by where they start; a held chord belongs to the take it starts in). Widen the ranges to a beat with note starts");
 	return out;
 }
 

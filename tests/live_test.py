@@ -1081,9 +1081,9 @@ def main():
         fx_with(D, "StereoDelay")
         tool("set_send", {"track": A, "slot": 3, "destination": D, "on": True, "volume_db": "-inf"})
         tool("set_insert", {"track": A, "slot": 1, "plugin": "MorphFilter"})
-        tg = tool("list_automation_targets", {"track": A, "filter": "cut"})
+        tg = tool("list_automation_targets", {"track": A, "filter": "freq"})  # MorphFilter's cutoff is "Frequency"
         send = next((s for s in tg["sends"] if s["target"]["slot"] == 3), None)
-        cut = next((p for pl in tg["plugins"] for p in pl["params"] if "cut" in p["name"].lower()), None)
+        cut = next((p for pl in tg["plugins"] for p in pl["params"] if any(w in p["name"].lower() for w in ("cut", "freq"))), None)
         report(send and D in json.dumps(send) and send["writable"] is False and cut and "param_id" in cut and
                any(l["target"]["kind"] == "volume" and l["writable"] for l in tg["lanes"]),
                "list_automation_targets: lanes, the delay send and the filter cutoff with its param_id", json.dumps(tg)[:400])
@@ -1138,7 +1138,8 @@ def main():
         refused, msg = tool_error("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6, "apply": True})
         report(refused and "not applied" in msg, "gesture throw apply on a send: refused, nothing written", msg[:120])
         ri = tool("automation_gesture", {"track": A, "gesture": "rise", "from": 6, "to": 8, "level": 1.0})
-        report(ri["target"]["kind"] == "plugin" and "cut" in ri["target"]["name"].lower(), "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
+        report(ri["target"]["kind"] == "plugin" and any(w in ri["target"]["name"].lower() for w in ("cut", "freq")),
+               "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
         refused, msg = tool_error("automation_gesture", {"track": D, "gesture": "throw", "from": 6, "to": 7, "level": -6})
         report(refused and "missing effect" in msg, "gesture on a track without a delay send: missing effect", msg[:120])
         lane0 = tool("get_automation", {"track": A, "param": "volume"})["points"]
@@ -1267,6 +1268,12 @@ def main():
         created.append(dup)
         refused, msg = tool_error("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
         report(refused and "ambiguous" in msg, "apply_mix_setup: a duplicate track name is refused", msg[:120])
+        # the vocal track plays the sine in bars 1-9: gone, so later level checks hear only their own track
+        for t in [x for x in tool("project_overview")["tracks"] if x["name"] in (V, V2, V3)]:
+            tool("update_track", {"track": t["id"], "delete": True})
+            for k in (t["id"], t["name"]):
+                if k in created:
+                    created.remove(k)
     step("mix_setup", mix_setup)
 
     # --- mix findings -> loops and reversible experiments (issue #59) -----------------------------
@@ -1560,14 +1567,15 @@ def main():
         bad, why = tool_error("create_variations", dict(ask, preview=[r["id"]], apply=r["id"], revision=v["revision"]))
         report(bad and "not both" in why, "preview and apply together are refused", why[:100])
 
-        # combine: A with the last beat of every second bar from R, and refusals before anything is made
-        comb = base + [{"kind": "combine", "label": "K", "base": "A", "ranges": [{"take": "R", "every_bars": 2, "bar": 2, "beat": "last"}]},
+        # combine: A with every second bar from R (the chords start on beat 1 and last the bar, so a part of a bar would
+        # hold no note start of R), and refusals before anything is made
+        comb = base + [{"kind": "combine", "label": "K", "base": "A", "ranges": [{"take": "R", "every_bars": 2, "bar": 2, "beat": 1, "beats": 4}]},
                        {"kind": "combine", "label": "X", "base": "A", "ranges": [{"take": "R", "from": 41, "to": 43}, {"take": "R7", "from": 42, "to": 44}]}]
         k = tool("create_variations", dict(ask, variations=comb))
         kc = {x["label"]: x for x in k["candidates"]}
         kd = kc["K"]["detail"]
         report(kc["K"]["usable"] and [b["bar"] for b in kd["bars_from_other_takes"]] == ["42.1.1.0", "44.1.1.0"] and len(kd["joins"]) >= 2,
-               "combine: the last beat of bars 42 and 44 come from R, the joins are listed", json.dumps(kd)[:500])
+               "combine: bars 42 and 44 come from R, the joins are listed", json.dumps(kd)[:500])
         report(any("pedal" in f for j in kd["joins"] for f in j.get("check", [])), "combine: the sustain pedal held across a join is flagged",
                json.dumps(kd["joins"])[:300])
         report(not kc["X"]["usable"] and "overlap" in " ".join(kc["X"]["refused"]), "combine: overlapping ranges are refused before anything is made",
@@ -1822,7 +1830,8 @@ def main():
         t0 = time.time()
         fs2 = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4, "adjust": {"brightness": "darker"}}, timeout=900)
         warm = time.time() - t0
-        report(all(x.get("cached") for x in fs2.get("ranked", [])) and warm < cold / 3, "find_similar_sounds: the second search uses the cache",
+        # the cache persists across runs: a first search that took under a second was already served from it
+        report(all(x.get("cached") for x in fs2.get("ranked", [])) and (warm < cold / 3 or cold < 1), "find_similar_sounds: the second search uses the cache",
                f"cold {cold:.1f} s, warm {warm:.1f} s")
         report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "find_similar_sounds: the probe tracks are gone")
     step("sound audition", sound_audition)
@@ -2060,8 +2069,9 @@ def main():
             report(c["parameters"]["count"] == 1 and ch[0]["name"] == "MidGain" and c["parameters"]["settled"] is True,
                    "check: MidGain changed, in the plug-in's units, settled", json.dumps(c["parameters"])[:300])
             cap = tool("watch_sound", {"action": "capture", "pin": pin})
-            report(cap["loudness_change_lu"] is not None and cap["loudness_change_lu"] < -3 and cap["null_test"]["identical"] is False
-                   and cap["before"]["file"] == p["before"]["file"], "capture: quieter, compared with the pinned render (kept)", json.dumps(cap)[:300])
+            report(cap["loudness_change_lu"] is not None and cap["loudness_change_lu"] < -1.5 and cap["null_test"]["identical"] is False
+                   and cap["before"]["file"] == p["before"]["file"], "capture: quieter, compared with the pinned render (kept)",
+                   json.dumps({k: cap.get(k) for k in ("loudness_change_lu", "null_test", "before", "after")})[:400])
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
             c = tool("watch_sound", {"action": "check", "pin": pin})
             report(c["parameters"].get("plugin_replaced") is True, "check after the plug-in was removed: said so", json.dumps(c["parameters"])[:200])
@@ -2118,8 +2128,8 @@ def main():
                 files.append({"file": tool("export_mix", {"from": 1, "to": 3, "tracks": [A]})["file"], "label": f"MidGain {g}"})
             au = tool("audition_takes", {"action": "prepare", "takes": files})
             gains = sorted(t["gain_db"] for t in au["takes"])
-            report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -4,
-                   "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au)[:300])
+            report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -2,  # DJ-Eq's mid band at -6 dB takes about 2.5 dB off a 1 kHz sine
+                   "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au.get("takes"))[:400])
             tool("audition_takes", {"action": "vote", "audition": au["audition"], "take": 1, "feedback": "live test"})
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au["audition"]})[1],
                    "a vote does not reveal: only the musician's pick in the companion does")

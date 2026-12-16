@@ -1269,6 +1269,7 @@ static Listening::BaselineKey projectStateKey (const P::TimeMap& tm)
 	std::string fp = P::fingerprint (tm);
 	k.content = fp + "/" + hex64 (fnv64 (cs.dump ()));
 	k.state = P::fingerprint (tm, true);
+	Watch::settleClientChange (); // a tool change just before: its late notifications are not a hand edit
 	k.handEdits = Watch::handEdits (true);
 	return k;
 }
@@ -3652,7 +3653,15 @@ static json auditionSounds (const json& a)
 			created.push_back (tid);
 			c["track_id"] = tid;
 			c["track"] = t.value ("name", "");
-			json lp = P::loadPreset ({{"track", tid}, {"preset", preset}});
+			json lp;
+			try
+			{
+				lp = P::loadPreset ({{"track", tid}, {"preset", preset}});
+			}
+			catch (const std::exception& e)
+			{ // a missing or unreadable file is refused by throwing; a preset the plug-in rejects comes back as an error
+				lp = {{"error", e.what ()}};
+			}
 			if (lp.contains ("error"))
 			{ // an unavailable preset: the empty preview goes again
 				c["status"] = "unavailable";
@@ -4585,8 +4594,8 @@ static std::vector<Audio::Segment> fileSections (const json& v, const char* what
 	return out;
 }
 
-/** bar number of a formatted position "17.1.1.0" */
-static double barNumberOf (const std::string& pos) { return std::atof (pos.c_str ()); }
+/** the bar of a position "bar.beat.sixteenth.tick" (atof would read "1.1.1.0" as 1.1) */
+static double barNumberOf (const std::string& pos) { return (double)std::atoi (pos.c_str ()); }
 
 static json compareStructure (const json& a)
 {
@@ -5529,6 +5538,7 @@ static json reviewPassage (const json& a)
 	std::string state;
 	ArmedReview snap;
 	bool rebase = false, rebased = false;
+	int clientEditsTaken = 0; // assistant edits already taken into the baseline during this check (the tracker restarts at 0)
 	Events::ListenScope listening;
 	while (true)
 	{
@@ -5548,7 +5558,7 @@ static json reviewPassage (const json& a)
 			if (state == "stopped")
 				gReviews.erase (it);
 			else if (state == "idle" && rv.tracker.clientEdits > 0)
-				rv.tracker.clientEdits = 0, rebase = true;
+				clientEditsTaken += rv.tracker.clientEdits, rv.tracker.clientEdits = 0, rebase = true;
 		}
 		if (rebase)
 		{ // only an assistant changed the track: its own edits are not reviewed, they become the new baseline
@@ -5569,7 +5579,7 @@ static json reviewPassage (const json& a)
 	auto& tr = snap.tracker;
 	json seen = {{"user_runs", tr.userRuns}, {"playback_only_stops", tr.playbackOnly}, {"edits_while_running", tr.editsDuringRun},
 	             {"edits_with_a_stop", tr.editsWithStop}, {"edits_while_stopped", tr.editsWhileStopped},
-	             {"assistant_edits_ignored", tr.clientEdits}, {"other_events_ignored", tr.ignored}};
+	             {"assistant_edits_ignored", tr.clientEdits + clientEditsTaken}, {"other_events_ignored", tr.ignored}};
 	if (tr.truncated)
 		seen["events_missed"] = true;
 	json out = {{"state", state}, {"track", snap.trackName}, {"range", {{"from", tm.format (snap.from)}, {"to", tm.format (snap.to)}}}, {"events", seen}};
@@ -6997,8 +7007,12 @@ t.push_back ({"list_presets",
 			              cmp["compared_to"] = base;
 			              res["compare"] = cmp;
 		              }
-		              if (a.contains ("baseline"))
+		              if (a.contains ("baseline") && !a["baseline"].is_null ())
+		              {
+			              if (!a["baseline"].is_string ())
+				              throw std::runtime_error ("baseline: the id measure_render_variation returned (a string)");
 			              res["variation"] = judgeAgainst (a["baseline"].get<std::string> (), res, key);
+		              }
 		              out.update (res);
 		              if (res.value ("silent", false))
 			              hintIfLoading (out);
@@ -7764,7 +7778,7 @@ static void checkArgs (const Tool& t, const json& a)
 {
 	const json& props = t.input.value ("properties", json::object ());
 	for (auto& [k, v] : a.items ())
-		if (!props.contains (k))
+		if (!props.contains (k) && !(k.size () > 1 && k[0] == '_' && debugEnabled ())) // '_' arguments: reverse-engineering aids, debug only
 		{
 			std::string known;
 			for (auto& [pk, pv] : props.items ())
@@ -10300,7 +10314,7 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 static json eventBrief (const Events::Event& e)
 {
 	json j = {{"type", e.name}, {"time", e.time}, {"by", e.origin}, {"summary", e.data.value ("summary", "")}};
-	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "client"})
+	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "client", "tool"})
 		if (e.data.contains (k))
 			j[k] = e.data[k];
 	return j;

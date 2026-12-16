@@ -32,6 +32,7 @@
 #include <set>
 #include <mutex>
 #include <thread>
+#include <pthread.h>
 
 using json = nlohmann::json;
 using namespace Steinberg;
@@ -145,8 +146,6 @@ static std::string label (const std::string& name) { return name.empty () ? "the
 /** Compare the project with the baseline; an edit nobody's tool made is the user's. Caller holds gStateMutex. */
 static void checkContent (bool clientsChange)
 {
-	if (!clientsChange)
-		++gHandEdits; // a notification nobody's tool caused: counted even if the content is as before
 	json now;
 	try
 	{
@@ -154,8 +153,14 @@ static void checkContent (bool clientsChange)
 	}
 	catch (const std::exception&)
 	{
+		if (!clientsChange)
+			++gHandEdits;
 		return; // no project (the project check handles that)
 	}
+	// a notification nobody's tool caused is counted even if the content is as before (mixer, automation, plug-in
+	// values are not in the digest), except while a render runs: an export marks the project changed by itself
+	if (!clientsChange && !(Tools::rendering (1500) && !gBaseline.is_null () && now == gBaseline))
+		++gHandEdits;
 	if (clientsChange || gBaseline.is_null () || now.value ("project", "") != gBaseline.value ("project", ""))
 	{
 		gBaseline = now;
@@ -719,10 +724,27 @@ static void step (long long now, long long& lastProject, long long& lastSelectio
 	}
 }
 
+void settleClientChange ()
+{
+	if (pthread_main_np ())
+		return;
+	long long wait = 0;
+	{
+		std::lock_guard<std::mutex> l (gStateMutex);
+		if (gClientChanged)
+			wait = 1000 - (steadyMs () - gClientChangedMs);
+	}
+	if (wait > 0)
+		std::this_thread::sleep_for (std::chrono::milliseconds (std::min (wait + 50, 1100LL)));
+}
+
 unsigned long long handEdits (bool withPending)
 {
 	std::lock_guard<std::mutex> l (gStateMutex);
-	bool pending = withPending && gDirty && !gProjectId.empty () && !(gClientChanged && steadyMs () - gClientChangedMs < 1000);
+	// a notification not yet compared: the user's, unless it is a tool's (its window) or a render's (an export marks
+	// the project changed by itself; the comparison right after it counts it if the content changed)
+	bool pending = withPending && gDirty && !gProjectId.empty () && !(gClientChanged && steadyMs () - gClientChangedMs < 1000) &&
+	               !Tools::rendering (1500);
 	return gHandEdits + (pending ? 1 : 0);
 }
 

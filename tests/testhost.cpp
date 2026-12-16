@@ -76,7 +76,8 @@ nlohmann::json watch (const std::string&, bool) { return notConnected (); }
 nlohmann::json events (int) { return notConnected (); }
 } // namespace Introspect
 namespace Watch {
-unsigned long long handEdits (bool) { return 0; } // no watcher outside Cubase
+unsigned long long handEdits (bool) { return 0; }
+void settleClientChange () {} // no watcher outside Cubase
 } // namespace Watch
 } // namespace CubaseMcp
 
