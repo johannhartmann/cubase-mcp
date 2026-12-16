@@ -86,6 +86,16 @@ checkout: README, Quick start).
 - `compare_reference`: a mix section against an excerpt of a reference file (independent ranges): raw loudness and
   peak differences, tonal balance matched by the median band difference (a gain change shows no tonal change),
   dynamics, stereo, and the limits of the comparison (no alignment, short or silent excerpts, sample rates).
+- `compare_structure` (issue #65): the song form of a reference and of the project, aligned section by section, and
+  what changes at each transition (level, low end, top end, attacks per second, width) with times, bars and the
+  likely instruments, or unknown. Project sections are its cycle markers; reference sections are given or inferred
+  from changes of band balance, rhythm and width, never from loudness alone (a gain step or fade is listed as a
+  level change), each boundary with a confidence and ambiguous ranges for spread-out changes. Tempo and bar lines
+  given (also after a pickup) or inferred with a confidence; roles inferred and marked as such; measured and inferred
+  values kept apart. A read-only proposal: sections to shorten, lengthen, omit or repeat (a chorus played twice is
+  split to align with chorus, verse, chorus), the low-end entry and the tempo, in the project with ranges, the parts
+  at risk and the calls that would do it. Tested with generated songs: known sections, a gain-only copy, a gain step,
+  a missing verse, an ambiguous boundary, a pickup and a sparse instrumental.
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
 
 ### Companion: listening and setup

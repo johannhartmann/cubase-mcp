@@ -1521,6 +1521,38 @@ def main():
                f"status {status}, final {str(final)[:80]}, solo {solo}")
     step("long renders", long_renders)
 
+    # --- issue #65: song form against a reference; cycle markers are the project's sections ----------
+    def structure():
+        ref = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")
+        sine_wav(ref, seconds=16)
+        stamp = (os.path.getmtime(ref), os.path.getsize(ref))
+        added = tool("write_markers", {"add": [{"name": PREFIX + " Intro", "pos": 1, "end": 5}, {"name": PREFIX + " Main", "pos": 5, "end": 9}]})
+        ids = [m["id"] for m in added.get("added", [])]
+        try:
+            sets = tool("list_changes", {"limit": 1})["total"]
+            r = tool("compare_structure", {"reference": ref, "from": 1, "to": 9}, timeout=600)
+            names = [s.get("name") for s in r["project"]["sections"]]
+            report(names == [PREFIX + " Intro", PREFIX + " Main"] and all(s["boundary"]["source"] == "markers" for s in r["project"]["sections"]),
+                   "compare_structure: the cycle markers are the project's sections", json.dumps(names))
+            report([s.get("bar") for s in r["project"]["sections"]] == [1, 5] and [s.get("bars") for s in r["project"]["sections"]] == [4, 4],
+                   "compare_structure: project bars from the time map", json.dumps([(s.get("bar"), s.get("bars")) for s in r["project"]["sections"]]))
+            report(r["project"]["tempo"]["source"] == "project" and r["reference"]["tempo"]["source"] in ("inferred", "none"),
+                   "compare_structure: project tempo measured, reference tempo inferred", json.dumps([r["project"]["tempo"], r["reference"]["tempo"]]))
+            report(r["comparison"].get("comparable") is True and isinstance(r["comparison"].get("proposal"), list),
+                   "compare_structure: alignment and a read-only proposal", json.dumps(r["comparison"].get("proposal"))[:300])
+            for p in r["comparison"]["proposal"]:
+                if p.get("would_call"):
+                    report("at_risk" in p, "compare_structure: a proposed edit names the material at risk", json.dumps(p)[:300])
+                    break
+            report(tool("list_changes", {"limit": 1})["total"] == sets and (os.path.getmtime(ref), os.path.getsize(ref)) == stamp,
+                   "compare_structure: no change recorded, the reference file untouched")
+            bad, why = tool_error("compare_structure", {"reference": ref, "sections": [{"from": 0, "to": 4}]})
+            report(bad and "file" in why, "compare_structure: 'sections' only with a file", why[:120])
+        finally:
+            if ids:
+                tool("write_markers", {"delete": ids})
+    step("compare_structure", structure)
+
     # --- commands ---------------------------------------------------------------------------------
     def commands():
         r = tool("run_command", {"category": "Transport", "name": "Start", "check_only": True})

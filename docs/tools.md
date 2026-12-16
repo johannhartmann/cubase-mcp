@@ -78,6 +78,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`export_mix`](#export_mix) | Render audio to listen |  |
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
+| [`compare_structure`](#compare_structure) | Compare the song form with a reference | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
 | [`transport`](#transport) | Transport and play position |  |
@@ -894,6 +895,33 @@ Compare a section of the mix (render of [from, to), default between the locators
 | `reference_from` | number or string |  | Start in the reference file: seconds, "75s" or "1:15" (default 0) |
 | `reference_to` | number or string |  | End in the reference file (default: its end) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+
+## compare_structure
+
+**Compare the song form with a reference**
+
+Map the form of a reference recording and of the project, align their sections and compare what happens at each transition, e.g. why the reference chorus feels bigger. Project sections are its cycle markers (the render covers them, or [from, to)); or give 'file' with 'sections'. Reference sections are given (reference_sections, seconds in the file) or inferred: boundaries where the band balance, the attacks per second or the width change (never from loudness alone: a gain or fade is listed under level_changes), each with a confidence and 'ambiguous' for a spread-out change; tempo given (reference_bpm, reference_first_bar for a pickup) or inferred with a confidence; roles (intro, verse, chorus...) inferred and marked as such. Measured values (loudness, true peak, low end, top end, attacks per second, side to mid) are kept apart from inferred ones. transitions: per boundary in the reference and its counterpart in the project, the changes in level, low end, top end, rhythm and width, with times and bars, the likely instruments (or unknown) and the differences. proposal (read-only): sections to shorten, lengthen, omit or repeat, the low-end entry, tempo; in the project with the ranges, the parts at risk and the calls that would do it, none made. Both files are only read.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bpm` | number |  | With 'file': its tempo, if known |
+| `file` | string |  | A mix file to compare instead of rendering the project |
+| `from` | number or string |  | Position (format: see instructions) |
+| `reference` | string | yes | Reference audio file (WAV or AIFF); only read |
+| `reference_beats_per_bar` | number |  | Beats per bar of the reference (default 4) |
+| `reference_bpm` | number |  | Tempo of the reference, if known (else inferred) |
+| `reference_first_bar` | number or string |  | Where bar 1 starts in the reference (seconds), e.g. after a pickup |
+| `reference_sections` | array of objects |  | Sections you marked in the reference (seconds, "75s" or "1:15"): used instead of inferred boundaries |
+| `reference_sections[].from` | number or string | yes |  |
+| `reference_sections[].name` | string |  | e.g. Verse, Chorus |
+| `reference_sections[].to` | number or string | yes |  |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `sections` | array of objects |  | With 'file': its sections in seconds (else inferred) |
+| `sections[].from` | number or string | yes |  |
+| `sections[].name` | string |  | Section name |
+| `sections[].to` | number or string | yes |  |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 

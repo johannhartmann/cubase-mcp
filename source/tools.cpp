@@ -1516,6 +1516,241 @@ static json compareReference (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Song form against a reference (issue #65)
+//------------------------------------------------------------------------
+static std::string seconds (double s);
+/** [{name, from, to}] in seconds of a file */
+static std::vector<Audio::Segment> fileSections (const json& v, const char* what, double fileSeconds_)
+{
+	std::vector<Audio::Segment> out;
+	if (!v.is_array ())
+		throw std::runtime_error (std::string (what) + ": a list of {name, from, to} (seconds in the file)");
+	for (auto& s : v)
+	{
+		if (!s.is_object () || !s.contains ("from") || !s.contains ("to"))
+			throw std::runtime_error (std::string (what) + ": every section has 'from' and 'to' (seconds in the file), got " + s.dump ());
+		double a = fileSeconds (s["from"], what), e = fileSeconds (s["to"], what);
+		if (e <= a || a < 0 || a >= fileSeconds_)
+			throw std::runtime_error (std::string (what) + ": section " + s.dump () + " is empty or outside the file (" + std::to_string ((int)fileSeconds_) + " s)");
+		out.push_back ({a, std::min (e, fileSeconds_), s.value ("name", "")});
+	}
+	std::sort (out.begin (), out.end (), [] (auto& x, auto& y) { return x.from < y.from; });
+	for (size_t i = 1; i < out.size (); ++i)
+		if (out[i].from < out[i - 1].to - 1e-6)
+			throw std::runtime_error (std::string (what) + ": sections overlap ('" + out[i - 1].label + "' and '" + out[i].label + "')");
+	return out;
+}
+
+/** bar number of a formatted position "17.1.1.0" */
+static double barNumberOf (const std::string& pos) { return std::atof (pos.c_str ()); }
+
+static json compareStructure (const json& a)
+{
+	std::string refPath = a.value ("reference", "");
+	if (refPath.empty ())
+		throw std::runtime_error ("'reference': the path of the reference file (WAV or AIFF)");
+	Audio::Buffer ref = Audio::read (refPath);
+	Audio::FormOptions ro;
+	ro.bpm = a.value ("reference_bpm", 0.0);
+	ro.beatsPerBar = a.value ("reference_beats_per_bar", 4.0);
+	if (a.contains ("reference_first_bar"))
+		ro.downbeat = fileSeconds (a["reference_first_bar"], "reference_first_bar");
+	if (ro.bpm < 0 || ro.bpm > 400 || ro.beatsPerBar < 1 || ro.beatsPerBar > 32)
+		throw std::runtime_error ("reference_bpm: 20..400; reference_beats_per_bar: 1..32");
+	if (a.contains ("reference_sections"))
+		ro.sections = fileSections (a["reference_sections"], "reference_sections", ref.seconds ());
+	throwIfCancelled ();
+
+	json out;
+	Audio::Buffer mix;
+	Audio::FormOptions mo;
+	std::optional<P::TimeMap> tm;
+	double projectFrom = 0;
+	if (a.contains ("file"))
+	{
+		mix = Audio::read (a["file"].get<std::string> ());
+		mo.bpm = a.value ("bpm", 0.0);
+		if (a.contains ("sections"))
+			mo.sections = fileSections (a["sections"], "sections", mix.seconds ());
+		out["project"] = {{"file", a["file"]}};
+	}
+	else
+	{
+		if (a.contains ("sections") || a.contains ("bpm"))
+			throw std::runtime_error ("'sections' and 'bpm' describe a 'file'; for the project, the cycle markers are the sections");
+		tm = timeMap ();
+		json markers = P::getMarkers (*tm).value ("markers", json::array ());
+		std::vector<std::pair<double, double>> cycles;
+		std::vector<std::string> names;
+		for (auto& m : markers)
+			if (m.value ("type", "") == "cycle" && m.contains ("end"))
+			{
+				cycles.push_back ({tm->parsePosition (m["pos"]), tm->parsePosition (m["end"])});
+				names.push_back (m.value ("name", ""));
+			}
+		json ra = a;
+		if (!a.contains ("from") && !a.contains ("to") && !cycles.empty ())
+		{ // the song: from the first section to the end of the last
+			double s0 = 1e18, s1 = 0;
+			for (auto& [x, y] : cycles)
+				s0 = std::min (s0, x), s1 = std::max (s1, y);
+			ra["from"] = seconds (s0);
+			ra["to"] = seconds (s1);
+		}
+		auto r = renderMix (ra, *tm, "wav");
+		mix = Audio::read (r.file);
+		projectFrom = r.from;
+		out["project"] = {{"file", r.file}, {"from", tm->format (r.from)}, {"to", tm->format (r.to)}};
+		if (!r.tracks.is_null ())
+			out["project"]["tracks"] = r.tracks;
+		for (size_t i = 0; i < cycles.size (); ++i)
+		{
+			double x = std::max (cycles[i].first, r.from), y = std::min (cycles[i].second, r.to);
+			if (y - x > 0.05)
+				mo.sections.push_back ({x - r.from, y - r.from, names[i]});
+		}
+		std::sort (mo.sections.begin (), mo.sections.end (), [] (auto& x, auto& y) { return x.from < y.from; });
+		for (size_t i = 1; i < mo.sections.size (); ++i) // overlapping cycle markers: the later one starts where the earlier ends
+			mo.sections[i].from = std::max (mo.sections[i].from, mo.sections[i - 1].to);
+		mo.sections.erase (std::remove_if (mo.sections.begin (), mo.sections.end (), [] (auto& s) { return s.to - s.from < 0.05; }), mo.sections.end ());
+		mo.sectionSource = "markers";
+		// bar lines of the time map, as seconds in the render
+		double b = tm->barStartBeats (std::round (tm->secondsToBeats (r.from) * 480.0) / 480.0);
+		if (tm->beatsToSeconds (b) < r.from - 1e-6)
+			b += tm->barLengthBeats (b);
+		mo.barNumber0 = barNumberOf (tm->format (tm->beatsToSeconds (b)));
+		for (int guard = 0; tm->beatsToSeconds (b) < r.to - 1e-6 && guard < 20000; ++guard)
+		{
+			mo.barStarts.push_back (tm->beatsToSeconds (b) - r.from);
+			b += tm->barLengthBeats (b);
+		}
+		P::TimeMap map = *tm;
+		mo.position = [map, from = r.from] (double s) { return map.format (from + s); };
+	}
+	throwIfCancelled ();
+	Audio::Form rf = Audio::form (ref, ro);
+	throwIfCancelled ();
+	Audio::Form mf = Audio::form (mix, mo);
+	Audio::matchRepeats (rf, mf);
+	if (tm && !mf.sections.empty ())
+	{
+		double bpm = 0; // the project's tempo at the start, for the tempo comparison
+		double b0 = tm->secondsToBeats (projectFrom);
+		bpm = 60.0 / (tm->beatsToSeconds (b0 + 1) - tm->beatsToSeconds (b0));
+		mf.bpm = std::round (bpm * 10) / 10;
+	}
+	out["reference"] = Audio::formJson (rf);
+	out["reference"]["file"] = refPath;
+	json pj = Audio::formJson (mf);
+	pj.update (out["project"]);
+	out["project"] = pj;
+	json cmp = Audio::compareForms (rf, mf);
+
+	// --- the proposal in project terms: ranges, the parts there, and the calls that would do it (not made) ------
+	if (tm && cmp.value ("comparable", false))
+	{
+		json tracks = P::overview (*tm).value ("tracks", json::array ());
+		auto range = [&] (size_t j) { return std::make_pair (projectFrom + mf.sections[j].from, projectFrom + mf.sections[j].to); };
+		auto partsIn = [&] (double x, double y, bool crossingOnly) {
+			json list = json::array ();
+			for (auto& t : tracks)
+				for (auto& p : t.value ("parts", json::array ()))
+				{
+					double s = p.value ("start_s", 0.0), e = p.value ("end_s", 0.0);
+					bool inside = s < y - 1e-6 && e > x + 1e-6;
+					bool crossing = (s < x - 1e-6 && e > x + 1e-6) || (s < y - 1e-6 && e > y + 1e-6);
+					if (crossingOnly ? crossing : inside)
+						list.push_back ({{"id", p["id"]}, {"track", t.value ("name", "")}, {"start", p["start"]}, {"end", p["end"]}});
+				}
+			return list;
+		};
+		auto barsBack = [&] (double endS, double nBars) { // the position nBars before a bar line
+			double b = tm->secondsToBeats (endS);
+			for (int k = 0; k < (int)std::lround (nBars); ++k)
+				b = tm->barStartBeats (b - 1e-6);
+			return tm->beatsToSeconds (b);
+		};
+		auto isLowTrack = [] (const std::string& name) {
+			std::string l;
+			for (char c : name)
+				l += (char)std::tolower ((unsigned char)c);
+			for (const char* k : {"bass", "sub", "808", "kick", "bd"})
+				if (l.find (k) != std::string::npos)
+					return true;
+			return false;
+		};
+		for (auto& p : cmp["proposal"])
+		{
+			std::string kind = p.value ("kind", "");
+			if (p.contains ("project_section") && (kind == "shorten" || kind == "omit"))
+			{
+				size_t j = p["project_section"];
+				auto [x, y] = range (j);
+				double cutFrom = kind == "omit" ? x : barsBack (y, p.value ("project_bars", 0.0) - p.value ("reference_bars", 0.0));
+				if (kind == "shorten" && !p.contains ("project_bars"))
+					cutFrom = y - (p.value ("project_seconds", 0.0) - p.value ("reference_seconds", 0.0));
+				p["range"] = {{"from", tm->format (cutFrom)}, {"to", tm->format (y)}};
+				p["would_call"] = {{"tool", "edit_time"}, {"arguments", {{"action", "delete"}, {"from", tm->format (cutFrom)}, {"to", tm->format (y)}}}};
+				p["at_risk"] = {{"removed_parts", partsIn (cutFrom, y, false)}, {"split_parts", partsIn (cutFrom, y, true)},
+				                {"moves_earlier", "everything after " + tm->format (y) + ", markers included"}};
+			}
+			else if (kind == "lengthen" && p.contains ("project_section"))
+			{
+				size_t j = p["project_section"];
+				auto [x, y] = range (j);
+				p["range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				p["how"] = "insert time at the end of the section, then copy its last bars there (edit_time insert, edit_arrangement copy)";
+				p["at_risk"] = {{"split_parts", partsIn (y, y, true)}, {"moves_later", "everything after " + tm->format (y)}};
+			}
+			else if (kind == "repeat")
+			{
+				json like = p.value ("repeat_project_section", json ());
+				if (!like.is_number ())
+					continue;
+				auto [x, y] = range (like.get<size_t> ());
+				double at = p["insert_before_project_section"].is_number () ? range (p["insert_before_project_section"].get<size_t> ()).first : projectFrom + mf.seconds;
+				p["repeat_range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				p["insert_at"] = tm->format (at);
+				p["parts_to_copy"] = partsIn (x, y, false);
+				p["would_call"] = json::array ({{{"tool", "edit_time"}, {"arguments", {{"action", "insert"}, {"from", tm->format (at)}, {"to", tm->format (at + (y - x))}}}},
+				                                {{"tool", "edit_arrangement"}, {"arguments", {{"op", "copy"}, {"to", tm->format (at)}, {"ids", "the ids of parts_to_copy"}}}}});
+				p["at_risk"] = {{"split_parts", partsIn (at, at, true)}, {"moves_later", "everything after " + tm->format (at)},
+				                {"note", "inserting time keeps tempo changes where they are in bars; parts crossing the insert point are split"}};
+			}
+			else if (kind == "delay_low_end" || kind == "earlier_low_end")
+			{
+				size_t f0 = p["from_project_section"], u = p["until_project_section"];
+				double x = range (f0).first, y = range (std::min (u, mf.sections.size () - 1)).first;
+				if (kind == "earlier_low_end")
+					y = range (u).first;
+				json parts = json::array ();
+				for (auto& t : tracks)
+					if (isLowTrack (t.value ("name", "")))
+						for (auto& q : t.value ("parts", json::array ()))
+							if (q.value ("start_s", 0.0) < y - 1e-6 && q.value ("end_s", 0.0) > x + 1e-6)
+								parts.push_back ({{"id", q["id"]}, {"track", t.value ("name", "")}, {"start", q["start"]}, {"end", q["end"]}, {"muted", q.value ("muted", false)}});
+				p["range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				if (kind == "delay_low_end")
+				{
+					p["low_parts_by_name"] = parts;
+					if (parts.empty ())
+						p["note"] = "no track is named like a bass or kick (bass, sub, 808, kick): choose the tracks";
+					else
+						p["would_call"] = {{"tool", "update_events"}, {"arguments", {{"changes", "[{id, muted: true}] for low_parts_by_name inside the range"}}}},
+						p["note"] = "tracks chosen by name only; muting is reversible, parts crossing the range need a split first";
+				}
+				else
+					p["note"] = "the project has no low end in this range yet: new material or copies of later bass parts would be needed";
+			}
+		}
+	}
+	out["comparison"] = cmp;
+	out["note"] = "Measured values and inferred ones (tempo, boundaries, roles) are kept apart, with confidence. Nothing was "
+	              "changed: the proposal only names the calls that would do it. The reference file is only read.";
+	return out;
+}
+
+//------------------------------------------------------------------------
 // project_summary (issue #12): a bounded, deterministic overview of a large project
 //------------------------------------------------------------------------
 static json firstN (const json& list, size_t n, const char* more)
@@ -2667,6 +2902,38 @@ t.push_back ({"list_presets",
 	              {false, false, true},
 	              [] (const json& a) { return compareReference (a); }});
 
+	t.push_back ({"compare_structure",
+	              "Compare the song form with a reference",
+	              "Map the form of a reference recording and of the project, align their sections and compare what happens "
+	              "at each transition, e.g. why the reference chorus feels bigger. Project sections are its cycle markers (the "
+	              "render covers them, or [from, to)); or give 'file' with 'sections'. Reference sections are given "
+	              "(reference_sections, seconds in the file) or inferred: boundaries where the band balance, the attacks per "
+	              "second or the width change (never from loudness alone: a gain or fade is listed under level_changes), each "
+	              "with a confidence and 'ambiguous' for a spread-out change; tempo given (reference_bpm, reference_first_bar "
+	              "for a pickup) or inferred with a confidence; roles (intro, verse, chorus...) inferred and marked as such. "
+	              "Measured values (loudness, true peak, low end, top end, attacks per second, side to mid) are kept apart from "
+	              "inferred ones. transitions: per boundary in the reference and its counterpart in the project, the changes "
+	              "in level, low end, top end, rhythm and width, with times and bars, the likely instruments (or unknown) and "
+	              "the differences. proposal (read-only): sections to shorten, lengthen, omit or repeat, the low-end entry, "
+	              "tempo; in the project with the ranges, the parts at risk and the calls that would do it, none made. Both "
+	              "files are only read.",
+	              obj ({{"reference", str ("Reference audio file (WAV or AIFF); only read")},
+	                    {"reference_sections", {{"type", "array"}, {"items", obj ({{"name", str ("e.g. Verse, Chorus")}, {"from", {{"type", {"number", "string"}}}}, {"to", {{"type", {"number", "string"}}}}}, {"from", "to"})},
+	                                            {"description", "Sections you marked in the reference (seconds, \"75s\" or \"1:15\"): used instead of inferred boundaries"}}},
+	                    {"reference_bpm", number ("Tempo of the reference, if known (else inferred)")},
+	                    {"reference_beats_per_bar", number ("Beats per bar of the reference (default 4)")},
+	                    {"reference_first_bar", {{"type", {"number", "string"}}, {"description", "Where bar 1 starts in the reference (seconds), e.g. after a pickup"}}},
+	                    {"file", str ("A mix file to compare instead of rendering the project")},
+	                    {"sections", {{"type", "array"}, {"items", obj ({{"name", str ("Section name")}, {"from", {{"type", {"number", "string"}}}}, {"to", {{"type", {"number", "string"}}}}}, {"from", "to"})},
+	                                  {"description", "With 'file': its sections in seconds (else inferred)"}}},
+	                    {"bpm", number ("With 'file': its tempo, if known")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"tracks", kTracks}},
+	                   {"reference"}),
+	              {false, false, true},
+	              [] (const json& a) { return compareStructure (a); }});
+
 	t.push_back ({"compare_tracks",
 	              "Compare tracks by frequency",
 	              "Render each of the given tracks on its own over [from, to) (default: between the locators) and compare "
@@ -3363,7 +3630,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "compare_structure"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -3845,7 +4112,7 @@ static std::string stringArg (const json& a, const char* key);
     cursor, playing and stopping (listening), dry runs and a revert plan without confirm only read. */
 static bool changesProject (const Tool& t, const json& a)
 {
-	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
+	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "compare_structure", "list_commands", "cubase_status",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;

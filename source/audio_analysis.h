@@ -5,6 +5,8 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -84,5 +86,65 @@ struct Overlap
 	std::vector<OverlapRange> ranges; // the strongest first, at most maxRanges
 };
 Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges = 5);
+
+/** Song form from audio (issue #65). A file is cut into blocks (bars when the bar lines are known, else 2 s), each
+ *  described by gain-independent features: the band balance (each band relative to the block's total), attacks per
+ *  second and the stereo width (side to mid). A boundary is where the blocks before and after differ (novelty);
+ *  loudness alone never makes one (gain, automation and fades only move the level, they are reported apart). */
+struct FormSection
+{
+	double from = 0, to = 0;    // seconds in the file
+	std::string name;           // given (user, markers) or inferred ("A", "B": sections that sound alike share a letter)
+	std::string source;         // "user", "markers" or "inferred"
+	double confidence = 1;      // of the boundary at 'from' (1 for given boundaries and the file start)
+	bool ambiguous = false;     // the change is spread out (a crossfade, a build-up): somewhere in [ambiguousFrom, ambiguousTo)
+	double ambiguousFrom = 0, ambiguousTo = 0;
+	double firstBar = 0, bars = 0; // bar number of 'from' (1-based, fractional) and length in bars; 0 = unknown
+	bool repeat = false;        // split from a longer section that repeats itself (no change of sound at 'from')
+	// measured
+	double loudness = NAN;      // integrated LUFS (NAN: silent)
+	double peak = NAN;          // true peak dBTP
+	double lowEndDb = -60;      // sub + bass relative to the section's total power (dB, floor -60)
+	double highDb = -60;        // high_mid + presence + brilliance relative to the total
+	double density = 0;         // attacks per second
+	double widthDb = NAN;       // side to mid (NAN: mono or silent)
+	std::vector<double> shape;  // every band relative to the total (dB, floor -60)
+	// inferred
+	std::string group, role;
+	double roleConfidence = 0;
+};
+struct Form
+{
+	double seconds = 0;
+	double bpm = 0, tempoConfidence = 0;
+	std::string tempoSource;    // "given", "inferred", "project" or "none"
+	double beatsPerBar = 4, downbeat = 0;
+	std::string downbeatSource; // "given", "first attack", "project"
+	bool barGrid = false;       // blocks are bars (else 2 s)
+	std::vector<FormSection> sections;
+	nlohmann::json levelChanges = nlohmann::json::array (); // level steps without a change of sound
+	nlohmann::json limits = nlohmann::json::array ();
+	std::function<std::string (double)> position; // seconds in the file -> project position (when known)
+};
+struct FormOptions
+{
+	double bpm = 0, beatsPerBar = 4, downbeat = -1; // given tempo and a bar line (seconds); 0 / -1: infer
+	std::vector<double> barStarts;                  // bar lines (seconds in the file) from a project's time map
+	double barNumber0 = 1;                          // the bar number of barStarts[0]
+	std::vector<Segment> sections;                  // given sections: their boundaries are used as they are
+	std::string sectionSource = "user";
+	std::function<std::string (double)> position;
+};
+Form form (const Buffer& b, const FormOptions& o = {});
+nlohmann::json formJson (const Form& f);
+/** Aligns the sections of a reference with the project's (by names when both have them, else by sound, gaps for
+ *  sections one of them lacks) and compares the transitions: level, low end, rhythmic density and width, each as a
+ *  change across the boundary, so a pure gain difference between the files cancels. Adds a read-only proposal
+ *  (section lengths, omissions, repetitions, low-end entry, tempo) by project section index. */
+nlohmann::json compareForms (const Form& ref, const Form& mix);
+/** Before comparing: an inferred section that sounds like a shorter section of the other file and is a whole multiple of
+ *  its length (a chorus played twice) is split into those repetitions, so "chorus, chorus" can align with "chorus,
+ *  verse, chorus". Only with bar grids on both sides. */
+void matchRepeats (Form& a, Form& b);
 
 } // namespace CubaseMcp::Audio
