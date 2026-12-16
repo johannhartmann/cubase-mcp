@@ -5,6 +5,7 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -84,5 +85,15 @@ struct Overlap
 	std::vector<OverlapRange> ranges; // the strongest first, at most maxRanges
 };
 Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges = 5);
+
+/** Per segment (issue #59): sample peak, samples at full scale and, for stereo, the correlation and side-to-mid
+ *  ratio, so a finding can say where it happens. NaN where a value does not exist (silence, mono). */
+struct SegmentStats
+{
+	double peakDb = -INFINITY;
+	long clipped = 0;
+	double correlation = NAN, sideToMidDb = NAN, rmsDb = -INFINITY;
+};
+std::vector<SegmentStats> segmentStats (const Buffer& b, const std::vector<Segment>& segments);
 
 } // namespace CubaseMcp::Audio

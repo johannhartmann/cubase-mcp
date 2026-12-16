@@ -83,6 +83,8 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
+| [`review_mix`](#review_mix) | Find places in the mix worth listening to | idempotent |
+| [`try_mix_experiment`](#try_mix_experiment) | Try a change on a passage, measured and reversible |  |
 | [`tune_to_target`](#tune_to_target) | Tune a level to a measured target | destructive |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
 | [`transport`](#transport) | Transport and play position |  |
@@ -987,6 +989,38 @@ Render each of the given tracks on its own over [from, to) (default: between the
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] | yes | 2 to 12 tracks (names, ids or indexes) |
+
+## review_mix
+
+**Find places in the mix worth listening to**
+
+Turn measurements into a short list of findings, each with a range to loop: clipping and stereo cancellation risk per bar of the mix (one render), and with 'tracks' (2 to 12, one render each, like compare_tracks) competition in a frequency band where two tracks sound at the same time. Each finding keeps what was measured, how sure it is and why it may be wrong ('possible masking', not proof) apart from the suggestion; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1); where one track can be changed it offers try_mix_experiment arguments (a section-local dip; the track turned down is the one that is not 'focus', else the louder one in the band) and names a whole-track EQ alternative. 'checked' and 'not_checked' say what was looked at. Changes nothing.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `focus` | string or integer |  | Track id, index or name |
+| `from` | number or string |  | Position (format: see instructions) |
+| `max_findings` | integer |  | 1 to 20, default 6 |
+| `pre_roll_bars` | integer |  | Bars before a finding in its loop (default 1) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `tail_bars` | integer |  | Bars after it (default 1) |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tracks` | array of ['string', 'integer'] |  | Tracks to compare with each other (optional) |
+
+## try_mix_experiment
+
+**Try a change on a passage, measured and reversible**
+
+An A/B experiment from a review_mix finding: lower one track by 'amount' dB (default -2, -0.5 to -12) only in [from, to) with volume automation (one undo step; the lane is kept outside the range), rendering the mix of that passage before and after: loudness change, difference_db and, with 'band', that band's level before and after. The answer has a loop to listen to and how to decide: keep it (nothing to do) or revert_changes with the answer's change_set (the lane goes back as it was; inside begin_changes that is the whole named set). A cancelled or failed after-render writes the lane back. The numbers say what changed, not whether it is better.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `amount` | number |  | Dip in dB, -0.5 to -12 (default -2) |
+| `band` | `sub` \| `bass` \| `low_mid` \| `mid` \| `high_mid` \| `presence` \| `brilliance` |  | Band to report before and after |
+| `from` | number or string |  | Position (format: see instructions) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer | yes | Track id, index or name |
 
 ## tune_to_target
 

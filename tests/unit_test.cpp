@@ -4,6 +4,7 @@
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
 #include "automation_shapes.h"
+#include "mix_review.h"
 #include "mix_setup.h"
 #include "note_selection.h"
 #include "tune_search.h"
@@ -527,8 +528,52 @@ static void mixSetup ()
 	check ("mix setup: file names stay in their folder", M::fileName ("../../etc/passwd") == "______etc_passwd.json");
 }
 
+static void mixReview ()
+{
+	namespace R = MixReview;
+	using json = nlohmann::json;
+	// segment stats: bar 1 clean and in phase, bar 2 clipping, bar 3 out of phase
+	Audio::Buffer b;
+	b.sampleRate = 1000;
+	b.channels.assign (2, std::vector<float> (3000));
+	for (int i = 0; i < 3000; ++i)
+	{
+		float v = 0.5f * (float)std::sin (i * 0.3);
+		b.channels[0][i] = i >= 1000 && i < 2000 ? (i % 4 == 0 ? 1.0f : v) : v;
+		b.channels[1][i] = i >= 2000 ? -v : b.channels[0][i];
+	}
+	auto st = Audio::segmentStats (b, {{0, 1, "1"}, {1, 2, "2"}, {2, 3, "3"}});
+	check ("segment stats: clipping only where it is", st[0].clipped == 0 && st[1].clipped == 2 * 250 && st[2].clipped == 0, std::to_string (st[1].clipped));
+	check ("segment stats: correlation +1 in phase, -1 out of phase", st[0].correlation > 0.99 && st[2].correlation < -0.99);
+	std::vector<R::Bar> bars;
+	for (int i = 0; i < 3; ++i)
+		bars.push_back ({std::to_string (i + 1) + ".1.1.0", std::to_string (i + 2) + ".1.1.0", st[i]});
+	json cmp = json::parse (R"({"tracks": [{"track": "Bass", "integrated_lufs": -14}, {"track": "Kick", "integrated_lufs": -16}],
+	  "conflicts": [{"band": "bass", "hz": [60, 250], "levels_db": {"Bass": -18, "Kick": -20},
+	                 "overlap": [{"tracks": ["Bass", "Kick"], "overlap_s": 3.2, "overlap_fraction": 0.6,
+	                              "strongest_ranges": [{"from": "5.1.1.0", "to": "7.1.1.0", "level_db": -15}]}]}]})");
+	std::map<std::string, std::string> ids = {{"Bass", "trk_b"}, {"Kick", "trk_k"}};
+	R::Options o;
+	json r = R::findings (bars, cmp, ids, o);
+	const json& f = r["findings"];
+	check ("review: clipping first, then stereo, then band competition", f.size () == 3 && f[0]["kind"] == "clipping" && f[1]["kind"] == "stereo_cancellation_risk" &&
+	                                                                         f[2]["kind"] == "band_competition", f.dump ().substr (0, 200));
+	check ("review: ranges are the bars where it happens", f[0]["range"]["from"] == "2.1.1.0" && f[0]["range"]["to"] == "3.1.1.0" && f[1]["range"]["from"] == "3.1.1.0");
+	check ("review: without focus the louder track in the band is dipped", f[2]["experiment"]["track"] == "trk_b" && f[2]["experiment"]["from"] == "5.1.1.0");
+	check ("review: competition is possible masking, not proof", f[2]["uncertainty"].get<std::string> ().find ("possible masking") == 0);
+	check ("review: stereo finding offers no experiment (no track known)", f[1]["experiment"].is_null ());
+	o.focus = "trk_b";
+	r = R::findings (bars, cmp, ids, o);
+	check ("review: with a focus the other track makes room", r["findings"][2]["experiment"]["track"] == "trk_k");
+	o.maxFindings = 1;
+	r = R::findings (bars, cmp, ids, o);
+	check ("review: bounded list, the rest counted", r["findings"].size () == 1 && r["more"] == 2);
+	check ("review: nothing found in a clean mix", R::findings ({bars[0]}, json (), {}, R::Options ())["findings"].empty ());
+}
+
 int main ()
 {
+	mixReview ();
 	mixSetup ();
 	tuneSearch ();
 	automationShapes ();

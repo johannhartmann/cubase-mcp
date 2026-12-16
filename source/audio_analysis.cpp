@@ -1077,4 +1077,46 @@ Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string
 	return o;
 }
 
+
+std::vector<SegmentStats> segmentStats (const Buffer& b, const std::vector<Segment>& segments)
+{
+	std::vector<SegmentStats> out;
+	const size_t nch = b.channels.size (), n = b.frames ();
+	for (auto& sg : segments)
+	{
+		SegmentStats st;
+		size_t i0 = (size_t)std::clamp (sg.from * b.sampleRate, 0.0, (double)n), i1 = (size_t)std::clamp (sg.to * b.sampleRate, 0.0, (double)n);
+		double peak = 0, ll = 0, rr = 0, lr = 0, sum = 0;
+		for (size_t c = 0; c < nch; ++c)
+			for (size_t i = i0; i < i1; ++i)
+			{
+				double a = std::fabs ((double)b.channels[c][i]);
+				peak = std::max (peak, a);
+				sum += a * a;
+				if (a >= b.clipLevel)
+					++st.clipped;
+			}
+		if (peak > 0)
+			st.peakDb = 20.0 * std::log10 (peak);
+		if (i1 > i0 && nch && sum > 0)
+			st.rmsDb = 10.0 * std::log10 (sum / ((i1 - i0) * nch));
+		if (nch == 2)
+		{
+			const auto &L = b.channels[0], &R = b.channels[1];
+			for (size_t i = i0; i < i1; ++i)
+				ll += (double)L[i] * L[i], rr += (double)R[i] * R[i], lr += (double)L[i] * R[i];
+			const double tiny = 1e-12;
+			if (ll > tiny && rr > tiny)
+				st.correlation = lr / std::sqrt (ll * rr);
+			double mid = (ll + rr + 2 * lr) / 4, side = (ll + rr - 2 * lr) / 4;
+			if (mid > tiny && side > tiny)
+				st.sideToMidDb = 10.0 * std::log10 (side / mid);
+			else if (mid > tiny)
+				st.sideToMidDb = -INFINITY;
+		}
+		out.push_back (st);
+	}
+	return out;
+}
+
 } // namespace CubaseMcp::Audio

@@ -312,6 +312,13 @@ A review of what the tools answer and do (not whether they hold up) found these,
   never silently replaced; `replace_occupied` with `discard`). With `apply` the whole plan is resolved first, the
   steps run through the existing setters with their own recovery, are verified by fresh reads, and a cancellation
   stops between steps with the applied ones in the recovery.
+- Mix findings to listening loops and experiments (issue #59): `review_mix` turns measurements into a short,
+  ordered list of findings (clipping and stereo cancellation risk per bar of the mix; with `tracks`, competition in
+  a band where two tracks sound at the same time, from `compare_tracks`), each with what was measured, how sure it
+  is and why it may be wrong, a loop ready for the locators, and where one track can be changed a
+  `try_mix_experiment` call. `try_mix_experiment` dips one track in a passage with volume automation, renders the
+  passage before and after and returns the measured change plus the change set to keep or revert; a cancelled or
+  failed after-render writes the lane back.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

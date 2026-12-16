@@ -1248,6 +1248,43 @@ def main():
         report(refused and "ambiguous" in msg, "apply_mix_setup: a duplicate track name is refused", msg[:120])
     step("mix_setup", mix_setup)
 
+    # --- mix findings -> loops and reversible experiments (issue #59) -----------------------------
+    def review():
+        X, Y = PREFIX + "RevX", PREFIX + "RevY"
+        for t in (X, Y):  # the same sine twice: they compete in one band for the whole range
+            tool("import_audio", {"track_name": t, "files": [{"path": wav, "pos": 1}]})
+            created.append(t)
+        tool("set_mixer", {"track": A, "mute": True})
+        tool("set_mixer", {"track": Y, "volume_db": -2})
+        rv = tool("review_mix", {"tracks": [X, Y], "from": 1, "to": 5, "focus": X})
+        comp = [f for f in rv["findings"] if f["kind"] == "band_competition"]
+        report(comp and comp[0]["experiment"]["arguments"]["track"] == Y and comp[0]["listen"]["left"] and
+               "possible masking" in comp[0]["uncertainty"] and not any(f["kind"] == "clipping" for f in rv["findings"]),
+               "review_mix: competition found with a loop and an experiment on the non-focus track, no clipping on a -20 dB sine",
+               json.dumps(rv["findings"])[:400])
+        report(not tool("get_automation", {"track": Y, "param": "volume"}).get("points"), "review_mix changed nothing")
+        loop = comp[0]["listen"]["call"]
+        tool(loop["tool"], loop["arguments"])
+        loc = tool("locators")
+        report(loc["left"] == comp[0]["listen"]["left"], "review_mix: listen.call sets the locators around the finding", json.dumps(loc))
+        args = dict(comp[0]["experiment"]["arguments"], **{"from": 2, "to": 3})
+        ex = tool("try_mix_experiment", args)
+        m = ex["measured"]
+        report(m["loudness_change_lu"] is not None and m["loudness_change_lu"] < -0.3 and ex.get("verified") is not False,
+               "try_mix_experiment: the dip is written and measured in the mix", json.dumps(m)[:300])
+        lufs_in, _ = lufs(2.2, 2.8)
+        lufs_out, _ = lufs(3.5, 4.5)
+        report(lufs_in is not None and lufs_out is not None and lufs_in < lufs_out - 0.3, "try_mix_experiment: only inside the passage",
+               f"{lufs_in} vs {lufs_out}")
+        rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
+        report(rb.get("complete") and not tool("get_automation", {"track": Y, "param": "volume"}).get("points"),
+               "try_mix_experiment discarded: the lane is as before", json.dumps(rb["plan"])[:200])
+        tool("set_mixer", {"track": A, "mute": False})
+        for t in (X, Y):
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
+    step("review", review)
+
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"
 

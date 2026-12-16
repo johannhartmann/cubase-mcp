@@ -10,6 +10,7 @@
 #include "variations.h"
 #include "tune_search.h"
 #include "mix_setup.h"
+#include "mix_review.h"
 #include "automation_shapes.h"
 #include "host_bridge.h"
 #include "introspect.h"
@@ -301,6 +302,9 @@ struct Tool
 
 // change sets (defined near call ())
 static json captureMixSetup (const json& a);
+static json reviewMix (const json& a);
+static json runDirect (const std::string& name, const json& args);
+static json tryMixExperiment (const json& a);
 static json applyMixSetup (const json& a);
 static json captureChannel (const json& track);
 static json beginChanges (const json& a);
@@ -722,6 +726,187 @@ static std::vector<Audio::Segment> barSegments (const P::TimeMap& tm, double fro
 		segs.push_back ({s0 - from, std::min (s1, to) - from, tm.format (s0)});
 	}
 	return segs;
+}
+
+/** compare_tracks: each track rendered on its own, bands, leaders, conflicts with when they overlap (issue #47) */
+static json compareTracks (const json& a)
+{
+	auto tm = timeMap ();
+	json perTrack = json::array ();
+	json hz = json::object ();
+	std::vector<std::string> bandOrder;
+	std::string from, to;
+	if (!a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 12)
+			              throw std::runtime_error ("'tracks' is a list of 1 to 12 tracks (each one is a render)");
+	tStages = (int)a["tracks"].size ();
+	tStage = 0;
+	std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
+	double fromS = 0;
+	for (auto& id : a["tracks"])
+	{
+			              json one = a;
+			              one["tracks"] = json::array ({id});
+			              auto r = renderMix (one, tm, "wav");
+			              from = tm.format (r.from);
+			              to = tm.format (r.to);
+			              fromS = r.from;
+			              Audio::Buffer buf = Audio::read (r.file);
+			              frames.push_back (Audio::bandFrames (buf));
+			              json res = Audio::analyze (buf);
+			              json bands = json::object ();
+			              for (auto& b : res["spectrum"]["bands"])
+			              {
+				              std::string n = b["band"];
+				              bands[n] = b["level_db"];
+				              if (!hz.contains (n))
+				              {
+					              hz[n] = b["hz"];
+					              bandOrder.push_back (n);
+				              }
+			              }
+			              perTrack.push_back ({{"track", r.tracks.empty () ? id : r.tracks[0]},
+			                                   {"file", r.file},
+			                                   {"integrated_lufs", res["loudness"]["integrated_lufs"]},
+			                                   {"peak_dbfs", res["level"]["peak_dbfs"]},
+			                                   {"silent", res.value ("silent", false)},
+			                                   {"bands", bands}});
+			              ++tStage;
+	}
+	// two tracks with the same name stay apart: the name is the key below
+	{
+			              std::map<std::string, int> seen;
+			              for (auto& tr : perTrack)
+				              seen[tr["track"].get<std::string> ()]++;
+			              for (size_t k = 0; k < perTrack.size (); ++k)
+				              if (seen[perTrack[k]["track"].get<std::string> ()] > 1)
+					              perTrack[k]["track"] = perTrack[k]["track"].get<std::string> () + " (" +
+					                                     (a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ()) + ")";
+	}
+	// a band is one of a track's main bands when it is within 10 dB of the track's strongest band, per
+	// octave: the bands are 0.6 to 2 octaves wide, and a wide band holds more energy for the same sound
+	constexpr double kMain = 10.0, kClose = 6.0;
+	auto level = [] (const json& v) { return v.is_number () ? v.get<double> () : -INFINITY; };
+	auto octaves = [&] (const std::string& n) {
+			              const json& h = hz.value (n, json ());
+			              if (h.is_array () && h.size () == 2 && h[0].is_number () && h[1].is_number () && h[0].get<double> () > 0 && h[1] > h[0])
+				              return std::log2 (h[1].get<double> () / h[0].get<double> ());
+			              return 1.0;
+	};
+	auto density = [&] (const json& tr, const std::string& n) { return level (tr["bands"][n]) - 10.0 * std::log10 (octaves (n)); };
+	json leaders = json::object ();
+	json conflicts = json::array (), alternating = json::array ();
+	for (auto& tr : perTrack)
+	{
+			              double top = -INFINITY;
+			              for (auto& n : bandOrder)
+				              top = std::max (top, density (tr, n));
+			              json main = json::array ();
+			              for (auto& n : bandOrder)
+				              if (std::isfinite (top) && density (tr, n) >= top - kMain)
+					              main.push_back (n);
+			              tr["main_bands"] = main;
+	}
+	double loudest = -INFINITY; // bands far below the loudest band of all tracks are left out
+	for (auto& tr : perTrack)
+			              for (auto& [n, v] : tr["bands"].items ())
+				              loudest = std::max (loudest, level (v));
+	constexpr double kAudible = 40.0;
+	for (auto& n : bandOrder)
+	{
+			              std::vector<std::pair<double, std::string>> lv;
+			              for (auto& tr : perTrack)
+				              if (std::isfinite (level (tr["bands"][n])))
+					              lv.push_back ({level (tr["bands"][n]), tr["track"].get<std::string> ()});
+			              std::sort (lv.rbegin (), lv.rend ());
+			              if (lv.empty () || lv[0].first < loudest - kAudible)
+				              continue;
+			              json lead = {{"track", lv[0].second}, {"level_db", std::round (lv[0].first * 10) / 10}};
+			              if (lv.size () > 1)
+				              lead["ahead_db"] = std::round ((lv[0].first - lv[1].first) * 10) / 10;
+			              leaders[n] = lead;
+			              // competing: tracks for which the band is a main band, within kClose dB of the loudest of them
+			              json comp = json::object ();
+			              double best = -INFINITY;
+			              for (auto& tr : perTrack)
+			              {
+				              bool isMain = false;
+				              for (auto& m : tr["main_bands"])
+					              isMain = isMain || m == n;
+				              if (isMain)
+					              best = std::max (best, level (tr["bands"][n]));
+			              }
+			              for (auto& tr : perTrack)
+			              {
+				              bool isMain = false;
+				              for (auto& m : tr["main_bands"])
+					              isMain = isMain || m == n;
+				              double l = level (tr["bands"][n]);
+				              if (isMain && l >= best - kClose)
+					              comp[tr["track"].get<std::string> ()] = std::round (l * 10) / 10;
+			              }
+			              if (comp.size () >= 2)
+			              {
+				              std::string names;
+				              for (auto& [k, v] : comp.items ())
+					              names += (names.empty () ? "" : ", ") + k;
+				              // when: pairs of the competing tracks that sound in this band at the same time (issue #47)
+				              json pairs = json::array ();
+				              double overlapS = 0;
+				              std::vector<size_t> members;
+				              for (size_t k = 0; k < perTrack.size (); ++k)
+					              if (comp.contains (perTrack[k]["track"].get<std::string> ()))
+						              members.push_back (k);
+				              for (size_t x = 0; x < members.size (); ++x)
+					              for (size_t y = x + 1; y < members.size (); ++y)
+					              {
+						              auto o = Audio::bandOverlap (frames[members[x]], frames[members[y]], n);
+						              overlapS = std::max (overlapS, o.seconds);
+						              json ranges = json::array ();
+						              for (auto& rg : o.ranges)
+							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
+							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
+						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
+						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
+						                                {"overlap_s", o.seconds},
+						                                {"active_s", o.activeSeconds},
+						                                {"overlap_fraction", o.fraction},
+						                                {"strongest_ranges", ranges}});
+					              }
+				              auto fmt1 = [] (double v) {
+					              char b[32];
+					              snprintf (b, sizeof b, "%.1f", v);
+					              return std::string (b);
+				              };
+				              json c = {{"band", n}, {"hz", hz[n]}, {"levels_db", comp}, {"overlap", pairs}};
+				              if (overlapS < 0.15) // under about three frames: they take turns
+				              {
+					              c["note"] = names + ": strong in " + n + " and close in level, but they never sound there at the same "
+					                                  "time (they take turns), so neither masks the other";
+					              alternating.push_back (c);
+				              }
+				              else
+				              {
+					              c["note"] = names + ": all strong in " + n + " and within " + std::to_string ((int)kClose) +
+					                          " dB of each other, sounding together for " + fmt1 (overlapS) +
+					                          " s: possible masking (strongest_ranges are ready to loop with locators)";
+					              conflicts.push_back (c);
+				              }
+			              }
+	}
+	json out = {{"from", from}, {"to", to}, {"tracks", perTrack}, {"band_hz", hz}, {"band_leaders", leaders}, {"conflicts", conflicts}};
+	if (!alternating.empty ())
+			              out["alternating"] = alternating;
+	out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
+	                        "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
+	                        "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
+	                        "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
+	for (auto& t : perTrack)
+			              if (t.value ("silent", false))
+			              {
+				              hintIfLoading (out);
+				              break;
+			              }
+	return out;
 }
 
 //------------------------------------------------------------------------
@@ -3156,184 +3341,46 @@ t.push_back ({"list_presets",
 	                    {"to", kPos}},
 	                   {"tracks"}),
 	              {false, false, true},
-	              [] (const json& a) {
-		              auto tm = timeMap ();
-		              json perTrack = json::array ();
-		              json hz = json::object ();
-		              std::vector<std::string> bandOrder;
-		              std::string from, to;
-		              if (!a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 12)
-			              throw std::runtime_error ("'tracks' is a list of 1 to 12 tracks (each one is a render)");
-		              tStages = (int)a["tracks"].size ();
-		              tStage = 0;
-		              std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
-		              double fromS = 0;
-		              for (auto& id : a["tracks"])
-		              {
-			              json one = a;
-			              one["tracks"] = json::array ({id});
-			              auto r = renderMix (one, tm, "wav");
-			              from = tm.format (r.from);
-			              to = tm.format (r.to);
-			              fromS = r.from;
-			              Audio::Buffer buf = Audio::read (r.file);
-			              frames.push_back (Audio::bandFrames (buf));
-			              json res = Audio::analyze (buf);
-			              json bands = json::object ();
-			              for (auto& b : res["spectrum"]["bands"])
-			              {
-				              std::string n = b["band"];
-				              bands[n] = b["level_db"];
-				              if (!hz.contains (n))
-				              {
-					              hz[n] = b["hz"];
-					              bandOrder.push_back (n);
-				              }
-			              }
-			              perTrack.push_back ({{"track", r.tracks.empty () ? id : r.tracks[0]},
-			                                   {"file", r.file},
-			                                   {"integrated_lufs", res["loudness"]["integrated_lufs"]},
-			                                   {"peak_dbfs", res["level"]["peak_dbfs"]},
-			                                   {"silent", res.value ("silent", false)},
-			                                   {"bands", bands}});
-			              ++tStage;
-		              }
-		              // two tracks with the same name stay apart: the name is the key below
-		              {
-			              std::map<std::string, int> seen;
-			              for (auto& tr : perTrack)
-				              seen[tr["track"].get<std::string> ()]++;
-			              for (size_t k = 0; k < perTrack.size (); ++k)
-				              if (seen[perTrack[k]["track"].get<std::string> ()] > 1)
-					              perTrack[k]["track"] = perTrack[k]["track"].get<std::string> () + " (" +
-					                                     (a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ()) + ")";
-		              }
-		              // a band is one of a track's main bands when it is within 10 dB of the track's strongest band, per
-		              // octave: the bands are 0.6 to 2 octaves wide, and a wide band holds more energy for the same sound
-		              constexpr double kMain = 10.0, kClose = 6.0;
-		              auto level = [] (const json& v) { return v.is_number () ? v.get<double> () : -INFINITY; };
-		              auto octaves = [&] (const std::string& n) {
-			              const json& h = hz.value (n, json ());
-			              if (h.is_array () && h.size () == 2 && h[0].is_number () && h[1].is_number () && h[0].get<double> () > 0 && h[1] > h[0])
-				              return std::log2 (h[1].get<double> () / h[0].get<double> ());
-			              return 1.0;
-		              };
-		              auto density = [&] (const json& tr, const std::string& n) { return level (tr["bands"][n]) - 10.0 * std::log10 (octaves (n)); };
-		              json leaders = json::object ();
-		              json conflicts = json::array (), alternating = json::array ();
-		              for (auto& tr : perTrack)
-		              {
-			              double top = -INFINITY;
-			              for (auto& n : bandOrder)
-				              top = std::max (top, density (tr, n));
-			              json main = json::array ();
-			              for (auto& n : bandOrder)
-				              if (std::isfinite (top) && density (tr, n) >= top - kMain)
-					              main.push_back (n);
-			              tr["main_bands"] = main;
-		              }
-		              double loudest = -INFINITY; // bands far below the loudest band of all tracks are left out
-		              for (auto& tr : perTrack)
-			              for (auto& [n, v] : tr["bands"].items ())
-				              loudest = std::max (loudest, level (v));
-		              constexpr double kAudible = 40.0;
-		              for (auto& n : bandOrder)
-		              {
-			              std::vector<std::pair<double, std::string>> lv;
-			              for (auto& tr : perTrack)
-				              if (std::isfinite (level (tr["bands"][n])))
-					              lv.push_back ({level (tr["bands"][n]), tr["track"].get<std::string> ()});
-			              std::sort (lv.rbegin (), lv.rend ());
-			              if (lv.empty () || lv[0].first < loudest - kAudible)
-				              continue;
-			              json lead = {{"track", lv[0].second}, {"level_db", std::round (lv[0].first * 10) / 10}};
-			              if (lv.size () > 1)
-				              lead["ahead_db"] = std::round ((lv[0].first - lv[1].first) * 10) / 10;
-			              leaders[n] = lead;
-			              // competing: tracks for which the band is a main band, within kClose dB of the loudest of them
-			              json comp = json::object ();
-			              double best = -INFINITY;
-			              for (auto& tr : perTrack)
-			              {
-				              bool isMain = false;
-				              for (auto& m : tr["main_bands"])
-					              isMain = isMain || m == n;
-				              if (isMain)
-					              best = std::max (best, level (tr["bands"][n]));
-			              }
-			              for (auto& tr : perTrack)
-			              {
-				              bool isMain = false;
-				              for (auto& m : tr["main_bands"])
-					              isMain = isMain || m == n;
-				              double l = level (tr["bands"][n]);
-				              if (isMain && l >= best - kClose)
-					              comp[tr["track"].get<std::string> ()] = std::round (l * 10) / 10;
-			              }
-			              if (comp.size () >= 2)
-			              {
-				              std::string names;
-				              for (auto& [k, v] : comp.items ())
-					              names += (names.empty () ? "" : ", ") + k;
-				              // when: pairs of the competing tracks that sound in this band at the same time (issue #47)
-				              json pairs = json::array ();
-				              double overlapS = 0;
-				              std::vector<size_t> members;
-				              for (size_t k = 0; k < perTrack.size (); ++k)
-					              if (comp.contains (perTrack[k]["track"].get<std::string> ()))
-						              members.push_back (k);
-				              for (size_t x = 0; x < members.size (); ++x)
-					              for (size_t y = x + 1; y < members.size (); ++y)
-					              {
-						              auto o = Audio::bandOverlap (frames[members[x]], frames[members[y]], n);
-						              overlapS = std::max (overlapS, o.seconds);
-						              json ranges = json::array ();
-						              for (auto& rg : o.ranges)
-							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
-							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
-						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
-						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
-						                                {"overlap_s", o.seconds},
-						                                {"active_s", o.activeSeconds},
-						                                {"overlap_fraction", o.fraction},
-						                                {"strongest_ranges", ranges}});
-					              }
-				              auto fmt1 = [] (double v) {
-					              char b[32];
-					              snprintf (b, sizeof b, "%.1f", v);
-					              return std::string (b);
-				              };
-				              json c = {{"band", n}, {"hz", hz[n]}, {"levels_db", comp}, {"overlap", pairs}};
-				              if (overlapS < 0.15) // under about three frames: they take turns
-				              {
-					              c["note"] = names + ": strong in " + n + " and close in level, but they never sound there at the same "
-					                                  "time (they take turns), so neither masks the other";
-					              alternating.push_back (c);
-				              }
-				              else
-				              {
-					              c["note"] = names + ": all strong in " + n + " and within " + std::to_string ((int)kClose) +
-					                          " dB of each other, sounding together for " + fmt1 (overlapS) +
-					                          " s: possible masking (strongest_ranges are ready to loop with locators)";
-					              conflicts.push_back (c);
-				              }
-			              }
-		              }
-		              json out = {{"from", from}, {"to", to}, {"tracks", perTrack}, {"band_hz", hz}, {"band_leaders", leaders}, {"conflicts", conflicts}};
-		              if (!alternating.empty ())
-			              out["alternating"] = alternating;
-		              out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
-		                                      "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
-		                                      "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
-		                                      "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
-		              for (auto& t : perTrack)
-			              if (t.value ("silent", false))
-			              {
-				              hintIfLoading (out);
-				              break;
-			              }
-		              return out;
-	              }});
+	              [] (const json& a) { return compareTracks (a); }});
+
+	t.push_back ({"review_mix",
+	              "Find places in the mix worth listening to",
+	              "Turn measurements into a short list of findings, each with a range to loop: clipping and stereo "
+	              "cancellation risk per bar of the mix (one render), and with 'tracks' (2 to 12, one render each, like "
+	              "compare_tracks) competition in a frequency band where two tracks sound at the same time. Each finding "
+	              "keeps what was measured, how sure it is and why it may be wrong ('possible masking', not proof) apart "
+	              "from the suggestion; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1); "
+	              "where one track can be changed it offers try_mix_experiment arguments (a section-local dip; the "
+	              "track turned down is the one that is not 'focus', else the louder one in the band) and names a "
+	              "whole-track EQ alternative. 'checked' and 'not_checked' say what was looked at. Changes nothing.",
+	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 2}, {"maxItems", 12}, {"description", "Tracks to compare with each other (optional)"}}},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"focus", kTrack},
+	                    {"max_findings", integer ("1 to 20, default 6")},
+	                    {"pre_roll_bars", integer ("Bars before a finding in its loop (default 1)")},
+	                    {"tail_bars", integer ("Bars after it (default 1)")}}),
+	              {false, false, true},
+	              [] (const json& a) { return reviewMix (a); }});
+
+	t.push_back ({"try_mix_experiment",
+	              "Try a change on a passage, measured and reversible",
+	              "An A/B experiment from a review_mix finding: lower one track by 'amount' dB (default -2, -0.5 to -12) "
+	              "only in [from, to) with volume automation (one undo step; the lane is kept outside the range), "
+	              "rendering the mix of that passage before and after: loudness change, difference_db and, with 'band', "
+	              "that band's level before and after. The answer has a loop to listen to and how to decide: keep it "
+	              "(nothing to do) or revert_changes with the answer's change_set (the lane goes back as it was; inside "
+	              "begin_changes that is the whole named set). A "
+	              "cancelled or failed after-render writes the lane back. The numbers say what changed, not whether it "
+	              "is better.",
+	              obj ({{"track", kTrack},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"amount", number ("Dip in dB, -0.5 to -12 (default -2)")},
+	                    {"band", oneOf ({"sub", "bass", "low_mid", "mid", "high_mid", "presence", "brilliance"}, "Band to report before and after")}},
+	                   {"track", "from", "to"}),
+	              {false, false, false},
+	              [] (const json& a) { return tryMixExperiment (a); }});
 
 	t.push_back ({"tune_to_target",
 	              "Tune a level to a measured target",
@@ -3879,7 +3926,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "tune_to_target"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "tune_to_target", "review_mix", "try_mix_experiment"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -4182,6 +4229,177 @@ static void autoLaneAfter (const json& args, const json& b, const json& out, jso
 	}
 }
 
+//------------------------------------------------------------------------
+// Mix findings and experiments (issue #59)
+//------------------------------------------------------------------------
+/** a listening loop around [from, to): whole bars, pre-roll and tail in bars, ready for the locators */
+static json listenLoop (const P::TimeMap& tm, const json& from, const json& to, int pre, int tail)
+{
+	double a = tm.secondsToBeats (tm.parsePosition (from)), b = tm.secondsToBeats (tm.parsePosition (to));
+	double l = tm.barStartBeats (a + 1e-6);
+	for (int i = 0; i < pre && l > 0; ++i)
+		l = tm.barStartBeats (std::max (0.0, l - 1e-6));
+	double r = tm.barStartBeats (b - 1e-6);
+	if (r < b - 1e-6)
+		r += tm.barLengthBeats (r);
+	for (int i = 0; i < tail; ++i)
+		r += tm.barLengthBeats (r);
+	json left = tm.format (tm.beatsToSeconds (std::max (0.0, l))), right = tm.format (tm.beatsToSeconds (r));
+	return {{"left", left}, {"right", right}, {"call", restoreCall ("locators", {{"left", left}, {"right", right}})}};
+}
+
+static json reviewMix (const json& a)
+{
+	auto tm = timeMap ();
+	const int pre = std::clamp (a.value ("pre_roll_bars", 1), 0, 8), tail = std::clamp (a.value ("tail_bars", 1), 0, 8);
+	json range = json::object ();
+	for (const char* k : {"from", "to"})
+		if (a.contains (k))
+			range[k] = a[k];
+	const bool withTracks = a.contains ("tracks") && a["tracks"].is_array () && a["tracks"].size () >= 2;
+	if (a.contains ("tracks") && !withTracks)
+		throw std::runtime_error ("tracks: 2 to 12 tracks to look for competition between (each one is a render), or leave it out");
+	// the mix, per bar: clipping and stereo
+	auto r = renderMix (range, tm, "wav");
+	Audio::Buffer buf = Audio::read (r.file);
+	auto segs = barSegments (tm, r.from, r.from + buf.seconds ());
+	if (segs.empty ())
+		segs = Audio::evenSegments (buf.seconds ());
+	auto stats = Audio::segmentStats (buf, segs);
+	std::vector<MixReview::Bar> bars;
+	for (size_t i = 0; i < segs.size (); ++i)
+		bars.push_back ({tm.format (r.from + segs[i].from), tm.format (r.from + segs[i].to), stats[i]});
+	json mixRes = Audio::analyze (buf);
+	throwIfCancelled ();
+	// the tracks against each other (one render each)
+	json cmp;
+	std::map<std::string, std::string> ids;
+	if (withTracks)
+	{
+		json c = a;
+		c["from"] = tm.format (r.from);
+		c["to"] = tm.format (r.to);
+		for (const char* k : {"focus", "max_findings", "pre_roll_bars", "tail_bars"})
+			c.erase (k);
+		cmp = compareTracks (c);
+		const json& tracks = cmp["tracks"];
+		for (size_t k = 0; k < tracks.size () && k < a["tracks"].size (); ++k)
+			ids[tracks[k]["track"].get<std::string> ()] = a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ();
+	}
+	MixReview::Options o;
+	o.maxFindings = (size_t)std::clamp (a.value ("max_findings", 6), 1, 20);
+	if (a.contains ("focus"))
+		o.focus = a["focus"].is_string () ? a["focus"].get<std::string> () : a["focus"].dump ();
+	json res = MixReview::findings (bars, cmp, ids, o);
+	for (auto& f : res["findings"])
+	{
+		f["listen"] = listenLoop (tm, f["range"]["from"], f["range"]["to"], pre, tail);
+		if (f.value ("experiment", json ()).is_object ())
+		{
+			json e = f["experiment"];
+			f["experiment"] = {{"tool", "try_mix_experiment"},
+			                   {"arguments", {{"track", e["track"]}, {"from", e["from"]}, {"to", e["to"]}, {"amount", e["amount"]}}},
+			                   {"why", e["why"]}};
+			if (f.contains ("band"))
+				f["experiment"]["arguments"]["band"] = f["band"];
+		}
+	}
+	json checked = json::array ({"clipping per bar of the mix", "stereo correlation per bar of the mix"});
+	if (withTracks)
+		checked.push_back ("competition in a frequency band where the given tracks sound at the same time");
+	json out = {{"from", tm.format (r.from)}, {"to", tm.format (r.to)},
+	            {"mix", {{"file", r.file}, {"integrated_lufs", mixRes["loudness"]["integrated_lufs"]}, {"peak_dbfs", mixRes["level"]["peak_dbfs"]}}},
+	            {"findings", res["findings"]},
+	            {"checked", checked},
+	            {"not_checked", json::array ({"tonal balance against a reference (compare_reference)", "arrangement, timing, tuning",
+	                                          "masking inside a single track"})}};
+	if (!withTracks)
+		out["hint"] = "tracks: [two or more tracks] also looks for band competition between them (one render each)";
+	if (res["more"].get<int> () > 0)
+		out["more"] = res["more"];
+	out["note"] = res["findings"].empty () ? "Nothing to report in what was checked; that is not a verdict on the mix."
+	                                       : "Findings are ordered by how much they stand out; each has a loop to listen to "
+	                                         "(listen.call sets the locators) and, where one track can be changed, a reversible "
+	                                         "experiment. Measured facts and suggestions are kept apart; the suggestions are judgment calls.";
+	return out;
+}
+
+/** one reversible experiment: a section-local level dip on one track, measured on the mix before and after */
+static json tryMixExperiment (const json& a)
+{
+	auto tm = timeMap ();
+	if (!a.contains ("track") || !a.contains ("from") || !a.contains ("to"))
+		throw std::runtime_error ("track, from and to (or section): the passage to try it in");
+	double amount = a.value ("amount", -2.0);
+	if (!(amount >= -12 && amount <= -0.5))
+		throw std::runtime_error ("amount: a dip of -0.5 to -12 dB (a boost is not offered as an experiment)");
+	json range = {{"from", a["from"]}, {"to", a["to"]}};
+	std::string band = a.value ("band", std::string ());
+	tStages = 3;
+	tStage = 0;
+	auto measure = [&] (json& res) {
+		auto r = renderMix (range, tm, "wav");
+		Audio::Buffer b = Audio::read (r.file);
+		res = Audio::analyze (b);
+		res["file"] = r.file;
+		++tStage;
+		return b;
+	};
+	json resB, resA;
+	Audio::Buffer before = measure (resB);
+	throwIfCancelled ();
+	json lane = gestureLane ({{"track", a["track"]}, {"gesture", "dip"}});
+	json laneBefore = autoLaneBefore (lane);
+	json g = runDirect ("automation_gesture", {{"track", a["track"]}, {"gesture", "dip"}, {"from", a["from"]}, {"to", a["to"]}, {"amount", amount}, {"apply", true}});
+	json after;
+	Audio::Buffer afterBuf;
+	try
+	{
+		throwIfCancelled ();
+		afterBuf = measure (resA);
+	}
+	catch (...)
+	{ // not measured: the dip is written back out, so a cancelled or failed experiment leaves nothing behind
+		json rec = json::object ();
+		autoLaneAfter (lane, laneBefore, g.value ("written", json::object ()), rec);
+		for (auto& c : rec.value ("selective", json::array ()))
+			try
+			{
+				runDirect (c["tool"], c["arguments"]);
+			}
+			catch (const std::exception&)
+			{
+			}
+		throw;
+	}
+	json cmp = Audio::compare (before, resB, afterBuf, resA);
+	auto bandLevel = [&] (const json& res) -> json {
+		for (auto& b : res["spectrum"]["bands"])
+			if (b.value ("band", "") == band)
+				return b["level_db"];
+		return nullptr;
+	};
+	json measured = {{"loudness_change_lu", cmp.value ("loudness_lu", json ())},
+	                 {"mix_before", {{"file", resB["file"]}, {"integrated_lufs", resB["loudness"]["integrated_lufs"]}}},
+	                 {"mix_after", {{"file", resA["file"]}, {"integrated_lufs", resA["loudness"]["integrated_lufs"]}}},
+	                 {"difference_db", cmp.value ("difference_db", json ())}};
+	if (!band.empty ())
+		measured["band"] = {{"band", band}, {"before_db", bandLevel (resB)}, {"after_db", bandLevel (resA)}};
+	json out = {{"experiment", {{"kind", "dip"}, {"track", a["track"]}, {"from", tm.format (tm.parsePosition (a["from"]))}, {"to", tm.format (tm.parsePosition (a["to"]))},
+	                            {"amount_db", amount}}},
+	            {"written", g.value ("written", json ())},
+	            {"measured", measured},
+	            {"listen", listenLoop (tm, a["from"], a["to"], 1, 1)},
+	            {"decide", {{"keep", "nothing to do: the dip stays"},
+	                        {"discard", "revert_changes with this answer's change_set: the volume lane goes back as it was (inside begin_changes that is the whole named set)"}}},
+	            {"limits", json::array ({"a dip lowers the whole track in this passage, in every band, not only where it competed",
+	                                     "the numbers say what changed in the mix, not whether it sounds better: listen to the loop"})}};
+	for (const char* k : {"lane_created", "read", "verified"})
+		if (g.contains (k))
+			out[k] = g[k];
+	return out;
+}
+
 static const std::map<std::string, Recovery>& recoveries ()
 {
 	static const std::map<std::string, Recovery> m = {
@@ -4379,6 +4597,11 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      autoLaneAfter (gestureLane (a), b, out["written"], rec);
 	      }}},
+	    {"try_mix_experiment", // a dip on the volume lane, like an applied automation_gesture
+	     {[] (const json& a) { return autoLaneBefore (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}})); },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      autoLaneAfter (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}}), b, out.value ("written", json::object ()), rec);
+	      }}},
 	    {"tune_to_target", // mixer and plug-in values are not undo steps: the old value is put back with its setter
 	     {[] (const json& a) { return json {{"value", tuneControl (a).read ()}}; },
 	      [] (const json& a, const json& b, const json& out, json& rec) {
@@ -4457,7 +4680,7 @@ static std::string stringArg (const json& a, const char* key);
     cursor, playing and stopping (listening), dry runs and a revert plan without confirm only read. */
 static bool changesProject (const Tool& t, const json& a)
 {
-	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status", "capture_mix_setup",
+	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status", "capture_mix_setup", "review_mix",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;
@@ -4654,7 +4877,7 @@ static json setJson (const ChangeSet& c, bool details)
 }
 
 /** Called for every call that can change the project, after it ran. */
-static void recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter)
+static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter)
 {
 	ChangeRecord r;
 	r.time = nowIso ();
@@ -4748,6 +4971,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			ev["change_set_name"] = set->name;
 		Events::emit ("project.edited", ev, r.client, r.connection);
 	}
+	std::string setId = set->id;
 	gHistory.push_back (std::move (r));
 	while (gHistory.size () > 500)
 		gHistory.pop_front ();
@@ -4757,6 +4981,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			gOpenSet.erase (gSets.front ().connection);
 		gSets.pop_front ();
 	}
+	return setId;
 }
 
 static json beginChanges (const json& a)
@@ -5388,7 +5613,7 @@ static json revertChanges (const json& a)
 				item.calls.push_back ({{"tool", "#delete_track_if_ours"}, {"arguments", {{"track", r.result["id"]}}}});
 				item.why = whyNotUndo + "; the track is deleted only if nothing but this change set's parts are on it";
 			}
-			else if ((r.tool == "write_automation" || r.tool == "automation_gesture") && r.recovery.contains ("selective"))
+			else if ((r.tool == "write_automation" || r.tool == "automation_gesture" || r.tool == "try_mix_experiment") && r.recovery.contains ("selective"))
 			{ // automation points: undo is unsafe, but the lane can be put back as it was if nobody changed it since (the
 			  // event stream says that something was edited, not which parameter: the lane itself is compared)
 				if (stillAsLeft (r))
@@ -6211,7 +6436,14 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		std::string kind = r.isError ? "" : r.structured.value ("recovery", json::object ()).value ("kind", "");
 		// a refused call, a dry run, a call that only read or changed nothing are not changes
 		if (!dry && ((!r.isError && !kind.empty () && kind != "unchanged") || (r.isError && steps > 0)))
-			recordChange (*it, called, r, steps, afterSnap, haveAfter);
+		{
+			std::string setId = recordChange (*it, called, r, steps, afterSnap, haveAfter);
+			if (name == "try_mix_experiment" && !r.isError)
+			{ // the experiment is decided by its change set: keep it, or revert_changes with this id
+				r.structured["change_set"] = setId;
+				r.text = r.structured.dump (1);
+			}
+		}
 	}
 	if (changes)
 		Events::afterClientChange (); // what Cubase reports about this change is the client's, not the user's
