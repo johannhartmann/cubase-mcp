@@ -4197,7 +4197,7 @@ static json tuneToTarget (const json& a)
 		throw std::runtime_error ("tolerance must be > 0");
 	const int budget = std::clamp (a.value ("max_renders", 6), 1, 16);
 	const bool mixCompare = a.value ("compare_mix", false);
-	std::string spreadMode = a.value ("render_spread", std::string ("auto"));
+	std::string spreadMode = a.value ("render_spread", std::string ("stored"));
 	if (!a.contains ("render_spread") && a.contains ("repeat_baseline")) // the older form
 		spreadMode = a["repeat_baseline"].is_boolean () && a["repeat_baseline"].get<bool> () ? "measure" : "off";
 	if (spreadMode != "auto" && spreadMode != "stored" && spreadMode != "measure" && spreadMode != "off")
@@ -7274,8 +7274,9 @@ t.push_back ({"list_presets",
 	              "a response that is not monotone, cancellation, a hand move of the control or another project. Every "
 	              "render counts against max_renders (default 6): the baseline, a repeat of it for the render spread and "
 	              "compare_mix (the full mix before and after). render_spread: a stored measure_render_variation baseline "
-	              "of the same passage and project state is reused for free; otherwise (auto) the baseline is rendered "
-	              "twice when the budget still leaves 3 trials, and kept as a baseline. A tolerance below the spread is "
+	              "of the same passage and project state is reused for free (stored, the default: never an extra render; "
+	              "without a matching baseline the spread stays unknown and the answer says so); auto renders the baseline "
+	              "twice when no stored one matches and the budget still leaves 3 trials, and keeps it as a baseline. A tolerance below the spread is "
 	              "reported and the result is then not called verified. The answer has the trace, the planned and used "
 	              "renders, the best result, the final value read back and whether the target was verified. Not reached: the "
 	              "control goes back (keep_best keeps the closest); cancelled or failed: it goes back if it still holds "
@@ -7295,8 +7296,8 @@ t.push_back ({"list_presets",
 	                    {"range", {{"type", "array"}, {"items", {{"type", "number"}}}, {"description", "[lowest, highest] the control may take (its unit)"}}},
 	                    {"max_renders", integer ("Every render counts (default 6, at most 16)")},
 	                    {"render_spread", oneOf ({"auto", "stored", "measure", "off"},
-	                                             "How the normal render variation is known. auto (default): a matching stored baseline, else one "
-	                                             "repeat render if the budget leaves 3 trials; stored: never an extra render; measure: always one "
+	                                             "How the normal render variation is known. stored (default): a matching stored baseline, never an "
+	                                             "extra render; auto: else one repeat render if the budget leaves 3 trials; measure: always one "
 	                                             "repeat render; off")},
 	                    {"repeat_baseline", boolean ("Older form: true = render_spread measure, false = off")},
 	                    {"compare_mix", boolean ("Render the full mix before and after (two more renders)")},

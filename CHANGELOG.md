@@ -406,10 +406,10 @@ A review of what the tools answer and do (not whether they hold up) found these,
   measured; stops on convergence, silence, budget, an unreachable target (range limit or saturation), a response
   that is not monotone, cancellation, a hand move of the control or another project. Trace, best result, final
   value read back and verified flag; not reached or interrupted puts back only what the trial still owns.
-- `tune_to_target` uses the stored render-variation baselines of issue #54: `render_spread` auto (default) reuses
-  a baseline of the same project, range, tracks, routing and notes without a render, otherwise renders the baseline
-  twice when the budget still leaves three trials and stores that as a baseline; `stored`, `measure` and `off` as
-  alternatives (`repeat_baseline` stays as the older form). The plan of renders is in the answer, stored baselines
+- `tune_to_target` uses the stored render-variation baselines of issue #54: `render_spread` stored (default) reuses
+  a baseline of the same project, range, tracks, routing and notes without a render and never renders extra (without
+  one the spread is reported as unknown); `auto` renders the baseline twice when no stored one matches and the budget
+  still leaves three trials, and stores that as a baseline; `measure` and `off` as further alternatives (`repeat_baseline` stays as the older form). The plan of renders is in the answer, stored baselines
   passed over are listed with why, and a tolerance below the render spread is said and the result not called
   verified (issue #60).
 - Mix setups (issue #61): `capture_mix_setup` saves selected channels as a versioned local recipe (level, pan,
