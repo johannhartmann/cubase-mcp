@@ -5,6 +5,7 @@
 #include "cubase_abi.h"
 #include "abi_resolver.h"
 #include "compat.h"
+#include "automation_shapes.h"
 
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -3459,7 +3460,7 @@ Steinberg::Vst::IEditController* editControllerOf (void* v, int32& index)
 }
 
 /** Name and units from the plug-in itself (IEditController::getParameterInfo). */
-bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readOnly = nullptr)
+bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readOnly = nullptr, int64_t* paramId = nullptr, int32* steps = nullptr)
 {
 	int32 index = -1;
 	auto* ec = editControllerOf (v, index);
@@ -3478,10 +3479,14 @@ bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readO
 	units = str (info.units);
 	if (readOnly)
 		*readOnly = (info.flags & Steinberg::Vst::ParameterInfo::kIsReadOnly) != 0; // meters, displays
+	if (paramId)
+		*paramId = info.id; // the plug-in's own, stable parameter identifier (VST3 ParamID)
+	if (steps)
+		*steps = info.stepCount;
 	return !title.empty ();
 }
 
-struct Param { int index; void* value; std::string title, units; bool readOnly = false; };
+struct Param { int index; void* value; std::string title, units; bool readOnly = false; int64_t id = -1; int32 steps = 0; };
 
 std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts")
 {
@@ -3497,7 +3502,7 @@ std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts")
 		bool viaVst3 = false;
 		try
 		{
-			viaVst3 = vst3ParamInfo (v, p.title, p.units, &p.readOnly);
+			viaVst3 = vst3ParamInfo (v, p.title, p.units, &p.readOnly, &p.id, &p.steps);
 		}
 		catch (const std::exception&) // a field not found in this build: use Cubase's own copy below
 		{
@@ -3519,6 +3524,8 @@ json paramJson (const Param& p)
 		j["units"] = p.units;
 	if (p.readOnly)
 		j["read_only"] = true; // a meter or display: the plug-in sets it, a write has no effect
+	if (p.id >= 0)
+		j["param_id"] = p.id;
 	return j;
 }
 
@@ -4896,7 +4903,8 @@ json setSidechain (const json& args)
 }
 
 //------------------------------------------------------------------------
-// Automation of volume, pan and mute
+// Automation: volume, pan and mute lanes. Send levels and plug-in parameters are resolved and checked as targets
+// (issue #57), but their lanes cannot be found or created yet (IAutomation::trackFor is known for 0..2 only).
 //------------------------------------------------------------------------
 namespace {
 
@@ -4940,13 +4948,198 @@ int kindOf (const std::string& p)
 	throw std::runtime_error ("param must be volume, pan or mute");
 }
 
+const char* const kNoLane =
+    "cubase-mcp cannot yet find or create the automation lane of a send or plug-in parameter on this Cubase build: the "
+    "only lane access it knows (IAutomation::trackFor) covers volume, pan and mute. Nothing was changed and no lane was "
+    "created; automation is never imitated with timed parameter writes. For a static value use set_send or "
+    "set_plugin_params; for a curve, draw the lane in Cubase.";
+
+/** A send or an insert plug-in parameter of a track as an automation target, checked: the send must be routed, the
+ *  slot must hold a plug-in, the parameter must exist once, be writable, and match what the caller expects
+ *  (destination, plugin, param_id), so a stale target is refused. */
+json describeTarget (Node& t, const json& tg)
+{
+	void* ctl = channelController (t);
+	if (!ctl)
+		throw std::runtime_error ("track '" + Session::name (t.po) + "' has no audio channel");
+	std::string kind = tg.value ("kind", "");
+	json d = {{"kind", kind}, {"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}};
+	if (kind == "send")
+	{
+		int slot = 0;
+		std::string want = tg.contains ("destination") && tg["destination"].is_string () ? lower (tg["destination"].get<std::string> ()) : "";
+		auto destOf = [&] (int n) -> std::string {
+			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
+			return bus && vcall<int32> (bus, MixSlot::GetValue) != 0 ? valueString (bus) : "";
+		};
+		auto matches = [&] (const std::string& dest) {
+			std::string l = lower (dest);
+			size_t dash = l.find (" - ");
+			return l == want || (dash != std::string::npos && l.substr (dash + 3) == want);
+		};
+		if (tg.contains ("slot"))
+		{
+			if (!tg["slot"].is_number_integer () || tg["slot"].get<int> () < 1 || tg["slot"].get<int> () > kMaxSends)
+				throw std::runtime_error ("target.slot: send 1.." + std::to_string (kMaxSends));
+			slot = tg["slot"].get<int> ();
+			std::string dest = destOf (slot);
+			if (dest.empty ())
+				throw std::runtime_error ("send " + std::to_string (slot) + " of '" + Session::name (t.po) + "' is not routed (no destination)");
+			if (!want.empty () && !matches (dest))
+				throw std::runtime_error ("stale target: send " + std::to_string (slot) + " of '" + Session::name (t.po) + "' now goes to '" + dest +
+				                          "', not '" + tg["destination"].get<std::string> () + "'. Nothing was changed.");
+		}
+		else if (!want.empty ())
+		{
+			std::vector<int> hits;
+			for (int n = 1; n <= kMaxSends; ++n)
+				if (std::string dest = destOf (n); !dest.empty () && matches (dest))
+					hits.push_back (n);
+			if (hits.empty ())
+				throw std::runtime_error ("no send of '" + Session::name (t.po) + "' goes to '" + tg["destination"].get<std::string> () + "'");
+			if (hits.size () > 1)
+				throw std::runtime_error ("ambiguous target: sends " + std::to_string (hits[0]) + " and " + std::to_string (hits[1]) + " both go to '" +
+				                          tg["destination"].get<std::string> () + "'; give target.slot");
+			slot = hits[0];
+		}
+		else
+			throw std::runtime_error ("a send target needs slot or destination");
+		void* bus = lookupValue (ctl, sendName (slot, "outputBus"), "VSTBusValue");
+		json sj = sendJson (ctl, slot, bus);
+		d["slot"] = slot;
+		d["destination"] = sj["destination"];
+		d["on"] = sj.value ("on", json ());
+		d["value"] = sj.value ("volume_db", json ());
+		d["unit"] = "dB";
+		d["range"] = {"-inf", 6};
+		d["label"] = "send " + std::to_string (slot) + " of '" + Session::name (t.po) + "' to '" + sj["destination"].get<std::string> () + "'";
+		return d;
+	}
+	if (kind == "plugin")
+	{
+		int slot = 0;
+		std::string wantPlugin = tg.contains ("plugin") && tg["plugin"].is_string () ? lower (tg["plugin"].get<std::string> ()) : "";
+		auto pluginIn = [&] (int n) -> std::string {
+			void* et = effectType (ctl, n);
+			return et && vcall<int32> (et, MixSlot::GetValue) > 0 ? valueString (et) : "";
+		};
+		auto pluginMatches = [&] (const std::string& name) { return lower (name) == wantPlugin || lower (name).find (wantPlugin) != std::string::npos; };
+		if (tg.contains ("slot"))
+		{
+			if (!tg["slot"].is_number_integer () || tg["slot"].get<int> () < 1 || tg["slot"].get<int> () > FxSlot::MaxInsertSlots)
+				throw std::runtime_error ("target.slot: insert slot 1.." + std::to_string (FxSlot::MaxInsertSlots));
+			slot = tg["slot"].get<int> ();
+			std::string name = pluginIn (slot);
+			if (name.empty ())
+				throw std::runtime_error ("insert slot " + std::to_string (slot) + " of '" + Session::name (t.po) + "' is empty");
+			if (!wantPlugin.empty () && !pluginMatches (name))
+				throw std::runtime_error ("stale target: insert slot " + std::to_string (slot) + " now holds '" + name + "', not '" +
+				                          tg["plugin"].get<std::string> () + "'. Nothing was changed.");
+		}
+		else if (!wantPlugin.empty ())
+		{
+			std::vector<int> hits;
+			for (int n = 1; n <= FxSlot::MaxInsertSlots; ++n)
+				if (std::string name = pluginIn (n); !name.empty () && pluginMatches (name))
+					hits.push_back (n);
+			if (hits.empty ())
+				throw std::runtime_error ("no insert of '" + Session::name (t.po) + "' is '" + tg["plugin"].get<std::string> () + "'");
+			if (hits.size () > 1)
+				throw std::runtime_error ("ambiguous target: insert slots " + std::to_string (hits[0]) + " and " + std::to_string (hits[1]) + " both hold '" +
+				                          tg["plugin"].get<std::string> () + "'; give target.slot");
+			slot = hits[0];
+		}
+		else
+			throw std::runtime_error ("a plug-in target needs slot or plugin");
+		auto params = paramsOf (ctl, slot);
+		const Param* p = nullptr;
+		if (tg.contains ("param_id"))
+		{
+			for (auto& x : params)
+				if (x.id >= 0 && tg["param_id"].is_number_integer () && x.id == tg["param_id"].get<int64_t> ())
+					p = &x;
+			if (!p)
+				throw std::runtime_error ("stale target: '" + pluginIn (slot) + "' in slot " + std::to_string (slot) + " has no parameter id " + tg["param_id"].dump () +
+				                          " (another plug-in or version?). Nothing was changed.");
+		}
+		else if (tg.contains ("index"))
+		{
+			for (auto& x : params)
+				if (tg["index"].is_number_integer () && x.index == tg["index"].get<int> ())
+					p = &x;
+			if (!p)
+				throw std::runtime_error ("no parameter index " + tg["index"].dump () + " in insert slot " + std::to_string (slot));
+		}
+		else if (tg.contains ("param") && tg["param"].is_string ())
+		{
+			std::string n = lower (tg["param"].get<std::string> ());
+			std::vector<const Param*> exact, partial;
+			for (auto& x : params)
+			{
+				if (lower (x.title) == n)
+					exact.push_back (&x);
+				else if (!n.empty () && lower (x.title).find (n) != std::string::npos)
+					partial.push_back (&x);
+			}
+			auto& use = exact.empty () ? partial : exact;
+			if (use.empty ())
+				throw std::runtime_error ("no parameter '" + tg["param"].get<std::string> () + "' in '" + pluginIn (slot) + "' (get_plugin_params lists them)");
+			if (use.size () > 1)
+				throw std::runtime_error ("ambiguous target: '" + tg["param"].get<std::string> () + "' matches '" + use[0]->title + "' and '" + use[1]->title +
+				                          "'; give target.index or target.param_id");
+			p = use[0];
+		}
+		else
+			throw std::runtime_error ("a plug-in target needs param (name), index or param_id");
+		if (p->readOnly)
+			throw std::runtime_error ("parameter '" + p->title + "' is read-only (a meter or display); it cannot be automated");
+		json pj = paramJson (*p);
+		d["slot"] = slot;
+		d["plugin"] = pluginIn (slot);
+		d["index"] = p->index;
+		if (p->id >= 0)
+			d["param_id"] = p->id;
+		d["name"] = p->title;
+		d["value"] = pj["value"];
+		d["normalized"] = pj["normalized"];
+		if (!p->units.empty ())
+			d["unit"] = p->units;
+		if (p->steps > 0)
+			d["steps"] = p->steps;
+		d["range"] = {0, 1};
+		d["label"] = "'" + p->title + "' of " + d["plugin"].get<std::string> () + " (insert " + std::to_string (slot) + ") on '" + Session::name (t.po) + "'";
+		return d;
+	}
+	throw std::runtime_error ("target.kind must be volume, pan, mute, send or plugin");
+}
+
+/** The lane parameter of a call: 'param', or target.kind for volume, pan and mute. A send or plug-in target is
+ *  checked first (stale, ambiguous, read-only) and then refused, without creating a lane. */
+std::string laneParam (Session& s, const json& args)
+{
+	if (!args.contains ("target"))
+		return args.value ("param", "volume");
+	const json& tg = args["target"];
+	if (!tg.is_object () || !tg.contains ("kind") || !tg["kind"].is_string ())
+		throw std::runtime_error ("target: an object with kind volume, pan, mute, send or plugin");
+	std::string k = tg["kind"];
+	if (k == "volume" || k == "pan" || k == "mute")
+	{
+		if (args.contains ("param") && args["param"] != k)
+			throw std::runtime_error ("param and target.kind disagree");
+		return k;
+	}
+	json d = describeTarget (s.track (args.value ("track", json ())), tg);
+	throw std::runtime_error ("the target is valid (" + d.value ("label", std::string ()) + "), but " + kNoLane);
+}
+
 AutoTarget autoTarget (Session& s, const json& args, bool create)
 {
 	AutoTarget a;
 	a.track = &s.track (args.value ("track", json ()));
 	if (!stripOf (*a.track, a.strip))
 		throw std::runtime_error ("track '" + Session::name (a.track->po) + "' has no audio channel (MIDI tracks: use write_controllers)");
-	a.kind = kindOf (args.value ("param", "volume"));
+	a.kind = kindOf (laneParam (s, args));
 	if (void* ctl = channelController (*a.track))
 		a.readEnable = lookupValue (ctl, "readEnable", nullptr);
 	void* itrack = iface (a.track->po, "Steinberg::ITrack");
@@ -4967,10 +5160,10 @@ json fromNorm (const AutoTarget& a, double n)
 	if (a.kind == 0)
 	{
 		float db = vcall<float> (a.strip.volume, AutoSlot::PositionToDb, (float)n); // normalized fader position
-		return db <= -254.0f ? json ("-inf") : json (std::round (db * 10.0) / 10.0);
+		return db <= -254.0f ? json ("-inf") : json (tExact ? (double)db : std::round (db * 10.0) / 10.0);
 	}
 	if (a.kind == 1)
-		return std::round ((n - 0.5) * 200.0);
+		return tExact ? (n - 0.5) * 200.0 : std::round ((n - 0.5) * 200.0);
 	return n >= 0.5;
 }
 
@@ -4986,8 +5179,28 @@ double toNorm (const AutoTarget& a, const json& v)
 		return std::clamp ((double)vcall<float> (a.strip.volume, AutoSlot::DbToPosition, (float)db), 0.0, 1.0);
 	}
 	if (a.kind == 1)
+	{
+		if (!v.is_number ())
+			throw std::runtime_error ("pan: a number -100..100");
 		return std::clamp (0.5 + v.get<double> () / 200.0, 0.0, 1.0);
+	}
+	if (!v.is_boolean () && !v.is_number ())
+		throw std::runtime_error ("mute: true or false");
 	return (v.is_boolean () ? v.get<bool> () : v.get<double> () != 0) ? 1.0 : 0.0;
+}
+
+/** the channel's current static value, normalized (what the lane would anchor) */
+double currentNorm (const AutoTarget& a)
+{
+	if (a.kind == 0)
+	{
+		if (vcall<float> (a.strip.volume, MixSlot::GetGain) <= 0.0f)
+			return 0.0;
+		return std::clamp ((double)vcall<float> (a.strip.volume, AutoSlot::DbToPosition, (float)gainToDb (vcall<float> (a.strip.volume, MixSlot::GetGain))), 0.0, 1.0);
+	}
+	if (a.kind == 1)
+		return a.strip.pan ? (double)vcall<float> (a.strip.pan, MixSlot::GetNormalized) : 0.5;
+	return a.strip.mute && vcall<int32> (a.strip.mute, MixSlot::GetValue) != 0 ? 1.0 : 0.0;
 }
 
 struct AutoPoint { FUnknown* po; double t, norm; };
@@ -5011,11 +5224,120 @@ std::vector<AutoPoint> pointsOf (Session& s, FUnknown* lane)
 	return v;
 }
 
+std::vector<Automation::Point> curveOf (const std::vector<AutoPoint>& pts)
+{
+	std::vector<Automation::Point> c;
+	for (auto& p : pts)
+		c.push_back ({p.t, p.norm});
+	return c;
+}
+
+const char* paramName (int kind) { return kind == 0 ? "volume" : kind == 1 ? "pan" : "mute"; }
+
+json laneInfo (const AutoTarget& a)
+{
+	if (a.kind == 0)
+		return {{"unit", "dB"}, {"range", {"-inf", 6}}};
+	if (a.kind == 1)
+		return {{"unit", "pan"}, {"range", {-100, 100}}};
+	return {{"unit", "on/off"}};
+}
+
+/** one tick (1/480 beat) before / after a time, in seconds: where a guard goes when the shape has a point at the edge */
+double tickBefore (const TimeMap& tm, double t) { return t - tm.beatsToSeconds (tm.secondsToBeats (t) - 1.0 / 480.0); }
+double tickAfter (const TimeMap& tm, double t) { return tm.beatsToSeconds (tm.secondsToBeats (t) + 1.0 / 480.0) - t; }
+
 } // namespace
+
+json automationTargets (const json& args)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		AutoTarget a;
+		a.track = &t;
+		void* ctl = channelController (t);
+		if (!ctl || !stripOf (t, a.strip))
+			throw std::runtime_error ("track '" + Session::name (t.po) + "' has no audio channel (MIDI tracks: get_controllers / write_controllers)");
+		a.readEnable = lookupValue (ctl, "readEnable", nullptr);
+		a.automation = vcall<void*> (iface (t.po, "Steinberg::ITrack"), AutoSlot::Automation);
+		if (!a.automation)
+			throw std::runtime_error ("internal: track has no automation");
+		json lanes = json::array ();
+		for (int k = 0; k < 3; ++k)
+		{
+			a.kind = k;
+			void* at = vcall<void*> (a.automation, AutoSlot::TrackFor, (int32)k, (int32)0); // look only, never create
+			FUnknown* lane = at ? (FUnknown*)Introspect::subobject (at, "Steinberg::IProjectObject2") : nullptr;
+			json l = {{"target", {{"kind", paramName (k)}}}, {"value", fromNorm (a, currentNorm (a))}, {"lane", lane != nullptr}, {"writable", true}};
+			l.update (laneInfo (a));
+			if (lane)
+				l["points"] = pointsOf (s, lane).size ();
+			lanes.push_back (l);
+		}
+		json sends = json::array ();
+		for (int n = 1; n <= kMaxSends; ++n)
+		{
+			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
+			if (!bus)
+				break;
+			if (vcall<int32> (bus, MixSlot::GetValue) == 0)
+				continue;
+			json sj = sendJson (ctl, n, bus);
+			sends.push_back ({{"target", {{"kind", "send"}, {"slot", n}, {"destination", sj["destination"]}}},
+			                  {"value", sj.value ("volume_db", json ())},
+			                  {"on", sj.value ("on", json ())},
+			                  {"unit", "dB"},
+			                  {"range", {"-inf", 6}},
+			                  {"writable", false}});
+		}
+		std::string filter = lower (args.value ("filter", ""));
+		int limit = std::clamp (args.value ("limit", 24), 1, 512);
+		json plugins = json::array ();
+		for (auto& ins : insertsJson (ctl))
+		{
+			int slot = ins["slot"];
+			json ps = json::array ();
+			int more = 0;
+			for (auto& p : paramsOf (ctl, slot))
+			{
+				if (p.readOnly || p.title.empty () || (!filter.empty () && lower (p.title).find (filter) == std::string::npos))
+					continue;
+				if ((int)ps.size () >= limit)
+				{
+					++more;
+					continue;
+				}
+				json j = {{"index", p.index}, {"name", p.title}, {"value", valueString (p.value)}};
+				if (p.id >= 0)
+					j["param_id"] = p.id;
+				if (!p.units.empty ())
+					j["unit"] = p.units;
+				ps.push_back (j);
+			}
+			json pl = {{"slot", slot}, {"plugin", ins["plugin"]}, {"params", ps}, {"writable", false},
+			           {"target", {{"kind", "plugin"}, {"slot", slot}, {"plugin", ins["plugin"]}}}};
+			if (more)
+				pl["more_params"] = more;
+			plugins.push_back (pl);
+		}
+		a.kind = 0;
+		return json {{"track", Session::name (t.po)},
+		             {"track_id", idOf ("trk_", t.po)},
+		             {"read", readState (a)},
+		             {"lanes", lanes},
+		             {"sends", sends},
+		             {"plugins", plugins},
+		             {"limits", std::string ("writable: true = get_automation / write_automation can read and write the lane. Sends and plug-in "
+		                                     "parameters are listed as targets with their identity (slot, destination, plug-in, param_id) "
+		                                     "and current value, but ") + kNoLane}};
+	});
+}
 
 json getAutomation (const json& args, const TimeMap& tm)
 {
 	return run ([&] {
+		ExactScope exact (args);
 		Session s;
 		AutoTarget a = autoTarget (s, args, false);
 		double from = args.contains ("from") ? tm.parsePosition (args["from"]) : -1e18;
@@ -5023,12 +5345,19 @@ json getAutomation (const json& args, const TimeMap& tm)
 		json pts = json::array ();
 		for (auto& p : pointsOf (s, a.lane))
 			if (p.t >= from && p.t < to)
-				pts.push_back ({{"id", idOf ("aut_", p.po)}, {"pos", tm.format (p.t)}, {"value", fromNorm (a, p.norm)},
-				                {"normalized", std::round (p.norm * 10000.0) / 10000.0}});
-		json out = {{"track", Session::name (a.track->po)}, {"param", args.value ("param", "volume")},
-		            {"read", readState (a)}, {"points", pts}};
+			{
+				json j = {{"id", idOf ("aut_", p.po)}, {"pos", tm.format (p.t)}, {"value", fromNorm (a, p.norm)},
+				          {"normalized", tExact ? p.norm : std::round (p.norm * 10000.0) / 10000.0}};
+				if (tExact)
+					j["t"] = p.t; // seconds, unrounded: what a restore writes back
+				pts.push_back (j);
+			}
+		json out = {{"track", Session::name (a.track->po)}, {"param", paramName (a.kind)}, {"read", readState (a)}, {"points", pts}};
+		out.update (laneInfo (a));
 		if (a.lane)
 			out["lane"] = Session::name (a.lane);
+		else
+			out["static_value"] = fromNorm (a, currentNorm (a)); // without a lane the channel plays this value
 		return out;
 	});
 }
@@ -5040,6 +5369,8 @@ json writeAutomation (const json& args, const TimeMap& tm)
 		// the lane is created only once the input is known to be good: a refused call leaves no empty lane behind
 		// (Cubase has no undo step for creating one)
 		AutoTarget a = autoTarget (s, args, false);
+		const std::string param = paramName (a.kind);
+		const bool dryRun = args.value ("dry_run", false);
 		double base = tm.secondsToBeats (tm.parsePosition (args.value ("start", json (1))));
 		auto at = [&] (const json& e) {
 			if (e.contains ("pos"))
@@ -5049,8 +5380,15 @@ json writeAutomation (const json& args, const TimeMap& tm)
 		std::vector<std::pair<double, double>> pts; // seconds, normalized
 		for (auto& e : args.value ("points", json::array ()))
 		{
+			if (e.contains ("normalized"))
+			{
+				if (!e["normalized"].is_number () || e["normalized"].get<double> () < 0 || e["normalized"].get<double> () > 1)
+					throw std::runtime_error ("'normalized' is a number 0..1");
+				pts.push_back ({at (e), e["normalized"].get<double> ()});
+				continue;
+			}
 			if (!e.contains ("value"))
-				throw std::runtime_error ("each point needs a 'value'");
+				throw std::runtime_error ("each point needs a 'value' (or 'normalized')");
 			pts.push_back ({at (e), toNorm (a, e["value"])});
 		}
 		for (auto& r : args.value ("ramps", json::array ()))
@@ -5069,15 +5407,15 @@ json writeAutomation (const json& args, const TimeMap& tm)
 			for (int i = 0; i <= n; ++i)
 			{
 				double x = (double)i / n;
-				double y = curve == "exponential" ? x * x : curve == "logarithmic" ? std::sqrt (x) : curve == "sine" ? 0.5 - 0.5 * std::cos (M_PI * x) : x;
-				pts.push_back ({tm.beatsToSeconds (t0 + x * len), v0 + (v1 - v0) * y});
+				pts.push_back ({tm.beatsToSeconds (t0 + x * len), v0 + (v1 - v0) * Automation::shaped (curve, x)});
 			}
 		}
 		if (args.value ("remove_lane", false))
 		{ // the whole lane with its points, one undo step; "_if_empty" (revert) keeps a lane that has points
 			if (!pts.empty ())
 				throw std::runtime_error ("remove_lane cannot be combined with points or ramps");
-			const std::string param = args.value ("param", "volume");
+			if (dryRun)
+				throw std::runtime_error ("remove_lane has no dry run: get_automation shows the lane and its points");
 			json out = {{"track", Session::name (a.track->po)}, {"param", param}};
 			if (args.contains ("read") && args["read"].is_boolean ())
 			{
@@ -5105,81 +5443,505 @@ json writeAutomation (const json& args, const TimeMap& tm)
 			out["points_removed"] = n;
 			return out;
 		}
-		if (pts.empty () && args.contains ("read") && args["read"].is_boolean () && args.value ("mode", "add") == "add")
+		const bool replace = args.value ("mode", "add") == "replace";
+		const bool halfOpen = args.contains ("from") || args.contains ("to");
+		const bool clearRange = replace && pts.empty () && args.contains ("from") && args.contains ("to");
+		if (pts.empty () && !clearRange && args.contains ("read") && args["read"].is_boolean () && args.value ("mode", "add") == "add")
 		{ // only the read switch (R): what a revert uses to put it back
 			if (!a.lane)
-				throw std::runtime_error ("track '" + Session::name (a.track->po) + "' has no " + args.value ("param", "volume") + " automation lane");
+				throw std::runtime_error ("track '" + Session::name (a.track->po) + "' has no " + param + " automation lane");
+			if (dryRun)
+				return json {{"track", Session::name (a.track->po)}, {"param", param}, {"read", readState (a)}, {"read_after", args["read"]}, {"dry_run", true}};
 			bool was = readState (a);
 			setReadState (a, args["read"].get<bool> ());
 			return json {{"track", Session::name (a.track->po)}, {"lane", Session::name (a.lane)}, {"added", 0}, {"removed", 0},
 			             {"read", readState (a)}, {"read_before", was}};
 		}
-		if (pts.empty ())
-			throw std::runtime_error ("nothing to write: give points or ramps (or only 'read' to switch automation read)");
+		if (pts.empty () && !clearRange)
+			throw std::runtime_error ("nothing to write: give points or ramps (or only 'read' to switch automation read; mode replace "
+			                          "with from and to and no points clears that range)");
 		if (pts.size () > 20000)
 			throw std::runtime_error ("at most 20000 automation points per call");
-		const bool replace = args.value ("mode", "add") == "replace";
-		const bool halfOpen = args.contains ("from") || args.contains ("to");
+		if (clearRange && !a.lane)
+			throw std::runtime_error ("track '" + Session::name (a.track->po) + "' has no " + param + " automation lane to clear");
+		const bool keepOutside = replace && args.value ("keep_outside", true);
 		const double fromArg = args.contains ("from") ? tm.parsePosition (args["from"]) : 0;
 		const double toArg = args.contains ("to") ? tm.parsePosition (args["to"]) : 1e18;
+		std::sort (pts.begin (), pts.end (), [] (auto& x, auto& y) { return x.first < y.first; });
+		auto existing = pointsOf (s, a.lane);
+		std::vector<Automation::Point> shape;
+		for (auto& p : pts)
+			shape.push_back ({p.first, p.second});
+		// the interval that is replaced: [first, last] written point, or [from, to) / [from, end)
+		double from = shape.empty () ? fromArg : shape.front ().t, to = shape.empty () ? toArg : shape.back ().t;
+		if (args.contains ("from"))
+			from = fromArg;
+		if (halfOpen)
+			to = toArg;
+		if (replace && to < from)
+			throw std::runtime_error ("'to' is before 'from'");
+		Automation::Splice sp;
+		if (replace && keepOutside)
+			sp = Automation::splice (curveOf (existing), shape, from, to, tickBefore (tm, from), to < 1e17 ? tickAfter (tm, to) : 0, a.kind == 2, halfOpen);
+		else
+		{
+			sp.add = shape;
+			sp.from = shape.empty () ? from : shape.front ().t;
+			sp.to = shape.empty () ? to : shape.back ().t;
+			if (replace)
+				for (auto& p : existing)
+					if (p.t >= from - 1e-9 && (halfOpen ? p.t < to - 1e-9 : p.t <= to + 1e-9))
+						sp.remove.push_back ({p.t, p.norm});
+		}
+		// An empty lane holds its first point's value back to the project start. Anchor the channel's current value
+		// at the start so the written shape only changes from its first point on (what Cubase does when you draw
+		// into an empty lane).
+		json anchor;
+		double first = 1e18;
+		for (auto& p : sp.add)
+			first = std::min (first, p.t);
+		if (existing.empty () && !sp.add.empty () && first > 1e-6)
+		{
+			double n = currentNorm (a);
+			sp.add.insert (sp.add.begin (), Automation::Point {0.0, n, true});
+			anchor = {{"pos", tm.format (0.0)}, {"value", fromNorm (a, n)}};
+		}
+		size_t guards = 0;
+		for (auto& p : sp.add)
+			guards += p.guard;
+		guards -= anchor.is_null () ? 0 : 1;
+		const bool readBefore = readState (a);
+		const bool readAfter = args.contains ("read") ? args.value ("read", true) : true;
+		if (dryRun)
+		{ // the preview: what would be removed and added, with the values as the lane shows them; nothing changes
+			auto list = [&] (const std::vector<Automation::Point>& v, bool marks) {
+				json l = json::array ();
+				for (auto& p : v)
+				{
+					if (l.size () >= 64)
+						break;
+					json j = {{"pos", tm.format (p.t)}, {"value", fromNorm (a, p.v)}};
+					if (marks && p.guard)
+						j["keeps"] = p.t < 1e-6 && !anchor.is_null () ? "anchor: the current value before the first point" : "the existing curve outside the edited range";
+					l.push_back (j);
+				}
+				return l;
+			};
+			json out = {{"dry_run", true},
+			            {"track", Session::name (a.track->po)},
+			            {"param", param},
+			            {"lane", a.lane ? json (Session::name (a.lane)) : json (nullptr)},
+			            {"interval", {{"from", tm.format (sp.from)}, {"to", sp.to < 1e17 ? json (tm.format (sp.to)) : json ("end")}}},
+			            {"remove", list (sp.remove, false)},
+			            {"add", list (sp.add, true)},
+			            {"removed", sp.remove.size ()},
+			            {"added", sp.add.size ()},
+			            {"guards", guards},
+			            {"read_before", readBefore},
+			            {"read_after", readAfter},
+			            {"note", "Nothing was changed. The same call without dry_run writes exactly these points in one undo step."}};
+			if (!a.lane)
+				out["lane_created"] = "would be created (no undo step of its own; a revert removes it again while it is empty)";
+			if (sp.add.size () > 64 || sp.remove.size () > 64)
+				out["truncated"] = "the lists show the first 64 points";
+			return out;
+		}
 		const bool laneCreated = !a.lane;
 		if (laneCreated)
 			a = autoTarget (s, args, true);
 		auto ctx = s.context (a.lane);
-		// An empty lane holds its first point's value back to the project start. Anchor the
-		// channel's current value at the start so the written shape only changes from its
-		// first point on (what Cubase does when you draw into an empty lane).
-		json anchor;
-		auto existing = pointsOf (s, a.lane);
-		double first = 1e18;
-		for (auto& p : pts)
-			first = std::min (first, p.first);
-		if (existing.empty () && first > 1e-6)
-		{
-			double n = a.kind == 0 ? std::clamp ((double)vcall<float> (a.strip.volume, AutoSlot::DbToPosition, (float)gainToDb (vcall<float> (a.strip.volume, MixSlot::GetGain))), 0.0, 1.0)
-			         : a.kind == 1 ? (a.strip.pan ? (double)vcall<float> (a.strip.pan, MixSlot::GetNormalized) : 0.5)
-			                       : (a.strip.mute && vcall<int32> (a.strip.mute, MixSlot::GetValue) != 0 ? 1.0 : 0.0);
-			if (a.kind == 0 && vcall<float> (a.strip.volume, MixSlot::GetGain) <= 0.0f)
-				n = 0.0;
-			pts.push_back ({0.0, n});
-			anchor = {{"pos", tm.format (0.0)}, {"value", fromNorm (a, n)}};
-		}
 		Edit e (s);
 		int removed = 0;
-		if (replace)
-		{
-			double from = 1e18, to = -1e18;
-			for (auto& p : pts)
-				from = std::min (from, p.first), to = std::max (to, p.first);
-			if (args.contains ("from"))
-				from = fromArg;
-			if (halfOpen)
-				to = toArg;
-			for (auto& p : pointsOf (s, a.lane))
-				if (p.t >= from - 1e-9 && (halfOpen ? p.t < to - 1e-9 : p.t <= to + 1e-9))
+		for (auto& p : existing)
+			for (auto& r : sp.remove)
+				if (std::fabs (r.t - p.t) <= 1e-9 && r.v == p.norm)
+				{
 					e.remove (ctx, p.po), ++removed;
-		}
-		for (auto& p : pts)
+					break;
+				}
+		for (auto& p : sp.add)
 		{
 			FUnknown* obj = s.make (kParamEventCID);
 			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
 			void* cp = Introspect::subobject (obj, "Steinberg::ICurvePoint");
 			if (!po || !cp)
 				throw std::runtime_error ("internal: automation point interfaces missing");
-			vcall<int32> (po, Slot::SetStart, ctx, p.first, (FUnknown*)nullptr);
-			vcall<void> (cp, AutoSlot::SetValue, p.second);
+			vcall<int32> (po, Slot::SetStart, ctx, p.t, (FUnknown*)nullptr);
+			vcall<void> (cp, AutoSlot::SetValue, p.v);
 			e.insert (ctx, obj);
 		}
 		e.commit ("MCP: Automation");
-		const bool readBefore = readState (a);
 		if (args.contains ("read") || !readBefore)
-			setReadState (a, args.value ("read", true));
-		json out = {{"track", Session::name (a.track->po)}, {"lane", Session::name (a.lane)}, {"added", pts.size ()}, {"removed", removed},
-		            {"read", readState (a)}, {"read_before", readBefore}};
+			setReadState (a, readAfter);
+		// read the lane back: every written point there, every removed one gone, the rest as it was
+		auto now = pointsOf (s, a.lane);
+		auto expect = Automation::applied (curveOf (existing), sp);
+		size_t mismatch = 0;
+		if (now.size () != expect.size ())
+			mismatch = (size_t)std::abs ((long)now.size () - (long)expect.size ());
+		else
+			for (size_t i = 0; i < now.size (); ++i)
+				if (std::fabs (now[i].t - expect[i].t) > 5e-4 || std::fabs (now[i].norm - expect[i].v) > 1e-4)
+					++mismatch;
+		json out = {{"track", Session::name (a.track->po)}, {"param", param}, {"lane", Session::name (a.lane)}, {"added", sp.add.size ()}, {"removed", removed},
+		            {"read", readState (a)}, {"read_before", readBefore},
+		            {"interval", {{"from", tm.format (sp.from)}, {"to", sp.to < 1e17 ? json (tm.format (sp.to)) : json ("end")}}},
+		            {"verified", mismatch == 0}};
+		if (guards)
+			out["guards"] = guards; // points that keep the curve outside the edited range as it was
+		if (mismatch)
+			out["verify"] = "read back " + std::to_string (now.size ()) + " points where " + std::to_string (expect.size ()) +
+			                " were expected (" + std::to_string (mismatch) + " differ): check the lane in Cubase";
 		if (!anchor.is_null ())
 			out["anchor"] = anchor;
 		if (laneCreated)
 			out["lane_created"] = true; // Cubase has no undo step for it: a revert removes the lane once empty
+		return out;
+	});
+}
+
+//------------------------------------------------------------------------
+// Production gestures over musical ranges (issue #58): delay throw, reverb swell, filter rise or fall, level dip
+//------------------------------------------------------------------------
+namespace {
+
+bool nameHas (const std::string& name, std::initializer_list<const char*> words)
+{
+	std::string l = lower (name);
+	for (auto w : words)
+		if (l.find (w) != std::string::npos)
+			return true;
+	return false;
+}
+
+const std::initializer_list<const char*> kDelayWords = {"delay", "echo", "tape", "ping"};
+const std::initializer_list<const char*> kReverbWords = {"reverb", "verb", "room", "hall", "plate", "space", "chamber", "revelation"};
+
+/** The FX or group track a send's destination names (the longest track name inside the destination text). */
+Node* destinationTrack (Session& s, const std::string& dest)
+{
+	Node* best = nullptr;
+	size_t len = 0;
+	std::string l = lower (dest);
+	for (auto t : s.tracks ())
+	{
+		std::string n = Session::name (t->po);
+		if (n.size () > len && !n.empty () && l.find (lower (n)) != std::string::npos && channelController (*t))
+			best = t, len = n.size ();
+	}
+	return best;
+}
+
+/** The plausible targets of a gesture on a track when the caller names none: sends into a delay (throw) or a reverb
+ *  (swell), by the destination's name or the plug-ins on the destination channel; filter cutoff parameters of the
+ *  track's inserts (rise, fall). Each with why it was chosen. */
+json gestureCandidates (Session& s, Node& t, const std::string& kind)
+{
+	json out = json::array ();
+	void* ctl = channelController (t);
+	if (!ctl)
+		return out;
+	if (kind == "throw" || kind == "swell")
+	{
+		auto words = kind == "throw" ? kDelayWords : kReverbWords;
+		for (int n = 1; n <= kMaxSends; ++n)
+		{
+			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
+			if (!bus)
+				break;
+			if (vcall<int32> (bus, MixSlot::GetValue) == 0)
+				continue;
+			std::string dest = valueString (bus);
+			std::string why;
+			if (nameHas (dest, words))
+				why = "the destination's name";
+			else if (Node* d = destinationTrack (s, dest))
+				if (void* dctl = channelController (*d))
+					for (auto& ins : insertsJson (dctl))
+						if (nameHas (ins.value ("plugin", ""), words))
+						{
+							why = "'" + ins["plugin"].get<std::string> () + "' on " + Session::name (d->po);
+							break;
+						}
+			if (!why.empty ())
+				out.push_back ({{"target", {{"kind", "send"}, {"slot", n}, {"destination", dest}}}, {"why", why}});
+		}
+	}
+	else if (kind == "rise" || kind == "fall")
+	{
+		for (auto& ins : insertsJson (ctl))
+		{
+			int slot = ins["slot"];
+			for (auto& p : paramsOf (ctl, slot))
+			{
+				if (p.readOnly || p.title.empty ())
+					continue;
+				bool cutoff = nameHas (p.title, {"cutoff", "cut-off", "cut off"}) ||
+				              (nameHas (p.title, {"freq"}) && nameHas (ins.value ("plugin", ""), {"filter", "morph", "wah", "dual"}));
+				if (!cutoff)
+					continue;
+				json tg = {{"kind", "plugin"}, {"slot", slot}, {"plugin", ins["plugin"]}, {"index", p.index}};
+				if (p.id >= 0)
+					tg["param_id"] = p.id;
+				out.push_back ({{"target", tg}, {"why", "'" + p.title + "' of " + ins["plugin"].get<std::string> ()}});
+			}
+		}
+	}
+	return out;
+}
+
+} // namespace
+
+json automationGesture (const json& args, const TimeMap& tm)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		const std::string kind = args.value ("gesture", "");
+		if (kind != "throw" && kind != "swell" && kind != "rise" && kind != "fall" && kind != "dip")
+			throw std::runtime_error ("gesture must be throw (delay), swell (reverb), rise or fall (filter) or dip (level)");
+		if (!channelController (t))
+			throw std::runtime_error ("track '" + Session::name (t.po) + "' has no audio channel");
+		// --- the range: positions, or a part or audio event (a selected word, a phrase) -------------------------
+		double fromS, toS;
+		if (args.contains ("event"))
+		{
+			auto spans = eventSpans ();
+			auto it = spans.find (args["event"].is_string () ? args["event"].get<std::string> () : "");
+			if (it == spans.end ())
+				throw std::runtime_error ("no part or audio event " + args["event"].dump () + " (get_selection gives the selected ones)");
+			fromS = it->second.first, toS = it->second.second;
+		}
+		else
+		{
+			if (!args.contains ("from") || !args.contains ("to"))
+				throw std::runtime_error ("give the range: from and to (bars, \"bar.beat.sixteenth.tick\", markers), 'section', or 'event'");
+			fromS = tm.parsePosition (args["from"]), toS = tm.parsePosition (args["to"]);
+		}
+		if (!(toS > fromS))
+			throw std::runtime_error ("the range is empty: 'to' must be after 'from'");
+		// --- the target --------------------------------------------------------------------------------------
+		json target = args.value ("target", json ());
+		json candidates = json::array ();
+		if (target.is_null ())
+		{
+			if (kind == "dip")
+				target = {{"kind", "volume"}};
+			else
+			{
+				candidates = gestureCandidates (s, t, kind);
+				const char* what = kind == "throw" ? "a delay" : kind == "swell" ? "a reverb" : "a filter cutoff";
+				if (candidates.empty ())
+					throw std::runtime_error ("missing effect: '" + Session::name (t.po) + "' has no " +
+					                          (kind == "rise" || kind == "fall" ? std::string ("insert with a filter cutoff parameter")
+					                                                            : std::string ("send into ") + what) +
+					                          ". Add one (set_send to an FX channel with " + what + ", or set_insert), or name the target "
+					                          "(list_automation_targets).");
+				if (candidates.size () > 1)
+				{
+					std::string list;
+					for (auto& c : candidates)
+						list += (list.empty () ? "" : "; ") + c["target"].dump () + " (" + c["why"].get<std::string> () + ")";
+					throw std::runtime_error ("several targets are plausible for a " + kind + " on '" + Session::name (t.po) + "': " + list +
+					                          ". Pass the one you mean as 'target'.");
+				}
+				target = candidates[0]["target"];
+			}
+		}
+		if (!target.is_object () || !target.contains ("kind"))
+			throw std::runtime_error ("target: an object with kind (see list_automation_targets)");
+		const std::string tk = target.value ("kind", "");
+		json described;
+		Automation::Converter conv;
+		std::vector<Automation::Point> under; // beats, normalized
+		double baseNorm = 0;
+		bool laneTarget = tk == "volume" || tk == "pan";
+		std::function<json (double)> show; // normalized -> the value as the target shows it
+		AutoTarget a;
+		std::vector<AutoPoint> existing;
+		if (tk == "mute")
+			throw std::runtime_error ("a gesture shapes a continuous value: volume, pan, a send level or a plug-in parameter, not mute");
+		if (laneTarget)
+		{
+			json la = {{"track", args["track"]}, {"param", tk}};
+			a = autoTarget (s, la, false);
+			existing = pointsOf (s, a.lane);
+			for (auto& p : existing)
+				under.push_back ({tm.secondsToBeats (p.t), p.norm});
+			baseNorm = currentNorm (a);
+			described = {{"kind", tk}, {"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}, {"label", tk + " of '" + Session::name (t.po) + "'"}};
+			described.update (laneInfo (a));
+			show = [&] (double n) { return fromNorm (a, n); };
+			if (tk == "volume")
+			{
+				conv.toValue = [&] (double n) { return n <= 0 ? -INFINITY : (double)vcall<float> (a.strip.volume, AutoSlot::PositionToDb, (float)n); };
+				conv.toNorm = [&] (double v) {
+					return !std::isfinite (v) || v <= -120 ? 0.0 : std::clamp ((double)vcall<float> (a.strip.volume, AutoSlot::DbToPosition, (float)std::min (v, 6.0)), 0.0, 1.0);
+				};
+			}
+			else
+			{
+				conv.toValue = [] (double n) { return (n - 0.5) * 200.0; };
+				conv.toNorm = [] (double v) { return std::clamp (0.5 + v / 200.0, 0.0, 1.0); };
+			}
+		}
+		else
+		{
+			described = describeTarget (t, target); // stale, ambiguous and read-only targets are refused here
+			void* ctl = channelController (t);
+			if (tk == "send")
+			{
+				void* vol = lookupValue (ctl, sendName (described["slot"].get<int> (), "volume"), "VSTVolumeValue");
+				if (!vol)
+					throw std::runtime_error ("internal: the send has no level value");
+				conv.toValue = [vol] (double n) { return n <= 0 ? -INFINITY : (double)vcall<float> (vol, AutoSlot::PositionToDb, (float)n); };
+				conv.toNorm = [vol] (double v) {
+					return !std::isfinite (v) || v <= -120 ? 0.0 : std::clamp ((double)vcall<float> (vol, AutoSlot::DbToPosition, (float)std::min (v, 6.0)), 0.0, 1.0);
+				};
+				float g = vcall<float> (vol, MixSlot::GetGain);
+				baseNorm = g <= 0 ? 0.0 : conv.toNorm (gainToDb (g));
+				show = [conv] (double n) {
+					double db = conv.toValue (n);
+					return std::isfinite (db) && db > -254 ? json (std::round (db * 10.0) / 10.0) : json ("-inf");
+				};
+			}
+			else
+			{
+				baseNorm = described.value ("normalized", 0.0);
+				show = [] (double n) { return json (std::round (n * 10000.0) / 10000.0); };
+			}
+		}
+		// --- the shape ---------------------------------------------------------------------------------------
+		Automation::Gesture g;
+		g.kind = kind;
+		g.from = tm.secondsToBeats (fromS);
+		g.to = tm.secondsToBeats (toS);
+		g.attack = args.value ("attack", -1.0);
+		g.release = args.value ("release", -1.0);
+		g.curve = args.value ("curve", "");
+		g.resolution = args.value ("resolution", 0.25);
+		if (args.contains ("hold_until"))
+			g.holdUntil = tm.secondsToBeats (tm.parsePosition (args["hold_until"]));
+		if (args.contains ("level") == args.contains ("amount"))
+			throw std::runtime_error ("give 'level' (the value during the gesture: dB for volume and sends, -100..100 for pan, 0..1 for "
+			                          "a plug-in parameter) or 'amount' (an offset from the curve that is there, in the same unit)");
+		if (args.contains ("level"))
+		{
+			const json& lv = args["level"];
+			if (tk == "plugin")
+			{
+				if (!lv.is_number () || lv.get<double> () < 0 || lv.get<double> () > 1)
+					throw std::runtime_error ("level of a plug-in parameter: normalized 0..1 (get_plugin_params shows the normalized values)");
+				g.targetNorm = lv.get<double> ();
+			}
+			else if (tk == "pan")
+				g.targetNorm = conv.toNorm (lv.get<double> ());
+			else
+			{
+				double db = parseDb (lv);
+				if (db > 6.0)
+					throw std::runtime_error ("level: at most +6 dB");
+				g.targetNorm = conv.toNorm (db);
+			}
+		}
+		else
+		{
+			if (!args["amount"].is_number ())
+				throw std::runtime_error ("amount: a number (dB for volume and sends, pan units, normalized for a plug-in parameter)");
+			g.offset = args["amount"].get<double> ();
+		}
+		auto pts = Automation::gesturePoints (g, under, baseNorm, conv);
+		// spliced into the lane: the curve before and after the gesture stays exactly as it was
+		std::vector<Automation::Point> underS;
+		for (auto& p : existing)
+			underS.push_back ({p.t, p.norm});
+		std::vector<Automation::Point> shapeS;
+		for (auto& p : pts)
+			shapeS.push_back ({tm.beatsToSeconds (p.t), p.v});
+		double a0 = shapeS.front ().t, b0 = shapeS.back ().t;
+		auto sp = Automation::splice (underS, shapeS, a0, b0, tickBefore (tm, a0), tickAfter (tm, b0));
+		json points = json::array ();
+		for (auto& p : sp.add)
+		{
+			if (points.size () >= 64)
+				break;
+			json j = {{"pos", tm.format (p.t)}, {"value", show (p.v)}};
+			if (p.guard)
+				j["keeps"] = "the existing curve";
+			points.push_back (j);
+		}
+		const double preBars = args.value ("pre_roll_bars", 2.0), tailBars = args.value ("tail_bars", 2.0);
+		double lb = tm.secondsToBeats (fromS), rb = tm.secondsToBeats (sp.to);
+		double listenFrom = tm.barStartBeats (lb), listenTo = rb;
+		for (int i = 0; i < (int)std::ceil (preBars) && listenFrom > 0; ++i)
+			listenFrom = std::max (0.0, tm.barStartBeats (listenFrom - 1e-6));
+		for (int i = 0; i < (int)std::ceil (tailBars); ++i)
+			listenTo = tm.barStartBeats (listenTo + 1e-6) + tm.barLengthBeats (listenTo + 1e-6);
+		double afterEnd = tm.beatsToSeconds (tm.secondsToBeats (sp.to) + 1.0 / 480);
+		double underAfter = underS.empty () ? baseNorm : *Automation::valueAt (underS, afterEnd);
+		json out = {{"gesture", kind},
+		            {"target", described},
+		            {"range", {{"from", tm.format (fromS)}, {"to", tm.format (toS)}}},
+		            {"affects", {{"from", tm.format (sp.from)}, {"to", tm.format (sp.to)}}},
+		            {"points", points},
+		            {"underlying", laneTarget && !existing.empty () ? json ("the lane's curve (" + std::to_string (existing.size ()) + " points): the gesture rides on it")
+		                                                         : json ("the static value " + show (baseNorm).dump ())},
+		            {"after_end", {{"pos", tm.format (afterEnd)}, {"value", show (underAfter)}}},
+		            {"listen", {{"from", tm.format (tm.beatsToSeconds (listenFrom))},
+		                        {"to", tm.format (tm.beatsToSeconds (listenTo))},
+		                        {"why", "pre-roll and tail around the gesture, to hear it come in and leave; set them with locators and play"}}}};
+		if (sp.add.size () > 64)
+			out["truncated"] = std::to_string (sp.add.size ()) + " points, the first 64 shown";
+		if (!sp.remove.empty ())
+			out["replaces"] = std::to_string (sp.remove.size ()) + " existing points inside the gesture (the curve they drew is followed underneath)";
+		if (!candidates.empty ())
+			out["chosen_because"] = candidates[0]["why"];
+		if (!laneTarget)
+		{
+			out["can_apply"] = false;
+			out["why_not"] = std::string ("this is a preview only: ") + kNoLane;
+			if (tk == "send")
+				if (Node* d = destinationTrack (s, described.value ("destination", std::string ())))
+					out["alternative"] = {{"what", "the same gesture on the volume of the return channel '" + Session::name (d->po) +
+					                                   "': it changes the effect for every track that sends to it, not only for '" + Session::name (t.po) + "'"},
+					                      {"tool", "automation_gesture"},
+					                      {"arguments", {{"track", idOf ("trk_", d->po)}, {"gesture", kind}, {"target", {{"kind", "volume"}}}}}};
+			if (args.value ("apply", false))
+				throw std::runtime_error ("not applied: " + out["why_not"].get<std::string> () +
+				                          (out.contains ("alternative") ? " Alternative: " + out["alternative"]["what"].get<std::string> () + " (" +
+				                                                              out["alternative"]["arguments"].dump () + ")."
+				                                                        : std::string ()));
+			return out;
+		}
+		out["can_apply"] = true;
+		if (!args.value ("apply", false))
+		{
+			out["note"] = "Nothing was changed. The same call with apply: true writes these points in one undo step.";
+			return out;
+		}
+		// --- apply: one undo step through the write_automation path, then read back ------------------------
+		json w = {{"track", args["track"]}, {"param", tk}, {"mode", "replace"}, {"keep_outside", true}};
+		json wp = json::array ();
+		for (auto& p : shapeS)
+		{
+			char b[48];
+			snprintf (b, sizeof b, "%.9fs", p.t);
+			wp.push_back ({{"pos", b}, {"normalized", p.v}});
+		}
+		w["points"] = wp;
+		json written = writeAutomation (w, tm);
+		if (written.contains ("error"))
+			throw std::runtime_error (written["error"].get<std::string> ());
+		Session s2;
+		AutoTarget a2 = autoTarget (s2, {{"track", args["track"]}, {"param", tk}}, false);
+		auto now = curveOf (pointsOf (s2, a2.lane));
+		double got = now.empty () ? currentNorm (a2) : *Automation::valueAt (now, afterEnd);
+		out["written"] = written;
+		out["after_end"]["read_back"] = fromNorm (a2, got);
+		out["after_end"]["verified"] = std::fabs (got - underAfter) <= 1e-4;
+		for (const char* k : {"read", "read_before", "lane_created"})
+			if (written.contains (k))
+				out[k] = written[k];
 		return out;
 	});
 }

@@ -2344,11 +2344,34 @@ t.push_back ({"list_presets",
 	              }});
 
 	// --- automation ------------------------------------------------------
+	const json kTarget = obj ({{"kind", oneOf ({"volume", "pan", "mute", "send", "plugin"}, "What is automated")},
+	                           {"slot", integer ("send: send 1-8; plugin: insert slot 1-16")},
+	                           {"destination", str ("send: the FX channel or group it must go to (a different one is refused as stale)")},
+	                           {"plugin", str ("plugin: the plug-in that must be in the slot (or, without slot, finds it)")},
+	                           {"param", str ("plugin: parameter name (exact, or a unique part of it)")},
+	                           {"index", integer ("plugin: parameter index from get_plugin_params")},
+	                           {"param_id", integer ("plugin: the plug-in's own parameter id (stable across sessions)")}},
+	                          {"kind"});
+	t.push_back ({"list_automation_targets",
+	              "What can be automated on a track",
+	              "The automation targets of a track's channel, with identity, unit, range and current value: the volume, pan "
+	              "and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and "
+	              "the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, "
+	              "'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, "
+	              "write_automation and automation_gesture. Sends and plug-in parameters are checked and described as "
+	              "targets but their lanes cannot be read or written yet (see limits).",
+	              obj ({{"track", kTrack}, {"filter", str ("Substring of plug-in parameter names")}, {"limit", integer ("Parameters per plug-in (default 24)")}},
+	                   {"track"}),
+	              {true, false, true},
+	              [] (const json& a) { return checked (P::automationTargets (a)); }});
+
 	t.push_back ({"get_automation",
 	              "Read automation",
 	              "Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), "
-	              "and whether automation read is on.",
-	              obj ({{"track", kTrack}, {"param", oneOf ({"volume", "pan", "mute"}, "default volume")}, {"from", kPos}, {"to", kPos}},
+	              "with unit and range, whether automation read is on, and without a lane the static value the channel "
+	              "plays. 'target' (from list_automation_targets) instead of 'param': a send or plug-in target is checked "
+	              "(stale, ambiguous, read-only) and then refused, because its lane cannot be reached yet.",
+	              obj ({{"track", kTrack}, {"param", oneOf ({"volume", "pan", "mute"}, "default volume")}, {"target", kTarget}, {"from", kPos}, {"to", kPos}},
 	                   {"track"}),
 	              {true, false, true},
 	              [] (const json& a) { return checked (P::getAutomation (a, timeMap ())); }});
@@ -2356,8 +2379,8 @@ t.push_back ({"list_presets",
 	{
 		json point = obj ({{"pos", kPos},
 		                   {"start", number ("Beats after 'start'")},
-		                   {"value", {{"type", {"number", "string", "boolean"}}, {"description", "volume: dB (\"-inf\"), pan: -100..100, mute: true/false"}}}},
-		                  {"value"});
+		                   {"value", {{"type", {"number", "string", "boolean"}}, {"description", "volume: dB (\"-inf\"), pan: -100..100, mute: true/false"}}},
+		                   {"normalized", number ("Instead of value: the lane's own value 0..1 (as get_automation reports it)")}});
 		json ramp = obj ({{"pos", kPos},
 		                  {"start", number ("Beats after 'start'")},
 		                  {"length", number ("Beats (default 4)")},
@@ -2371,25 +2394,68 @@ t.push_back ({"list_presets",
 		              "Write automation points and ramps (fades, swells, pan sweeps) for a track's volume, pan or mute, in one "
 		              "undo step. Positions: 'pos', or 'start' beats after the top-level 'start'. mode 'replace' first removes "
 		              "the existing points between the first and last written point, or in [from, to) (from alone: to the "
-		              "end). On an empty lane the channel's current value is anchored at the project start, so the shape "
+		              "end); with keep_outside (default) guard points hold the old curve at the edges, so the curve outside "
+		              "the range stays exactly as it was, also where it was moving. replace with from and to and no points "
+		              "clears that range. dry_run: the preview (points removed and added, guards, read state), nothing "
+		              "changes. On an empty lane the channel's current value is anchored at the project start, so the shape "
 		              "only takes effect from its first point. Switches the track's automation read (R) on so playback "
-		              "and export follow it (read: false switches it off). A lane the call creates has no undo step of "
-		              "its own: reverting the call removes it again once it is empty.",
+		              "and export follow it (read: false switches it off). The lane is read back afterwards (verified). A "
+		              "lane the call creates has no undo step of its own: reverting the call removes it again once it is "
+		              "empty. Send and plug-in targets are refused (see list_automation_targets).",
 		              obj ({{"track", kTrack},
 		                    {"param", oneOf ({"volume", "pan", "mute"}, "default volume")},
+		                    {"target", kTarget},
 		                    {"start", kPos},
 		                    {"mode", oneOf ({"add", "replace"}, "default add")},
 		                    {"from", kPos},
 		                    {"to", kPos},
+		                    {"keep_outside", boolean ("replace: keep the curve outside the range exactly (guard points at the edges); default true")},
 		                    {"points", {{"type", "array"}, {"items", point}}},
 		                    {"ramps", {{"type", "array"}, {"items", ramp}}},
 		                    {"read", boolean ("Track automation read (R): on by default")},
+		                    {"dry_run", boolean ("Only preview the points that would be removed and added")},
 		                    {"remove_lane", boolean ("Remove the parameter's whole lane with its points (one undo step), as "
 		                                             "Cubase's Remove Parameter does; no points or ramps with it")}},
 		                   {"track"}),
 		              {false, true, false},
 		              [] (const json& a) { return checked (P::writeAutomation (a, timeMap ())); }});
 	}
+
+	t.push_back ({"automation_gesture",
+	              "Delay throw, reverb swell, filter rise",
+	              "A production gesture over a musical range, as editable automation on top of the curve that is already "
+	              "there: throw (a send into a delay opens for the selected word or event and closes right after it, so "
+	              "only its echoes ring on), swell (a reverb send rises over the range and drops back), rise / fall (a "
+	              "filter cutoff ramps to 'level' and returns to the existing curve at 'to' or 'hold_until', e.g. at the "
+	              "drop), dip (the track's volume down by 'amount' dB for a passage, with short ramps). Range: from/to "
+	              "(bars, \"bar.beat.sixteenth.tick\", markers), 'section', or 'event' (a part or audio event id, e.g. "
+	              "the selected word from get_selection); positions follow tempo changes. Without 'target' the plausible "
+	              "one is found (the send into a delay or reverb, a filter cutoff); several plausible targets or none are "
+	              "an error that lists them. The answer is a preview: the points with values as the target shows them "
+	              "(guards keep the curve outside), what it replaces, the value right after the end, and a listening "
+	              "range with pre-roll and tail. apply: true writes it in one undo step and reads the value after the end "
+	              "back. Only volume and pan lanes can be written today: send and plug-in targets are previewed, and a "
+	              "send gesture offers the return channel's volume as an alternative (which affects every track sending there).",
+	              obj ({{"track", kTrack},
+	                    {"gesture", oneOf ({"throw", "swell", "rise", "fall", "dip"}, "The gesture")},
+	                    {"target", kTarget},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name as the range")},
+	                    {"event", str ("A part or audio event id (prt_...) as the range, e.g. a selected word")},
+	                    {"level", {{"type", {"number", "string"}}, {"description", "The value at the gesture's peak: dB for volume and sends, -100..100 for pan, 0..1 for a plug-in parameter"}}},
+	                    {"amount", number ("Instead of level: an offset from the existing curve (dB for volume and sends)")},
+	                    {"hold_until", kPos},
+	                    {"attack", number ("Beats to open (default: throw 1/32, dip 1/8)")},
+	                    {"release", number ("Beats to close after the range (default: throw 1/16, swell 1/8, rise/fall one tick)")},
+	                    {"curve", oneOf ({"linear", "exponential", "logarithmic", "sine"}, "Ramp shape (default per gesture)")},
+	                    {"resolution", number ("Beats between ramp points (default 0.25)")},
+	                    {"pre_roll_bars", number ("Bars of pre-roll in the listening range (default 2)")},
+	                    {"tail_bars", number ("Bars after the gesture in the listening range (default 2)")},
+	                    {"apply", boolean ("Write it (one undo step); default: preview only")}},
+	                   {"track", "gesture"}),
+	              {false, true, false},
+	              [] (const json& a) { return checked (P::automationGesture (a, timeMap ())); }});
 
 	// --- markers -------------------------------------------------------
 	t.push_back ({"get_markers",
@@ -3346,12 +3412,13 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_automation", "import_audio", "quantize_audio"},
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_automation", "automation_gesture",
+	      "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor"},
 	     [] { timeMap (); }},
-	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain"},
+	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
 	     [] { P::getMixer (json::object ()); }},
 	    {"effects", "Insert effects, plug-in parameters, channel strip, instruments",
@@ -3598,6 +3665,74 @@ static json oldParams (const json& before, const json& changes, json& rec)
 	return out;
 }
 
+/** the lane a write_automation call addresses, as {track, param} (param from 'param' or target.kind) */
+static json autoLane (const json& a)
+{
+	std::string param = a.value ("param", "");
+	if (param.empty () && a.contains ("target") && a["target"].is_object ())
+		param = a["target"].value ("kind", "");
+	return {{"track", a.value ("track", json ())}, {"param", param.empty () ? "volume" : param}};
+}
+
+/** the lane an applied automation_gesture wrote: the target's volume or pan lane (a dip without target: volume) */
+static json gestureLane (const json& a)
+{
+	std::string kind = a.contains ("target") && a["target"].is_object () ? a["target"].value ("kind", "") : (a.value ("gesture", "") == "dip" ? "volume" : "");
+	return {{"track", a.value ("track", json ())}, {"param", kind.empty () ? "volume" : kind}};
+}
+
+/** the whole lane, exact: to spot a later hand edit of it, and to write it back when undo is unsafe */
+static json autoLaneBefore (const json& a)
+{
+	if (a.value ("dry_run", false))
+		return json ();
+	json q = autoLane (a);
+	q["_exact"] = true;
+	json r = checked (P::getAutomation (q, timeMap ()));
+	json pts = json::array ();
+	for (auto& p : r.value ("points", json::array ()))
+		pts.push_back ({{"t", p.value ("t", 0.0)}, {"normalized", p.value ("normalized", 0.0)}});
+	return json {{"lane", r.contains ("lane")}, {"read", r.value ("read", false)}, {"points", pts}};
+}
+
+static void autoLaneAfter (const json& args, const json& b, const json& out, json& rec)
+{
+	if (out.value ("dry_run", false))
+	{
+		rec = nullptr; // a preview changes nothing
+		return;
+	}
+	const json lane = autoLane (args);
+	if (b.is_object () && b.contains ("points") && b["points"].size () <= 500 && !out.contains ("lane_removed"))
+	{ // when undo is unsafe later (other edits on top): write the old points back, if the lane is still as left
+		json pts = json::array ();
+		for (auto& p : b["points"])
+			pts.push_back ({{"pos", seconds (p.value ("t", 0.0))}, {"normalized", p.value ("normalized", 0.0)}});
+		json r = lane;
+		r.update ({{"mode", "replace"}, {"from", "0s"}, {"to", "999999s"}, {"keep_outside", false}, {"read", b.value ("read", true)}});
+		if (!pts.empty ())
+			r["points"] = pts;
+		rec["selective"] = json::array ({restoreCall ("write_automation", r)});
+	}
+	if (out.contains ("read_before") && out.contains ("read") && out["read_before"] != out["read"])
+	{
+		json r = lane;
+		r["read"] = out["read_before"];
+		if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
+			rec["after_undo"] = json::array ({restoreCall ("write_automation", r)});
+		else
+			addRestore (rec, restoreCall ("write_automation", r));
+	}
+	if (out.value ("lane_created", false))
+	{ // not in the undo history: removed after the whole revert (the removal is an undo step of its own,
+	  // which must not land between the undo batches), and only while the lane is still empty
+		json r = lane;
+		r["remove_lane"] = true;
+		r["_if_empty"] = true;
+		rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
+	}
+}
+
 static const std::map<std::string, Recovery>& recoveries ()
 {
 	static const std::map<std::string, Recovery> m = {
@@ -3781,27 +3916,19 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      if (n > 0)
 			      addRestore (rec, restoreCall ("undo", {{"steps", n}, {"redo", !redo}}));
 	      }}},
-	    {"write_automation", // the points are one undo step; automation read (R) is not in the undo history
-	     {nullptr,
-	      [] (const json& a, const json&, const json& out, json& rec) {
-		      if (out.contains ("read_before") && out.contains ("read") && out["read_before"] != out["read"])
+	    {"write_automation", {autoLaneBefore, autoLaneAfter}}, // the points are one undo step; read (R) is not in the undo history
+	    {"automation_gesture", // a gesture that was applied is a write_automation on a volume or pan lane
+	     {[] (const json& a) {
+		      json lane = gestureLane (a);
+		      return a.value ("apply", false) && (lane["param"] == "volume" || lane["param"] == "pan") ? autoLaneBefore (lane) : json ();
+	      },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      if (!out.contains ("written"))
 		      {
-			      json r = {{"track", a["track"]}, {"read", out["read_before"]}};
-			      if (a.contains ("param"))
-				      r["param"] = a["param"];
-			      if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
-				      rec["after_undo"] = json::array ({restoreCall ("write_automation", r)});
-			      else
-				      addRestore (rec, restoreCall ("write_automation", r));
+			      rec = nullptr; // a preview
+			      return;
 		      }
-		      if (out.value ("lane_created", false))
-		      { // not in the undo history: removed after the whole revert (the removal is an undo step of its own,
-		        // which must not land between the undo batches), and only while the lane is still empty
-			      json r = {{"track", a["track"]}, {"remove_lane", true}, {"_if_empty", true}};
-			      if (a.contains ("param"))
-				      r["param"] = a["param"];
-			      rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
-		      }
+		      autoLaneAfter (gestureLane (a), b, out["written"], rec);
 	      }}},
 	    {"import_audio", // Cubase's CreateTracks service records one undo step (checked with Cubase 16.0.5); the
 	                     // counter only sees the extension's own transactions
@@ -3859,6 +3986,8 @@ static bool changesProject (const Tool& t, const json& a)
 	if (t.name == "revert_changes" && !flagArg (a, "confirm"))
 		return false;
 	if (t.name == "create_variations" && !a.contains ("apply")) // a proposal only reads
+		return false;
+	if (t.name == "automation_gesture" && !flagArg (a, "apply")) // a preview only reads
 		return false;
 	return true;
 }
@@ -4453,6 +4582,30 @@ static json revertChanges (const json& a)
 				item.calls.push_back ({{"tool", "#delete_track_if_ours"}, {"arguments", {{"track", r.result["id"]}}}});
 				item.why = whyNotUndo + "; the track is deleted only if nothing but this change set's parts are on it";
 			}
+			else if ((r.tool == "write_automation" || r.tool == "automation_gesture") && r.recovery.contains ("selective"))
+			{ // automation points: undo is unsafe, but the lane can be put back as it was if nobody changed it since (the
+			  // event stream says that something was edited, not which parameter: the lane itself is compared)
+				if (stillAsLeft (r))
+				{
+					item.action = "write the automation lane back as it was before the change";
+					item.status = "will do";
+					for (auto& c : r.recovery["selective"])
+						item.calls.push_back (c);
+					for (auto& c : r.recovery.value ("after_revert", json::array ()))
+					{
+						json internal = c;
+						internal["internal"] = true;
+						item.calls.push_back (internal);
+					}
+					item.why = whyNotUndo + "; the lane is as this change left it, so its old points are written back (a new undo step)";
+				}
+				else
+				{
+					item.action = "write the automation lane back";
+					item.status = "conflict";
+					item.why = whyNotUndo + "; and the lane was changed since (by hand or by another call), so it is left as it is";
+				}
+			}
 			else if (r.tool == "create_part" && r.result.contains ("id"))
 			{
 				item.action = "delete the part it created";
@@ -4603,6 +4756,16 @@ static json revertChanges (const json& a)
 					continue;
 				}
 				runDirect ("update_track", {{"track", args["track"]}, {"delete", true}});
+				continue;
+			}
+			if (c.value ("internal", false))
+			{ // internal arguments ("_if_empty") are not in the tool's schema
+				auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == tool; });
+				if (it == tools ().end ())
+					throw std::runtime_error ("internal: no tool " + tool);
+				json r = it->run (args);
+				if (r.contains ("lane_kept"))
+					kept.push_back ("the automation lane it created stays: " + r["lane_kept"].get<std::string> ());
 				continue;
 			}
 			runDirect (tool, args);

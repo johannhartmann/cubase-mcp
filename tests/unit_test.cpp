@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
+#include "automation_shapes.h"
 #include "note_selection.h"
 #include "variations.h"
 #include "verified_builds.h"
@@ -299,8 +300,104 @@ static void variations ()
 	check ("variations: sparse around the snare keeps every snare and clears around it first", snares == 16 && nearHalf < 16, std::to_string (nearHalf));
 }
 
+static void automationShapes ()
+{
+	namespace A = Automation;
+	std::vector<A::Point> ramp = {{0, 0.2}, {10, 0.8}};
+	check ("automation: linear between points", std::fabs (*A::valueAt (ramp, 5) - 0.5) < 1e-12);
+	check ("automation: first value before, last after", *A::valueAt (ramp, -3) == 0.2 && *A::valueAt (ramp, 12) == 0.8);
+	check ("automation: a step lane holds the previous value", *A::valueAt (ramp, 9.9, true) == 0.2);
+	check ("automation: an empty lane has no value", !A::valueAt ({}, 1).has_value ());
+
+	// a plateau written into the middle of a moving curve: the curve outside stays exactly as it was
+	const double d = 0.01;
+	auto sp = A::splice (ramp, {{4, 0.5}, {6, 0.5}}, 4, 6, d, d);
+	auto after = A::applied (ramp, sp);
+	bool outside = true;
+	for (double t : {-1.0, 0.0, 1.0, 3.0, 3.99, 6.01, 7.0, 9.5, 10.0, 11.0})
+		outside = outside && std::fabs (*A::valueAt (after, t) - *A::valueAt (ramp, t)) < 1e-9;
+	check ("automation: splice keeps the moving curve outside the range", outside, std::to_string (after.size ()) + " points");
+	check ("automation: two guards, at the tick before and after", sp.add.size () == 4 && sp.add.front ().guard && sp.add.back ().guard &&
+	                                                                     std::fabs (sp.add.front ().t - 3.99) < 1e-12 && std::fabs (sp.add.back ().t - 6.01) < 1e-12);
+	check ("automation: inside it is the new shape", std::fabs (*A::valueAt (after, 5) - 0.5) < 1e-12);
+
+	// a shape that starts after 'from': the guard sits on the edge itself
+	auto sp2 = A::splice (ramp, {{5, 0.9}}, 4, 6, d, d);
+	check ("automation: guard on the edge when the shape starts inside", sp2.add.size () == 3 && sp2.add[0].t == 4 && sp2.add[2].t == 6);
+
+	// existing points inside are removed, also at the edges; a half-open range keeps an old point at its end
+	std::vector<A::Point> pts = {{0, 0.1}, {4, 0.3}, {5, 0.9}, {6, 0.3}, {8, 0.1}};
+	auto sp3 = A::splice (pts, {{4, 0.6}, {5.5, 0.6}}, 4, 6, d, d, false, true);
+	bool removed45 = sp3.remove.size () == 2 && sp3.remove[0].t == 4 && sp3.remove[1].t == 5;
+	bool noRightGuard = !sp3.add.back ().guard;
+	auto after3 = A::applied (pts, sp3);
+	check ("automation: half-open range removes [4, 6) and keeps the point at 6", removed45 && noRightGuard && *A::valueAt (after3, 6) == 0.3 &&
+	                                                                              std::fabs (*A::valueAt (after3, 7) - 0.2) < 1e-12);
+	check ("automation: an empty lane gets no guards", A::splice ({}, {{2, 0.5}}, 2, 2, d, d).add.size () == 1);
+	auto clear = A::splice (pts, {}, 3, 7, d, d, false, true);
+	auto after4 = A::applied (pts, clear);
+	check ("automation: clearing a range holds the old values at its edges",
+	       std::fabs (*A::valueAt (after4, 2) - *A::valueAt (pts, 2)) < 1e-12 && std::fabs (*A::valueAt (after4, 7.5) - *A::valueAt (pts, 7.5)) < 1e-12 &&
+	           after4.size () == 4);
+	auto muted = A::applied (pts, A::splice (pts, {{4.5, 1}}, 4.5, 4.5, d, d, true));
+	check ("automation: a mute point replaces only its own instant of a step lane", *A::valueAt (muted, 4.505, true) == 1 &&
+	                                                                                    *A::valueAt (muted, 4.52, true) == 0.3 && *A::valueAt (muted, 4.4, true) == 0.3);
+
+	// gestures
+	A::Gesture th;
+	th.kind = "throw";
+	th.from = 30;
+	th.to = 31; // the last word: one beat
+	th.targetNorm = 0.7;
+	auto g = A::gesturePoints (th, {}, 0.0);
+	check ("gesture: a throw opens at the word, holds and closes right after",
+	       g.size () >= 4 && g.front ().t == 30 && g.front ().v == 0 && std::fabs (*A::valueAt (g, 30.5) - 0.7) < 1e-12 && g.back ().v == 0 &&
+	           std::fabs (g.back ().t - (31 + 1.0 / 16)) < 1e-12);
+	A::Gesture rise;
+	rise.kind = "rise";
+	rise.from = 56;
+	rise.to = 64; // the last two bars before the drop
+	rise.targetNorm = 1.0;
+	std::vector<A::Point> moving = {{40, 0.2}, {70, 0.5}};
+	auto r = A::gesturePoints (rise, moving, 0);
+	bool starts = std::fabs (r.front ().v - *A::valueAt (moving, 56)) < 1e-12;
+	bool ends = std::fabs (r.back ().v - *A::valueAt (moving, r.back ().t)) < 1e-12;
+	bool monotone = true;
+	for (size_t i = 1; i < r.size (); ++i)
+		monotone = monotone && (r[i].t > r[i - 1].t);
+	check ("gesture: a filter rise starts and returns on the moving curve", starts && ends && monotone && std::fabs (*A::valueAt (r, 64) - 1.0) < 1e-12,
+	       std::to_string (r.size ()) + " points");
+	auto s2 = A::splice (moving, r, r.front ().t, r.back ().t, 1.0 / 480, 1.0 / 480);
+	auto a2 = A::applied (moving, s2);
+	check ("gesture: spliced in, the curve after the drop is the old one", std::fabs (*A::valueAt (a2, 66) - *A::valueAt (moving, 66)) < 1e-12 &&
+	                                                                              std::fabs (*A::valueAt (a2, 50) - *A::valueAt (moving, 50)) < 1e-12);
+	A::Gesture dip;
+	dip.kind = "dip";
+	dip.from = 8;
+	dip.to = 16;
+	dip.offset = -3; // dB
+	A::Converter db; // a toy fader law: 0..1 <-> -60..+6 dB, -inf at 0
+	db.toValue = [] (double n) { return n <= 0 ? -INFINITY : -60 + 66 * n; };
+	db.toNorm = [] (double v) { return std::isfinite (v) ? std::clamp ((v + 60) / 66, 0.0, 1.0) : 0.0; };
+	auto dp = A::gesturePoints (dip, {}, db.toNorm (-6), db);
+	check ("gesture: a dip lowers by its offset in dB and comes back", std::fabs (db.toValue (*A::valueAt (dp, 12)) - -9) < 1e-9 &&
+	                                                                       std::fabs (db.toValue (dp.back ().v) - -6) < 1e-9);
+	check ("gesture: an offset on a silent send is refused", !thrown ([&] {
+		                                                         A::Gesture t2 = th;
+		                                                         t2.targetNorm.reset ();
+		                                                         t2.offset = 6;
+		                                                         A::gesturePoints (t2, {}, 0.0, db);
+	                                                         }).empty ());
+	check ("gesture: unknown kind refused", !thrown ([&] {
+		                                        A::Gesture x = th;
+		                                        x.kind = "wobble";
+		                                        A::gesturePoints (x, {}, 0);
+	                                        }).empty ());
+}
+
 int main ()
 {
+	automationShapes ();
 	variations ();
 	bandOverlap ();
 	verifiedBuilds ();

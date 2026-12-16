@@ -1051,6 +1051,119 @@ def main():
         expect_lufs("redo: automation back", -32, 2, 3)
     step("automation", automation)
 
+    # --- automation targets, edges kept, revert by writing the lane back, gestures (issues #57, #58) ----------
+    def bars_of(pos):  # "bar.beat.sixteenth.tick" in 4/4 at 120 BPM -> bar number with fraction
+        b, be, si, ti = (float(x) for x in pos.split("."))
+        return b + ((be - 1) + (si - 1) / 4 + ti / 480) / 4
+
+    def curve_at(points, bar):  # the lane's normalized value at a bar (linear, as Cubase plays it)
+        pts = sorted((bars_of(p["pos"]), p["normalized"]) for p in points)
+        if not pts:
+            return None
+        if bar <= pts[0][0]:
+            return pts[0][1]
+        for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+            if t0 <= bar <= t1:
+                return v1 if t1 == t0 else v0 + (v1 - v0) * (bar - t0) / (t1 - t0)
+        return pts[-1][1]
+
+    def fx_with(name, plugin):
+        before = {t["id"] for t in tool("project_overview")["tracks"]}
+        tool("add_track", {"type": "fx", "name": name})
+        created.append(name)
+        new = [t for t in tool("project_overview")["tracks"] if t["id"] not in before]
+        if any(t["type"] == "folder" for t in new):
+            created.insert(0, next(t["id"] for t in new if t["type"] == "folder"))
+        tool("set_insert", {"track": name, "slot": 1, "plugin": plugin})
+
+    def automation_targets():
+        D = PREFIX + "Dly"
+        fx_with(D, "StereoDelay")
+        tool("set_send", {"track": A, "slot": 3, "destination": D, "on": True, "volume_db": "-inf"})
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "MorphFilter"})
+        tg = tool("list_automation_targets", {"track": A, "filter": "cut"})
+        send = next((s for s in tg["sends"] if s["target"]["slot"] == 3), None)
+        cut = next((p for pl in tg["plugins"] for p in pl["params"] if "cut" in p["name"].lower()), None)
+        report(send and D in json.dumps(send) and send["writable"] is False and cut and "param_id" in cut and
+               any(l["target"]["kind"] == "volume" and l["writable"] for l in tg["lanes"]),
+               "list_automation_targets: lanes, the delay send and the filter cutoff with its param_id", json.dumps(tg)[:400])
+        had_pan = "lane" in tool("get_automation", {"track": A, "param": "pan"})
+        ok1, m1 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        ok2, m2 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": "Nowhere"}})
+        ok3, m3 = tool_error("write_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
+                                                  "points": [{"pos": 2, "normalized": 0.5}]})
+        report(ok1 and "target is valid" in m1 and ok2 and "stale" in m2 and ok3 and "no lane was" in m3 and
+               ("lane" in tool("get_automation", {"track": A, "param": "pan"})) == had_pan,
+               "send and plug-in targets: checked (stale refused), then refused without a lane or timed writes", f"{m1[:80]} | {m2[:80]} | {m3[:80]}")
+        # an existing ramp across both edges of a replaced range: the curve outside stays exactly
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 4, "to": 9,
+                                  "ramps": [{"pos": 4, "length": 16, "from_value": -12, "to_value": 0, "resolution": 4}]})
+        before = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        prev = tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "dry_run": True,
+                                         "points": [{"pos": 5, "value": -6}, {"pos": 6, "value": -6}]})
+        same = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(prev.get("dry_run") and prev.get("guards") == 2 and same == before, "write_automation dry_run: guards previewed, nothing written",
+               json.dumps(prev)[:300])
+        lufs_after_before, _ = lufs(6.5, 7.5)
+        w = tool("write_automation", {"track": A, "param": "volume", "mode": "replace",
+                                      "points": [{"pos": 5, "value": -6}, {"pos": 6, "value": -6}]})
+        after = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        outside = all(abs(curve_at(after, b) - curve_at(before, b)) < 0.003 for b in (4.25, 4.9, 6.1, 7.0, 8.5))
+        report(w.get("verified") and w.get("guards") == 2 and outside, "write_automation replace keeps the moving curve outside the range",
+               json.dumps(w)[:300])
+        got, _ = lufs(6.5, 7.5)
+        report(got is not None and lufs_after_before is not None and abs(got - lufs_after_before) < 0.3, "the render after the range is unchanged",
+               f"{lufs_after_before} -> {got} LUFS")
+        # revert when undo is unsafe (another change set's undo step on top): the lane is written back
+        cs = tool("begin_changes", {"name": "LiveTest lane back"})["change_set"]
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "points": [{"pos": 5.5, "value": -20}]})
+        tool("end_changes")
+        mk = tool("write_markers", {"add": [{"name": PREFIX + "Top", "pos": 2}]})
+        plan = tool("revert_changes", {"change_set": cs})
+        item = next((i for i in plan["plan"] if "automation lane back" in i.get("action", "")), {})
+        r = tool("revert_changes", {"change_set": cs, "confirm": True})
+        back = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(item.get("status") == "will do" and r.get("complete") and
+               [(p["pos"], p["normalized"]) for p in back] == [(p["pos"], p["normalized"]) for p in after],
+               "revert with undo unsafe: the lane is written back exactly", json.dumps(r["plan"])[:300])
+        tool("write_markers", {"delete": [m["id"] for m in tool("get_markers")["markers"] if m["name"] == PREFIX + "Top"]})
+        del mk
+    step("automation_targets", automation_targets)
+
+    def gestures():
+        D = PREFIX + "Dly"
+        th = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6})
+        report(th["target"]["kind"] == "send" and th["can_apply"] is False and "alternative" in th and th["points"],
+               "gesture throw: finds the delay send, previews it, offers the return channel", json.dumps(th)[:300])
+        refused, msg = tool_error("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6, "apply": True})
+        report(refused and "not applied" in msg, "gesture throw apply on a send: refused, nothing written", msg[:120])
+        ri = tool("automation_gesture", {"track": A, "gesture": "rise", "from": 6, "to": 8, "level": 1.0})
+        report(ri["target"]["kind"] == "plugin" and "cut" in ri["target"]["name"].lower(), "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
+        refused, msg = tool_error("automation_gesture", {"track": PREFIX + "Bass", "gesture": "throw", "from": 6, "to": 7, "level": -6})
+        report(refused and "missing effect" in msg, "gesture on a track without a delay send: missing effect", msg[:120])
+        lane0 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        base, _ = lufs(5.25, 5.75)
+        cs = tool("begin_changes", {"name": "LiveTest dip"})["change_set"]
+        d1 = tool("automation_gesture", {"track": A, "gesture": "dip", "from": 5, "to": 5.5, "amount": -6, "apply": True})
+        d2 = tool("automation_gesture", {"track": A, "gesture": "dip", "from": 5.5, "to": 6, "amount": -6, "apply": True})
+        tool("end_changes")
+        dipped, _ = lufs(5.15, 5.35)
+        lane1 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(d1["after_end"].get("verified") and d2["after_end"].get("verified") and
+               all(abs(curve_at(lane1, b) - curve_at(lane0, b)) < 0.003 for b in (4.5, 6.2, 7.5)),
+               "two consecutive dips: written, values after the end verified, the curve after them as before", json.dumps(d2)[:300])
+        report(dipped is not None and base is not None and dipped < base - 3, "dip audible in the render", f"{base} -> {dipped} LUFS")
+        r = tool("revert_changes", {"change_set": cs, "confirm": True})
+        lane2 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(r.get("complete") and lane2 == lane0, "dips reverted: the lane as before", json.dumps(r["plan"])[:200])
+        # clean up: the delay send, the filter, the lane
+        tool("set_send", {"track": A, "slot": 3, "destination": None})
+        tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 1, "to": 10, "points": [{"pos": 1, "value": 0}]})
+        expect_lufs("after the gesture checks: back to -20 LUFS", -20)
+        del D
+    step("gestures", gestures)
+
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"
 

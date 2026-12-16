@@ -64,8 +64,10 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`get_sends`](#get_sends) | Read a track's sends | read-only, idempotent |
 | [`set_send`](#set_send) | Route and level a send | destructive, idempotent |
 | [`set_sidechain`](#set_sidechain) | Feed a plug-in's side-chain | destructive, idempotent |
+| [`list_automation_targets`](#list_automation_targets) | What can be automated on a track | read-only, idempotent |
 | [`get_automation`](#get_automation) | Read automation | read-only, idempotent |
 | [`write_automation`](#write_automation) | Write automation | destructive |
+| [`automation_gesture`](#automation_gesture) | Delay throw, reverb swell, filter rise | destructive |
 | [`get_markers`](#get_markers) | List markers and sections | read-only, idempotent |
 | [`write_markers`](#write_markers) | Add, change or delete markers | destructive |
 | [`edit_time`](#edit_time) | Insert, delete or clear time | destructive |
@@ -680,17 +682,30 @@ Switch the side-chain input of an insert plug-in (slot) or of a channel-strip mo
 | `sources` | array of ['string', 'integer'] |  | Tracks that feed the side-chain; [] = none |
 | `track` | string or integer | yes | Track id, index or name |
 
+## list_automation_targets
+
+**What can be automated on a track**
+
+The automation targets of a track's channel, with identity, unit, range and current value: the volume, pan and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, 'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, write_automation and automation_gesture. Sends and plug-in parameters are checked and described as targets but their lanes cannot be read or written yet (see limits).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string |  | Substring of plug-in parameter names |
+| `limit` | integer |  | Parameters per plug-in (default 24) |
+| `track` | string or integer | yes | Track id, index or name |
+
 ## get_automation
 
 **Read automation**
 
-Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), and whether automation read is on.
+Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), with unit and range, whether automation read is on, and without a lane the static value the channel plays. 'target' (from list_automation_targets) instead of 'param': a send or plug-in target is checked (stale, ambiguous, read-only) and then refused, because its lane cannot be reached yet.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `from` | number or string |  | Position (format: see instructions) |
 | `param` | `volume` \| `pan` \| `mute` |  | default volume |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
+| `target` | object |  |  |
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 
@@ -698,17 +713,20 @@ Automation points of a track's volume (dB), pan (-100..100) or mute (true/false)
 
 **Write automation**
 
-Write automation points and ramps (fades, swells, pan sweeps) for a track's volume, pan or mute, in one undo step. Positions: 'pos', or 'start' beats after the top-level 'start'. mode 'replace' first removes the existing points between the first and last written point, or in [from, to) (from alone: to the end). On an empty lane the channel's current value is anchored at the project start, so the shape only takes effect from its first point. Switches the track's automation read (R) on so playback and export follow it (read: false switches it off). A lane the call creates has no undo step of its own: reverting the call removes it again once it is empty.
+Write automation points and ramps (fades, swells, pan sweeps) for a track's volume, pan or mute, in one undo step. Positions: 'pos', or 'start' beats after the top-level 'start'. mode 'replace' first removes the existing points between the first and last written point, or in [from, to) (from alone: to the end); with keep_outside (default) guard points hold the old curve at the edges, so the curve outside the range stays exactly as it was, also where it was moving. replace with from and to and no points clears that range. dry_run: the preview (points removed and added, guards, read state), nothing changes. On an empty lane the channel's current value is anchored at the project start, so the shape only takes effect from its first point. Switches the track's automation read (R) on so playback and export follow it (read: false switches it off). The lane is read back afterwards (verified). A lane the call creates has no undo step of its own: reverting the call removes it again once it is empty. Send and plug-in targets are refused (see list_automation_targets).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `dry_run` | boolean |  | Only preview the points that would be removed and added |
 | `from` | number or string |  | Position (format: see instructions) |
+| `keep_outside` | boolean |  | replace: keep the curve outside the range exactly (guard points at the edges); default true |
 | `mode` | `add` \| `replace` |  | default add |
 | `param` | `volume` \| `pan` \| `mute` |  | default volume |
 | `points` | array of objects |  |  |
+| `points[].normalized` | number |  | Instead of value: the lane's own value 0..1 (as get_automation reports it) |
 | `points[].pos` | number or string |  | Position (format: see instructions) |
 | `points[].start` | number |  | Beats after 'start' |
-| `points[].value` | number or string or boolean | yes | volume: dB ("-inf"), pan: -100..100, mute: true/false |
+| `points[].value` | number or string or boolean |  | volume: dB ("-inf"), pan: -100..100, mute: true/false |
 | `ramps` | array of objects |  |  |
 | `ramps[].curve` | `linear` \| `exponential` \| `logarithmic` \| `sine` |  | default linear |
 | `ramps[].from_value` | number or string | yes |  |
@@ -721,6 +739,33 @@ Write automation points and ramps (fades, swells, pan sweeps) for a track's volu
 | `remove_lane` | boolean |  | Remove the parameter's whole lane with its points (one undo step), as Cubase's Remove Parameter does; no points or ramps with it |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `start` | number or string |  | Position (format: see instructions) |
+| `target` | object |  |  |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer | yes | Track id, index or name |
+
+## automation_gesture
+
+**Delay throw, reverb swell, filter rise**
+
+A production gesture over a musical range, as editable automation on top of the curve that is already there: throw (a send into a delay opens for the selected word or event and closes right after it, so only its echoes ring on), swell (a reverb send rises over the range and drops back), rise / fall (a filter cutoff ramps to 'level' and returns to the existing curve at 'to' or 'hold_until', e.g. at the drop), dip (the track's volume down by 'amount' dB for a passage, with short ramps). Range: from/to (bars, "bar.beat.sixteenth.tick", markers), 'section', or 'event' (a part or audio event id, e.g. the selected word from get_selection); positions follow tempo changes. Without 'target' the plausible one is found (the send into a delay or reverb, a filter cutoff); several plausible targets or none are an error that lists them. The answer is a preview: the points with values as the target shows them (guards keep the curve outside), what it replaces, the value right after the end, and a listening range with pre-roll and tail. apply: true writes it in one undo step and reads the value after the end back. Only volume and pan lanes can be written today: send and plug-in targets are previewed, and a send gesture offers the return channel's volume as an alternative (which affects every track sending there).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `amount` | number |  | Instead of level: an offset from the existing curve (dB for volume and sends) |
+| `apply` | boolean |  | Write it (one undo step); default: preview only |
+| `attack` | number |  | Beats to open (default: throw 1/32, dip 1/8) |
+| `curve` | `linear` \| `exponential` \| `logarithmic` \| `sine` |  | Ramp shape (default per gesture) |
+| `event` | string |  | A part or audio event id (prt_...) as the range, e.g. a selected word |
+| `from` | number or string |  | Position (format: see instructions) |
+| `gesture` | `throw` \| `swell` \| `rise` \| `fall` \| `dip` | yes | The gesture |
+| `hold_until` | number or string |  | Position (format: see instructions) |
+| `level` | number or string |  | The value at the gesture's peak: dB for volume and sends, -100..100 for pan, 0..1 for a plug-in parameter |
+| `pre_roll_bars` | number |  | Bars of pre-roll in the listening range (default 2) |
+| `release` | number |  | Beats to close after the range (default: throw 1/16, swell 1/8, rise/fall one tick) |
+| `resolution` | number |  | Beats between ramp points (default 0.25) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `tail_bars` | number |  | Bars after the gesture in the listening range (default 2) |
+| `target` | object |  |  |
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 
