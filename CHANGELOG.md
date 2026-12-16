@@ -238,6 +238,25 @@ A review of what the tools answer and do (not whether they hold up) found these,
   has a stable id bound to the part's revision (notes, controllers, tempo and meter), a musical diff and
   `rhythm_identical_to`; `apply` writes one back in one undo step, leaves controllers alone and is refused when the
   part changed since the proposal.
+- `create_variations` revoice (issue #53): new inner voices for the chords of a MIDI part, with the top line, the
+  bass and locked notes kept exactly; close or open, within a pitch range, with as little movement as possible from
+  chord to chord; timing, velocity, length, channel and controllers stay. The harmony is a reading the producer
+  chose (`chords`), else the chord track, else an estimate with the other pitched tracks (parts scope of #48) or the
+  part alone; an ambiguous estimate (C6 or Am7/C) leaves its chords as played and lists the readings. Per bar: the
+  chord and where it came from (with the estimate where it differs), moved voices, kept outer voices and what could
+  not be satisfied. Chord track events are decoded on an assumption (root, mask, bassNote), shown with the raw event.
+- `create_variations` preview (issue #50): each candidate is written into the part (by its id), rendered through the
+  track's own instrument and routing (the track alone or the mix) and undone; per preview the file, its peak, whether
+  the part sounded as proposed and how it was restored. A change made by someone else during the render is never
+  undone: the part's notes are written back instead and the steps left in Cubase's history are reported. A preview
+  is recorded as no change. `apply` writes into the part by its id (overlapping parts of the track are left alone),
+  re-reads it and reports `verified`. Cubase's track versions are not used.
+- `create_variations` combine (issue #52): a base take with ordered ranges from other takes (earlier entries,
+  `original`, or a MIDI part over the same time by id), as from/to or a bar pattern ("the last beat of every fourth
+  bar", meter changes included). Overlapping, empty, out-of-bounds and unknown ranges refuse the candidate with
+  reasons. A note belongs to the range it starts in; a note held into another take's same pitch ends there (no double
+  trigger). Controllers are not combined; sustain pedal and pitch bend at a join are flagged. Per candidate: which bars
+  came from which take, notes kept and replaced, and each join with a loop range and what to listen for.
 - `compare_tracks` (issue #47) says when two tracks compete: per conflict the overlap in seconds and as a fraction
   of the time either sounds in that band, and the strongest ranges as project positions to loop (from the same
   renders, in about 93 ms frames). Tracks that are strong in the same band but take turns are listed under

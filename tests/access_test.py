@@ -77,6 +77,10 @@ try:
     report(not refused("get_notes", {"track": 1})[0], "observe: reading is allowed")
     report(not refused("analyze_audio", {"from": 1, "to": 2})[0], "observe: listening (render, analysis) is allowed")
     report(not refused("list_changes")[0], "observe: the change history can be read")
+    report(not refused("create_variations", {"track": 1, "variations": [{"kind": "revoice"}]})[0],
+           "observe: proposing variations (revoice, combine) only reads")
+    r, text = refused("create_variations", {"track": 1, "preview": ["var_0"], "revision": "rev_0"})
+    report(r, "observe: a preview (written, rendered, undone) is a change", text[:120])
 
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")

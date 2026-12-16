@@ -1184,6 +1184,86 @@ def main():
         report(bad and "2 MIDI parts" in why, "create_variations: two parts without a part id are ambiguous", why[:120])
     step("create_variations", variations)
 
+    # --- revoice (issue #53), previews (#50) and combined takes (#52) on one keys part -------------------------
+    RV = PREFIX + "Revoice"
+
+    def takes():
+        tool("add_track", {"type": "instrument", "name": RV})
+        created.append(RV)
+        tool("set_instrument", {"track": RV, "plugin": "Retrologue"})
+        # bars 41-44: C and Am voiced low and muddy, C E G A over C (C6 or Am7/C), G; the top line and bass as played
+        chords = [[36, 40, 43, 48, 76], [33, 36, 40, 45, 76], [48, 64, 67, 69, 72], [31, 35, 38, 43, 74]]
+        tool("write_notes", {"track": RV, "start": 41, "notes": [{"pitch": p, "start": b * 4, "length": 4, "velocity": 80 + k}
+                                                                for b in range(4) for k, p in enumerate(chords[b])]})
+        tool("write_controllers", {"track": RV, "start": 41, "events": [{"type": "cc", "controller": 64, "start": 7, "value": 127},
+                                                                       {"type": "cc", "controller": 64, "start": 8.5, "value": 0}]})
+        before = tool("get_notes", {"track": RV})["parts"][0]["notes"]
+        ctl_before = tool("get_controllers", {"track": RV})["events"]
+        base = [{"kind": "original", "label": "A"}, {"kind": "revoice", "label": "R", "harmony": "part"},
+                {"kind": "revoice", "label": "R7", "harmony": "part", "voicing": "open", "chords": [{"chord": "Am7/C", "from": 43, "to": 44}]}]
+        ask = {"track": RV, "from": 41, "to": 45, "variations": base}
+        v = tool("create_variations", ask)
+        c = {x["label"]: x for x in v["candidates"]}
+        report(v.get("edits") == 0 and tool("get_notes", {"track": RV})["parts"][0]["notes"] == before and "harmony" in v,
+               "revoice: a proposal changes nothing and says where its harmony came from", json.dumps(v.get("harmony"))[:300])
+        r = c["R"]
+        tops = {}
+        for n in r["notes"]:
+            tops.setdefault(n["start"], []).append(n["pitch"])
+        outer = all(max(tops[b * 4]) == max(chords[b]) and min(tops[b * 4]) == min(chords[b]) for b in range(4))
+        report(r["usable"] and outer and r["detail"]["voices_moved"] > 0, "revoice: inner voices moved, top line and bass exactly as played",
+               json.dumps(r["detail"])[:400])
+        amb = r["detail"]["bars"][2]["chords"][0]
+        report("readings" in amb and "unchanged" in amb, "revoice: C E G A over C is ambiguous and stays as played until a reading is chosen",
+               json.dumps(amb))
+        chosen = c["R7"]["detail"]["bars"][2]["chords"][0]
+        report(chosen.get("source") == "chosen" and chosen.get("chord") == "Am7/C", "revoice: a chosen reading revoices that bar", json.dumps(chosen))
+        if v["harmony"].get("chord_track"):  # only when the project has a chord track here: shows how its events decode
+            report(True, "revoice: chord track events (check the decoding by hand)", json.dumps(v["harmony"])[:400])
+        bad, why = tool_error("create_variations", dict(ask, variations=[{"kind": "revoice", "chords": [{"chord": "Hmaj", "from": 41}]}]))
+        report(bad and "not a chord name" in why, "revoice: an unreadable chord name is refused", why[:120])
+        narrow = tool("create_variations", dict(ask, variations=[{"kind": "revoice", "harmony": "part", "range": {"low": "C5", "high": "D5"}}]))
+        report(narrow["candidates"][0]["detail"]["unsatisfied"] >= 1, "revoice: an impossible range leaves chords as played and says so",
+               json.dumps(narrow["candidates"][0]["detail"]["bars"][0])[:200])
+
+        # previews: each candidate written, rendered through the track's instrument, undone
+        p = tool("create_variations", dict(ask, preview=[r["id"], c["A"]["id"]], revision=v["revision"]), timeout=600)
+        pv = p["previews"]
+        report(len(pv) == 2 and pv[0].get("restored") == "undo" and pv[0].get("sounding_as_proposed") is True and os.path.exists(pv[0].get("file", "")),
+               "preview: the revoiced take was written, rendered and undone", json.dumps(pv[0])[:300])
+        report(pv[0].get("peak_db") is not None, "preview: the take sounds through the track's instrument", str(pv[0].get("peak_db")))
+        report(pv[1].get("written") is False and pv[1].get("file"), "preview: the original is rendered without writing", json.dumps(pv[1])[:200])
+        report(p.get("recovery", {}).get("kind") == "unchanged" and p.get("all_restored") and p.get("history_steps_left") == 0,
+               "preview: recorded as no change, nothing left in Cubase's history", json.dumps(p.get("recovery")))
+        after = tool("get_notes", {"track": RV})["parts"][0]["notes"]
+        report([(n["pitch"], n["pos"], n["length"], n["velocity"]) for n in after] == [(n["pitch"], n["pos"], n["length"], n["velocity"]) for n in before]
+               and tool("get_controllers", {"track": RV})["events"] == ctl_before, "preview: the part and its controllers are as before")
+        v2 = tool("create_variations", ask)
+        report(v2["revision"] == v["revision"], "preview: the revision is the same after the previews (the part is unchanged)")
+        bad, why = tool_error("create_variations", dict(ask, preview=[r["id"]], apply=r["id"], revision=v["revision"]))
+        report(bad and "not both" in why, "preview and apply together are refused", why[:100])
+
+        # combine: A with the last beat of every second bar from R, and refusals before anything is made
+        comb = base + [{"kind": "combine", "label": "K", "base": "A", "ranges": [{"take": "R", "every_bars": 2, "bar": 2, "beat": "last"}]},
+                       {"kind": "combine", "label": "X", "base": "A", "ranges": [{"take": "R", "from": 41, "to": 43}, {"take": "R7", "from": 42, "to": 44}]}]
+        k = tool("create_variations", dict(ask, variations=comb))
+        kc = {x["label"]: x for x in k["candidates"]}
+        kd = kc["K"]["detail"]
+        report(kc["K"]["usable"] and [b["bar"] for b in kd["bars_from_other_takes"]] == ["42.1.1.0", "44.1.1.0"] and len(kd["joins"]) >= 2,
+               "combine: the last beat of bars 42 and 44 come from R, the joins are listed", json.dumps(kd)[:500])
+        report(any("pedal" in f for j in kd["joins"] for f in j.get("check", [])), "combine: the sustain pedal held across a join is flagged",
+               json.dumps(kd["joins"])[:300])
+        report(not kc["X"]["usable"] and "overlap" in " ".join(kc["X"]["refused"]), "combine: overlapping ranges are refused before anything is made",
+               json.dumps(kc["X"].get("refused")))
+        a = tool("create_variations", dict(ask, variations=comb, apply=kc["K"]["id"], revision=k["revision"]))
+        report(a.get("verified") is True and tool("get_controllers", {"track": RV})["events"] == ctl_before,
+               "combine apply: the part holds exactly the combined take, controllers unchanged", json.dumps(a)[:200])
+        bad, why = tool_error("create_variations", dict(ask, preview=[r["id"]], revision=v["revision"]))
+        report(bad and "changed since" in why, "preview: refused for a part that changed since the proposal", why[:120])
+        tool("undo", {"steps": a.get("undo_steps", 1)})
+        report(tool("create_variations", ask)["revision"] == v["revision"], "combine apply: one undo step takes it back")
+    step("revoice, previews and combined takes", takes)
+
     # --- audio events: volume, fades, mute, split, copy --------------------------------------------
     def audio_events():  # bar 2 carries the automation step's -12 dB: levels are measured in bar 1
         def ev():
