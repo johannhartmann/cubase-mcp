@@ -152,6 +152,12 @@ final class AppModel: ObservableObject {
                                  at: ISO8601DateFormatter().string(from: Date()))
             try auditionFiles.write(c)
             if let i = auditions.firstIndex(where: { $0.id == id }) { auditions[i] = a }
+            // let the extension check and take the pick now (a read: audition_takes status merges it); if Cubase is not
+            // running or the call is refused, the assistant's next audition_takes call does it
+            Task {
+                _ = try? await mcp.call("audition_takes", ["action": "status", "audition": id], timeout: 10)
+                loadAuditions()
+            }
             return nil
         } catch let e as AuditionError {
             return e.description

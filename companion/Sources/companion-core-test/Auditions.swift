@@ -143,8 +143,8 @@ func runAuditionPlayerTests() async {
         check(false, "audition: a pick")
         return
     }
-    check(c.take == 3 && c.revision == rev[paths[1]] && c.ranking == [3, 1] && au.revealed && au.displayName(3) == "C · var 1",
-          "audition: the pick names the exact take heard, its ranking starts with it, and only now the names show")
+    check(c.take == 3 && c.revision == rev[paths[1]] && c.ranking == [3, 1] && !au.revealed && au.displayName(3) == "C",
+          "audition: the pick names the exact take heard, its ranking starts with it; still blind until the extension accepts it")
     do { _ = try au.choose(take: 1, currentRevisions: rev, at: "t") } catch { refused = error as? AuditionError }
     check(refused == .decided("C"), "audition: one choice per audition")
 
@@ -155,7 +155,7 @@ func runAuditionPlayerTests() async {
           && written?["ranking"] as? [Int] == [3, 1] && written?["notes"] as? String == "airier" && written?["audition"] as? String == "aud_1234abcd",
           "audition files: the choice is written to audition-choices/<id>.json", "\(written ?? [:])")
     let reloaded = (try? files.load())?.first
-    check(reloaded?.choice == c && reloaded?.choicePending == true && reloaded?.revealed == true && reloaded?.isPending == false,
+    check(reloaded?.choice == c && reloaded?.choicePending == true && reloaded?.revealed == false && reloaded?.isPending == false,
           "audition files: after a restart the written choice is shown, waiting for the extension to read it")
     // the extension merged it (and removed the file): the record carries the choice
     try? FileManager.default.removeItem(at: files.choiceFile("aud_1234abcd"))

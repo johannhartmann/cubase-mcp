@@ -78,11 +78,13 @@ waits for your pick (older ones in the menu).
    take, takes of different lengths and a take re-rendered since the audition was prepared (not played: it is not
    the audio that was measured) are explained.
 4. **Pick** the take you hear, optionally with a ranking (best first, e.g. `B C A`) and notes. The pick is written to
-   `~/Library/Application Support/cubase-mcp/audition-choices/<id>.json`; only then the page shows which take was
-   which, with loudness and your ranking. One pick per audition.
-5. Tell your assistant. Its next `audition_takes` call reads the pick against the exact revision you heard (a take
-   re-rendered in between is refused, and the page says so), reveals the audition and answers what you chose and
-   how to keep it: `create_variations` `apply` for a variation; the original needs nothing.
+   `~/Library/Application Support/cubase-mcp/audition-choices/<id>.json`, and the companion asks Cubase MCP to check
+   it at once (`audition_takes status`). Only once the extension has accepted the pick against the exact revision you
+   heard does the page show which take was which, with loudness and your ranking; a take re-rendered in between
+   refuses the pick, the page says so and nothing was revealed. One pick per audition.
+5. Tell your assistant. Its next `audition_takes` call answers what you chose and how to keep it:
+   `create_variations` `apply` for a variation; the original needs nothing. (If Cubase was not running when you
+   picked, that call is the one that checks the pick.)
 
 A blind audition is revealed only after your pick in the companion, so the names cannot sway it; a vote your assistant records does not reveal it.
 The companion never writes `auditions.json`; the extension never writes the choice files except to remove one it

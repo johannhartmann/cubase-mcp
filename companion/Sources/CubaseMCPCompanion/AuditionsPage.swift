@@ -141,12 +141,12 @@ struct AuditionView: View {
                 .disabled(player.unplayable.contains(pick) || player.length == 0)
                 .help("Picks the take you hear now")
                 .confirmationDialog("Pick take \(auditionLetter(pick))?", isPresented: $uiConfirm.v) {
-                    Button("Pick \(auditionLetter(pick))\(hidden ? " and reveal" : "")") {
+                    Button("Pick \(auditionLetter(pick))") {
                         uiError.v = model.choose(au.id, take: pick, ranking: uiRanking.v, notes: uiNotes.v)
                         if uiError.v == nil { player.stop() }
                     }
                 } message: {
-                    Text("Your assistant reads the pick with audition_takes and can keep that take.\(hidden ? " The names show after it." : "") One pick per audition.")
+                    Text("Your assistant reads the pick with audition_takes and can keep that take.\(hidden ? " The names show once Cubase MCP has checked that you heard exactly the prepared takes." : "") One pick per audition.")
                 }
             Spacer()
         }
@@ -154,7 +154,11 @@ struct AuditionView: View {
     }
 
     @ViewBuilder var revealed: some View {
-        if let c = au.choice {
+        if let c = au.choice, hidden {
+            Text("Picked \(auditionLetter(c.take)). The names show once Cubase MCP has checked the pick against the prepared takes: "
+                 + "right away while Cubase runs, otherwise with your assistant's next audition_takes call.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else if let c = au.choice {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
                 GridRow { Text("Take").bold(); Text("Was").bold(); Text("Loudness").bold(); Text("Rank").bold() }
                 ForEach(au.takes, id: \.number) { t in

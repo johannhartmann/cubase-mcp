@@ -240,7 +240,8 @@ public struct Audition: Codable, Identifiable, Equatable {
     }
 
     /** the pick, bound to the exact take heard: refused when undecidable (decided already, outdated or missing take).
-     *  The ranking starts with the pick; the reveal comes with it. */
+     *  The ranking starts with the pick. It reveals nothing yet: the names show once the extension has accepted the
+     *  pick (auditions.json records it), so a pick it refuses (a take re-rendered meanwhile) never showed them. */
     public mutating func choose(take n: Int, ranking: [Int] = [], notes: String = "", currentRevisions: [String: String], at: String) throws -> AuditionChoice {
         if let c = choice { throw AuditionError.decided(auditionLetter(c.take)) }
         guard let t = takes.first(where: { $0.number == n }) else { throw AuditionError.noSuchTake(n) }
@@ -252,7 +253,6 @@ public struct Audition: Codable, Identifiable, Equatable {
         let c = AuditionChoice(audition: id, take: n, revision: t.revision, ranking: rank, notes: String(notes.prefix(2000)), at: at)
         choice = c
         choicePending = true
-        revealed = true
         return c
     }
 }
@@ -284,8 +284,7 @@ public struct AuditionFiles {
             if a.choice == nil, !a.id.contains("/"), let d = try? Data(contentsOf: choiceFile(a.id)),
                let j = try? JSONSerialization.jsonObject(with: d) as? JSON, let c = AuditionChoice(json: j, audition: a.id) {
                 a.choice = c
-                a.choicePending = true
-                a.revealed = true
+                a.choicePending = true // shown as picked, still blind until the extension accepts it
             }
             return a
         }.reversed()
