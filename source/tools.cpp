@@ -9,6 +9,7 @@
 #include "note_selection.h"
 #include "variations.h"
 #include "tune_search.h"
+#include "mix_setup.h"
 #include "automation_shapes.h"
 #include "host_bridge.h"
 #include "introspect.h"
@@ -299,6 +300,9 @@ struct Tool
 };
 
 // change sets (defined near call ())
+static json captureMixSetup (const json& a);
+static json applyMixSetup (const json& a);
+static json captureChannel (const json& track);
 static json beginChanges (const json& a);
 static json endChanges (const json& a);
 static json listChanges (const json& a);
@@ -2604,6 +2608,46 @@ t.push_back ({"list_presets",
 		              [] (const json& a) { return checked (P::setPluginParams (a)); }});
 	}
 
+	t.push_back ({"capture_mix_setup",
+	              "Save channel chains and sends as a mix setup",
+	              "Capture the setup of selected channels as a versioned recipe, independent of this project's ids and of "
+	              "any audio or MIDI: level, pan, output, insert plug-ins in slot order with bypass and every writable "
+	              "parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends "
+	              "(destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside "
+	              "itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its "
+	              "parameters). With 'name' it is saved locally (~/Library/Application Support/cubase-mcp/recipes, "
+	              "overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.",
+	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 1}, {"maxItems", 32}, {"description", "Channels to capture"}}},
+	                    {"name", str ("Save under this name (letters, digits, space, - and _)")},
+	                    {"overwrite", boolean ("Replace a saved setup of the same name")},
+	                    {"inline", boolean ("Also return the whole recipe when saving")}},
+	                   {"tracks"}),
+	              {false, false, true},
+	              [] (const json& a) { return captureMixSetup (a); }});
+
+	t.push_back ({"apply_mix_setup",
+	              "Compare or apply a mix setup",
+	              "Show what a mix setup (capture_mix_setup: a saved name or the recipe object) would change on other "
+	              "channels, per explicit mapping [{from: a channel of the setup, to: a track here}]; with apply: true "
+	              "run it. The plan, per channel and step: apply (with from -> to), same, skip (a missing plug-in, a "
+	              "send whose FX channel or group does not exist here by name: a shared return is never created, "
+	              "side-chains that depend on other tracks, instruments) or conflict (an occupied insert slot or strip "
+	              "module, a send already going elsewhere: never silently replaced; replace_occupied with discard "
+	              "replaces). include limits it to mixer, inserts, eq, strip, sends. The whole plan is resolved before "
+	              "the first change (an unknown channel, an ambiguous or duplicate destination refuse the call). Applied "
+	              "steps go through the setters with their own recovery and are verified by fresh reads; the answer "
+	              "lists applied, verified, skipped and failed steps; a cancellation stops between steps and keeps the "
+	              "applied ones in the recovery. Equal parameters are not proof of equal sound.",
+	              obj ({{"recipe", {{"type", {"string", "object"}}, {"description", "A saved setup's name, or the recipe object"}}},
+	                    {"mapping", {{"type", "array"}, {"items", obj ({{"from", str ("Channel key in the setup")}, {"to", kTrack}}, {"from", "to"})}}},
+	                    {"include", {{"type", "array"}, {"items", oneOf ({"mixer", "inserts", "eq", "strip", "sends"}, "")}, {"description", "Default all"}}},
+	                    {"replace_occupied", boolean ("Replace other plug-ins or modules in the same place (needs discard)")},
+	                    {"discard", boolean ("Confirm that replaced plug-in settings are thrown away for good")},
+	                    {"apply", boolean ("Run the plan (default: show it only)")}},
+	                   {"recipe", "mapping"}),
+	              {false, true, false},
+	              [] (const json& a) { return applyMixSetup (a); }});
+
 	t.push_back ({"get_channel_strip",
 	              "Read a channel's EQ and dynamics",
 	              "The channel strip of an audio, instrument or group track: the 4-band channel EQ (per band: on, type, "
@@ -3826,7 +3870,8 @@ static const std::vector<Feature>& features ()
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
 	     [] { P::getMixer (json::object ()); }},
 	    {"effects", "Insert effects, plug-in parameters, channel strip, instruments",
-	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument"},
+	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument",
+	      "capture_mix_setup", "apply_mix_setup"},
 	     {"VstParamValue::plugin", "VstParamValue::index", "PlugIn::parameterHost", "ParameterHost::editController", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::listPlugins (json::object ()); }},
 	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset"},
@@ -4341,6 +4386,35 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      return; // not reached and put back, or left alone after a hand move: nothing of the trial's remains
 		      addRestore (rec, tuneControl (a).restoreCall (b["value"].get<double> ()));
 	      }}},
+	    {"apply_mix_setup", // each applied step carries its own setter's recovery; they run newest first
+	     {[] (const json& a) {
+		      json chans = json::array ();
+		      if (a.value ("apply", false))
+			      for (auto& m : a.value ("mapping", json::array ()))
+				      chans.push_back (captureChannel (m.value ("to", json ())));
+		      return json {{"channels", chans}};
+	      },
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (!out.contains ("applied"))
+		      {
+			      rec = nullptr; // a plan only
+			      return;
+		      }
+		      const json& chans = out.value ("channels", json::array ());
+		      for (auto c = chans.rbegin (); c != chans.rend (); ++c)
+		      {
+			      const json& steps = (*c).value ("steps", json::array ());
+			      for (auto st = steps.rbegin (); st != steps.rend (); ++st)
+			      {
+				      if ((*st).value ("status", std::string ()) != "applied")
+					      continue;
+				      for (auto& r : (*st).value ("restore", json::array ()))
+					      addRestore (rec, r);
+				      for (auto& l : (*st).value ("lost", json::array ()))
+					      addLost (rec, l.get<std::string> ());
+			      }
+		      }
+	      }}},
 	    {"import_audio", // Cubase's CreateTracks service records one undo step (checked with Cubase 16.0.5); the
 	                     // counter only sees the extension's own transactions
 	     {nullptr,
@@ -4383,7 +4457,7 @@ static std::string stringArg (const json& a, const char* key);
     cursor, playing and stopping (listening), dry runs and a revert plan without confirm only read. */
 static bool changesProject (const Tool& t, const json& a)
 {
-	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
+	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status", "capture_mix_setup",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;
@@ -4398,7 +4472,7 @@ static bool changesProject (const Tool& t, const json& a)
 		return false;
 	if (t.name == "create_variations" && !a.contains ("apply")) // a proposal only reads
 		return false;
-	if (t.name == "automation_gesture" && !flagArg (a, "apply")) // a preview only reads
+	if ((t.name == "automation_gesture" || t.name == "apply_mix_setup") && !flagArg (a, "apply")) // a preview or plan only reads
 		return false;
 	return true;
 }
@@ -4589,8 +4663,11 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	r.tool = t.name;
 	r.title = t.title;
 	r.args = briefArgs (a);
-	std::string full = a.dump ();
-	r.fullArgs = full.size () <= 4000 ? a : r.args;
+	json slim = a; // an inline mix setup is not needed to check or take the change back (the mapping is)
+	if (slim.contains ("recipe") && slim["recipe"].is_object ())
+		slim["recipe"] = "(inline)";
+	std::string full = slim.dump ();
+	r.fullArgs = full.size () <= 4000 ? slim : r.args;
 	r.ok = !res.isError;
 	r.error = res.isError ? utf8Prefix (res.text, 300) : "";
 	r.undo = undo;
@@ -4773,6 +4850,324 @@ static json runDirect (const std::string& name, const json& args)
 	checkArgs (*it, args);
 	return it->run (withMarkers (*it, args));
 }
+
+//------------------------------------------------------------------------
+// Mix setups (issue #61): capture channels as a local recipe, plan and apply it on other channels
+//------------------------------------------------------------------------
+/** One channel as a mix setup holds it: level, pan, output, inserts with their writable parameters, EQ, strip modules,
+ *  sends; exact values (for restores and comparisons). Read only. */
+static json captureChannel (const json& track)
+{
+	json m = checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
+	json ch = {{"key", m.value ("track", std::string ())},
+	           {"id", m.value ("id", std::string ())},
+	           {"mixer", {{"volume_db", m.value ("volume_db", json ())}, {"pan", m.value ("pan", json ())}, {"output", m.value ("output", json ())}}}};
+	json ins = checked (P::getInserts ({{"track", track}}));
+	json inserts = json::array ();
+	for (auto& i : ins.value ("inserts", json::array ()))
+	{
+		json e = {{"slot", i["slot"]}, {"plugin", i.value ("plugin", json ())}, {"bypass", i.value ("bypass", false)}};
+		json ps = json::array ();
+		for (auto& p : checked (P::getPluginParams ({{"track", track}, {"slot", i["slot"]}, {"_exact", true}})).value ("params", json::array ()))
+			if (!p.value ("read_only", false))
+			{
+				json q = {{"index", p["index"]}, {"name", p.value ("name", std::string ())}, {"normalized", p["normalized"]}, {"value", p.value ("value", json ())}};
+				for (const char* k : {"param_id", "units"})
+					if (p.contains (k))
+						q[k] = p[k];
+				ps.push_back (q);
+			}
+		e["params"] = ps;
+		if (i.contains ("sidechain"))
+			e["sidechain"] = i["sidechain"];
+		inserts.push_back (e);
+	}
+	ch["inserts"] = inserts;
+	if (ins.value ("instrument", json ()).is_string ())
+		ch["instrument"] = ins["instrument"];
+	json strip = checked (P::getChannelStrip ({{"track", track}, {"params", true}, {"_exact", true}}));
+	ch["eq"] = strip.value ("eq", json::object ());
+	json mods = json::array ();
+	for (auto& md : strip.value ("modules", json::array ()))
+	{
+		json e = {{"kind", md.value ("kind", std::string ())}, {"module", md.value ("module", json ())}};
+		if (md.value ("module", json ()).is_string ())
+		{
+			e["bypass"] = md.value ("bypass", false);
+			json ps = json::array ();
+			for (auto& p : md.value ("params", json::array ()))
+				if (!p.value ("read_only", false))
+					ps.push_back ({{"index", p["index"]}, {"name", p.value ("name", std::string ())}, {"normalized", p["normalized"]}, {"value", p.value ("value", json ())}});
+			e["params"] = ps;
+			if (md.contains ("sidechain"))
+				e["sidechain"] = md["sidechain"];
+		}
+		mods.push_back (e);
+	}
+	ch["strip"] = mods;
+	ch["sends"] = checked (P::getSends ({{"track", track}, {"_exact", true}})).value ("sends", json::array ());
+	return ch;
+}
+
+static std::filesystem::path recipeDir ()
+{
+	const char* home = getenv ("HOME");
+	return std::filesystem::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp/recipes";
+}
+
+static json captureMixSetup (const json& a)
+{
+	if (!a.contains ("tracks") || !a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 32)
+		throw std::runtime_error ("tracks: 1 to 32 channels (names, ids or indexes)");
+	json channels = json::array ();
+	std::set<std::string> keys;
+	for (auto& t : a["tracks"])
+	{
+		json ch = captureChannel (t);
+		if (!keys.insert (ch["key"].get<std::string> ()).second)
+			ch["key"] = ch["key"].get<std::string> () + " (" + ch["id"].get<std::string> () + ")"; // two tracks of one name stay apart
+		channels.push_back (ch);
+	}
+	// what the channels depend on outside themselves: send destinations and outputs not among the captured channels
+	std::set<std::string> deps;
+	for (auto& ch : channels)
+	{
+		for (auto& s : ch["sends"])
+			if (s.value ("destination", json ()).is_string ())
+				deps.insert ("send to " + s["destination"].get<std::string> ());
+		if (ch["mixer"].value ("output", json ()).is_string ())
+			deps.insert ("output " + ch["mixer"]["output"].get<std::string> ());
+		for (auto& i : ch["inserts"])
+			if (i.contains ("sidechain") && i["sidechain"].value ("active", false))
+				deps.insert ("side-chain of " + i.value ("plugin", std::string ()) + " on " + ch["key"].get<std::string> ());
+	}
+	std::string name = a.value ("name", std::string ());
+	json recipe = {{"format", MixSetup::kFormat}, {"version", MixSetup::kVersion}, {"name", name}, {"captured", nowIso ()},
+	               {"source", {{"project", P::projectBrief ().value ("name", json ())}}}, {"channels", channels},
+	               {"depends_on", json (std::vector<std::string> (deps.begin (), deps.end ()))}, {"limits", MixSetup::limits ()}};
+	for (auto& ch : recipe["channels"])
+		ch.erase ("id"); // project ids mean nothing elsewhere
+	json brief = json::array ();
+	for (auto& ch : channels)
+		brief.push_back ({{"key", ch["key"]}, {"track_id", ch["id"]}, {"inserts", ch["inserts"].size ()}, {"sends", ch["sends"].size ()},
+		                  {"strip_modules", std::count_if (ch["strip"].begin (), ch["strip"].end (), [] (const json& m) { return m["module"].is_string (); })}});
+	json out = {{"channels", brief}, {"depends_on", recipe["depends_on"]}, {"limits", recipe["limits"]}};
+	if (!name.empty ())
+	{
+		namespace fs = std::filesystem;
+		std::error_code ec;
+		fs::create_directories (recipeDir (), ec);
+		fs::path file = recipeDir () / MixSetup::fileName (name);
+		if (fs::exists (file, ec) && !a.value ("overwrite", false))
+			throw std::runtime_error ("a mix setup named '" + name + "' exists; overwrite: true replaces it");
+		std::ofstream f (file);
+		f << recipe.dump (1);
+		if (!f)
+			throw std::runtime_error ("could not write " + file.string ());
+		out["saved"] = file.string ();
+		out["name"] = name;
+	}
+	if (name.empty () || a.value ("inline", false))
+		out["recipe"] = recipe;
+	out["note"] = "Read only: nothing in the project changed. apply_mix_setup shows what it would change on other channels.";
+	return out;
+}
+
+/** a recipe by name (saved) or inline */
+static json loadRecipe (const json& r)
+{
+	if (r.is_object ())
+		return MixSetup::checkRecipe (r);
+	if (!r.is_string ())
+		throw std::runtime_error ("recipe: the name of a saved mix setup or the recipe object");
+	std::ifstream f (recipeDir () / MixSetup::fileName (r.get<std::string> ()));
+	if (!f)
+		throw std::runtime_error ("no saved mix setup '" + r.get<std::string> () + "' (capture_mix_setup with a name saves one)");
+	json j = json::parse (f, nullptr, false);
+	if (j.is_discarded ())
+		throw std::runtime_error ("the saved mix setup '" + r.get<std::string> () + "' is not valid JSON");
+	return MixSetup::checkRecipe (j);
+}
+
+/** the plan for every mapped channel; throws for an unknown source key or an ambiguous destination */
+static json mixSetupPlan (const json& a, json& recipe, std::vector<json>& destIds)
+{
+	recipe = loadRecipe (a.value ("recipe", json ()));
+	if (!a.contains ("mapping") || !a["mapping"].is_array () || a["mapping"].empty ())
+	{
+		json keys = json::array ();
+		for (auto& ch : recipe["channels"])
+			keys.push_back (ch["key"]);
+		throw std::runtime_error ("mapping: [{from: a channel of the setup, to: a track here}], explicit; the setup has " + keys.dump ());
+	}
+	MixSetup::Options o;
+	if (a.contains ("include"))
+	{
+		o.include.clear ();
+		for (auto& i : a["include"])
+			o.include.insert (i.get<std::string> ());
+	}
+	o.replaceOccupied = a.value ("replace_occupied", false);
+	if (o.replaceOccupied && !a.value ("discard", false))
+		throw std::runtime_error ("replace_occupied throws the replaced plug-ins' settings away for good: it needs discard: true");
+	MixSetup::Env env;
+	for (auto& p : checked (P::listPlugins (json::object ())).value ("effects", json::array ()))
+	{
+		std::string n = p.is_string () ? p.get<std::string> () : std::string ();
+		env.plugins.insert (MixSetup::lower (n.substr (n.rfind ('/') == std::string::npos ? 0 : n.rfind ('/') + 1)));
+	}
+	auto tm = timeMap ();
+	for (auto& t : P::overview (tm).value ("tracks", json::array ()))
+	{
+		std::string type = t.value ("type", std::string ());
+		if (type == "fx" || type == "group")
+			env.returns.push_back (t.value ("name", std::string ()));
+	}
+	json plans = json::array ();
+	std::set<std::string> seen;
+	for (auto& m : a["mapping"])
+	{
+		std::string from = m.value ("from", std::string ());
+		const json* src = nullptr;
+		for (auto& ch : recipe["channels"])
+			if (ch["key"] == from)
+				src = &ch;
+		if (!src)
+			throw std::runtime_error ("the setup has no channel '" + from + "'");
+		json dst = captureChannel (m.value ("to", json ())); // an ambiguous name is refused here (names both ids)
+		std::string id = dst["id"];
+		if (!seen.insert (id).second)
+			throw std::runtime_error ("two mappings go to the same track '" + dst["key"].get<std::string> () + "'");
+		destIds.push_back (id);
+		json steps = MixSetup::planChannel (*src, dst, id, o, env);
+		plans.push_back ({{"from", from}, {"to", {{"track", dst["key"]}, {"id", id}}}, {"steps", steps}, {"summary", MixSetup::summary (steps)}});
+	}
+	return plans;
+}
+
+static json applyMixSetup (const json& a)
+{
+	json recipe;
+	std::vector<json> ids;
+	json plans = mixSetupPlan (a, recipe, ids);
+	const bool apply = a.value ("apply", false);
+	json out = {{"setup", recipe.value ("name", std::string ())}, {"channels", plans}, {"limits", recipe["limits"]}};
+	if (!apply)
+	{
+		out["note"] = "Nothing was changed. apply: true runs the steps marked 'apply' (conflicts and skips stay as they are).";
+		return out;
+	}
+	// run the steps through the setters, each with the recovery its tool gives; stop at a cancellation
+	bool interrupted = false;
+	int applied = 0, failed = 0;
+	for (auto& ch : out["channels"])
+	{
+		std::set<std::string> broken; // a failed plug-in load: its parameter and bypass steps are skipped
+		for (auto& st : ch["steps"])
+		{
+			if (st["status"] != "apply")
+				continue;
+			std::string key = st.value ("area", std::string ()) + "|" + st.value ("slot", json ()).dump ();
+			if (interrupted || broken.count (key))
+			{
+				st["status"] = interrupted ? "not run" : "skip";
+				st["why"] = interrupted ? "interrupted before this step" : "the plug-in it belongs to could not be loaded";
+				continue;
+			}
+			try
+			{
+				throwIfCancelled ();
+			}
+			catch (const std::exception&)
+			{
+				interrupted = true;
+				st["status"] = "not run";
+				st["why"] = "interrupted before this step";
+				continue;
+			}
+			std::string tool = st["tool"];
+			const json args = st["arguments"];
+			const Recovery* rec = nullptr;
+			if (auto f = recoveries ().find (tool); f != recoveries ().end ())
+				rec = &f->second;
+			json before;
+			bool haveBefore = false;
+			if (rec && rec->before)
+				try
+				{
+					before = rec->before (args);
+					haveBefore = true;
+				}
+				catch (const std::exception&)
+				{
+				}
+			try
+			{
+				json r = runDirect (tool, args);
+				json sr = {{"kind", "unchanged"}};
+				if (rec && rec->after && (haveBefore || !rec->before))
+					rec->after (args, before, r, sr);
+				st["status"] = "applied";
+				if (sr.is_object () && sr.contains ("restore"))
+					st["restore"] = sr["restore"];
+				if (sr.is_object () && sr.contains ("lost"))
+					st["lost"] = sr["lost"];
+				++applied;
+			}
+			catch (const std::exception& e)
+			{
+				st["status"] = "failed";
+				st["why"] = e.what ();
+				++failed;
+				if (tool == "set_insert" && args.contains ("plugin"))
+					broken.insert (key);
+			}
+		}
+	}
+	// verify by fresh reads: plan again against the channels as they are now; what is the same now is verified
+	recipe = json ();
+	std::vector<json> again;
+	json now;
+	try
+	{
+		json recheck = a;
+		now = mixSetupPlan (recheck, recipe, again);
+	}
+	catch (const std::exception&)
+	{
+	}
+	int verified = 0;
+	for (size_t c = 0; c < out["channels"].size (); ++c)
+	{
+		json& steps = out["channels"][c]["steps"];
+		for (auto& st : steps)
+		{
+			if (st["status"] != "applied")
+				continue;
+			// verified: read fresh, nothing of this area (and slot) differs from the setup any more
+			bool ok = now.is_array () && c < now.size ();
+			if (ok)
+				for (auto& n : now[c]["steps"])
+					if (n["area"] == st["area"] && n.value ("slot", json ()) == st.value ("slot", json ()) &&
+					    (n["status"] == "apply" || n["status"] == "conflict"))
+						ok = false;
+			// a step whose area still differs for another reason (another step of it failed) is not verified
+			st["verified"] = ok;
+			verified += ok;
+		}
+		out["channels"][c]["summary"] = MixSetup::summary (steps);
+	}
+	out["applied"] = applied;
+	out["verified"] = verified;
+	if (failed)
+		out["failed"] = failed;
+	if (interrupted)
+		out["interrupted"] = "stopped at a cancellation: the steps before it stay applied and are in this call's recovery";
+	out["note"] = "Each applied step lists the calls that put it back (restore); revert_changes with this call's change set runs them, "
+	              "newest first, and keeps a value changed by hand since.";
+	return out;
+}
+
 
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);

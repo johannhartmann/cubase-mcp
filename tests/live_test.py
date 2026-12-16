@@ -1194,6 +1194,60 @@ def main():
         created.remove(T)
     step("tune", tune)
 
+    # --- mix setups: capture, compare, apply, revert (issue #61) ----------------------------------
+    def mix_setup():
+        V, V2, V3, R = PREFIX + "Vox", PREFIX + "Vox2", PREFIX + "Vox3", PREFIX + "Verb"
+        fx_with(R, "RoomWorks")
+        tool("import_audio", {"track_name": V, "files": [{"path": wav, "pos": 1}]})
+        created.append(V)
+        for t in (V2, V3):
+            created.append(tool("add_track", {"type": "audio", "name": t})["id"])
+        tool("set_insert", {"track": V, "slot": 1, "plugin": "Compressor"})
+        tool("set_insert", {"track": V, "slot": 2, "plugin": "DeEsser"})
+        tool("set_plugin_params", {"track": V, "slot": 1, "params": [{"name": "Threshold", "value": "-24"}]})
+        tool("set_send", {"track": V, "slot": 1, "destination": R, "on": True, "volume_db": -12})
+        tool("set_mixer", {"track": V, "volume_db": -3, "pan": -20})
+        cap = tool("capture_mix_setup", {"tracks": [V], "name": "LiveTest vocal chain", "overwrite": True, "inline": True})
+        rec = cap["recipe"]
+        text = json.dumps(rec)
+        report(cap.get("saved") and rec["channels"][0]["inserts"][0]["plugin"].lower().startswith("compressor") and
+               not any(k in text for k in ('"parts"', '"notes"', '"file"')),
+               "capture_mix_setup: chain, sends and levels saved, no audio or MIDI", json.dumps(cap)[:300])
+        plan = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        steps = plan["channels"][0]["steps"]
+        report(plan["channels"][0]["summary"]["apply"] >= 4 and tool("get_inserts", {"track": V2})["inserts"] == [],
+               "apply_mix_setup plan: steps listed, nothing changed", json.dumps(plan["channels"][0]["summary"]))
+        cs = tool("begin_changes", {"name": "LiveTest setup"})["change_set"]
+        done = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}], "apply": True})
+        tool("end_changes")
+        again = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        sends2 = tool("get_sends", {"track": V2})["sends"]
+        report(done["applied"] >= 4 and done["verified"] == done["applied"] and again["channels"][0]["summary"]["apply"] == 0 and
+               any(R in json.dumps(s) and abs(s["volume_db"] + 12) < 0.1 for s in sends2),
+               "apply_mix_setup: applied, verified by fresh reads, a second plan has nothing left to apply",
+               json.dumps({"done": done.get("applied"), "verified": done.get("verified"), "again": again["channels"][0]["summary"]}))
+        v2 = next((t for t in tool("project_overview")["tracks"] if t["name"] == V2), {})
+        report(not v2.get("parts"), "apply_mix_setup copies no material (no parts on the destination)", json.dumps(v2)[:200])
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(rv.get("complete") and tool("get_inserts", {"track": V2})["inserts"] == [] and not tool("get_sends", {"track": V2})["sends"],
+               "apply_mix_setup reverted: inserts and send gone again", json.dumps(rv["plan"])[:300])
+        # an occupied insert is never replaced silently; a missing plug-in is skipped
+        tool("set_insert", {"track": V3, "slot": 1, "plugin": "Chorus"})
+        p3 = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V3}], "apply": True})
+        ins3 = tool("get_inserts", {"track": V3})["inserts"]
+        report(any(s["status"] == "conflict" for s in p3["channels"][0]["steps"]) and ins3[0]["plugin"].lower().startswith("chorus"),
+               "apply_mix_setup: an occupied insert stays (conflict)", json.dumps(ins3))
+        bad = json.loads(json.dumps(rec))
+        bad["channels"][0]["inserts"][1]["plugin"] = "NoSuchPlugin"
+        pb = tool("apply_mix_setup", {"recipe": bad, "mapping": [{"from": V, "to": V2}]})
+        report(any(s["status"] == "skip" and "missing plug-in" in s.get("why", "") for s in pb["channels"][0]["steps"]),
+               "apply_mix_setup: a missing plug-in is skipped with the reason")
+        dup = tool("add_track", {"type": "audio", "name": V2})["id"]
+        created.append(dup)
+        refused, msg = tool_error("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        report(refused and "ambiguous" in msg, "apply_mix_setup: a duplicate track name is refused", msg[:120])
+    step("mix_setup", mix_setup)
+
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"
 

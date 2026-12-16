@@ -4,6 +4,7 @@
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
 #include "automation_shapes.h"
+#include "mix_setup.h"
 #include "note_selection.h"
 #include "tune_search.h"
 #include "variations.h"
@@ -453,8 +454,82 @@ static void tuneSearch ()
 	check ("tune: the baseline itself can already be within tolerance", n.stop == Stop::Converged);
 }
 
+static void mixSetup ()
+{
+	namespace M = MixSetup;
+	using json = nlohmann::json;
+	json src = json::parse (R"({
+	  "key": "Lead Vox", "mixer": {"volume_db": -3.5, "pan": -20, "output": "Stereo Out"},
+	  "inserts": [{"slot": 1, "plugin": "StereoDelay", "bypass": false,
+	               "params": [{"index": 0, "param_id": 10, "name": "Mix", "normalized": 0.3, "value": "30"},
+	                          {"index": 1, "param_id": 11, "name": "Feedback", "normalized": 0.5, "value": "50"}],
+	               "sidechain": {"active": false}},
+	              {"slot": 2, "plugin": "MissingFX", "params": []}],
+	  "eq": {"bands": [{"band": 1, "on": true, "type": "High Pass II", "freq_hz": 90, "gain_db": 0, "q": 1, "inverted": false}], "bypass": false},
+	  "strip": [{"kind": "compressor", "module": "Standard Compressor", "bypass": false, "params": [{"index": 0, "name": "Threshold", "normalized": 0.4, "value": "-20"}]}],
+	  "sends": [{"slot": 1, "destination": "FX 1-Vocal Verb", "volume_db": -10, "on": true, "pre_fader": false},
+	            {"slot": 2, "destination": "FX 2-Delay Bus", "volume_db": -12, "on": true}],
+	  "instrument": null})");
+	json fresh = json::parse (R"({"mixer": {"volume_db": 0, "pan": 0, "output": "Stereo Out"}, "inserts": [], "sends": [],
+	  "eq": {"bands": [{"band": 1, "on": false, "type": "Parametric II", "freq_hz": 100, "gain_db": 0, "q": 1, "inverted": false}], "bypass": false},
+	  "strip": [{"kind": "compressor", "module": null}]})");
+	M::Env env;
+	env.plugins = {"stereodelay", "chorus"};
+	env.returns = {"Vocal Verb", "Drum Room"};
+	M::Options o;
+	json plan = M::planChannel (src, fresh, "trk_new", o, env);
+	auto find = [&] (const std::string& area, const std::string& status, int slot = 0) {
+		for (auto& s : plan)
+			if (s["area"] == area && s["status"] == status && (!slot || s.value ("slot", 0) == slot))
+				return s;
+		return json ();
+	};
+	json mixer = find ("mixer", "apply");
+	check ("mix setup: level and pan planned, the same output left alone",
+	       !mixer.is_null () && mixer["arguments"]["volume_db"] == -3.5 && mixer["arguments"]["pan"] == -20 && !mixer["arguments"].contains ("output"));
+	check ("mix setup: an empty slot gets the plug-in, then its parameters",
+	       find ("insert", "apply", 1)["tool"] == "set_insert" && plan.dump ().find ("\"set_plugin_params\"") != std::string::npos);
+	check ("mix setup: a missing plug-in is skipped with the reason", find ("insert", "skip", 2).value ("why", "").find ("missing plug-in") == 0);
+	check ("mix setup: EQ and strip module planned", find ("eq", "apply")["tool"] == "set_channel_eq" && find ("strip", "apply")["arguments"]["load"] == "Standard Compressor");
+	json send = find ("send", "apply", 1);
+	check ("mix setup: a send goes to the return of the same name here", send["arguments"]["destination"] == "Vocal Verb" && send["arguments"]["volume_db"] == -10);
+	check ("mix setup: a send whose return does not exist here is skipped", find ("send", "skip", 2).value ("why", "").find ("no FX channel") == 0);
+	auto sum = M::summary (plan);
+	check ("mix setup: summary counts", sum["skip"] == 2 && sum["conflict"] == 0, sum.dump ());
+
+	json occupied = fresh;
+	occupied["inserts"] = json::parse (R"([{"slot": 1, "plugin": "Chorus", "params": []}])");
+	plan = M::planChannel (src, occupied, "trk_new", o, env);
+	check ("mix setup: an occupied insert is a conflict, never silently replaced", find ("insert", "conflict", 1).value ("why", "").find ("Chorus") != std::string::npos &&
+	                                                                                 find ("insert", "apply", 1).is_null ());
+	o.replaceOccupied = true;
+	plan = M::planChannel (src, occupied, "trk_new", o, env);
+	check ("mix setup: replace_occupied replaces with discard", find ("insert", "apply", 1)["arguments"].value ("discard", false));
+	o.replaceOccupied = false;
+
+	// the destination already as the recipe (a round trip): nothing to apply
+	json same = src;
+	same["sends"][0]["destination"] = "FX 1-Vocal Verb";
+	same["inserts"].erase (1);
+	json src2 = src;
+	src2["inserts"].erase (1);
+	src2["sends"].erase (1);
+	plan = M::planChannel (src2, same, "trk_x", o, env);
+	check ("mix setup: a channel already set up has nothing to apply", M::summary (plan)["apply"] == 0, plan.dump ().substr (0, 300));
+	// a manual adjustment shows up as a one-parameter diff
+	same["inserts"][0]["params"][1]["normalized"] = 0.7;
+	plan = M::planChannel (src2, same, "trk_x", o, env);
+	json pp = find ("insert", "apply", 1);
+	check ("mix setup: a hand-changed parameter is the only change", pp["tool"] == "set_plugin_params" && pp["arguments"]["params"].size () == 1 &&
+	                                                                     pp["arguments"]["params"][0]["index"] == 1);
+	check ("mix setup: format and version are checked", !thrown ([] { M::checkRecipe (json {{"format", "x"}}); }).empty () &&
+	                                                        !thrown ([] { M::checkRecipe (json {{"format", M::kFormat}, {"version", 99}, {"channels", {1}}}); }).empty ());
+	check ("mix setup: file names stay in their folder", M::fileName ("../../etc/passwd") == "______etc_passwd.json");
+}
+
 int main ()
 {
+	mixSetup ();
 	tuneSearch ();
 	automationShapes ();
 	variations ();

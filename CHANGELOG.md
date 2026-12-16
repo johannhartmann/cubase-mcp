@@ -303,6 +303,15 @@ A review of what the tools answer and do (not whether they hold up) found these,
   measured; stops on convergence, silence, budget, an unreachable target (range limit or saturation), a response
   that is not monotone, cancellation, a hand move of the control or another project. Trace, best result, final
   value read back and verified flag; not reached or interrupted puts back only what the trial still owns.
+- Mix setups (issue #61): `capture_mix_setup` saves selected channels as a versioned local recipe (level, pan,
+  output, insert plug-ins in slot order with bypass and every writable parameter with unit and the plug-in's
+  parameter id, channel EQ, strip modules, sends by destination name, side-chain state), with what it depends on
+  outside itself and its limits; no audio, MIDI, automation or project ids. `apply_mix_setup` shows per explicit
+  mapping what would change (from -> to), what is the same, skipped (missing plug-in, a send destination that does
+  not exist here, side-chains, instruments) or a conflict (occupied insert or strip module, a send going elsewhere:
+  never silently replaced; `replace_occupied` with `discard`). With `apply` the whole plan is resolved first, the
+  steps run through the existing setters with their own recovery, are verified by fresh reads, and a cancellation
+  stops between steps with the applied ones in the recovery.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

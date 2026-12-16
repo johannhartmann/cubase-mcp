@@ -58,6 +58,8 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`set_instrument`](#set_instrument) | Load the instrument of an instrument track | destructive, idempotent |
 | [`get_plugin_params`](#get_plugin_params) | Read effect parameters | read-only, idempotent |
 | [`set_plugin_params`](#set_plugin_params) | Set effect parameters | destructive, idempotent |
+| [`capture_mix_setup`](#capture_mix_setup) | Save channel chains and sends as a mix setup | idempotent |
+| [`apply_mix_setup`](#apply_mix_setup) | Compare or apply a mix setup | destructive |
 | [`get_channel_strip`](#get_channel_strip) | Read a channel's EQ and dynamics | read-only, idempotent |
 | [`set_channel_eq`](#set_channel_eq) | Set the channel EQ | destructive, idempotent |
 | [`set_channel_strip`](#set_channel_strip) | Gate, compressor, limiter ... of a channel | destructive, idempotent |
@@ -592,6 +594,36 @@ Set parameters of the effect in an insert slot, by name or index, either as a va
 | `params[].value` | string or number |  | Value as text in the plug-in's units, e.g. "300 ms", 300, "On", "-3 dB" |
 | `slot` | integer | yes | Insert slot 1-16 |
 | `track` | string or integer | yes | Track id, index or name |
+
+## capture_mix_setup
+
+**Save channel chains and sends as a mix setup**
+
+Capture the setup of selected channels as a versioned recipe, independent of this project's ids and of any audio or MIDI: level, pan, output, insert plug-ins in slot order with bypass and every writable parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends (destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its parameters). With 'name' it is saved locally (~/Library/Application Support/cubase-mcp/recipes, overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `inline` | boolean |  | Also return the whole recipe when saving |
+| `name` | string |  | Save under this name (letters, digits, space, - and _) |
+| `overwrite` | boolean |  | Replace a saved setup of the same name |
+| `tracks` | array of ['string', 'integer'] | yes | Channels to capture |
+
+## apply_mix_setup
+
+**Compare or apply a mix setup**
+
+Show what a mix setup (capture_mix_setup: a saved name or the recipe object) would change on other channels, per explicit mapping [{from: a channel of the setup, to: a track here}]; with apply: true run it. The plan, per channel and step: apply (with from -> to), same, skip (a missing plug-in, a send whose FX channel or group does not exist here by name: a shared return is never created, side-chains that depend on other tracks, instruments) or conflict (an occupied insert slot or strip module, a send already going elsewhere: never silently replaced; replace_occupied with discard replaces). include limits it to mixer, inserts, eq, strip, sends. The whole plan is resolved before the first change (an unknown channel, an ambiguous or duplicate destination refuse the call). Applied steps go through the setters with their own recovery and are verified by fresh reads; the answer lists applied, verified, skipped and failed steps; a cancellation stops between steps and keeps the applied ones in the recovery. Equal parameters are not proof of equal sound.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `apply` | boolean |  | Run the plan (default: show it only) |
+| `discard` | boolean |  | Confirm that replaced plug-in settings are thrown away for good |
+| `include` | array of string |  | Default all |
+| `mapping` | array of objects | yes |  |
+| `mapping[].from` | string | yes | Channel key in the setup |
+| `mapping[].to` | string or integer | yes | Track id, index or name |
+| `recipe` | string or object | yes | A saved setup's name, or the recipe object |
+| `replace_occupied` | boolean |  | Replace other plug-ins or modules in the same place (needs discard) |
 
 ## get_channel_strip
 
