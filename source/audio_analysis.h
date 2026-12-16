@@ -58,4 +58,31 @@ struct Onset
     'minGap' seconds apart, then placed on the first sample of the attack. sensitivity 0..1 (0.5 = an 8 dB jump). */
 std::vector<Onset> onsets (const Buffer& b, double sensitivity = 0.5, double minGap = 0.05);
 
+/** Band levels over time (issue #47): frames of about 93 ms at a 46 ms hop, Hann-windowed, channels averaged, in
+ *  the bands of analyze's spectrum. level[frame][band] in dBFS (power of the band, -inf for none). */
+struct BandFrames
+{
+	double hopSeconds = 0;                 // frame k starts at k * hopSeconds
+	std::vector<std::string> bands;        // names, as in analyze's spectrum
+	std::vector<std::vector<double>> level; // [frame][band] dB
+};
+BandFrames bandFrames (const Buffer& b);
+
+/** Where two tracks are both sounding in a band at the same time (issue #47). A track is active in a band in a
+ *  frame when the band is at least kOverlapFloorDb (-60 dBFS) and within kOverlapRangeDb (30 dB) of the track's own
+ *  loudest frame in that band; silence and the faint tails below that do not count. The overlap fraction is the
+ *  time both are active divided by the time at least one is (the union of their active time). */
+constexpr double kOverlapFloorDb = -60.0, kOverlapRangeDb = 30.0;
+struct OverlapRange
+{
+	double from, to;     // seconds from the start of the renders
+	double strengthDb;   // the quieter track's mean band level in the range (the stronger, the likelier it masks)
+};
+struct Overlap
+{
+	double seconds = 0, activeSeconds = 0, fraction = 0;
+	std::vector<OverlapRange> ranges; // the strongest first, at most maxRanges
+};
+Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges = 5);
+
 } // namespace CubaseMcp::Audio

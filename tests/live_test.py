@@ -239,6 +239,26 @@ def main():
         report(conf.get("mid") == sorted([A, C]) and "bass" not in conf, "compare_tracks: conflict A/Mid2 in mid only", json.dumps(conf))
         solos = [c["track"] for c in tool("get_mixer")["channels"] if c.get("solo")]
         report(not solos, "compare_tracks: no solo left", str(solos))
+        mc = next((c for c in cmp["conflicts"] if c["band"] == "mid"), {})
+        ov = (mc.get("overlap") or [{}])[0]
+        report(ov.get("overlap_s", 0) > 1.5 and ov.get("strongest_ranges") and ov["strongest_ranges"][0]["from"].startswith("1."),
+               "compare_tracks: the conflict says when they sound together, as positions", json.dumps(ov)[:300])
+        # issue #47: two bass tones that take turns (bar 5 and bar 7) are not a conflict, they alternate
+        t1, t2 = os.path.join(d, "turn-a.wav"), os.path.join(d, "turn-b.wav")
+        sine_wav(t1, seconds=2, freq=100.0)
+        sine_wav(t2, seconds=2, freq=100.0)
+        T1, T2 = PREFIX + "TurnA", PREFIX + "TurnB"
+        tool("import_audio", {"track_name": T1, "files": [{"path": t1, "pos": 5}]})
+        created.append(T1)
+        tool("import_audio", {"track_name": T2, "files": [{"path": t2, "pos": 7}]})
+        created.append(T2)
+        alt = tool("compare_tracks", {"tracks": [T1, T2], "from": 5, "to": 9})
+        report(not any(c["band"] == "bass" for c in alt["conflicts"]) and any(c["band"] == "bass" for c in alt.get("alternating", [])),
+               "compare_tracks: instruments that take turns are listed as alternating, not as a conflict",
+               json.dumps({"conflicts": [c["band"] for c in alt["conflicts"]], "alternating": [c["band"] for c in alt.get("alternating", [])]}))
+        for t in (T2, T1):
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
         for t in (C, B):
             tool("update_track", {"track": t, "delete": True})
             created.remove(t)
@@ -672,6 +692,42 @@ def main():
         tool("undo", {"steps": 1})
         err, text = tool_error("transfer_groove", {"track": B, "source": D, "source_pitches": [42], "notes": late[:2] + ["note_stale"], "dry_run": True})
         report(err and "1 of the 3" in text, "groove: a stale id among valid ones refuses the call", text[:150])
+        # issue #48: muted parts do not count by default; parts: all reads them; part mute is not mixer mute
+        M = PREFIX + "Muted"
+        m = tool("add_track", {"type": "midi", "name": M})["id"]
+        created.append(m)
+        m2 = tool("add_track", {"type": "midi", "name": M + "Alt"})["id"]
+        created.append(m2)
+        tool("write_notes", {"track": m, "start": 20, "notes": [{"pitch": p, "length": 4} for p in (60, 64, 67)]})
+        tool("write_notes", {"track": m2, "start": 20, "notes": [{"pitch": p, "length": 4} for p in (61, 63, 66, 70)]})
+        mp = tool("get_notes", {"track": m2})["parts"]
+        h0 = tool("analyze_harmony", {"tracks": [m], "from": 20, "to": 21})
+        if mp:
+            tool("update_events", {"changes": [{"id": mp[0]["id"], "muted": True}]})
+        hd = tool("analyze_harmony", {"tracks": [m, m2], "from": 20, "to": 21})
+        ha = tool("analyze_harmony", {"tracks": [m, m2], "from": 20, "to": 21, "parts": "all"})
+        report(mp and [c["chord"] for c in hd["chords"]] == [c["chord"] for c in h0["chords"]] == ["C"] and
+               hd["scope"].get("muted_parts_left_out") == 1 and [c["chord"] for c in ha["chords"]] != ["C"] and ha["scope"]["parts"] == "all",
+               "harmony: a muted chromatic alternative is left out by default (as if alone), read with parts: all",
+               json.dumps({"alone": [c["chord"] for c in h0["chords"]], "default": [c["chord"] for c in hd["chords"]], "all": [c["chord"] for c in ha["chords"]], "scope": hd.get("scope")}))
+        tool("update_track", {"track": m2, "delete": True})
+        created.remove(m2)
+        tool("write_notes", {"track": m, "start": 30, "notes": [{"pitch": 42, "start": i * 0.5, "length": 0.1} for i in range(8)]})
+        tool("write_notes", {"track": m, "start": 34, "notes": [{"pitch": 42, "start": i * 0.5 + 0.1, "length": 0.1} for i in range(8)]})
+        late = [p for p in tool("get_notes", {"track": m})["parts"] if p["notes"] and p["notes"][0]["pitch"] == 42 and round(p["notes"][0]["start"] % 0.5, 2) == 0.1]
+        if late:
+            tool("update_events", {"changes": [{"id": late[0]["id"], "muted": True}]})
+        td = tool("analyze_timing", {"track": m, "pitches": [42]})
+        ta = tool("analyze_timing", {"track": m, "pitches": [42], "parts": "all"})
+        report(late and td["hits"] == 8 and abs(td["timing"]["mean_offset_ms"]) < 2 and ta["hits"] == 16 and ta["timing"]["mean_offset_ms"] > 5,
+               "timing: a muted late take is left out by default, counted with parts: all",
+               json.dumps({"default": [td["hits"], td["timing"]["mean_offset_ms"], td.get("scope")], "all": [ta["hits"], ta["timing"]["mean_offset_ms"]]}))
+        allmuted = [p["id"] for p in tool("get_notes", {"track": m})["parts"]]
+        tool("update_events", {"changes": [{"id": i, "muted": True} for i in allmuted]})
+        hm = tool("analyze_harmony", {"tracks": [m], "from": 20, "to": 21})
+        report(hm["status"] == "insufficient_evidence" and "muted" in hm.get("why", ""), "harmony: every part muted is insufficient evidence, saying why", hm.get("why", ""))
+        tool("update_track", {"track": m, "delete": True})
+        created.remove(m)
         for name in (K, D, B):
             tid = next(x["id"] for x in tool("project_overview")["tracks"] if x["name"] == name)
             tool("update_track", {"track": tid, "delete": True})

@@ -975,4 +975,106 @@ json compareReference (const Buffer& mix, const json& m, const Buffer& ref, cons
 	return out;
 }
 
+BandFrames bandFrames (const Buffer& b)
+{
+	BandFrames out;
+	for (auto& band : kBands)
+		out.bands.push_back (band.name);
+	if (b.sampleRate <= 0 || b.channels.empty ())
+		return out;
+	size_t n = 2048;
+	while (n < 65536 && n < 0.09 * b.sampleRate)
+		n <<= 1;
+	const size_t hop = n / 2;
+	out.hopSeconds = hop / b.sampleRate;
+	std::vector<double> w (n);
+	double wPow = 0;
+	for (size_t i = 0; i < n; ++i)
+	{
+		w[i] = 0.5 - 0.5 * std::cos (2 * M_PI * i / n);
+		wPow += w[i] * w[i];
+	}
+	wPow /= n;
+	const size_t frames = b.frames ();
+	std::vector<std::complex<double>> a (n);
+	for (size_t start = 0; start < frames; start += hop)
+	{
+		std::vector<double> power (std::size (kBands), 0.0);
+		for (auto& ch : b.channels)
+		{
+			for (size_t i = 0; i < n; ++i)
+				a[i] = (start + i < ch.size () ? ch[start + i] : 0.0f) * w[i];
+			fft (a);
+			for (size_t k = 1; k <= n / 2; ++k)
+			{
+				double hz = k * b.sampleRate / n;
+				double p = std::norm (a[k]) * (k == n / 2 ? 1.0 : 2.0) / ((double)n * n * wPow);
+				for (size_t j = 0; j < std::size (kBands); ++j)
+					if (hz >= kBands[j].lo && hz < kBands[j].hi)
+						power[j] += p;
+			}
+		}
+		std::vector<double> db;
+		for (double p : power)
+			db.push_back (p > 0 ? 10 * std::log10 (p / b.channels.size ()) : -INFINITY);
+		out.level.push_back (db);
+	}
+	return out;
+}
+
+Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges)
+{
+	Overlap o;
+	auto idx = std::find (a.bands.begin (), a.bands.end (), band);
+	if (idx == a.bands.end () || a.hopSeconds <= 0)
+		return o;
+	size_t j = idx - a.bands.begin ();
+	auto peak = [&] (const BandFrames& f) {
+		double p = -INFINITY;
+		for (auto& fr : f.level)
+			p = std::max (p, fr[j]);
+		return p;
+	};
+	double pa = peak (a), pb = peak (b);
+	auto active = [&] (const BandFrames& f, double pk, size_t k) {
+		return k < f.level.size () && std::isfinite (f.level[k][j]) && f.level[k][j] >= kOverlapFloorDb && f.level[k][j] >= pk - kOverlapRangeDb;
+	};
+	size_t frames = std::max (a.level.size (), b.level.size ());
+	size_t both = 0, either = 0;
+	std::vector<OverlapRange> ranges;
+	bool open = false;
+	double sum = 0;
+	size_t count = 0;
+	for (size_t k = 0; k <= frames; ++k)
+	{
+		bool x = k < frames && active (a, pa, k), y = k < frames && active (b, pb, k);
+		either += x || y;
+		if (x && y)
+		{
+			++both;
+			if (!open)
+				ranges.push_back ({k * a.hopSeconds, 0, 0}), open = true, sum = 0, count = 0;
+			sum += std::min (a.level[k][j], b.level[k][j]);
+			++count;
+		}
+		else if (open)
+		{
+			ranges.back ().to = k * a.hopSeconds;
+			ranges.back ().strengthDb = std::round (sum / count * 10) / 10;
+			open = false;
+		}
+	}
+	o.seconds = std::round (both * a.hopSeconds * 100) / 100;
+	o.activeSeconds = std::round (either * a.hopSeconds * 100) / 100;
+	o.fraction = either ? std::round ((double)both / either * 100) / 100 : 0;
+	std::sort (ranges.begin (), ranges.end (), [] (const OverlapRange& l, const OverlapRange& r) {
+		double sl = l.strengthDb + 10 * std::log10 (std::max (1e-3, l.to - l.from)), sr = r.strengthDb + 10 * std::log10 (std::max (1e-3, r.to - r.from));
+		return sl > sr;
+	});
+	if (ranges.size () > maxRanges)
+		ranges.resize (maxRanges);
+	o.ranges = ranges;
+	return o;
+}
+
 } // namespace CubaseMcp::Audio

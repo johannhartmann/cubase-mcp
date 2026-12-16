@@ -4,7 +4,9 @@
 #
 # Checks the release files in dist/ before they are published:
 #   checksums, zip contents, code signatures, versions (bundle, bridge, .mcpb manifest, server.json),
-#   the .mcpb entry point and the checksum server.json gives for the .mcpb.
+#   the .mcpb entry point and the checksum server.json gives for the .mcpb, and the license texts every part must
+#   carry (present and not empty: LICENSE, NOTICE and the third-party texts of what it contains, see
+#   packaging/licenses/COMPONENTS.txt), also in the .pkg payload when there is a .pkg.
 #
 #   scripts/verify_release.sh [dist-dir] [--signed]
 #
@@ -45,6 +47,16 @@ check "install.sh is valid bash" bash -n "$DIST/install.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# license texts (#45): every text a part needs, present and not empty
+EXT_TEXTS="LICENSE NOTICE COMPONENTS.txt nlohmann-json-LICENSE.MIT vst3sdk-LICENSE.txt"
+BRIDGE_TEXTS="LICENSE NOTICE COMPONENTS.txt nlohmann-json-LICENSE.MIT"
+APP_TEXTS="LICENSE NOTICE COMPONENTS.txt"
+texts() { # texts "label" DIR names...
+    local label="$1" dir="$2" missing="" f; shift 2
+    for f in "$@"; do [ -s "$dir/$f" ] || missing="$missing $f"; done
+    if [ -z "$missing" ]; then ok "$label: license texts ($*)"; else fail "$label: license texts missing or empty:$missing (in $dir)"; fi
+}
+
 # zip
 mkdir "$WORK/zip"
 ditto -x -k "$DIST/CubaseMCP-macos-arm64.zip" "$WORK/zip"
@@ -52,7 +64,9 @@ VST3="$WORK/zip/CubaseMCP.vst3"
 BRIDGE="$WORK/zip/cubase-mcp-stdio"
 check "zip: extension binary" test -f "$VST3/Contents/MacOS/CubaseMCP"
 check "zip: bridge executable" test -x "$BRIDGE"
-check "zip: LICENSE and NOTICE" test -f "$WORK/zip/LICENSE" -a -f "$WORK/zip/NOTICE"
+check "zip: LICENSE and NOTICE" test -s "$WORK/zip/LICENSE" -a -s "$WORK/zip/NOTICE"
+texts "zip (bridge and extension)" "$WORK/zip/licenses" $EXT_TEXTS
+texts "extension bundle" "$VST3/Contents/Resources/licenses" $EXT_TEXTS
 check "zip: no __MACOSX entries" bash -c "! unzip -l '$DIST/CubaseMCP-macos-arm64.zip' | grep -q __MACOSX"
 check "extension is arm64" bash -c "lipo -archs '$VST3/Contents/MacOS/CubaseMCP' | grep -qw arm64"
 check "bridge is arm64" bash -c "lipo -archs '$BRIDGE' | grep -qw arm64"
@@ -76,6 +90,11 @@ if [ -d "$APP" ]; then
     check "companion signature valid" codesign --verify --deep --strict "$APP"
     check "companion is a menu bar app (LSUIElement)" bash -c "/usr/libexec/PlistBuddy -c 'Print :LSUIElement' '$APP/Contents/Info.plist' | grep -q true"
     check "companion carries the MCP bundle" cmp "$APP/Contents/Resources/cubase-mcp.mcpb" "$DIST/cubase-mcp.mcpb"
+    texts "companion" "$APP/Contents/Resources/licenses" $APP_TEXTS
+    mkdir "$WORK/embedded"
+    unzip -q "$APP/Contents/Resources/cubase-mcp.mcpb" -d "$WORK/embedded"
+    texts "embedded MCP bundle" "$WORK/embedded" LICENSE NOTICE
+    texts "embedded MCP bundle" "$WORK/embedded/licenses" $BRIDGE_TEXTS
 else
     echo "note: no companion app in the zip"
 fi
@@ -96,6 +115,8 @@ assert os.path.isfile(entry) and os.access(entry, os.X_OK), entry
 assert s["mcp_config"]["command"] == "${__dirname}/" + s["entry_point"]
 assert "port" in m.get("user_config", {})
 EOF
+texts "mcpb" "$WORK/mcpb" LICENSE NOTICE
+texts "mcpb" "$WORK/mcpb/licenses" $BRIDGE_TEXTS
 MB="$("$WORK/mcpb/server/cubase-mcp-stdio" --version 2>/dev/null || true)"
 [ "$MB" = "$VERSION" ] && ok "mcpb bridge version $MB" || fail "mcpb bridge version '$MB' != $VERSION"
 check "mcpb bridge identical to zip bridge" cmp "$BRIDGE" "$WORK/mcpb/server/cubase-mcp-stdio"
@@ -115,6 +136,20 @@ assert p["version"] == v
 assert p["identifier"] == f"https://github.com/johannhartmann/cubase-mcp/releases/download/v{v}/cubase-mcp.mcpb", p["identifier"]
 assert p["fileSha256"] == sha, "fileSha256 does not match cubase-mcp.mcpb"
 EOF
+
+# the .pkg payload (only built with a Developer ID Installer certificate)
+if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
+    if pkgutil --expand-full "$DIST/CubaseMCP-macos-arm64.pkg" "$WORK/pkg" >/dev/null 2>&1; then
+        PAYLOAD="$(find "$WORK/pkg" -type d -name Payload | head -1)"
+        texts "pkg: extension" "$PAYLOAD/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/licenses" $EXT_TEXTS
+        texts "pkg: bridge" "$PAYLOAD/Library/Application Support/cubase-mcp/licenses" $BRIDGE_TEXTS
+        if [ -d "$PAYLOAD/Applications/Cubase MCP.app" ]; then
+            texts "pkg: companion" "$PAYLOAD/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
+        fi
+    else
+        fail "pkg: payload could not be expanded"
+    fi
+fi
 
 if [ "$SIGNED" = 1 ]; then
     check "extension: Developer ID signature" bash -c "codesign -dvv '$VST3' 2>&1 | grep -q 'Authority=Developer ID Application'"

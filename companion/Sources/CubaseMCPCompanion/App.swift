@@ -123,7 +123,7 @@ struct StatusHeader: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.state.title).font(.title3.bold())
-                Text(model.state.advice).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(model.state.advice(access: model.effectiveAccess)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)

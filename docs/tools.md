@@ -197,6 +197,7 @@ Estimate chords and key from the MIDI notes of a passage, for projects whose cho
 | `from` | number or string |  | Position (format: see instructions) |
 | `include_unpitched` | boolean |  | Also use tracks that look like drums (default false) |
 | `key_window_bars` | integer |  | Bars per window when looking for modulations (default 4) |
+| `parts` | `unmuted` \| `all` |  | unmuted (default: muted parts do not play and are left out) or all written parts |
 | `resolution` | string or number |  | bar (default), half, beat, or beats per chord |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
@@ -213,6 +214,7 @@ How a MIDI or audio track sits against the grid in [from, to): mean offset and s
 | `from` | number or string |  | Position (format: see instructions) |
 | `grid` | string or number |  | default "1/16" |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
+| `parts` | `unmuted` \| `all` |  | MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given |
 | `pitches` | array of ['integer', 'string'] |  | Only these pitches (MIDI) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `sensitivity` | number |  | Audio: 0-1, default 0.5 |
@@ -235,6 +237,7 @@ Move the notes of a MIDI track (or only the given note ids, or [from, to)) towar
 | `sensitivity` | number |  | Audio source: 0-1, default 0.5 |
 | `source` | string or integer | yes | Track id, index or name |
 | `source_from` | number or string |  | Position (format: see instructions) |
+| `source_parts` | `unmuted` \| `all` |  | Source parts: unmuted (default) or all; the target is not affected |
 | `source_pitches` | array of ['integer', 'string'] |  |  |
 | `source_to` | number or string |  | Position (format: see instructions) |
 | `strength` | number |  | 0-1, default 1 |
@@ -863,7 +866,7 @@ Compare a section of the mix (render of [from, to), default between the locators
 
 **Compare tracks by frequency**
 
-Render each of the given tracks on its own over [from, to) (default: between the locators) and compare them: loudness and level per frequency band of each track, which track leads each band (bands more than 40 dB below the loudest band are left out), and conflicts, the bands where two or more tracks are both strong and close in level, so one may mask the other (a starting point for EQ cuts, panning or arrangement changes). Each track sounds as in the mix (with its effects, groups and sends); the solo buttons are restored after. One render per track.
+Render each of the given tracks on its own over [from, to) (default: between the locators) and compare them: loudness and level per frequency band of each track, which track leads each band (bands more than 40 dB below the loudest band are left out), and conflicts, the bands where two or more tracks are both strong and close in level, so one may mask the other (a starting point for EQ cuts, panning or arrangement changes). Each conflict says when the tracks sound in that band at the same time (overlap seconds and fraction, the strongest ranges as positions to loop); tracks that only take turns are listed under alternating instead. Each track sounds as in the mix (with its effects, groups and sends); the solo buttons are restored after. One render per track.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

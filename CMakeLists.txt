@@ -101,6 +101,6 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     target_include_directories(cubase-mcp-music-test PRIVATE source)
 
     # Host-independent logic (also built alone by tests/portable/CMakeLists.txt, without the SDK)
-    add_executable(cubase-mcp-unit-test tests/unit_test.cpp)
-    target_include_directories(cubase-mcp-unit-test PRIVATE source)
+    add_executable(cubase-mcp-unit-test tests/unit_test.cpp source/audio_analysis.cpp)
+    target_include_directories(cubase-mcp-unit-test PRIVATE source third_party)
 endif()

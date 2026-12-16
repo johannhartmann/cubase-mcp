@@ -3,7 +3,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 #
 # Builds the release files from a finished build into dist/:
-#   CubaseMCP-macos-arm64.zip   CubaseMCP.vst3 + cubase-mcp-stdio + Cubase MCP.app + LICENSE/NOTICE (used by install.sh)
+#   CubaseMCP-macos-arm64.zip   CubaseMCP.vst3 + cubase-mcp-stdio + Cubase MCP.app + LICENSE/NOTICE + licenses/ (used by install.sh)
 #   CubaseMCP-macos-arm64.pkg   macOS installer (only when signed with a Developer ID Installer certificate)
 #   cubase-mcp.mcpb             MCP bundle for Claude Desktop and other MCPB clients (the stdio bridge)
 #   install.sh                  the installer script
@@ -46,6 +46,23 @@ if [ "${REQUIRE_NOTARIZATION:-0}" = 1 ]; then
     have_notary || die "REQUIRE_NOTARIZATION: no notarization credentials"
 fi
 
+# license texts (#45): the project's and the third-party texts of what each part contains (packaging/licenses/COMPONENTS.txt)
+JSON_LICENSE="$ROOT/third_party/nlohmann/LICENSE.MIT"       # JSON for Modern C++ v3.11.3, upstream LICENSE.MIT
+VST3_LICENSE="$ROOT/third_party/vst3sdk/LICENSE.txt"        # VST 3 SDK at the pinned submodule commit
+COMPONENTS="$ROOT/packaging/licenses/COMPONENTS.txt"
+for f in "$ROOT/LICENSE" "$ROOT/NOTICE" "$JSON_LICENSE" "$VST3_LICENSE" "$COMPONENTS"; do
+    [ -s "$f" ] || { echo "missing or empty license text $f" >&2; exit 1; }
+done
+stage_licenses() { # stage_licenses DIR extension|bridge|app : the texts that apply to that part
+    mkdir -p "$1"
+    cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$COMPONENTS" "$1/"
+    case "$2" in
+    extension) cp "$JSON_LICENSE" "$1/nlohmann-json-LICENSE.MIT"; cp "$VST3_LICENSE" "$1/vst3sdk-LICENSE.txt" ;;
+    bridge) cp "$JSON_LICENSE" "$1/nlohmann-json-LICENSE.MIT" ;;
+    app) ;;
+    esac
+}
+
 echo "Packaging Cubase MCP $VERSION"
 rm -rf "$DIST"
 mkdir -p "$DIST"
@@ -55,6 +72,10 @@ mkdir -p "$STAGE/zip"
 ditto "$VST3" "$STAGE/zip/CubaseMCP.vst3"
 ditto "$BRIDGE" "$STAGE/zip/cubase-mcp-stdio"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/zip/"
+# before signing: the extension carries its texts inside the bundle (also what the .pkg installs)
+stage_licenses "$STAGE/zip/CubaseMCP.vst3/Contents/Resources/licenses" extension
+# next to the bare bridge (install.sh copies them to ~/Library/Application Support/cubase-mcp/licenses)
+stage_licenses "$STAGE/zip/licenses" extension
 
 notarize() { # notarize one file (zip or pkg) and wait for the verdict; fails unless Apple accepts it
     local file="$1" auth=() out id
@@ -112,8 +133,9 @@ mkdir -p "$STAGE/mcpb/server"
 sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/mcpb/manifest.json.in" >"$STAGE/mcpb/manifest.json"
 python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$STAGE/mcpb/manifest.json"
 ditto "$STAGE/zip/cubase-mcp-stdio" "$STAGE/mcpb/server/cubase-mcp-stdio"
-cp "$ROOT/LICENSE" "$STAGE/mcpb/"
-(cd "$STAGE/mcpb" && zip -q -X -r "$DIST/cubase-mcp.mcpb" manifest.json server LICENSE)
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/mcpb/"
+stage_licenses "$STAGE/mcpb/licenses" bridge
+(cd "$STAGE/mcpb" && zip -q -X -r "$DIST/cubase-mcp.mcpb" manifest.json server LICENSE NOTICE licenses)
 
 # the optional menu bar companion (scripts/build_companion.sh), with the MCP bundle inside for "Install in Claude Desktop"
 APP_SRC="$BUILD/companion/Cubase MCP.app"
@@ -122,6 +144,8 @@ if [ -d "$APP_SRC" ]; then
     [ "$APP_VERSION" = "$VERSION" ] || die "companion version $APP_VERSION != $VERSION (rebuild it)"
     ditto "$APP_SRC" "$STAGE/zip/Cubase MCP.app"
     cp "$DIST/cubase-mcp.mcpb" "$STAGE/zip/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb"
+    rm -rf "$STAGE/zip/Cubase MCP.app/Contents/Resources/licenses"
+    stage_licenses "$STAGE/zip/Cubase MCP.app/Contents/Resources/licenses" app
     if [ -n "${CODESIGN_IDENTITY:-}" ]; then
         codesign --force --timestamp --options runtime --sign "$CODESIGN_IDENTITY" "$STAGE/zip/Cubase MCP.app"
         codesign --verify --deep --strict --verbose=2 "$STAGE/zip/Cubase MCP.app"
@@ -146,6 +170,7 @@ if [ -n "${INSTALLER_IDENTITY:-}" ]; then
     mkdir -p "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin"
     ditto "$STAGE/zip/CubaseMCP.vst3" "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
     ditto "$STAGE/zip/cubase-mcp-stdio" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
+    ditto "$STAGE/zip/licenses" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/licenses"
     if [ -d "$STAGE/zip/Cubase MCP.app" ]; then
         mkdir -p "$STAGE/pkgroot/Applications"
         ditto "$STAGE/zip/Cubase MCP.app" "$STAGE/pkgroot/Applications/Cubase MCP.app"

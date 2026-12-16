@@ -1,5 +1,5 @@
 name: Cubase version report
-description: Report how Cubase MCP works with a Cubase build, including builds that work fine.
+description: Report how Cubase MCP works with a Cubase build, including builds that work fine and builds where it does not load at all.
 labels: ["compatibility"]
 body:
   - type: markdown
@@ -7,11 +7,23 @@ body:
       value: |
         Reports for new Cubase builds keep the compatibility table up to date. Run the checks in a new, empty
         project and close it without saving afterwards.
+
+        If the extension does not load or does not connect, the `diagnostics` tool cannot run: fill in the
+        versions, the installation route and where it stops instead, and leave the diagnostic report empty.
+        Please do not paste project names, file paths with your user name or musical content.
+  - type: input
+    id: extension
+    attributes:
+      label: Cubase MCP version
+      description: From `cubase_status`, the companion's Updates page, or the installer's last message (`install.sh` prints "Cubase MCP X is installed").
+      placeholder: e.g. 1.0.0
+    validations:
+      required: true
   - type: input
     id: cubase
     attributes:
       label: Cubase build
-      description: From the `diagnostics` tool or Cubase's About box.
+      description: From the `diagnostics` tool or Cubase's About box (Cubase > About Cubase).
       placeholder: e.g. Cubase Pro 16.0.10.120
     validations:
       required: true
@@ -19,7 +31,20 @@ body:
     id: macos
     attributes:
       label: macOS version
+      description: Apple menu > About This Mac.
       placeholder: e.g. macOS 27.2
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: How it was installed
+      options:
+        - install.sh (per user)
+        - The signed .pkg (for all users)
+        - Built from source and installed with install.sh --from
+        - Built from source and copied by hand
+        - Other (say how below)
     validations:
       required: true
   - type: dropdown
@@ -32,14 +57,36 @@ body:
         - The extension does not load or does not connect
     validations:
       required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where it stops
+      description: For a load or connection failure, the first step that does not work.
+      options:
+        - Nothing stops (it works)
+        - Cubase MCP is not listed among the Project Plug-ins
+        - It is listed but cannot be switched on, or switches itself off
+        - It is on, but nothing answers on http://127.0.0.1:7720/mcp
+        - It answers, but cubase_status says it is not running inside Cubase
+        - The MCP client (or the stdio bridge) cannot connect
+        - Cubase crashes or hangs when it loads the extension
+        - Other (say which below)
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: What you see
+      description: |
+        For a load or connection failure: the error text, the client's or the companion's message, or the
+        lines from Console.app that mention CubaseMCP. Remove user names from paths (replace /Users/NAME with ~).
+      render: text
   - type: textarea
     id: diagnostics
     attributes:
-      label: Diagnostic report
-      description: Output of the `diagnostics` tool. It lists which features were verified, are untested or unavailable on this build, without project names, paths or musical content.
+      label: Diagnostic report (when the extension connects)
+      description: Output of the `diagnostics` tool. It lists which features were verified, are untested or unavailable on this build, without project names, paths or musical content. Leave it empty if the extension does not load or connect.
       render: json
-    validations:
-      required: true
   - type: textarea
     id: live
     attributes:

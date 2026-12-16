@@ -144,17 +144,18 @@ check(inst.extensionVersion == nil || inst.extensionVersion != nil, "installatio
 var noPrev = false
 do { _ = try inst.rollback(cubaseRunning: false) } catch Installation.RollbackError.nothingToRollBack { noPrev = true } catch {}
 check(noPrev, "rollback without a kept version says so")
-fakeBundle(inst.userExtension, "1.0.0"); fakeFile(inst.userBridge, "bridge 1.0.0")
-fakeBundle(inst.previousExtension, "0.9.0"); fakeFile(inst.previousBridge, "bridge 0.9.0")
+fakeBundle(inst.userExtension, "1.1.0"); fakeFile(inst.userBridge, "bridge 1.1.0")
+fakeBundle(inst.previousExtension, "1.0.0"); fakeFile(inst.previousBridge, "bridge 1.0.0")
+for b in [inst.userBridge, inst.previousBridge] { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: b.path) }
 var running = false
 do { _ = try inst.rollback(cubaseRunning: true) } catch Installation.RollbackError.cubaseRunning { running = true } catch {}
-check(running && Installation.bundleVersion(inst.userExtension) == "1.0.0", "rollback waits until Cubase is closed and changes nothing")
+check(running && Installation.bundleVersion(inst.userExtension) == "1.1.0", "rollback waits until Cubase is closed and changes nothing")
 let rb = try? inst.rollback(cubaseRunning: false)
-check(rb?.from == "1.0.0" && rb?.to == "0.9.0" && Installation.bundleVersion(inst.userExtension) == "0.9.0" &&
-      (try? String(contentsOf: inst.userBridge, encoding: .utf8)) == "bridge 0.9.0", "rollback swaps extension and bridge")
-check(inst.previousVersion == "1.0.0", "the newer version is kept: rolling back again goes forward")
+check(rb?.from == "1.1.0" && rb?.to == "1.0.0" && Installation.bundleVersion(inst.userExtension) == "1.0.0" &&
+      (try? String(contentsOf: inst.userBridge, encoding: .utf8)) == "bridge 1.0.0", "rollback swaps extension and bridge")
+check(inst.previousVersion == "1.1.0", "the newer version is kept: rolling back again goes forward")
 _ = try? inst.rollback(cubaseRunning: false)
-check(Installation.bundleVersion(inst.userExtension) == "1.0.0", "forward again")
+check(Installation.bundleVersion(inst.userExtension) == "1.1.0", "forward again")
 let sys = home.appendingPathComponent("system/CubaseMCP.vst3")
 check(!inst.duplicate(systemPath: sys), "no duplicate with one copy")
 fakeBundle(sys, "1.0.0")
@@ -172,7 +173,7 @@ check(steps.filter { $0.tool == "#preset" }.allSatisfy(\.optional), "a missing i
 let notes = steps.filter { $0.tool == "write_notes" }.flatMap { ($0.args["notes"] as? [JSON]) ?? [] }
 check(notes.allSatisfy { ($0["pitch"] as? Int).map { (0 ... 127).contains($0) } ?? false }, "demo notes are valid MIDI pitches", "\(notes.count) notes")
 check(steps.allSatisfy { (try? JSONSerialization.data(withJSONObject: $0.args)) != nil }, "demo arguments are JSON")
-check(!DemoSong.prompts.isEmpty && DemoSong.prompts.allSatisfy { !$0.hear.isEmpty && !$0.back.isEmpty }, "every demo prompt says what to hear and how to take it back")
+check(!DemoSong.prompts.isEmpty && DemoSong.prompts.allSatisfy { !$0.hear.isEmpty && !$0.back.isEmpty && !$0.verify.isEmpty }, "every demo prompt says what to hear, how to check it and how to take it back")
 
 // --- events ----------------------------------------------------------------------------------------------------
 var hand = HandEdits(keep: 3)
@@ -186,6 +187,24 @@ check(hand.touching("cs_2").count == 1 && hand.touching("cs_9").isEmpty, "events
 check(hand.recent(in: "prj_1").map(\.summary) == ["The user edited Keys"], "events: recent edits per project")
 for _ in 0 ..< 5 { hand.ingest(userEdit) }
 check(hand.edits.count == 3, "events: only the newest are kept")
+
+// issue #34: a cursor is kept only once its message was handled; 'active' names the replay start
+do {
+    let active = EventCursor.step(current: "c-10", method: "notifications/events/active", params: ["cursor": "c-10", "truncated": false])
+    check(active.action == .connected(gap: false) && active.cursor == "c-10", "event cursor: active keeps the replay start, not the batch end")
+    let gap = EventCursor.step(current: "old-3", method: "notifications/events/active", params: ["cursor": "c-40", "truncated": true])
+    check(gap.action == .connected(gap: true) && gap.cursor == "c-40", "event cursor: a gap is flagged and resumes from the oldest event kept")
+    let ev = EventCursor.step(current: "c-10", method: "notifications/events/event", params: ["cursor": "c-11"])
+    check(ev.action == .event && ev.cursor == "c-11", "event cursor: an event moves the cursor past itself (stored after handling)")
+    let hb = EventCursor.step(current: "c-11", method: "notifications/events/heartbeat", params: ["cursor": "c-15"])
+    check(hb.action == .none && hb.cursor == "c-15", "event cursor: a heartbeat moves it over filtered events")
+    let term = EventCursor.step(current: "c-15", method: "notifications/events/terminated", params: [:])
+    check(term.action == .terminated && term.cursor == nil, "event cursor: terminated keeps the stored cursor")
+    let first = EventCursor.step(current: nil, method: "notifications/events/active", params: ["cursor": "c-20"])
+    check(first.cursor == "c-20", "event cursor: a stream from now stores where it starts")
+}
+
+await runFollowupTests()
 
 print("\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

@@ -14,8 +14,10 @@
 #                      if present)
 #   --uninstall        remove what this script installs
 #   --rollback         go back to the version this script replaced last (again: forward); Cubase must be closed
-# The version it replaces is kept in ~/Library/Application Support/cubase-mcp/previous for --rollback. While Cubase
-# runs, nothing is replaced: quit Cubase first. The optional menu bar companion goes to ~/Applications.
+# The version it replaces (extension, bridge and companion with its MCP bundle) is kept in
+# ~/Library/Application Support/cubase-mcp/previous for --rollback. While Cubase runs, nothing is replaced: quit Cubase
+# first. The optional menu bar companion goes to ~/Applications; the license texts to
+# ~/Library/Application Support/cubase-mcp/licenses.
 # No admin rights, nothing outside your home folder; Cubase settings and projects are not touched.
 set -euo pipefail
 
@@ -25,7 +27,10 @@ VST3_DIR="$HOME/Library/Audio/Plug-Ins/VST3"
 SUPPORT_DIR="$HOME/Library/Application Support/cubase-mcp"
 BIN_DIR="$SUPPORT_DIR/bin"
 PREV_DIR="$SUPPORT_DIR/previous"
+LICENSE_DIR="$SUPPORT_DIR/licenses"
 APP_DIR="$HOME/Applications"
+APP_ID="io.github.johannhartmann.cubase-mcp.companion"
+COMPANION_NEEDS_EXTENSION="1.0.0" # the oldest extension the companion works with (CompanionCore Installation)
 SYSTEM_VST3="${CUBASE_MCP_SYSTEM_VST3:-/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3}" # the signed .pkg installs here
 ROLLBACK=0
 VERSION=""
@@ -60,6 +65,10 @@ trash() { # move to the Trash instead of deleting, so nothing is lost by acciden
     mv "$target" "$dest"
 }
 
+quit_companion() { # only if it runs: telling an app that is not running to quit would start it
+    osascript -e "if application id \"$APP_ID\" is running then tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
+}
+
 cubase_running() {
     case "${CUBASE_MCP_TEST_CUBASE_RUNNING:-}" in 1) return 0 ;; 0) return 1 ;; esac # for tests/installer_test.sh
     pgrep -qf "Cubase [0-9]+\.app/Contents/MacOS" 2>/dev/null
@@ -69,10 +78,11 @@ if [ "$UNINSTALL" = 1 ]; then
     [ -e "$VST3_DIR/CubaseMCP.vst3" ] && trash "$VST3_DIR/CubaseMCP.vst3" && say "Moved CubaseMCP.vst3 to the Trash."
     [ -e "$BIN_DIR/cubase-mcp-stdio" ] && trash "$BIN_DIR/cubase-mcp-stdio" && say "Moved cubase-mcp-stdio to the Trash."
     if [ -e "$APP_DIR/Cubase MCP.app" ]; then
-        osascript -e 'tell application id "io.github.johannhartmann.cubase-mcp.companion" to quit' >/dev/null 2>&1 || true
+        quit_companion
         trash "$APP_DIR/Cubase MCP.app" && say "Moved Cubase MCP.app to the Trash."
     fi
-    for f in CubaseMCP.vst3 cubase-mcp-stdio; do [ -e "$PREV_DIR/$f" ] && trash "$PREV_DIR/$f"; done
+    for f in CubaseMCP.vst3 cubase-mcp-stdio "Cubase MCP.app"; do [ -e "$PREV_DIR/$f" ] && trash "$PREV_DIR/$f"; done
+    [ -e "$LICENSE_DIR" ] && trash "$LICENSE_DIR"
     rmdir "$PREV_DIR" "$BIN_DIR" 2>/dev/null || true
     say "Your settings (access.json) and comparisons stay in $SUPPORT_DIR."
     say "Cubase MCP is uninstalled. Remove it from your MCP clients too, for example: claude mcp remove cubase-mcp"
@@ -82,19 +92,72 @@ fi
 
 version_of() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null || echo '?'; }
 
+# a move of the rollback swap, counted: tests make move N fail with CUBASE_MCP_TEST_FAIL_MOVE="N ..." (tests/installer_test.sh)
+MOVES=0
+counted_mv() {
+    MOVES=$((MOVES + 1))
+    case " ${CUBASE_MCP_TEST_FAIL_MOVE:-} " in *" $MOVES "*) return 1 ;; esac
+    mv "$1" "$2" 2>/dev/null
+}
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; } # newer A B: A > B
+state() { # what is where, for a message after a failed swap
+    local p
+    for p in "$VST3_DIR/CubaseMCP.vst3" "$BIN_DIR/cubase-mcp-stdio" "$APP_DIR/Cubase MCP.app" \
+        "$PREV_DIR/CubaseMCP.vst3" "$PREV_DIR/cubase-mcp-stdio" "$PREV_DIR/Cubase MCP.app"; do
+        if [ -d "$p" ]; then say "    $p: $(version_of "$p")"; elif [ -e "$p" ]; then say "    $p: present"; else say "    $p: missing"; fi
+    done
+    [ -d "${SWAP:-/nonexistent}" ] && for p in "$SWAP"/*; do [ -e "$p" ] && say "    $p: left in the swap folder"; done
+    return 0
+}
+
 if [ "$ROLLBACK" = 1 ]; then
     cubase_running && die "Cubase is running: quit it first (the extension can only be replaced while Cubase is closed). Nothing was changed."
     [ -d "$PREV_DIR/CubaseMCP.vst3" ] || die "no previous version is kept in $PREV_DIR"
     FROM_V="$(version_of "$VST3_DIR/CubaseMCP.vst3")"; TO_V="$(version_of "$PREV_DIR/CubaseMCP.vst3")"
-    SWAP="$PREV_DIR/.swap-$$"; mkdir -p "$SWAP" "$VST3_DIR" "$BIN_DIR"
-    for pair in "$VST3_DIR/CubaseMCP.vst3|$PREV_DIR/CubaseMCP.vst3" "$BIN_DIR/cubase-mcp-stdio|$PREV_DIR/cubase-mcp-stdio"; do
-        cur="${pair%%|*}"; prev="${pair##*|}"
-        [ -e "$cur" ] && mv "$cur" "$SWAP/"
-        [ -e "$prev" ] && mv "$prev" "$cur"
-        [ -e "$SWAP/$(basename "$cur")" ] && mv "$SWAP/$(basename "$cur")" "$prev"
+    # validate the kept set before anything moves
+    [ "$TO_V" != "?" ] || die "the kept extension has no readable version. Nothing was changed."
+    if [ -e "$PREV_DIR/cubase-mcp-stdio" ] && [ ! -x "$PREV_DIR/cubase-mcp-stdio" ]; then die "the kept bridge is not executable. Nothing was changed."; fi
+    ITEMS=("$VST3_DIR/CubaseMCP.vst3|$PREV_DIR/CubaseMCP.vst3" "$BIN_DIR/cubase-mcp-stdio|$PREV_DIR/cubase-mcp-stdio")
+    APP_NOTE=""
+    if [ -d "$PREV_DIR/Cubase MCP.app" ]; then
+        [ "$(version_of "$PREV_DIR/Cubase MCP.app")" != "?" ] || die "the kept companion has no readable version. Nothing was changed."
+        ITEMS+=("$APP_DIR/Cubase MCP.app|$PREV_DIR/Cubase MCP.app")
+        APP_NOTE=" The companion (with its MCP bundle) goes back with it."
+    elif [ -d "$APP_DIR/Cubase MCP.app" ]; then
+        # the companion stays: it works with extensions from $COMPANION_NEEDS_EXTENSION on
+        newer "$COMPANION_NEEDS_EXTENSION" "$TO_V" &&
+            die "the companion installed needs extension $COMPANION_NEEDS_EXTENSION or later, the kept one is $TO_V. Nothing was changed."
+        APP_NOTE=" The companion stays at $(version_of "$APP_DIR/Cubase MCP.app") (it works with extension $COMPANION_NEEDS_EXTENSION and later)."
+    fi
+    SWAP="$PREV_DIR/.swap-$$"
+    [ -e "$SWAP" ] && die "$SWAP is left from an earlier rollback: move its contents back first. Nothing was changed."
+    mkdir -p "$SWAP" "$VST3_DIR" "$BIN_DIR" "$APP_DIR"
+    [ "${#ITEMS[@]}" -gt 2 ] && quit_companion
+    # the plan: each installed file to the swap folder, each kept one into place, the swapped ones to the kept place
+    SRC=(); DST=()
+    for item in "${ITEMS[@]}"; do cur="${item%%|*}"; [ -e "$cur" ] && { SRC+=("$cur"); DST+=("$SWAP/$(basename "$cur")"); }; done
+    for item in "${ITEMS[@]}"; do cur="${item%%|*}"; prev="${item##*|}"; [ -e "$prev" ] && { SRC+=("$prev"); DST+=("$cur"); }; done
+    for item in "${ITEMS[@]}"; do cur="${item%%|*}"; prev="${item##*|}"; [ -e "$cur" ] && { SRC+=("$SWAP/$(basename "$cur")"); DST+=("$prev"); }; done
+    DONE=0
+    for i in "${!SRC[@]}"; do
+        if counted_mv "${SRC[$i]}" "${DST[$i]}"; then DONE=$((DONE + 1)); continue; fi
+        WHY="moving ${SRC[$i]} to ${DST[$i]} failed"
+        # undo every move made so far, newest first
+        j=$((DONE - 1))
+        while [ "$j" -ge 0 ]; do
+            counted_mv "${DST[$j]}" "${SRC[$j]}" || break
+            j=$((j - 1))
+        done
+        if [ "$j" -lt 0 ]; then
+            rmdir "$SWAP" 2>/dev/null || true
+            die "rollback failed: $WHY. Everything was put back: the installed version is unchanged ($FROM_V)."
+        fi
+        say "cubase-mcp install: rollback failed: $WHY, and the files could not all be put back. Now:" >&2
+        state >&2
+        die "to recover, keep Cubase closed and install a complete version again: install.sh --from CubaseMCP-macos-arm64.zip (or move the files above back by hand)."
     done
     rmdir "$SWAP"
-    say "Rolled back from $FROM_V to $TO_V. --rollback again goes forward to $FROM_V."
+    say "Rolled back from $FROM_V to $TO_V.$APP_NOTE --rollback again goes forward to $FROM_V."
     exit 0
 fi
 
@@ -142,15 +205,21 @@ codesign --verify --deep --strict "$WORK/x/CubaseMCP.vst3" 2>/dev/null || die "t
 NEW_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$WORK/x/CubaseMCP.vst3/Contents/Info.plist" 2>/dev/null || echo '?')"
 
 mkdir -p "$VST3_DIR" "$BIN_DIR"
+KEPT_APP=0
 if [ -e "$VST3_DIR/CubaseMCP.vst3" ]; then
     OLD_VERSION="$(version_of "$VST3_DIR/CubaseMCP.vst3")"
-    # keep the replaced version for --rollback; the one kept before goes to the Trash
+    # keep the replaced set (extension, bridge, companion with its MCP bundle) for --rollback; the set kept before
+    # goes to the Trash
     mkdir -p "$PREV_DIR"
-    [ -e "$PREV_DIR/CubaseMCP.vst3" ] && trash "$PREV_DIR/CubaseMCP.vst3"
-    [ -e "$PREV_DIR/cubase-mcp-stdio" ] && trash "$PREV_DIR/cubase-mcp-stdio"
+    for f in CubaseMCP.vst3 cubase-mcp-stdio "Cubase MCP.app"; do [ -e "$PREV_DIR/$f" ] && trash "$PREV_DIR/$f"; done
     mv "$VST3_DIR/CubaseMCP.vst3" "$PREV_DIR/CubaseMCP.vst3"
     [ -e "$BIN_DIR/cubase-mcp-stdio" ] && mv "$BIN_DIR/cubase-mcp-stdio" "$PREV_DIR/cubase-mcp-stdio"
-    say "Replacing CubaseMCP.vst3 ${OLD_VERSION} (kept for --rollback)."
+    if [ -d "$WORK/x/Cubase MCP.app" ] && [ -e "$APP_DIR/Cubase MCP.app" ]; then
+        quit_companion
+        mv "$APP_DIR/Cubase MCP.app" "$PREV_DIR/Cubase MCP.app"
+        KEPT_APP=1
+    fi
+    say "Replacing CubaseMCP.vst3 ${OLD_VERSION} (kept for --rollback$([ "$KEPT_APP" = 1 ] && echo ", with its companion"))."
 fi
 if [ -e "$VST3_DIR/FlowMCPBridge.vst3" ]; then
     say "Moving FlowMCPBridge.vst3 (versions before 0.6.0, same plug-in class) to the Trash."
@@ -159,10 +228,14 @@ fi
 ditto "$WORK/x/CubaseMCP.vst3" "$VST3_DIR/CubaseMCP.vst3"
 ditto "$WORK/x/cubase-mcp-stdio" "$BIN_DIR/cubase-mcp-stdio"
 chmod 755 "$BIN_DIR/cubase-mcp-stdio"
+if [ -d "$WORK/x/licenses" ]; then
+    rm -rf "$LICENSE_DIR"
+    ditto "$WORK/x/licenses" "$LICENSE_DIR"
+fi
 if [ -d "$WORK/x/Cubase MCP.app" ]; then
     mkdir -p "$APP_DIR"
     if [ -e "$APP_DIR/Cubase MCP.app" ]; then
-        osascript -e 'tell application id "io.github.johannhartmann.cubase-mcp.companion" to quit' >/dev/null 2>&1 || true
+        quit_companion
         trash "$APP_DIR/Cubase MCP.app"
     fi
     ditto "$WORK/x/Cubase MCP.app" "$APP_DIR/Cubase MCP.app"
@@ -176,6 +249,7 @@ Cubase MCP $NEW_VERSION is installed.
   Extension: $VST3_DIR/CubaseMCP.vst3
   Bridge:    $BRIDGE
 ${APP_NOTE:-}
+  Licenses:  $LICENSE_DIR
 
 Next steps
   1. $(cubase_running && echo "Restart Cubase (it is running now)." || echo "Start Cubase Pro 16.")

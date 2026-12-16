@@ -1,12 +1,15 @@
 name: Something stopped working
 description: A tool or feature that worked before gives an error, does the wrong thing or crashes Cubase.
-labels: ["regression"]
+labels: ["regression", "bug"]
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for reporting. Please reproduce it in a new, empty project if you can, and do not paste project
         names, file paths or musical content you do not want to share.
+
+        If the extension no longer loads or connects, the `diagnostics` tool cannot run: fill in the versions and
+        the error you see instead, and leave the diagnostic report empty.
   - type: input
     id: tool
     attributes:
@@ -32,6 +35,25 @@ body:
     validations:
       required: true
   - type: input
+    id: versions
+    attributes:
+      label: Versions now
+      description: Cubase MCP, Cubase and macOS (from `cubase_status`, the companion, Cubase's About box and About This Mac).
+      placeholder: e.g. Cubase MCP 1.0.1, Cubase Pro 16.0.10.120, macOS 27.2
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: How it was installed
+      options:
+        - install.sh (per user)
+        - The signed .pkg (for all users)
+        - Built from source
+        - Other
+    validations:
+      required: true
+  - type: input
     id: last-good
     attributes:
       label: Last version where it worked
@@ -39,8 +61,6 @@ body:
   - type: textarea
     id: diagnostics
     attributes:
-      label: Diagnostic report
-      description: Output of the `diagnostics` tool (ask your assistant to run it). It contains versions and feature checks, no project names, paths or musical content; check it before you paste it.
+      label: Diagnostic report (when the extension connects)
+      description: Output of the `diagnostics` tool (ask your assistant to run it). It contains versions and feature checks, no project names, paths or musical content; check it before you paste it. Leave it empty if the extension does not load or connect, and describe the error above instead (replace /Users/NAME with ~ in paths).
       render: json
-    validations:
-      required: true

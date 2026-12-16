@@ -42,8 +42,11 @@ func main() async {
         let bpmBefore = tempoBefore?.first?["bpm"] as? Double ?? 120
 
         // demo song
-        let log = try await DemoSong.build(with: app)
-        check(log.allSatisfy { $0.hasPrefix("✓") }, "demo song built (all steps, sounds included)", log.filter { !$0.hasPrefix("✓") }.joined(separator: "; "))
+        let outcome = await DemoSong.run(with: app)
+        let log = outcome.log
+        check(outcome.stopped == nil && log.allSatisfy { $0.hasPrefix("✓") }, "demo song built (all steps, sounds included)",
+              (outcome.stopped.map { "\($0)" } ?? "") + log.filter { !$0.hasPrefix("✓") }.joined(separator: "; "))
+        check(outcome.changeSet != nil, "the demo's edits are one named change set", outcome.changeSet ?? "none")
         let summary = try await app.call("project_summary")
         let sections = (((summary["sections"] as? JSON)?["list"] as? JSON)?["items"] as? [JSON]) ?? []
         check(sections.compactMap { $0["name"] as? String } == ["Intro", "Verse", "Chorus"], "demo sections", "\(sections.compactMap { $0["name"] as? String })")
@@ -52,9 +55,11 @@ func main() async {
         check(chords == ["Am", "F", "C", "G"], "demo harmony is Am F C G", "\(chords)")
 
         // A: the chorus as it is
-        let started = Date()
         let store = ComparisonStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("companion-live-\(getpid())"))
+        let histA = (try await app.call("list_changes", ["limit": 100]))["change_sets"] as? [JSON] ?? []
         let ra = try await app.call("export_mix", ["from": "marker:Chorus", "to": "marker:Chorus@end"], timeout: 600)
+        var cmp = Comparison(id: "cmp", created: Date(), projectId: project["id"] as? String ?? "", projectName: "", from: "", to: "", tracks: [], aFile: "")
+        cmp.recordA(before: histA, after: (try await app.call("list_changes", ["limit": 100]))["change_sets"] as? [JSON] ?? [])
         let aFile = try store.keep(render: ra["file"] as! String, as: "A", in: "cmp")
         let mA = Metrics(analysis: try await app.call("analyze_audio", ["file": aFile, "timeline": "none"]))
         check(mA.lufs != nil, "A is audible", "\(mA.lufs.map { String($0) } ?? "silent")")
@@ -84,12 +89,12 @@ func main() async {
         let byUser = heard.all.filter { ($0["data"] as? JSON)?["by"] as? String == "user" }
         check(!byAssistant.isEmpty && byUser.isEmpty, "events/stream: the assistant's edits arrive, none taken for the user's",
               "\(heard.all.compactMap { ($0["data"] as? JSON)?["summary"] as? String })")
-        let sets = (try await app.call("list_changes", ["limit": 10]))["change_sets"] as? [JSON] ?? []
-        let since = Comparison.changesSince(sets, project: project["id"] as? String ?? "", aTime: started)
-        check(since.map(\.name) == ["Punchier chorus"], "the comparison finds the assistant's change set (not the demo's or the renders)", "\(since.map(\.name))")
-
-        // B
+        // B: the sets heard in it are frozen when it starts rendering
+        let histB = (try await app.call("list_changes", ["limit": 100]))["change_sets"] as? [JSON] ?? []
         let rb = try await app.call("export_mix", ["from": "marker:Chorus", "to": "marker:Chorus@end"], timeout: 600)
+        cmp.freeze(atStart: histB, atEnd: (try await app.call("list_changes", ["limit": 100]))["change_sets"] as? [JSON] ?? [])
+        check(cmp.revertTargetNames == ["Punchier chorus"] && (cmp.unresolved ?? ["?"]).isEmpty,
+              "the comparison freezes exactly the assistant's change set (not the demo's or the renders)", "\(cmp.revertTargetNames) \(cmp.unresolved ?? [])")
         let bFile = try store.keep(render: rb["file"] as! String, as: "B", in: "cmp")
         let mB = Metrics(analysis: try await app.call("analyze_audio", ["file": bFile, "timeline": "none"]))
         let match = matchLevels(mA, mB)
@@ -97,7 +102,7 @@ func main() async {
         check(differenceAllowed(mA, mB).0, "A and B are aligned (difference playback possible)")
 
         // revert: plan first (nothing changes), then apply
-        let id = since[0].id
+        let id = cmp.revertTargets[0]
         let plan = try await app.call("revert_changes", ["change_set": id])
         check(plan["applied"] as? Bool == false, "revert plan changes nothing")
         let done = try await app.call("revert_changes", ["change_set": id, "confirm": true], timeout: 120)
@@ -111,6 +116,9 @@ func main() async {
         let notesBack = try await app.call("get_notes", ["track": "Demo Keys", "from": "marker:Chorus", "to": "marker:Chorus@end"])
         let vel = Set(((notesBack["parts"] as? [JSON]) ?? []).flatMap { ($0["notes"] as? [JSON]) ?? [] }.compactMap { $0["velocity"] as? Int })
         check(vel == [85], "the chorus chords have their velocity back (85)", "\(vel)")
+        let allKeys = try await app.call("get_notes", ["track": "Demo Keys"])
+        let keysCheck = DemoSong.verifyKeysEdit(((allKeys["parts"] as? [JSON]) ?? []).flatMap { ($0["notes"] as? [JSON]) ?? [] }, edited: false)
+        check(keysCheck.ok, "the Keys check of the first prompt reads the unedited demo", keysCheck.detail)
         let eq = try await app.call("get_channel_strip", ["track": "Demo Keys", "params": false])
         let band2 = ((eq["eq"] as? JSON)?["bands"] as? [JSON])?.first { $0["band"] as? Int == 2 }
         check(band2?["on"] as? Bool != true, "the EQ band is back off", "\(band2 ?? [:])")

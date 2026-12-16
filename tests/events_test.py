@@ -391,6 +391,14 @@ try:
     for b in (b1, b2):
         b.stdin.close()
         b.wait(timeout=5)
+
+    # issue #38: cubase_status names the clients that called successfully (a read counts), not the failed ones
+    tool("get_events", {"types": ["nope"]}, client="ev-reader")  # refused: not counted
+    tool("cubase_status", client="ev-reader2")
+    cl = tool("cubase_status", client="ev-probe")[2].get("clients", [])
+    names = [c["name"] for c in cl]
+    report("ev-reader2 1" in names and "ev-reader 1" not in names and all(c.get("last_success", "").endswith("Z") and c.get("last_tool") for c in cl),
+           "cubase_status clients: successful callers with time and tool, failed calls left out", json.dumps(cl)[:300])
 finally:
     host.terminate()
     host.wait()

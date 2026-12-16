@@ -1,0 +1,23 @@
+Cubase MCP: which license texts apply to which part
+
+CubaseMCP.vst3 (the extension Cubase loads)
+  LICENSE                      Cubase MCP, Apache License 2.0
+  NOTICE                       attributions
+  nlohmann-json-LICENSE.MIT    JSON for Modern C++ 3.11.3 (compiled in), MIT License
+  vst3sdk-LICENSE.txt          Steinberg VST 3 SDK (commit 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96, linked in), MIT License
+
+cubase-mcp-stdio (the bridge for stdio clients, also inside cubase-mcp.mcpb)
+  LICENSE, NOTICE
+  nlohmann-json-LICENSE.MIT    JSON for Modern C++ 3.11.3 (compiled in), MIT License
+
+Cubase MCP.app (the optional companion)
+  LICENSE, NOTICE              no third-party code; its embedded cubase-mcp.mcpb carries the bridge's texts
+
+Not distributed with Cubase MCP: SQLite, CoreFoundation, AppKit, SwiftUI and AVFoundation are part of macOS.
+
+Where to find the texts
+  zip and install.sh   licenses/ next to the files; installed to ~/Library/Application Support/cubase-mcp/licenses
+  .pkg                 /Library/Application Support/cubase-mcp/licenses
+  extension            CubaseMCP.vst3/Contents/Resources/licenses
+  companion            Cubase MCP.app/Contents/Resources/licenses
+  .mcpb                LICENSE, NOTICE and licenses/ at the top of the bundle

@@ -7,9 +7,10 @@ import Foundation
 public enum ClientSetup {
     public static let serverName = "cubase-mcp"
 
+    /** the bridge Installation.resolveBridge() chooses (the per-user path if none is usable, for messages) */
     public static var bridgeURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio")
+        let i = Installation()
+        return i.resolveBridge().bridge ?? i.userBridge
     }
 
     public static var claudeDesktopConfigURL: URL {

@@ -4,11 +4,20 @@ All notable changes to Cubase MCP. Versions follow [Semantic Versioning](https:/
 describes the MCP tool interface (tool names, parameters, results); support for new Cubase builds can come in any
 release.
 
-## [1.0.0] - 2026-12-15
+## [1.0.0] - unreleased
 
-First official release.
+The first version prepared for release; no public release has been published yet (until then, install from a source
+checkout: README, Quick start).
 
 ### Installation
+- Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
+  VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;
+  `verify_release.sh` fails on a missing or empty text (issue #45).
+- Rollback, in the companion and in `install.sh`, swaps extension, bridge and companion with its MCP bundle as one
+  set, undoes completed moves when a later one fails, and otherwise reports exactly what is installed and how to
+  recover; an upgrade keeps the previous companion for that (issue #37).
+- The companion uses one resolver for the stdio bridge (per user or the package's system-wide copy) in the
+  connection test, the shown command and the Claude Desktop configuration, and says which one it chose (issue #36).
 - One-line installer (`install.sh`): downloads the release, verifies its SHA-256 checksum, installs the extension
   for the current user and moves an earlier copy (or the old `FlowMCPBridge.vst3`) to the Trash; `--uninstall`.
 - `cubase-mcp-stdio`: a stdio bridge for clients that only start local servers as processes (Claude Desktop).
@@ -78,6 +87,26 @@ First official release.
   peak differences, tonal balance matched by the median band difference (a gain change shows no tonal change),
   dynamics, stereo, and the limits of the comparison (no alignment, short or silent excerpts, sample rates).
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
+
+### Companion: listening and setup
+- The demo song starts only after a successful check that the open project is empty and unchanged, stops if
+  another project is opened, and groups its edits as one change set "Demo song" that can be reviewed and reverted;
+  a failed check offers Retry (issue #30).
+- A/B comparisons freeze exactly the change sets heard in B by the extension's change-set order instead of
+  timestamps; later edits, edits made while rendering and missing history are shown apart, and Revert claims a
+  return to A only when every set was taken back. A failed B offers Retry and Review and revert (issue #31).
+- Every B render gets its own file and revision, so playback, waveform, difference and metrics always match the
+  newest B; a failed render keeps the previous one, labelled (issue #32).
+- Setup counts the assistant as connected after its first successful call, a read-only one included (the
+  extension names the clients that answered in `cubase_status` `clients`), and shows Cubase, assistant activity and
+  effective access separately; Ready no longer promises edits under Observe or Pause (issue #38).
+- Listen offers the locators, the selected parts and the cycle markers as the range, and shows the resolved
+  project, bars and tracks before rendering A (issue #39).
+- The demo's first suggested edit is a measurable velocity change in the chorus, with a Check Demo Keys button and
+  a hint when A is silent; the chorus hi-hats are swung, so the groove dry run shows a timing difference (issue #40).
+- The README quick start starts from a source checkout while no release is published (issue #41); the
+  compatibility and regression issue forms can be filled in when the extension does not load and `diagnostics`
+  cannot run (issue #44).
 
 ### Events
 - What happened in Cubase between two calls ([docs/events.md](docs/events.md)): `project.edited` (by the user in
@@ -202,6 +231,14 @@ A review of what the tools answer and do (not whether they hold up) found these,
   set the version before the live checks.
 - `render.finished` (issue #35) is announced only for calls that rendered; `compare_reference` of an existing
   `file` only reads it and announces nothing.
+- `compare_tracks` (issue #47) says when two tracks compete: per conflict the overlap in seconds and as a fraction
+  of the time either sounds in that band, and the strongest ranges as project positions to loop (from the same
+  renders, in about 93 ms frames). Tracks that are strong in the same band but take turns are listed under
+  `alternating`, no longer as a conflict; the results are worded as possible masking.
+- Muted parts (issue #48) no longer count in `analyze_harmony`, `analyze_timing` or the source groove of
+  `transfer_groove`: `parts: "all"` (`source_parts` for the groove source) reads them too, results report the scope
+  and how much was left out, and a passage whose every part is muted is insufficient evidence. Notes given by id are
+  read exactly as given, and the notes `transfer_groove` edits do not depend on the source's scope.
 - Documentation (issue #42): the tool reference no longer claims that every destructive tool is undoable in Cubase;
   it points to the result's `recovery` field and gives an example of each kind. README and server instructions say
   when a revert uses Cubase's undo and when it is selective, partial, or deletes edited notes (issue #23). The

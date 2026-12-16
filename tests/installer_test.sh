@@ -5,10 +5,14 @@
 # install.sh in a throwaway home folder (issue #15): install, upgrade (the old version is kept), rollback and
 # forward, deferral while Cubase runs, a second copy for all users, an interrupted download and a broken archive
 # (nothing changes), uninstall; after each case the versions of extension, bridge, companion and MCP bundle.
+# #37: a failure injected at every move of the rollback swap leaves exactly the state before, and the message says
+# so; a failure of the undo too is reported with what is where. #45: the license texts are installed, and
+# verify_release.sh rejects release files with a license text removed or emptied.
 #
 #   tests/installer_test.sh <dist-dir>      (after scripts/package_release.sh)
 set -uo pipefail
 DIST="${1:-dist}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FAIL=0
 ok() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; FAIL=$((FAIL + 1)); }
@@ -28,8 +32,20 @@ ver() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Conte
 ditto -x -k "$DIST/CubaseMCP-macos-arm64.zip" "$T/rel"
 VERSION="$(ver "$T/rel/CubaseMCP.vst3")"
 
-versions_are() { # extension bridge [companion]
-    [ "$(ver "$VST3")" = "$1" ] && [ "$("$BRIDGE" --version)" = "$2" ] && { [ -z "${3:-}" ] || [ ! -d "$T/rel/Cubase MCP.app" ] || [ "$(ver "$APP")" = "$3" ]; }
+mcpb_ver() { unzip -p "$1/Contents/Resources/cubase-mcp.mcpb" manifest.json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])' 2>/dev/null; }
+versions_are() { # extension bridge [companion, also the MCP bundle inside it]
+    [ "$(ver "$VST3")" = "$1" ] && [ "$("$BRIDGE" --version)" = "$2" ] &&
+        { [ -z "${3:-}" ] || [ ! -d "$T/rel/Cubase MCP.app" ] || { [ "$(ver "$APP")" = "$3" ] && [ "$(mcpb_ver "$APP")" = "$3" ]; }; }
+}
+# everything install.sh manages, with versions and contents: equal strings = an unchanged installation
+snapshot() {
+    local p
+    for p in "$VST3" "$BRIDGE" "$APP" "$PREV/CubaseMCP.vst3" "$PREV/cubase-mcp-stdio" "$PREV/Cubase MCP.app"; do
+        if [ -d "$p" ]; then printf '%s=%s/%s ' "$(basename "$p")" "$(ver "$p")" "$(mcpb_ver "$p")"
+        elif [ -x "$p" ]; then printf '%s=%s ' "$(basename "$p")" "$("$p" --version 2>/dev/null)"
+        else printf '%s=- ' "$(basename "$p")"; fi
+    done
+    ls -a "$PREV" 2>/dev/null | grep -c '^\.swap' | tr -d '\n'
 }
 
 # a fake newer release: the same files with version 9.9.9 (re-signed ad hoc; the bridge is a script that says 9.9.9)
@@ -41,6 +57,11 @@ printf '#!/bin/sh\necho 9.9.9\n' >"$T/new/cubase-mcp-stdio"
 chmod 755 "$T/new/cubase-mcp-stdio"
 if [ -d "$T/new/Cubase MCP.app" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$T/new/Cubase MCP.app/Contents/Info.plist"
+    # the embedded MCP bundle says 9.9.9 too, so the test sees which companion carries which bundle
+    mkdir -p "$T/mcpb9" && unzip -q "$T/new/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb" -d "$T/mcpb9"
+    sed -i '' -e "s/\"version\": *\"$VERSION\"/\"version\": \"9.9.9\"/" "$T/mcpb9/manifest.json"
+    rm "$T/new/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb"
+    (cd "$T/mcpb9" && zip -q -X -r "$T/new/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb" .)
     codesign --force --sign - "$T/new/Cubase MCP.app" >/dev/null 2>&1
 fi
 (cd "$T/new" && ditto -c -k --norsrc --noextattr . "$T/newer.zip")
@@ -48,15 +69,41 @@ fi
 check "install $VERSION" INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip"
 check "versions after install: extension, bridge, companion $VERSION" versions_are "$VERSION" "$VERSION" "$VERSION"
 check "the MCP bundle has the same version" bash -c "unzip -p '$DIST/cubase-mcp.mcpb' manifest.json | grep -q '\"version\": *\"$VERSION\"'"
+LIC="$H/Library/Application Support/cubase-mcp/licenses"
+check "the license texts are installed (LICENSE, NOTICE, JSON for Modern C++, VST 3 SDK)" bash -c "for f in LICENSE NOTICE COMPONENTS.txt nlohmann-json-LICENSE.MIT vst3sdk-LICENSE.txt; do test -s '$LIC/'\$f || exit 1; done"
 
 check "upgrade to 9.9.9" INSTALL --from "$T/newer.zip"
 check "versions after upgrade: 9.9.9" versions_are 9.9.9 9.9.9 9.9.9
 check "the replaced $VERSION is kept for rollback" test "$(ver "$PREV/CubaseMCP.vst3")" = "$VERSION"
+if [ -d "$T/rel/Cubase MCP.app" ]; then
+    check "... with its companion and that companion's MCP bundle" bash -c "test '$(ver "$PREV/Cubase MCP.app")' = '$VERSION' && test '$(mcpb_ver "$PREV/Cubase MCP.app")' = '$VERSION'"
+fi
+UPGRADED="$(snapshot)"
 
 check "rollback" INSTALL --rollback
-check "versions after rollback: $VERSION" versions_are "$VERSION" "$VERSION"
+check "versions after rollback: $VERSION (extension, bridge, companion, MCP bundle)" versions_are "$VERSION" "$VERSION" "$VERSION"
+check "... and 9.9.9 is kept to go forward" test "$(ver "$PREV/CubaseMCP.vst3")" = 9.9.9
 check "rollback again goes forward" INSTALL --rollback
-check "versions forward again: 9.9.9" versions_are 9.9.9 9.9.9
+check "versions forward again: 9.9.9 (extension, bridge, companion, MCP bundle)" versions_are 9.9.9 9.9.9 9.9.9
+check "forward again is exactly the upgraded installation" test "$(snapshot)" = "$UPGRADED"
+
+# a failure at each move of the swap: everything is put back and the message says so (#37)
+# count the moves of a complete swap (it rolls back; the next call goes forward again)
+MOVES="$( (export CUBASE_MCP_TEST_FAIL_MOVE=999; HOME="$H" bash -x "$DIST/install.sh" --rollback 2>&1) | grep -c '^+* *counted_mv ')"
+INSTALL --rollback >/dev/null 2>&1 # back to the upgraded state
+check "the swap has moves to test ($MOVES)" test "$MOVES" -ge 6 -a "$(snapshot)" = "$UPGRADED"
+for k in $(seq 1 "$MOVES"); do
+    CUBASE_MCP_TEST_FAIL_MOVE="$k" INSTALL --rollback >"$T/out" 2>&1
+    rc=$?
+    check "a failure at move $k of $MOVES: refused, everything put back, the message says unchanged" \
+        bash -c "test $rc -ne 0 && grep -q 'installed version is unchanged' '$T/out' && test '$(snapshot)' = '$UPGRADED'"
+done
+# the undo fails too: the message lists what is where and how to recover; checked in a copy of the home folder
+ditto "$H" "$T/home2"
+HOME="$T/home2" CUBASE_MCP_TEST_FAIL_MOVE="3 4" bash "$DIST/install.sh" --rollback >"$T/out" 2>&1
+check "a failed undo is reported with what is where and how to recover" \
+    bash -c "grep -q 'could not all be put back' '$T/out' && grep -q 'left in the swap folder' '$T/out' && grep -q 'install.sh --from' '$T/out'"
+rm -rf "$T/home2"
 
 CUBASE_MCP_TEST_CUBASE_RUNNING=1 INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" >"$T/out" 2>&1
 check "while Cubase runs the installer refuses" grep -q "quit it first" "$T/out"
@@ -83,7 +130,28 @@ check "a broken archive is refused" grep -q "does not contain" "$T/out"
 check "... and changes nothing" versions_are 9.9.9 9.9.9
 
 check "uninstall" INSTALL --uninstall
-check "nothing left in place (extension, bridge, companion, kept version)" bash -c "test ! -e '$VST3' && test ! -e '$BRIDGE' && test ! -e '$APP' && test ! -e '$PREV/CubaseMCP.vst3'"
+check "nothing left in place (extension, bridge, companion, kept version, licenses)" bash -c "test ! -e '$VST3' && test ! -e '$BRIDGE' && test ! -e '$APP' && test ! -e '$PREV/CubaseMCP.vst3' && test ! -e '$PREV/Cubase MCP.app' && test ! -e '$LIC'"
+
+# verify_release.sh rejects release files with a license text removed or emptied (#45)
+negative() { # negative NAME "what to do in the unpacked zip" [mcpb]
+    local d="$T/neg-$1"
+    mkdir -p "$d/x" && cp "$DIST"/* "$d/" 2>/dev/null
+    if [ "${3:-}" = mcpb ]; then
+        unzip -q "$d/cubase-mcp.mcpb" -d "$d/x" && (cd "$d/x" && eval "$2") && rm "$d/cubase-mcp.mcpb" && (cd "$d/x" && zip -q -X -r "$d/cubase-mcp.mcpb" .)
+    else
+        ditto -x -k "$d/CubaseMCP-macos-arm64.zip" "$d/x" && (cd "$d/x" && eval "$2") && rm "$d/CubaseMCP-macos-arm64.zip" &&
+            (cd "$d/x" && ditto -c -k --norsrc --noextattr --noqtn . "$d/CubaseMCP-macos-arm64.zip")
+    fi
+    (cd "$d" && shasum -a 256 CubaseMCP-macos-arm64.zip cubase-mcp.mcpb install.sh >SHA256SUMS)
+    bash "$ROOT/scripts/verify_release.sh" "$d" >"$T/out" 2>&1
+}
+check "verify_release.sh passes the release files as built" bash "$ROOT/scripts/verify_release.sh" "$DIST"
+negative json "rm licenses/nlohmann-json-LICENSE.MIT"
+check "verify_release.sh fails when the zip lacks the JSON for Modern C++ license" bash -c "test $? -ne 0 && grep -q 'license texts missing or empty: nlohmann-json-LICENSE.MIT' '$T/out'"
+negative vst3 ": >CubaseMCP.vst3/Contents/Resources/licenses/vst3sdk-LICENSE.txt && codesign --force --sign - CubaseMCP.vst3 >/dev/null 2>&1"
+check "verify_release.sh fails when the extension's VST 3 SDK license is empty" bash -c "test $? -ne 0 && grep -q 'extension bundle: license texts missing or empty: vst3sdk-LICENSE.txt' '$T/out'"
+negative mcpb "rm NOTICE" mcpb
+check "verify_release.sh fails when the MCP bundle lacks NOTICE" bash -c "test $? -ne 0 && grep -q 'mcpb: license texts missing or empty: NOTICE' '$T/out'"
 
 echo "$FAIL failure(s)"
 exit $((FAIL > 0))

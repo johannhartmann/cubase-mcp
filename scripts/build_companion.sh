@@ -31,5 +31,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc "${FLAGS[@]}" -parse-as-library -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore \
     -D "COMPANION_VERSION_${VERSION//./_}" -o "$APP/Contents/MacOS/Cubase MCP" "$SRC"/CubaseMCPCompanion/*.swift
 sed "s/@VERSION@/$VERSION/g" "$ROOT/companion/Info.plist.in" > "$APP/Contents/Info.plist"
+# its license texts (#45): no third-party code in the app; package_release.sh stages the same set
+mkdir -p "$APP/Contents/Resources/licenses"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/packaging/licenses/COMPONENTS.txt" "$APP/Contents/Resources/licenses/"
 codesign --force --sign - "$APP" >/dev/null 2>&1
 echo "$APP"

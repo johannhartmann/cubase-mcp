@@ -2,10 +2,12 @@
 // Copyright 2026 Johann-Peter Hartmann
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
+#include "audio_analysis.h"
 #include "note_selection.h"
 #include "verified_builds.h"
 #include "window_choice.h"
 
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -117,8 +119,44 @@ static void verifiedBuilds ()
 	check ("verified: every entry names version, build, extension, commit, date and suite", complete);
 }
 
+/** issue #47's fixtures: 4 s mono at 48 kHz, a 1 s 100 Hz sine at 10000/32768 peak with 10 ms fades */
+static Audio::Buffer tone (double startS)
+{
+	Audio::Buffer b;
+	b.sampleRate = 48000;
+	b.channels.assign (1, std::vector<float> (4 * 48000, 0.0f));
+	const size_t s0 = (size_t)(startS * 48000), len = 48000, fade = 480;
+	for (size_t i = 0; i < len; ++i)
+	{
+		double g = std::min ({1.0, i / (double)fade, (len - 1 - i) / (double)fade});
+		b.channels[0][s0 + i] = (float)(g * 10000.0 / 32768.0 * std::sin (2 * M_PI * 100.0 * i / 48000.0));
+	}
+	return b;
+}
+
+static void bandOverlap ()
+{
+	auto a = Audio::bandFrames (tone (0)), same = Audio::bandFrames (tone (0)), later = Audio::bandFrames (tone (2));
+	auto o = Audio::bandOverlap (a, same, "bass");
+	check ("overlap: two tones at the same time overlap about 1 s in the bass band", o.seconds > 0.9 && o.seconds < 1.2 && o.fraction > 0.9,
+	       std::to_string (o.seconds) + " s, fraction " + std::to_string (o.fraction));
+	check ("overlap: the range is where they sound", !o.ranges.empty () && o.ranges[0].from < 0.1 && o.ranges[0].to > 0.9 && o.ranges[0].to < 1.2,
+	       o.ranges.empty () ? "" : std::to_string (o.ranges[0].from) + "-" + std::to_string (o.ranges[0].to));
+	auto t = Audio::bandOverlap (a, later, "bass");
+	check ("overlap: the same tones one second apart do not overlap (they take turns)", t.seconds < 0.15 && t.activeSeconds > 1.8,
+	       std::to_string (t.seconds) + " s of " + std::to_string (t.activeSeconds));
+	Audio::Buffer quiet;
+	quiet.sampleRate = 48000;
+	quiet.channels.assign (1, std::vector<float> (4 * 48000, 0.0f));
+	auto s = Audio::bandOverlap (a, Audio::bandFrames (quiet), "bass");
+	check ("overlap: against silence nothing overlaps", s.seconds == 0 && s.ranges.empty ());
+	check ("overlap: a band where neither sounds", Audio::bandOverlap (a, same, "brilliance").activeSeconds == 0);
+	check ("overlap: an unknown band", Audio::bandOverlap (a, same, "nope").seconds == 0);
+}
+
 int main ()
 {
+	bandOverlap ();
 	verifiedBuilds ();
 	windowChoice ();
 	noteSelection ();

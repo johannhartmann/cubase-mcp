@@ -32,12 +32,14 @@ struct OverviewPage: View {
             Row(label: "Extension", value: model.extensionVersion.isEmpty ? (model.install.extensionVersion.map { "\($0) (installed, not loaded)" } ?? "not installed") : model.extensionVersion)
             Row(label: "Companion", value: model.appVersion)
             Row(label: "Connection", value: model.mcp.url.absoluteString)
+            // three separate things (#38): Cubase answers (the header), an assistant was seen, what assistants may do
+            Row(label: "Assistant", value: model.activity.describe(currentProject: model.projectId))
+            Row(label: "Access", value: model.effectiveAccess.summary)
             if let latest = model.changeSets.first {
                 Row(label: "Latest change", value: "\(latest["name"] as? String ?? "") – \(latest["client"] as? String ?? "") at \((latest["started"] as? String ?? "").suffix(8))")
             }
-            if model.install.duplicate() {
-                Label("CubaseMCP.vst3 is installed twice (for you and for all users). Remove one, otherwise Cubase finds the same extension twice.", systemImage: "exclamationmark.triangle")
-                    .font(.callout)
+            if model.install.duplicate() || model.bridgeChoice.warning {
+                Label(model.bridgeChoice.explanation, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Button("Test connection") { model.testConnections() }
@@ -74,9 +76,13 @@ struct SetupPage: View {
             Step(id: 4, symbol: "doc.badge.plus", title: "Open a project",
                  detail: "Any project, or a new empty one for the demo song (Listen).", done: model.state == .ready),
             Step(id: 5, symbol: "link", title: "Connect your assistant",
-                 detail: "Connect shows the one step each client needs.", done: !model.changeSets.isEmpty),
+                 detail: "Connect shows the one step each client needs. Then ask it, read-only: “\(SetupPage.firstCheck)” "
+                     + (model.activity.verified ? model.activity.describe(currentProject: model.projectId) : "This step is done when an assistant has answered (the companion's own calls do not count)."),
+                 done: model.activity.verified),
         ]
     }
+
+    static let firstCheck = "Which project is open and what sections does it contain? Leave it unchanged."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -94,6 +100,7 @@ struct SetupPage: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(s.done ? "done" : "to do")
             }
+            Row(label: "Access now", value: model.effectiveAccess.summary)
             if model.state == .extensionInactive {
                 Text("Cubase is running but the extension does not answer on port \(String(model.mcp.port)). Step 3 is the usual reason; a firewall does not matter (only 127.0.0.1 is used).")
                     .font(.callout)
@@ -258,6 +265,7 @@ struct ConnectPage: View {
 
     var body: some View {
         let port = model.mcp.port
+        let choice = model.bridgeChoice
         VStack(alignment: .leading, spacing: 10) {
             Group {
                 Text("Claude Desktop").bold()
@@ -266,6 +274,7 @@ struct ConnectPage: View {
                     Text("Opens the bundle in Claude Desktop, which asks you to confirm the installation.").font(.caption).foregroundStyle(.secondary)
                 }
                 Button("Add the bridge to Claude Desktop's configuration") { addToDesktop(port: port) }
+                    .disabled(choice.bridge == nil)
                     .help("Adds a 'cubase-mcp' server to claude_desktop_config.json and keeps everything else; a copy of the old file is kept next to it. Restart Claude Desktop afterwards.")
             }
             Group {
@@ -275,7 +284,10 @@ struct ConnectPage: View {
             Group {
                 Text("Other clients").bold()
                 CopyBox(text: ClientSetup.snippet(ClientSetup.httpEntry(port: port)), hint: "Streamable HTTP")
-                CopyBox(text: ClientSetup.snippet(ClientSetup.stdioEntry(bridge: ClientSetup.bridgeURL.path, port: port)), hint: "stdio: the bridge as a command")
+                if let bridge = choice.bridge {
+                    CopyBox(text: ClientSetup.snippet(ClientSetup.stdioEntry(bridge: bridge.path, port: port)), hint: "stdio: the bridge as a command")
+                }
+                Text(choice.explanation).font(.caption).foregroundStyle(choice.warning ? .primary : .secondary).fixedSize(horizontal: false, vertical: true)
             }
             Button("Test both connections") { model.testConnections() }
             ForEach(model.testResult, id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
@@ -298,8 +310,9 @@ struct ConnectPage: View {
     func addToDesktop(port: Int) {
         let url = ClientSetup.claudeDesktopConfigURL
         let old = try? Data(contentsOf: url)
+        guard let bridge = model.bridgeChoice.bridge else { uiNote.v = model.bridgeChoice.explanation; return }
         do {
-            let (data, result) = try ClientSetup.merge(config: old, entry: ClientSetup.stdioEntry(bridge: ClientSetup.bridgeURL.path, port: port))
+            let (data, result) = try ClientSetup.merge(config: old, entry: ClientSetup.stdioEntry(bridge: bridge.path, port: port))
             switch result {
             case let .alreadyThere(name): uiNote.v = "Claude Desktop already has Cubase MCP (as '\(name)'). Nothing was changed."
             case .nameTaken: uiNote.v = "Claude Desktop has another server named 'cubase-mcp'. Nothing was changed; rename it or add the bridge by hand."

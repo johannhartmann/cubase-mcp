@@ -12,48 +12,95 @@ struct ListenPage: View {
     @StateObject private var uiFrom = Box<String>("")
     @StateObject private var uiTo = Box<String>("")
     @StateObject private var uiTracks = Box<String>("")
+    @StateObject private var uiRange = Box<String>("custom") // RangeChoice.id or "custom"
     @StateObject private var uiSelected = Box<String?>(nil)
     @StateObject private var uiRevertLines = Box<[String]>([])
     @StateObject private var uiConfirmRevert = Box<Bool>(false)
 
     var current: Comparison? { model.comparisons.first { $0.id == uiSelected.v } ?? model.comparisons.first }
+    var choices: [RangeChoice] { RangeOptions.choices(summary: model.summary, selection: model.selection) }
+    var tracks: [String] { uiTracks.v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    var preview: RenderPreview {
+        RenderPreview.make(project: model.projectName, choice: choices.first { $0.id == uiRange.v }, typedFrom: uiFrom.v, typedTo: uiTo.v,
+                           tracks: tracks, summary: model.summary)
+    }
+
+    /** the Chorus preset only in the demo project; elsewhere nothing is chosen for you */
+    func presetRange() {
+        let chorus = RangeOptions.isDemo(model.summary) ? choices.first { $0.kind == .marker && $0.label.hasPrefix("Chorus ") } : nil
+        uiRange.v = chorus?.id ?? "custom"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // what A will be: a range from the project or typed, the tracks, and the result shown before rendering (#39)
             HStack {
-                TextField("From (bar, 9.1.1.0, marker:Chorus)", text: $uiFrom.v).frame(width: 150)
-                TextField("To", text: $uiTo.v).frame(width: 90)
-                TextField("Tracks (optional, comma)", text: $uiTracks.v)
-            }
-            .textFieldStyle(.roundedBorder)
-            HStack {
-                Button("Render A (before)") {
-                    let t = uiTracks.v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    model.startComparison(from: uiFrom.v.isEmpty ? "marker:Chorus" : uiFrom.v, to: uiTo.v.isEmpty ? "marker:Chorus@end" : uiTo.v, tracks: t)
+                Picker("Range", selection: $uiRange.v) {
+                    Text("Type a range").tag("custom")
+                    ForEach(choices) { c in Text(c.label).lineLimit(1).truncationMode(.middle).tag(c.id) }
                 }
-                .disabled(!model.state.isReady || model.busy != nil)
-                .help("Empty range: the cycle marker 'Chorus'. Renders are copied out of the render cache, so they stay while you compare.")
+                .help("Locators, the selected parts and the cycle markers of the open project, or a range you type.")
+                Button { Task { await model.refreshRange() } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless).help("Read locators, selection and markers again").accessibilityLabel("Refresh range choices")
+                    .disabled(!model.state.isReady)
+            }
+            if uiRange.v == "custom" || !choices.contains(where: { $0.id == uiRange.v }) {
+                HStack {
+                    TextField("From (bar, 9.1.1.0, marker:Name)", text: $uiFrom.v).frame(width: 190)
+                    TextField("To", text: $uiTo.v)
+                }
+                .textFieldStyle(.roundedBorder)
+            }
+            TextField("Only these tracks (optional, comma separated)", text: $uiTracks.v).textFieldStyle(.roundedBorder)
+            let p = preview
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.line).font(.callout.bold()).lineLimit(2).truncationMode(.middle).help(p.line)
+                ForEach(p.problems, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").font(.caption).fixedSize(horizontal: false, vertical: true) }
+            }
+            .accessibilityElement(children: .combine)
+            HStack {
+                Button("Render A (before)") { model.startComparison(p) }
+                    .disabled(!model.state.isReady || model.busy != nil || !p.ok)
+                    .help("Renders exactly what is shown above. Renders are copied out of the render cache, so they stay while you compare.")
                 Spacer()
+                if RangeOptions.isDemo(model.summary) {
+                    Button("Check Demo Keys") { model.checkDemoKeys() }
+                        .help("Reads Demo Keys: are the 24 chorus notes at 60 (edited) or 85 (as built or reverted)?")
+                }
                 Button("Demo song…") { Task { await model.buildDemo() } }
                     .disabled(!model.state.isReady || model.busy != nil)
-                    .help("Builds a 16-bar song with stock Cubase instruments in an empty project.")
+                    .help("Checks that the open project is empty, then builds a 16-bar song with stock Cubase instruments in it.")
+                if model.demoCheckFailed {
+                    Button("Retry check") { Task { await model.buildDemo() } }.disabled(model.busy != nil)
+                }
             }
             if let c = current { ComparisonView(c: c, player: player, revertLines: $uiRevertLines.v, confirmRevert: $uiConfirmRevert.v) }
             if model.comparisons.count > 1 {
                 Picker("Comparison", selection: Binding(get: { current?.id ?? "" }, set: { uiSelected.v = $0 })) {
-                    ForEach(model.comparisons) { c in Text("\(c.projectName) \(c.from)–\(c.to) · \(c.status.rawValue)").tag(c.id) }
+                    ForEach(model.comparisons) { c in Text("\(c.projectName) \(c.from)–\(c.to) · \(c.status.rawValue)").lineLimit(1).tag(c.id) }
                 }
             }
             ForEach(model.demoLog, id: \.self) { Text($0).font(.caption) }
-            if model.comparisons.isEmpty && model.demoLog.isEmpty {
+            if model.comparisons.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Try with the demo song:").font(.subheadline)
                     ForEach(DemoSong.prompts, id: \.prompt) { p in
-                        Text("“\(p.prompt)” – \(p.hear)").font(.caption).fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("“\(p.prompt)”").font(.caption.bold()).textSelection(.enabled)
+                            Text("Listen for: \(p.hear)").font(.caption)
+                            Text("Check: \(p.verify)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
         }
+        .onAppear {
+            if uiRange.v == "custom" { presetRange() }
+            Task { await model.refreshRange() }
+        }
+        .onChange(of: model.summaryProject) { _, _ in presetRange() } // another project: its own choices, flagged by the preview
         .onKeyPress("a") { player.select(.a); return .handled }
         .onKeyPress("b") { player.select(.b); return .handled }
         .onKeyPress("d") { player.select(.difference); return .handled }
@@ -72,16 +119,46 @@ struct ComparisonView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(c.projectName): \(c.from) – \(c.to)\(c.tracks.isEmpty ? "" : " · " + c.tracks.joined(separator: ", "))").bold()
-            Text(statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
-            if !c.changeSetNames.isEmpty {
-                Text("Changes since A (already applied in Cubase): " + c.changeSetNames.joined(separator: ", ")).font(.caption)
+            Text("\(c.projectName): \(c.mode ?? (c.tracks.isEmpty ? "whole mix" : "only " + c.tracks.joined(separator: ", "))), \(c.from) – \(c.to)")
+                .bold().lineLimit(2).truncationMode(.middle).help("\(c.projectName) \(c.from) – \(c.to) \(c.tracks.joined(separator: ", "))")
+            if c.projectId != model.projectId && [.waitingForEdit, .readyToRenderB, .ready, .bFailed].contains(c.status) {
+                Label("Another project is open: B and Revert need \(c.projectName).", systemImage: "exclamationmark.triangle").font(.caption)
             }
-            if let m = c.message { Text(m).font(.caption).foregroundStyle(.secondary) }
-            if c.status == .readyToRenderB || c.status == .bFailed || (c.status == .ready && c.message != nil) {
-                Button("Render B (after)") { model.renderB(c.id) }.disabled(model.busy != nil)
+            Text(statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if [.waitingForEdit, .readyToRenderB].contains(c.status), !c.changeSetNames.isEmpty {
+                Text("Changes since A (already applied in Cubase): " + c.changeSetNames.joined(separator: ", ")).font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            if ![.waitingForEdit, .readyToRenderB].contains(c.status), c.reviewed != nil || !c.changeSetNames.isEmpty {
+                Text((c.status == .bFailed ? "Changes since A (not heard): " : "Heard in B – Revert takes back exactly these: ") + (c.revertTargetNames.isEmpty ? "none" : c.revertTargetNames.joined(separator: ", ")))
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+            }
+            if let later = c.laterNames, !later.isEmpty {
+                Text("Made after B, not heard, left alone by Revert: " + later.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach((c.unresolved ?? []) + (c.notes ?? []), id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption).fixedSize(horizontal: false, vertical: true) }
+            if let m = c.message { Text(m).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if c.aMetrics?.silent == true && [.waitingForEdit, .readyToRenderB].contains(c.status) {
+                Button("Render A again") { model.renderAAgain(c.id) }.disabled(model.busy != nil)
+                    .help("After checking that the instruments have loaded in Cubase")
+            }
+            if c.status == .readyToRenderB || c.status == .bFailed || (c.status == .ready && (c.message != nil || !(c.laterNames ?? []).isEmpty)) {
+                HStack {
+                    Button(c.status == .bFailed ? "Retry B" : "Render B (after)") { model.renderB(c.id) }.disabled(model.busy != nil)
+                    if c.status == .bFailed {
+                        Button("Review and revert…") { confirmRevert = true }
+                            .confirmationDialog("Take back \(c.revertTargetNames.joined(separator: ", "))?", isPresented: $confirmRevert) {
+                                Button("Revert") { Task { revertLines = await model.revertComparison(c.id) } }
+                            } message: {
+                                Text("B was not rendered, so these were not heard. Edits made by hand since stay; values changed again since are listed as conflicts.")
+                            }
+                    }
+                }
             }
             if c.status == .ready || c.status == .kept || c.status == .reverted || c.status == .partlyReverted, let b = c.bFile {
+                if let r = c.bRevision {
+                    Text("B: revision \(r)\(c.bRenderedAt.map { ", rendered " + DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "")\(c.bError != nil ? " (the newest render failed)" : "")")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
                 MetricsTable(a: c.aMetrics, b: c.bMetrics)
                 Waveforms(player: player)
                 HStack {
@@ -104,10 +181,10 @@ struct ComparisonView: View {
                     HStack {
                         Button("Keep B") { model.keep(c.id) }
                         Button("Revert to A…") { confirmRevert = true }
-                            .confirmationDialog("Take back \(c.changeSetNames.joined(separator: ", "))?", isPresented: $confirmRevert) {
+                            .confirmationDialog("Take back \(c.revertTargetNames.joined(separator: ", "))?", isPresented: $confirmRevert) {
                                 Button("Revert") { Task { revertLines = await model.revertComparison(c.id) } }
                             } message: {
-                                Text("Edits made by hand since stay. Values changed again since are left alone and listed as conflicts.")
+                                Text("Exactly the changes heard in B. Later changes and edits made by hand since stay; values changed again since are left alone and listed as conflicts.")
                             }
                         Spacer()
                         Button("Save B as…") { save(b) }
@@ -128,7 +205,7 @@ struct ComparisonView: View {
         case .waitingForEdit: return "A is rendered. Ask your assistant for the change now."
         case .readyToRenderB: return "Changes arrived. Render B to compare."
         case .ready: return "Compare A and B, then keep B or go back to A."
-        case .bFailed: return "B failed to render."
+        case .bFailed: return "B failed to render. Retry it, or review and revert the changes since A."
         case .kept: return "Kept B."
         case .reverted: return "Reverted to A."
         case .partlyReverted: return "Partly reverted."
@@ -136,9 +213,11 @@ struct ComparisonView: View {
         }
     }
 
+    /** every B revision has its own path: a new render reloads the player, waveform and difference (#32) */
     func load(_ b: String) {
-        guard uiLoadedFor.v != c.id + b else { return }
-        uiLoadedFor.v = c.id + b
+        let key = "\(c.id)|\(b)|\(c.bRevision ?? 0)"
+        guard uiLoadedFor.v != key else { return }
+        uiLoadedFor.v = key
         player.load(a: c.aFile, b: b, metricsA: c.aMetrics, metricsB: c.bMetrics)
     }
 

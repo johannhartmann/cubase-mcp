@@ -19,12 +19,26 @@ public enum MCPError: Error, CustomStringConvertible, Equatable {
     }
 }
 
-public final class MCPClient: @unchecked Sendable {
+/** What the demo and the tests need of a client: one tool call (MCPClient, or a mock in tests). */
+public protocol ToolCalling: AnyObject {
+    func call(_ tool: String, _ args: JSON, timeout: TimeInterval?) async throws -> JSON
+}
+
+public extension ToolCalling {
+    func call(_ tool: String, _ args: JSON = [:]) async throws -> JSON { try await call(tool, args, timeout: nil) }
+}
+
+public final class MCPClient: ToolCalling, @unchecked Sendable {
     public let port: Int
     public let clientName: String
     private let session: URLSession
     private var nextId = 1
     private let lock = NSLock()
+    private var ownCalls: [String: Int] = [:]  // tools/call per tool made by this client (counted when sent)
+    private var ownFailed: [String: Int] = [:] // ... of them answered with an error
+
+    /** this client's own calls and failures per tool, to tell its calls apart from other clients' in diagnostics */
+    public var ownUsage: (calls: [String: Int], failed: [String: Int]) { lock.withLock { (ownCalls, ownFailed) } }
 
     public static let defaultPort = 7720
 
@@ -72,9 +86,15 @@ public final class MCPClient: @unchecked Sendable {
 
     /** calls a tool; returns its structuredContent, or throws its error text */
     public func call(_ tool: String, _ args: JSON = [:], timeout: TimeInterval? = nil) async throws -> JSON {
-        let r = try await request("tools/call", ["name": tool, "arguments": args], timeout: timeout)
+        lock.withLock { ownCalls[tool, default: 0] += 1 }
+        let r: JSON
+        do { r = try await request("tools/call", ["name": tool, "arguments": args], timeout: timeout) } catch {
+            lock.withLock { ownFailed[tool, default: 0] += 1 }
+            throw error
+        }
         let text = ((r["content"] as? [JSON])?.first?["text"] as? String) ?? ""
         if r["isError"] as? Bool == true {
+            lock.withLock { ownFailed[tool, default: 0] += 1 }
             throw MCPError.tool(text.hasPrefix("Error: ") ? String(text.dropFirst(7)) : text)
         }
         if let s = r["structuredContent"] as? JSON { return s }
@@ -84,7 +104,12 @@ public final class MCPClient: @unchecked Sendable {
 
     /** tools/list names (the connection test: read-only) */
     public func toolNames() async throws -> [String] {
+        try await toolList().compactMap { $0["name"] as? String }
+    }
+
+    /** tools/list as the extension describes them (name, annotations ...) */
+    public func toolList() async throws -> [JSON] {
         let r = try await request("tools/list")
-        return ((r["tools"] as? [JSON]) ?? []).compactMap { $0["name"] as? String }
+        return (r["tools"] as? [JSON]) ?? []
     }
 }

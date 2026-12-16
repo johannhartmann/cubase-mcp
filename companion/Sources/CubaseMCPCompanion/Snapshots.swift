@@ -34,6 +34,12 @@ enum Snapshots {
         c.changeSetNames = ["Punchier chorus"]
         c.status = .readyToRenderB
         m.comparisons = [c]
+        m.summary = ["sections": ["known": true, "list": ["count": 3, "items": [
+            ["name": "Intro", "pos": "1.1.1.0", "end": "5.1.1.0"], ["name": "Verse", "pos": "5.1.1.0", "end": "9.1.1.0"],
+            ["name": "Refrain with a long name for the popover", "pos": "9.1.1.0", "end": "17.1.1.0"]]]],
+            "locators": ["left": "9.1.1.0", "right": "17.1.1.0"],
+            "tracks": ["list": ["items": [["name": "Demo Keys"], ["name": "Demo Bass"], ["name": "Demo Drums"]]]]]
+        m.summaryProject = "prj_1"
         m.testResult = state == .ready ? ["HTTP http://127.0.0.1:7720/mcp: 63 tools, cubase_status from Cubase", "stdio bridge: 63 tools, cubase_status from Cubase"] : []
         return m
     }

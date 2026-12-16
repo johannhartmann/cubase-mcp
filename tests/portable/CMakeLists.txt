@@ -14,6 +14,6 @@ target_include_directories(cubase-mcp-music-test PRIVATE ${ROOT}/source)
 add_test(NAME music COMMAND cubase-mcp-music-test)
 
 # Selection resolution, track references, project window choice
-add_executable(cubase-mcp-unit-test ${ROOT}/tests/unit_test.cpp)
-target_include_directories(cubase-mcp-unit-test PRIVATE ${ROOT}/source)
+add_executable(cubase-mcp-unit-test ${ROOT}/tests/unit_test.cpp ${ROOT}/source/audio_analysis.cpp)
+target_include_directories(cubase-mcp-unit-test PRIVATE ${ROOT}/source ${ROOT}/third_party)
 add_test(NAME unit COMMAND cubase-mcp-unit-test)

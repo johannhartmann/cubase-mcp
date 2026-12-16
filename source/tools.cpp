@@ -301,6 +301,7 @@ static json endChanges (const json& a);
 static json listChanges (const json& a);
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);
+static json clientActivity ();
 static bool accessPaused ();
 static json accessJson ();
 static json getEvents (const json& a);
@@ -727,7 +728,18 @@ struct TrackNotes
 	std::string id, name;
 	std::vector<Music::Note> notes; // beats from the project start
 	std::vector<std::string> noteIds;
+	int mutedParts = 0, mutedNotes = 0; // left out because their part is muted (issue #48)
 };
+
+/** Which parts an analysis reads (issue #48): "unmuted" (default: what plays) or "all" (every written part). Part
+ *  mute only; mixer mute, solo and routing are not looked at. */
+static bool readAllParts (const json& a, const char* key = "parts")
+{
+	std::string v = a.value (key, std::string ("unmuted"));
+	if (v != "unmuted" && v != "all")
+		throw std::runtime_error (std::string (key) + ": 'unmuted' (default, the parts that play) or 'all' (muted parts too)");
+	return v == "all";
+}
 
 /** The notes of the given tracks (default: every MIDI and instrument track that has notes). */
 static std::vector<TrackNotes> midiNotes (const json& a, const P::TimeMap& tm)
@@ -751,6 +763,7 @@ static std::vector<TrackNotes> midiNotes (const json& a, const P::TimeMap& tm)
 				wanted.push_back (t["id"]);
 		}
 	std::vector<TrackNotes> out;
+	const bool all = readAllParts (a);
 	for (auto& w : wanted)
 	{
 		json r = P::getNotes ({{"track", w}}, tm);
@@ -758,12 +771,20 @@ static std::vector<TrackNotes> midiNotes (const json& a, const P::TimeMap& tm)
 		tn.id = r.value ("track_id", r.value ("id", w.is_string () ? w.get<std::string> () : w.dump ()));
 		tn.name = r.value ("track", "");
 		for (auto& p : r.value ("parts", json::array ()))
+		{
+			if (!all && p.value ("muted", false))
+			{
+				++tn.mutedParts;
+				tn.mutedNotes += (int)p.value ("notes", json::array ()).size ();
+				continue;
+			}
 			for (auto& n : p.value ("notes", json::array ()))
 			{
 				double st = n.value ("start", 0.0);
 				tn.notes.push_back ({n.value ("pitch", 60), st, st + n.value ("length", 0.0), n.value ("velocity", 100), n.value ("channel", 1)});
 				tn.noteIds.push_back (n.value ("id", ""));
 			}
+		}
 		out.push_back (std::move (tn));
 	}
 	return out;
@@ -797,8 +818,11 @@ static json analyzeHarmony (const json& a)
 	std::vector<Music::Note> pitched;
 	json used = json::array (), excluded = json::array ();
 	const bool keepDrums = a.value ("include_unpitched", false);
+	int mutedParts = 0, mutedNotes = 0;
 	for (auto& t : midiNotes (a, tm))
 	{
+		mutedParts += t.mutedParts;
+		mutedNotes += t.mutedNotes;
 		std::vector<Music::Note> inRange;
 		for (auto& n : t.notes)
 			if (n.end > fromB && (toB < 0 || n.start < toB))
@@ -822,6 +846,9 @@ static json analyzeHarmony (const json& a)
 			endB = std::max (endB, n.end);
 	}
 	json out = {{"from", pos (fromB)}, {"to", pos (endB)}, {"tracks", used}};
+	out["scope"] = {{"parts", readAllParts (a) ? "all" : "unmuted"}};
+	if (mutedParts)
+		out["scope"]["muted_parts_left_out"] = mutedParts, out["scope"]["muted_notes_left_out"] = mutedNotes;
 	if (!excluded.empty ())
 		out["excluded"] = excluded;
 	out["authored"] = {{"chords", authoredEvents ("Chord", tm.beatsToSeconds (fromB), tm.beatsToSeconds (endB), tm)},
@@ -831,7 +858,9 @@ static json analyzeHarmony (const json& a)
 	if (pitched.empty ())
 	{
 		out["status"] = "insufficient_evidence";
-		out["why"] = excluded.empty () ? "no pitched notes in this range" : "only unpitched (drum) notes in this range";
+		out["why"] = !excluded.empty () ? "only unpitched (drum) notes in this range"
+		             : mutedParts ? "every part with notes here is muted (parts: 'all' reads them too)"
+		                          : "no pitched notes in this range";
 		return out;
 	}
 
@@ -954,7 +983,8 @@ static json findTrack (const json& ref, const P::TimeMap& tm)
 
 /** hits of a track in [from, to): MIDI note starts with velocity, or the attacks found in an audio track's sound */
 static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, const char* fromKey, const char* toKey,
-                                          const P::TimeMap& tm, std::string* kind, std::vector<std::string>* noteIds = nullptr)
+                                          const P::TimeMap& tm, std::string* kind, std::vector<std::string>* noteIds = nullptr,
+                                          int* mutedLeftOut = nullptr)
 {
 	json t = findTrack (trackRef, tm);
 	double fromB = a.contains (fromKey) ? tm.secondsToBeats (tm.parsePosition (a[fromKey])) : -1e18;
@@ -1004,12 +1034,23 @@ static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, c
 	json r = P::getNotes ({{"track", t["id"]}, {"_exact", true}}, tm);
 	std::vector<NoteSelection::Note> all;
 	std::vector<int> velocities;
+	// muted parts do not play: left out unless parts: 'all'; notes given by id are taken exactly as given, muted or
+	// not (a selection is never narrowed or widened by this scope)
+	const bool skipMuted = !readAllParts (a) && !only.given;
 	for (auto& p : r.value ("parts", json::array ()))
+	{
+		if (skipMuted && p.value ("muted", false))
+		{
+			if (mutedLeftOut)
+				*mutedLeftOut += (int)p.value ("notes", json::array ()).size ();
+			continue;
+		}
 		for (auto& n : p.value ("notes", json::array ()))
 		{
 			all.push_back ({n.value ("id", ""), n.value ("beat_exact", n.value ("start", 0.0)), n.value ("pitch", -1)}); // not rounded to 0.001 beat
 			velocities.push_back (n.value ("velocity", 0));
 		}
+	}
 	for (size_t i : NoteSelection::select (all, only, fromB, toB, pitches).selected)
 	{
 		hits.push_back ({all[i].start, velocities[i]});
@@ -1050,12 +1091,20 @@ static json analyzeTiming (const json& a)
 	Music::BarStart bars = [&tm] (double b) { return tm.barStartBeats (b); };
 	double grid = P::gridBeats (a.value ("grid", json ("1/16")));
 	std::string kind;
-	auto hits = trackHits (a.value ("track", json ()), a, "from", "to", tm, &kind);
+	int muted = 0;
+	auto hits = trackHits (a.value ("track", json ()), a, "from", "to", tm, &kind, nullptr, &muted);
 	json out = {{"source", kind}, {"grid", a.value ("grid", json ("1/16"))}, {"hits", hits.size ()}};
+	if (kind == "midi notes")
+	{
+		out["scope"] = {{"parts", a.contains ("notes") ? "the given notes" : readAllParts (a) ? "all" : "unmuted"}};
+		if (muted)
+			out["scope"]["muted_notes_left_out"] = muted;
+	}
 	if (hits.size () < 4)
 	{
 		out["status"] = "insufficient_evidence";
-		out["why"] = "fewer than four notes or attacks in this range";
+		out["why"] = hits.empty () && muted ? "every part with notes here is muted (parts: 'all' reads them too)"
+		                                    : "fewer than four notes or attacks in this range";
 		return out;
 	}
 	auto g = Music::extractGroove (hits, grid, bars);
@@ -1101,11 +1150,15 @@ static json transferGroove (const json& a)
 		src["to"] = a["source_to"];
 	if (a.contains ("sensitivity"))
 		src["sensitivity"] = a["sensitivity"];
-	auto hits = trackHits (a.value ("source", json ()), src, "from", "to", tm, &kind);
+	src["parts"] = a.value ("source_parts", std::string ("unmuted")); // the groove comes from what plays (issue #48)
+	readAllParts (src);
+	int sourceMuted = 0;
+	auto hits = trackHits (a.value ("source", json ()), src, "from", "to", tm, &kind, nullptr, &sourceMuted);
 	auto g = Music::extractGroove (hits, grid, bars);
 	if (g.confidence <= 0)
 		throw std::runtime_error ("the source has no usable groove here (" + (g.why.empty () ? std::string ("too few hits") : g.why) + "). Nothing was changed.");
-	json tgt = a.contains ("notes") ? json {{"notes", a["notes"]}} : json::object ();
+	// the target is never narrowed by the source's scope: its notes in every part, or exactly the given ones
+	json tgt = a.contains ("notes") ? json {{"notes", a["notes"]}} : json {{"parts", "all"}};
 	if (a.contains ("from"))
 		tgt["from"] = a["from"];
 	if (a.contains ("to"))
@@ -1494,6 +1547,7 @@ static std::vector<Tool> makeTools ()
 	                    {"from", kPos},
 	                    {"to", kPos},
 	                    {"resolution", {{"type", {"string", "number"}}, {"description", "bar (default), half, beat, or beats per chord"}}},
+	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "unmuted (default: muted parts do not play and are left out) or all written parts"}}},
 	                    {"key_window_bars", integer ("Bars per window when looking for modulations (default 4)")},
 	                    {"include_unpitched", boolean ("Also use tracks that look like drums (default false)")}}),
 	              {true, false, true},
@@ -1512,6 +1566,7 @@ static std::vector<Tool> makeTools ()
 	                    {"grid", {{"type", {"string", "number"}}, {"description", "default \"1/16\""}}},
 	                    {"pitches", {{"type", "array"}, {"items", kPitch}, {"description", "Only these pitches (MIDI)"}}},
 	                    {"notes", kNoteIds},
+	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given"}}},
 	                    {"sensitivity", number ("Audio: 0-1, default 0.5")}},
 	                   {"track"}),
 	              {true, false, true},
@@ -1532,6 +1587,7 @@ static std::vector<Tool> makeTools ()
 	                    {"source_from", kPos},
 	                    {"source_to", kPos},
 	                    {"source_pitches", {{"type", "array"}, {"items", kPitch}}},
+	                    {"source_parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "Source parts: unmuted (default) or all; the target is not affected"}}},
 	                    {"notes", kNoteIds},
 	                    {"grid", {{"type", {"string", "number"}}, {"description", "default \"1/16\""}}},
 	                    {"strength", number ("0-1, default 1")},
@@ -2340,7 +2396,9 @@ t.push_back ({"list_presets",
 	              "them: loudness and level per frequency band of each track, which track leads each band (bands more than 40 dB "
 	              "below the loudest band are left out), and conflicts, "
 	              "the bands where two or more tracks are both strong and close in level, so one may mask the other (a "
-	              "starting point for EQ cuts, panning or arrangement changes). Each track sounds as in the mix (with its "
+	              "starting point for EQ cuts, panning or arrangement changes). Each conflict says when the tracks sound in that "
+	              "band at the same time (overlap seconds and fraction, the strongest ranges as positions to loop); tracks that "
+	              "only take turns are listed under alternating instead. Each track sounds as in the mix (with its "
 	              "effects, groups and sends); the solo buttons are restored after. One render per track.",
 	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 2}, {"maxItems", 12},
 	                                {"description", "2 to 12 tracks (names, ids or indexes)"}}},
@@ -2358,6 +2416,8 @@ t.push_back ({"list_presets",
 			              throw std::runtime_error ("'tracks' is a list of 1 to 12 tracks (each one is a render)");
 		              tStages = (int)a["tracks"].size ();
 		              tStage = 0;
+		              std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
+		              double fromS = 0;
 		              for (auto& id : a["tracks"])
 		              {
 			              json one = a;
@@ -2365,7 +2425,10 @@ t.push_back ({"list_presets",
 			              auto r = renderMix (one, tm, "wav");
 			              from = tm.format (r.from);
 			              to = tm.format (r.to);
-			              json res = Audio::analyze (Audio::read (r.file));
+			              fromS = r.from;
+			              Audio::Buffer buf = Audio::read (r.file);
+			              frames.push_back (Audio::bandFrames (buf));
+			              json res = Audio::analyze (buf);
 			              json bands = json::object ();
 			              for (auto& b : res["spectrum"]["bands"])
 			              {
@@ -2407,7 +2470,7 @@ t.push_back ({"list_presets",
 		              };
 		              auto density = [&] (const json& tr, const std::string& n) { return level (tr["bands"][n]) - 10.0 * std::log10 (octaves (n)); };
 		              json leaders = json::object ();
-		              json conflicts = json::array ();
+		              json conflicts = json::array (), alternating = json::array ();
 		              for (auto& tr : perTrack)
 		              {
 			              double top = -INFINITY;
@@ -2462,14 +2525,57 @@ t.push_back ({"list_presets",
 				              std::string names;
 				              for (auto& [k, v] : comp.items ())
 					              names += (names.empty () ? "" : ", ") + k;
-				              conflicts.push_back ({{"band", n},
-				                                    {"hz", hz[n]},
-				                                    {"levels_db", comp},
-				                                    {"note", names + ": all strong in " + n + " and within " +
-				                                                 std::to_string ((int)kClose) + " dB of each other; one may mask the other"}});
+				              // when: pairs of the competing tracks that sound in this band at the same time (issue #47)
+				              json pairs = json::array ();
+				              double overlapS = 0;
+				              std::vector<size_t> members;
+				              for (size_t k = 0; k < perTrack.size (); ++k)
+					              if (comp.contains (perTrack[k]["track"].get<std::string> ()))
+						              members.push_back (k);
+				              for (size_t x = 0; x < members.size (); ++x)
+					              for (size_t y = x + 1; y < members.size (); ++y)
+					              {
+						              auto o = Audio::bandOverlap (frames[members[x]], frames[members[y]], n);
+						              overlapS = std::max (overlapS, o.seconds);
+						              json ranges = json::array ();
+						              for (auto& rg : o.ranges)
+							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
+							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
+						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
+						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
+						                                {"overlap_s", o.seconds},
+						                                {"active_s", o.activeSeconds},
+						                                {"overlap_fraction", o.fraction},
+						                                {"strongest_ranges", ranges}});
+					              }
+				              auto fmt1 = [] (double v) {
+					              char b[32];
+					              snprintf (b, sizeof b, "%.1f", v);
+					              return std::string (b);
+				              };
+				              json c = {{"band", n}, {"hz", hz[n]}, {"levels_db", comp}, {"overlap", pairs}};
+				              if (overlapS < 0.15) // under about three frames: they take turns
+				              {
+					              c["note"] = names + ": strong in " + n + " and close in level, but they never sound there at the same "
+					                                  "time (they take turns), so neither masks the other";
+					              alternating.push_back (c);
+				              }
+				              else
+				              {
+					              c["note"] = names + ": all strong in " + n + " and within " + std::to_string ((int)kClose) +
+					                          " dB of each other, sounding together for " + fmt1 (overlapS) +
+					                          " s: possible masking (strongest_ranges are ready to loop with locators)";
+					              conflicts.push_back (c);
+				              }
 			              }
 		              }
 		              json out = {{"from", from}, {"to", to}, {"tracks", perTrack}, {"band_hz", hz}, {"band_leaders", leaders}, {"conflicts", conflicts}};
+		              if (!alternating.empty ())
+			              out["alternating"] = alternating;
+		              out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
+		                                      "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
+		                                      "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
+		                                      "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
 		              for (auto& t : perTrack)
 			              if (t.value ("silent", false))
 			              {
@@ -2632,6 +2738,7 @@ t.push_back ({"list_presets",
 			              feats[f["id"].get<std::string> ()] = f["status"];
 		              r["features"] = feats;
 		              r["access"] = accessJson ();
+		              r["clients"] = clientActivity ();
 		              if (r.value ("cubase", json::object ()).value ("running_in_cubase", false))
 			              r["project"] = P::projectBrief ();
 		              return r;
@@ -3085,6 +3192,18 @@ static json featureReport ()
 /** Calls and failures per tool since Cubase started (no arguments, no messages: they may name the user's work). */
 static std::mutex gStatsMutex;
 static std::map<std::string, std::pair<int, int>> gToolStats;
+static std::map<std::string, std::pair<std::string, std::string>> gClientActivity; // client -> last successful call (UTC), its tool
+
+/** cubase_status "clients": who called successfully, newest first (names only, no arguments) */
+static json clientActivity ()
+{
+	std::lock_guard<std::mutex> lock (gStatsMutex);
+	json out = json::array ();
+	for (auto& [n, v] : gClientActivity)
+		out.push_back ({{"name", n}, {"last_success", v.first}, {"last_tool", v.second}});
+	std::sort (out.begin (), out.end (), [] (const json& a, const json& b) { return a["last_success"].get<std::string> () > b["last_success"].get<std::string> (); });
+	return out;
+}
 
 static std::string macosVersion ()
 {
@@ -3838,6 +3957,7 @@ static json runDirect (const std::string& name, const json& args)
 
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);
+static json clientActivity ();
 
 /** a snapshot without what moves by itself (meters and displays of plug-ins): only what a change set can leave */
 static json comparable (const json& j)
@@ -4890,6 +5010,17 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		auto& c = gToolStats[name];
 		++c.first;
 		c.second += r.isError ? 1 : 0;
+		if (!r.isError && !it->debug)
+		{ // which clients answered successfully, for the companion's setup check (a read counts as much as a write)
+			auto now = std::chrono::system_clock::now ();
+			std::time_t tt = std::chrono::system_clock::to_time_t (now);
+			int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds> (now.time_since_epoch ()).count () % 1000);
+			std::tm g {};
+			gmtime_r (&tt, &g);
+			char buf[40];
+			snprintf (buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec, ms);
+			gClientActivity[tClient] = {buf, name};
+		}
 	}
 	log ("tool %s -> %s", name.c_str (), r.isError ? r.text.c_str () : "ok");
 	return r;

@@ -30,14 +30,44 @@ the set created that you have since filled (issue #23). Read the plan before con
 
 Cubase Pro 16 on a Mac with Apple silicon (checked builds: [docs/compatibility.md](docs/compatibility.md)).
 
-1. Install: `curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash`
-   (or the signed `CubaseMCP-macos-arm64.pkg` from the [releases page](https://github.com/johannhartmann/cubase-mcp/releases), when the release has one).
-2. Start Cubase, open the right zone and switch **Cubase MCP** on among the Project Plug-ins, once.
-3. Connect your assistant: open **Cubase MCP** (the menu bar app) > Connect, or
-   `claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp`.
-4. Try it: in a new empty project, Listen > **Demo song…** builds a 16-bar song with stock instruments. Render A of
-   the chorus, ask *"Make the chorus punchier"*, render B, switch between A and B at matched loudness, and keep it
-   or revert it ([docs/companion.md](docs/companion.md)).
+> **Availability:** no public release has been published yet: the
+> [releases page](https://github.com/johannhartmann/cubase-mcp/releases) is empty, so the `releases/latest` links
+> below do not work yet. Until there is a release, install from a clean checkout as described here; this is the
+> path `tests/installer_test.sh` exercises.
+
+1. Build and package (Xcode Command Line Tools, CMake 3.25 or newer, Ninja):
+   ```bash
+   git clone --recurse-submodules https://github.com/johannhartmann/cubase-mcp.git && cd cubase-mcp
+   cmake -S . -B build -G Ninja && cmake --build build
+   scripts/build_companion.sh build   # optional: the menu bar companion
+   scripts/package_release.sh build   # dist/: zip, MCP bundle, install.sh, SHA256SUMS (ad-hoc signed)
+   ```
+2. With Cubase closed, install for your user (no admin rights): `bash dist/install.sh --from dist/CubaseMCP-macos-arm64.zip`.
+   It checks the archive against `dist/SHA256SUMS` and installs the extension, the stdio bridge, the companion (if
+   you built it) and the license texts ([Install](#install)).
+3. Start Cubase, open the right zone and switch **Cubase MCP** on among the Project Plug-ins, once.
+4. Check it with one read-only call (it changes nothing; the answer contains `"running_in_cubase": true`):
+   ```bash
+   curl -s http://127.0.0.1:7720/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cubase_status","arguments":{}}}'
+   ```
+5. Connect your assistant: **Cubase MCP** (the menu bar app) > Connect, or
+   `claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp`. Then ask it, read-only:
+   *"Which project is open and what sections does it contain? Leave it unchanged."* The companion's Setup page
+   checks the step off once an assistant has answered; no change is needed for that.
+6. Try an edit you can hear and measure: in a new empty project, Listen > **Demo song…** builds a 16-bar song with
+   stock instruments. Choose the Chorus range, Render A, then ask *"Lower Demo Keys velocities by 25 in the chorus
+   only."* Render B: from bar 9 the chords are softer, intro and verse are unchanged. **Check Demo Keys** confirms
+   the 24 chorus chord notes at velocity 60 instead of 85; after **Revert to A…** the same check shows 85 again. If
+   A is silent, an instrument is still loading: check it in Cubase and Render A again. For timing, ask *"Dry run
+   first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the timing moves, change nothing yet."*:
+   the chorus hi-hats are swung, so the dry run moves the bass off-beats about 80 ticks later
+   ([docs/companion.md](docs/companion.md)).
+
+Once a release is published, step 1 and 2 become
+`curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash`, or the signed
+`CubaseMCP-macos-arm64.pkg` from the release when it has one. `releases/latest` skips prereleases: for a prerelease
+use its tag, `curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/download/TAG/install.sh | bash -s -- --version TAG`.
 
 <img src="docs/images/companion-setup.png" width="380" alt="The companion's setup page: five steps, each checked"> <img src="docs/images/companion-listen.png" width="380" alt="The Listen page: A rendered, changes arrived, render B">
 
@@ -120,20 +150,36 @@ and lengths are beats; pitches are MIDI numbers or names (C3 = 60). Example `wri
 
 ## Install
 
+No public release has been published yet. Until then, build the release files yourself and install them with the
+same installer ([Quick start](#quick-start), steps 1 and 2):
+
+```bash
+bash dist/install.sh --from dist/CubaseMCP-macos-arm64.zip
+```
+
+Once a release is published, the installer downloads it instead (`--version TAG` for a prerelease, which
+`releases/latest` skips):
+
 ```bash
 curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash
 ```
 
-The installer downloads the latest release, checks it against `SHA256SUMS`, and installs for the current user, without
-admin rights:
+The installer checks the archive against `SHA256SUMS` and installs for the current user, without admin rights:
 
 - `CubaseMCP.vst3` (the extension) to `~/Library/Audio/Plug-Ins/VST3/`
 - `cubase-mcp-stdio` (the bridge for stdio clients) to `~/Library/Application Support/cubase-mcp/bin/`
 - `Cubase MCP.app` (the optional menu bar companion, [docs/companion.md](docs/companion.md)) to `~/Applications/`
+- the license texts (the project's and those of JSON for Modern C++ and the VST 3 SDK) to
+  `~/Library/Application Support/cubase-mcp/licenses/`
+
+The signed `.pkg`, when a release has one, installs for all users instead: the extension to
+`/Library/Audio/Plug-Ins/VST3/`, the bridge and the license texts to `/Library/Application Support/cubase-mcp/`, the
+companion to `/Applications/`. The companion finds the bridge of either installation.
 
 It replaces nothing while Cubase runs (quit Cubase first), and refuses when the `.pkg` already installed Cubase MCP
-for all users. The version it replaces is kept for `--rollback` (again: forward); the `FlowMCPBridge.vst3` of
-versions before 0.6.0 goes to the Trash. Options: `--version v1.0.0` for a specific release,
+for all users. The version it replaces (extension, bridge, and the companion with its MCP bundle) is kept for
+`--rollback` (again: forward); if a step of the rollback fails, the steps before it are undone and the message says
+what is installed. The `FlowMCPBridge.vst3` of versions before 0.6.0 goes to the Trash. Options: `--version v1.0.0` for a specific release,
 `--from CubaseMCP-macos-arm64.zip` for a downloaded archive, `--rollback`, `--uninstall` (`… | bash -s -- --uninstall`).
 
 Then start (or restart) Cubase, open the right zone and activate **Cubase MCP** as an extension (it is listed among
@@ -208,11 +254,14 @@ cmake --build build
 
 This builds `build/VST3/Release/CubaseMCP.vst3`, `build/bin/Release/cubase-mcp-stdio`,
 `build/bin/Release/cubase-mcp-testhost` and the tests that need no Cubase; `scripts/build_companion.sh` builds the
-menu bar companion. To install the build:
+menu bar companion. To install the build with the bridge and the companion, as a release would (Cubase closed):
 
 ```bash
-cp -R build/VST3/Release/CubaseMCP.vst3 ~/Library/Audio/Plug-Ins/VST3/
+scripts/package_release.sh build && bash dist/install.sh --from dist/CubaseMCP-macos-arm64.zip
 ```
+
+For a quick extension-only test while developing, `cp -R build/VST3/Release/CubaseMCP.vst3 ~/Library/Audio/Plug-Ins/VST3/`
+is enough (stdio clients then need the bridge from `build/bin/Release/cubase-mcp-stdio`).
 
 Releases are built by GitHub Actions from a version tag; see [docs/release.md](docs/release.md).
 
