@@ -92,8 +92,8 @@ TONE = render("1000-0", 4.0, tone(1000, -6))       # silence until 1.0 s, then a
 SILENCE = render("1001-0", 2.0, lambda t: 0.0)
 
 
-def sidecar(path, rev, project=None, bars=True, tracks=None):
-    meta = {"revision": rev, "project": project, "from_s": 10.0, "to_s": 14.0, "from": "5.1.1.0", "to": "9.1.1.0", "tracks": tracks,
+def sidecar(path, rev, project=None, bars=True, tracks=None, from_s=10.0, to_s=14.0):
+    meta = {"revision": rev, "project": project, "from_s": from_s, "to_s": to_s, "from": "5.1.1.0", "to": "9.1.1.0", "tracks": tracks,
             "rendered_at": "2026-12-16T12:00:00",
             "bars": [{"at_s": float(k), "label": f"{k + 5}.1.1.0"} for k in range(4)] if bars else []}
     with open(path + ".json", "w") as f:
@@ -150,6 +150,10 @@ try:
     names = [t["name"] for t in json.load(urllib.request.urlopen(urllib.request.Request(
         URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), {"Content-Type": "application/json"})))["result"]["tools"]]
     report(all(n in names for n in ["preview_audio", "measure_render_variation", "watch_sound", "audition_takes"]), "the new tools are listed")
+    schemas = {t["name"]: t["inputSchema"]["properties"] for t in json.load(urllib.request.urlopen(urllib.request.Request(
+        URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), {"Content-Type": "application/json"})))["result"]["tools"]}
+    report("list" in schemas["measure_render_variation"] and "render_spread" in schemas.get("tune_to_target", {}),
+           "measure_render_variation lists stored baselines; tune_to_target takes render_spread")
     _, _, ev0 = tool("get_events", {"types": ["render.finished"]})
     cursor = ev0.get("cursor")
 
@@ -302,6 +306,72 @@ try:
     report(err and "render budget" in text, "no renders without an explicit budget", text[:160])
     err, text, _ = tool("measure_render_variation", {"renders": 3, "from": 1, "to": 2})
     report(err and ("not connected" in text or "host interfaces not available" in text), "with a budget it renders (not possible in the test host)", text[:160])
+
+    # --- issue #54: baselines bound to their passage, kept across restarts, bounded ----------------------------------
+    def rev_of(f):
+        return tool("preview_audio", {"file": f})[2].get("revision", "")
+
+    def passage(name, project, tracks, from_s=10.0, gain=-10):
+        f = render(name, 3.0, tone(440, gain, 0))
+        sidecar(f, rev_of(f), project, tracks=tracks, from_s=from_s, to_s=from_s + 4)
+        return f
+
+    song = {"id": "prj_a", "name": "Song"}
+    bound = [passage(f"2100-{k}", song, ["Bass"]) for k in range(3)]
+    err, text, bb = tool("measure_render_variation", {"files": bound})
+    bid = bb.get("baseline") or ""
+    report(not err and bb["valid"] and bb["project"] == "Song" and bb["tracks"] == ["Bass"] and "routing" in bb.get("bound", "") and "stored" in bb,
+           "files with render metadata: the baseline is bound to their project, range and tracks", text[:300])
+    store = os.path.join(support, "render_baselines.json")
+    on_disk = json.load(open(store)) if os.path.exists(store) else {}
+    report(on_disk.get("version") == 1 and bid in [b["id"] for b in on_disk.get("baselines", [])] and base in [b["id"] for b in on_disk["baselines"]] and
+           not [n for n in os.listdir(support) if ".tmp" in n], "stored in the temporary HOME's Application Support, no temporary file left", str(on_disk)[:200])
+    cases = [("2110-0", song, ["Bass"], 10.0, None),
+             ("2111-0", song, ["Bass"], 12.0, "another range"),
+             ("2112-0", song, ["Drums"], 10.0, "other tracks"),
+             ("2113-0", {"id": "prj_b", "name": "Other"}, ["Bass"], 10.0, "the baseline is of 'Song', now 'Other'"),
+             ("2114-0", {"id": "prj_c", "name": "Song"}, ["Bass"], 10.0, "reopened")]
+    for name, project, tracks, from_s, reason in cases:
+        f = passage(name, project, tracks, from_s, gain=-9)
+        err, text, r = tool("analyze_audio", {"file": f, "baseline": bid})
+        v = r.get("variation", {})
+        if reason is None:
+            report(not err and v.get("valid") is True and v["metrics"]["integrated_lufs"]["verdict"] == "larger_than_spread" and "routing" in v.get("note", ""),
+                   "the same passage: the baseline applies (routing not known, said)", json.dumps(v)[:300])
+        else:
+            report(not err and v.get("valid") is False and reason in v.get("why", ""), f"a mismatch says why: {reason}", json.dumps(v)[:300])
+    err, text, r = tool("analyze_audio", {"file": louder, "baseline": bid})
+    report(not err and r["variation"]["valid"] is False and "no render metadata" in r["variation"]["why"], "a file without render metadata: the passage is unknown",
+           text[:200])
+    mixed = [bound[0], passage("2120-0", song, ["Bass"], 12.0)]
+    err, text, r = tool("measure_render_variation", {"files": mixed})
+    report(not err and r["valid"] is False and r["baseline"] is None and "different" in r.get("invalid_because", "") and "Nothing was stored" in r["invalid_because"],
+           "renders of different passages make no baseline", text[:200])
+    host.terminate()
+    host.wait(timeout=5)
+    host = start_host()
+    err, text, r = tool("analyze_audio", {"file": bound[1], "baseline": bid})
+    err2, text2, r2 = tool("analyze_audio", {"file": louder, "baseline": base})
+    report(not err and r["variation"]["valid"] is True and not err2 and r2["variation"]["metrics"]["integrated_lufs"]["verdict"] == "larger_than_spread",
+           "after a restart: both baselines are still there and judge as before", (text + text2)[:300])
+    err, text, ls = tool("measure_render_variation", {"list": True})
+    st = {e["baseline"]: e for e in ls.get("stored", [])}
+    report(not err and bid in st and st[bid]["project"] == "Song" and st[bid]["passes"] == 3 and st[bid]["applies"] is None and "cannot be read" in st[bid]["why"] and
+           "files only" in str(st[base]["applies"]) and "newest 20" in ls.get("kept", ""),
+           "list: the stored baselines; without a project, whether they apply is unknown (said)", text[:300])
+    for k in range(21):
+        tool("measure_render_variation", {"files": same[:2]})
+    err, text, ls = tool("measure_render_variation", {"list": True})
+    err2, text2, _ = tool("analyze_audio", {"file": same[0], "baseline": base})
+    report(not err and len(ls["stored"]) == 20 and err2 and "unknown baseline" in text2 and "newest 20" in text2,
+           "bounded: the newest 20 are kept, the oldest is gone with a clear error", (text2)[:200])
+    with open(store, "w") as f:
+        f.write('{"version": 1, "baselines": [ truncated')
+    err, text, ls = tool("measure_render_variation", {"list": True})
+    err2, text2, again = tool("measure_render_variation", {"files": same[:2]})
+    report(not err and ls["stored"] == [] and "corrupt" in ls.get("problem", "") and os.path.exists(store + ".corrupt") and not err2 and
+           [b["id"] for b in json.load(open(store))["baselines"]] == [again["baseline"]],
+           "a corrupt store is moved aside and said; new baselines are stored again", text[:200])
 
     # --- issue #64: no Cubase, no pin; unknown pins ----------------------------------------------------------------
     err, text, _ = tool("watch_sound", {"action": "check", "pin": "snd_nope"})

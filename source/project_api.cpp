@@ -6392,7 +6392,7 @@ std::string projectId ()
 /** A hash of what Cubase's undo history covers that cubase-mcp can read: tracks (order, names, folders), parts and
  *  audio events (position, length, mute, name), notes (pitch, position, length, velocity, channel), markers, tempo
  *  and time signatures. Equal before and after = nothing of that changed in between. */
-std::string fingerprint (const TimeMap& tm)
+std::string fingerprint (const TimeMap& tm, bool stable)
 {
 	return runString ([&] {
 		Session s;
@@ -6409,10 +6409,11 @@ std::string fingerprint (const TimeMap& tm)
 		auto str = [&] (const std::string& v) { mix (v.data (), v.size ()); mix ("|", 1); };
 		for (auto t : s.tracks ())
 		{
-			str (idOf ("", t->po));
+			if (!stable)
+				str (idOf ("", t->po));
 			str (Session::name (t->po));
 			str (t->type);
-			str (t->parent ? idOf ("", t->parent->po) : "");
+			str (t->parent ? (stable ? Session::name (t->parent->po) : idOf ("", t->parent->po)) : "");
 			if (t->kind != Kind::Track)
 				continue;
 			auto tctx = s.context (t->po);
@@ -6420,7 +6421,8 @@ std::string fingerprint (const TimeMap& tm)
 			{
 				if (p.kind != Kind::MidiPart && p.kind != Kind::AudioPart)
 					continue;
-				str (idOf ("", p.po));
+				if (!stable)
+					str (idOf ("", p.po));
 				num (Session::start (p.po, tctx));
 				num (Session::end (p.po, tctx));
 				num ((double)(vcall<int32> (p.po, Slot::IsMuted) & 1));

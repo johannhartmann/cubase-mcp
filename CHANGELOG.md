@@ -123,6 +123,13 @@ checkout: README, Quick start).
   sample-identical. `analyze_audio` with `baseline` calls each metric within the spread, larger, insufficient
   evidence (fewer than 3 passes, borderline) or unavailable; a hand edit during the passes invalidates the baseline,
   another project, range, tracks or plug-in routing make it inapplicable (issue #54).
+- Render-variation baselines are kept across restarts in `~/Library/Application Support/cubase-mcp/render_baselines.json`
+  (the newest 20, at most 1 MB, written atomically; an unreadable file is moved aside and reported). Each is keyed
+  to its project (session id and name), range, tracks, plug-in routing (without session ids) and project state
+  (notes, parts, markers, tempo), so the same project reopened after a restart is recognized. Renders with metadata
+  given as `files` bind the baseline to their passage. A baseline that no longer applies says why (another
+  project, range, tracks, routing, or a reopened project it cannot confirm); `measure_render_variation` with
+  `list: true` shows the stored baselines and whether each applies now (issue #54).
 - `watch_sound`: pins a track's sound over a range (a render kept as "before") and, optionally, the parameters of
   one insert plug-in; `check` reads them twice without rendering (changed values in the plug-in's units, settled or
   still moving, changes during playback not attributed to the user, a replaced plug-in), `capture` renders the same
@@ -392,6 +399,12 @@ A review of what the tools answer and do (not whether they hold up) found these,
   measured; stops on convergence, silence, budget, an unreachable target (range limit or saturation), a response
   that is not monotone, cancellation, a hand move of the control or another project. Trace, best result, final
   value read back and verified flag; not reached or interrupted puts back only what the trial still owns.
+- `tune_to_target` uses the stored render-variation baselines of issue #54: `render_spread` auto (default) reuses
+  a baseline of the same project, range, tracks, routing and notes without a render, otherwise renders the baseline
+  twice when the budget still leaves three trials and stores that as a baseline; `stored`, `measure` and `off` as
+  alternatives (`repeat_baseline` stays as the older form). The plan of renders is in the answer, stored baselines
+  passed over are listed with why, and a tolerance below the render spread is said and the result not called
+  verified (issue #60).
 - Mix setups (issue #61): `capture_mix_setup` saves selected channels as a versioned local recipe (level, pan,
   output, insert plug-ins in slot order with bypass and every writable parameter with unit and the plug-in's
   parameter id, channel EQ, strip modules, sends by destination name, side-chain state), with what it depends on

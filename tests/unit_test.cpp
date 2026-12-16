@@ -22,6 +22,9 @@
 #include <algorithm>
 #include <functional>
 #include <unistd.h>
+#include <filesystem>
+#include <fstream>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -1054,6 +1057,121 @@ static void automationShapes ()
 	                                        }).empty ());
 }
 
+/** issue #54 baselines kept across restarts, and their reuse by tune_to_target (#60); a temporary HOME */
+static void storedBaselines ()
+{
+	namespace L = Listening;
+	// a restart: new session ids, the same name, routing and state
+	L::BaselineKey b {"prj_1", 10, 20, "[\"Bass\"]", "r1", "c1", 3, "Song", "s1"};
+	L::BaselineKey now = b;
+	now.project = "prj_9", now.content = "c9", now.handEdits = 0;
+	check ("stored: the same project after a restart applies (name, routing and state match)", L::staleReason (b, now, true).empty (),
+	       L::staleReason (b, now, true));
+	now.projectName = "Other";
+	check ("stored: another project's name is named", L::staleReason (b, now).find ("'Song', now 'Other'") != std::string::npos, L::staleReason (b, now));
+	now = b, now.project = "prj_9";
+	L::BaselineKey files = b;
+	files.routing = "", files.state = "";
+	check ("stored: a reopened project cannot be confirmed by a files-only baseline", L::staleReason (files, now).find ("reopened") != std::string::npos,
+	       L::staleReason (files, now));
+	now = b, now.state = "s2";
+	check ("stored: a note edit does not invalidate for analyze_audio ...", L::staleReason (b, now).empty ());
+	check ("stored: ... but strict reuse needs the same notes, parts and tempo", L::staleReason (b, now, true).find ("notes") != std::string::npos);
+	files.project = b.project;
+	check ("stored: strict reuse needs the routing (a files baseline is not reused)", L::staleReason (files, b, true).find ("routing") != std::string::npos);
+	// routing survives new ids and another channel order; a plug-in change does not
+	json cs1 = {{"trk_a", {{"track", "Bass"}, {"inserts", {{{"slot", 1}, {"plugin", "Comp"}}}}, {"sends", {{{"slot", 1}, {"destination", "FX"}, {"volume_db", -6}}}}}},
+	            {"trk_b", {{"track", "Drums"}, {"inserts", json::array ()}, {"sends", json::array ()}}}};
+	json cs2 = {{"trk_z", cs1["trk_a"]}, {"trk_0", cs1["trk_b"]}};
+	cs2["trk_z"]["sends"][0]["volume_db"] = "-inf";
+	json cs3 = cs1;
+	cs3["trk_a"]["inserts"][0]["plugin"] = "Limiter";
+	check ("stored: routing ignores session ids, channel order and send levels", L::routingKey (cs1) == L::routingKey (cs2));
+	check ("stored: routing sees another plug-in", L::routingKey (cs1) != L::routingKey (cs3));
+	// keys round-trip
+	L::BaselineKey rt = L::keyFromJson (L::keyJson (b));
+	check ("stored: a key round-trips (session-only fields are not stored)",
+	       rt.project == b.project && rt.projectName == "Song" && rt.from == 10 && rt.to == 20 && rt.tracks == b.tracks && rt.routing == "r1" &&
+	           rt.state == "s1" && rt.content.empty () && rt.handEdits == 0);
+	// picking: the newest that applies; newer ones of the same passage that do not are reported with why
+	auto rec = [&] (const std::string& id, L::BaselineKey k, bool bound = true) {
+		return json {{"id", id}, {"created", "t_" + id}, {"bound", bound}, {"key", L::keyJson (k)},
+		             {"variation", {{"passes", 3}, {"metrics", {{"integrated_lufs", {{"spread", 0.3}}}, {"band_bass_db", {{"spread", nullptr}}}}}}}};
+	};
+	L::BaselineKey oldRouting = b, otherRange = b, otherProject = b, edited = b;
+	oldRouting.routing = "r0", otherRange.from = 30, otherProject.projectName = "Other", otherProject.project = "prj_7", edited.state = "s0";
+	json list = json::array ({rec ("a", b), rec ("b", oldRouting), rec ("c", otherRange), rec ("d", otherProject), rec ("e", edited), rec ("f", b, false)});
+	L::Pick pk = L::pickStored (list, b, true);
+	check ("stored: the newest matching baseline is picked", pk.index == 0, std::to_string (pk.index));
+	check ("stored: newer baselines of the same passage that no longer match are reported, with why",
+	       pk.ignored.size () == 2 && pk.ignored[0]["baseline"] == "e" && pk.ignored[0]["why"].get<std::string> ().find ("notes") != std::string::npos &&
+	           pk.ignored[1]["baseline"] == "b" && pk.ignored[1]["why"].get<std::string> ().find ("plug-ins") != std::string::npos,
+	       pk.ignored.dump ());
+	L::BaselineKey nowRouting = b;
+	nowRouting.routing = "r5";
+	check ("stored: nothing matches after a plug-in change", L::pickStored (list, nowRouting, true).index == -1 &&
+	                                                             L::pickStored (list, nowRouting, true).ignored.size () == 3);
+	check ("stored: a metric's spread, none where unavailable",
+	       L::metricSpread (list[0]["variation"], "integrated_lufs") == 0.3 && !L::metricSpread (list[0]["variation"], "band_bass_db") &&
+	           !L::metricSpread (list[0]["variation"], "band_sub_db"));
+	// bounded: count and bytes
+	json many = json::array ();
+	for (int i = 0; i < 30; ++i)
+		many.push_back (rec ("n" + std::to_string (i), b));
+	json t = L::trimStore (many);
+	check ("stored: at most 20, the newest kept", t.size () == 20 && t[0]["id"] == "n10" && t[19]["id"] == "n29");
+	check ("stored: and at most the byte limit", L::trimStore (many, 100, 2000).dump ().size () <= 2000 && L::trimStore (many, 100, 2000).back ()["id"] == "n29");
+	// the file: a temporary HOME, an atomic write, a corrupt file moved aside
+	std::string tmpl = (std::filesystem::temp_directory_path () / "cubase-mcp-unit-XXXXXX").string ();
+	std::string home = mkdtemp (tmpl.data ());
+	const char* oldHome = getenv ("HOME");
+	std::string saved = oldHome ? oldHome : "";
+	setenv ("HOME", home.c_str (), 1);
+	std::string path = L::storePath ();
+	check ("stored: under the temporary HOME", path == home + "/Library/Application Support/cubase-mcp/render_baselines.json", path);
+	check ("stored: no file is an empty list", L::loadStore (path).empty ());
+	L::saveStore (path, many);
+	json back = L::loadStore (path);
+	bool noTmp = true;
+	for (auto& e : std::filesystem::directory_iterator (std::filesystem::path (path).parent_path ()))
+		noTmp = noTmp && e.path ().string ().find (".tmp") == std::string::npos;
+	check ("stored: written trimmed and read back, no temporary file left", back.size () == 20 && back[19]["id"] == "n29" && noTmp);
+	{
+		std::ofstream (path) << "{\"version\": 1, \"baselines\": [ broken";
+	}
+	std::string problem;
+	check ("stored: a corrupt file starts empty, is moved aside and reported",
+	       L::loadStore (path, &problem).empty () && problem.find ("corrupt") != std::string::npos && std::filesystem::exists (path + ".corrupt") &&
+	           !std::filesystem::exists (path),
+	       problem);
+	std::filesystem::remove_all (home);
+	if (oldHome)
+		setenv ("HOME", saved.c_str (), 1);
+	// tune_to_target: how the spread is known, and what it costs
+	using Tune::planSpread;
+	auto p = planSpread ("auto", true, 6, 1);
+	check ("tune spread: a stored baseline costs no render", p.useStored && p.renders == 0);
+	p = planSpread ("auto", false, 6, 1);
+	check ("tune spread: none stored, the budget allows a repeat", !p.useStored && p.renders == 1);
+	p = planSpread ("auto", false, 4, 1);
+	check ("tune spread: none stored, too tight for a repeat: none, and why", p.renders == 0 && p.why.find ("max_renders to 5") != std::string::npos, p.why);
+	p = planSpread ("auto", false, 8, 3);
+	check ("tune spread: the mix renders count too", p.renders == 1 && planSpread ("auto", false, 6, 3).renders == 0);
+	p = planSpread ("stored", false, 16, 1);
+	check ("tune spread: stored never renders", p.renders == 0 && !p.useStored && !p.why.empty ());
+	p = planSpread ("measure", true, 6, 1);
+	check ("tune spread: measure renders even with a stored one", p.renders == 1 && !p.useStored);
+	p = planSpread ("measure", false, 2, 1);
+	check ("tune spread: measure without room is refused before anything changes", !p.error.empty () && p.error.find ("Nothing was changed") != std::string::npos, p.error);
+	p = planSpread ("off", true, 6, 1);
+	check ("tune spread: off", !p.useStored && p.renders == 0);
+	bool below = false;
+	std::string n = Tune::spreadNote (0.6, 0.5, &below);
+	check ("tune spread: a tolerance below the spread is said", below && n.find ("smaller than the normal render variation (0.60)") != std::string::npos, n);
+	check ("tune spread: half the tolerance is weak evidence", !Tune::spreadNote (0.3, 0.5, &below).empty () && !below);
+	check ("tune spread: a small spread needs no note", Tune::spreadNote (0.05, 0.5, &below).empty () && !below);
+}
+
 static void tuneSearch ()
 {
 	using namespace Tune;
@@ -1238,6 +1356,7 @@ int main ()
 	mixReview ();
 	mixSetup ();
 	tuneSearch ();
+	storedBaselines ();
 	automationShapes ();
 	variations ();
 	revoicing ();
