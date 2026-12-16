@@ -19,7 +19,7 @@ Primary vtable in the file at 0x3e603e8 (slots 0-2 are FUnknown):
 | 13 | 0x1003fb9bc | `(FUID*, ParamID, create)`: the same search, then `0x1003fb8d8(plugNode, id, create)`: the lane whose param id (+0x170) matches, or a new one (0x1003f5540); returns IAutomationTrack (+0x160) | **candidate for plug-in lanes (#57)** |
 | 14 | 0x1003fbc0c | `(FUID*)`: removes that plug-in's automation node | mutating: avoid |
 
-A secondary interface at offset -0x118 (its vtable at 0x3e60470) has one method, slot 3 = 0x1003fad00:
+A secondary interface at +0x118 of the node (its vtable at 0x3e60470; the thunk adjusts by -0x118) has one method, slot 3 = 0x1003fad00:
 `(const char* device, ParamID id, create)`. It finds the lane by (param id, device node found by name under the
 channel's PDeviceNode via 0x103237354), creating the device's automation entry and the lane on request.
 **Candidate for send lanes**, if the sends are named sub-devices of the channel.
@@ -31,6 +31,9 @@ vfunc +0x540.
 
 1. Interface identity: query the secondary interface's IID on a track's IAutomation (`debug_inspect`, list the
    interfaces of the object), and name it from `iid_names.txt`.
+   **Checked live 2026-12-16:** `ITrack::automation` of an audio track returns a `MAutomationNode`; RTTI names
+   `IAutomation2`/`IAutomation` at +0x110 (vtable 0x3e603e8) and `IAutomationEx` at +0x118 (vtable 0x3e60470), both
+   vtables as found statically. The secondary interface is `IAutomationEx`. No unknown slot was called.
 2. Plug-in FUID: with an insert loaded, read the lanes Cubase creates when a plug-in parameter is automated by hand
    (Write on, move a knob), then read node+0x250 → +0x28 of its `PPlugAutomationNode`: is the FUID the class id or an
    instance id? Two instances of the same plug-in on one channel decide it.
