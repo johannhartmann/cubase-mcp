@@ -79,6 +79,10 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`undo`](#undo) | Undo or redo | destructive |
 | [`export_mix`](#export_mix) | Render audio to listen |  |
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
+| [`preview_audio`](#preview_audio) | Show or play part of a render | read-only, idempotent |
+| [`measure_render_variation`](#measure_render_variation) | Measure normal render variation |  |
+| [`watch_sound`](#watch_sound) | Compare a sound before and after a tweak |  |
+| [`audition_takes`](#audition_takes) | Audition takes blind |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
@@ -929,10 +933,11 @@ Render the project mix of [from, to) (default: between the locators) to an audio
 
 **Measure how it sounds**
 
-Measure a rendered section so changes can be judged by numbers: loudness (integrated LUFS, short-term and momentary maximum, loudness range), peak and true peak, RMS, crest factor, clipping, stereo correlation, width and RMS per channel, level per frequency band (sub, bass, low_mid, mid, high_mid, presence, brilliance) and a loudness timeline per bar, plus plain-language notes (silence, clipping, phase problems). Without 'file' it first renders [from, to) of the mix (default: between the locators), like export_mix; with 'tracks' only those tracks. With 'compare_to' (an earlier render of the same range) it adds the changes: loudness, peaks, bands, stereo, per-bar change_lu, and difference_db, the level of what changed relative to the earlier render (identical: true if nothing did). Typical loop: analyze_audio -> edit -> analyze_audio with compare_to = the previous file.
+Measure a rendered section so changes can be judged by numbers: loudness (integrated LUFS, short-term and momentary maximum, loudness range), peak and true peak, RMS, crest factor, clipping, stereo correlation, width and RMS per channel, level per frequency band (sub, bass, low_mid, mid, high_mid, presence, brilliance) and a loudness timeline per bar, plus plain-language notes (silence, clipping, phase problems). Without 'file' it first renders [from, to) of the mix (default: between the locators), like export_mix; with 'tracks' only those tracks. With 'compare_to' (an earlier render of the same range) it adds the changes: loudness, peaks, bands, stereo, per-bar change_lu, and difference_db, the level of what changed relative to the earlier render (identical: true if nothing did). Typical loop: analyze_audio -> edit -> analyze_audio with compare_to = the previous file. With 'baseline' (from measure_render_variation) each metric is judged against the normal variation of unchanged renders.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `baseline` | string |  | A measure_render_variation baseline of the same range and tracks: classifies each metric as within the normal render variation, larger, or insufficient evidence |
 | `compare_to` | string |  | Earlier render (file path) to compare with, e.g. the 'file' of a previous analyze_audio |
 | `file` | string |  | Audio file to measure (WAV or AIFF). Default: render the mix of [from, to) now |
 | `from` | number or string |  | Position (format: see instructions) |
@@ -940,6 +945,75 @@ Measure a rendered section so changes can be judged by numbers: loudness (integr
 | `timeline` | `bars` \| `even` \| `none` |  | Loudness timeline per bar (default when the project range is known), in even pieces, or none |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+
+## preview_audio
+
+**Show or play part of a render**
+
+An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; nothing is rendered) as a short audio excerpt (WAV, at most 30 s), a waveform or a spectrogram (PNG, at most 600 s) for clients that can show images or play audio. The range is offset_s / length_s in seconds of the render, or from_bar / to_bar when the render's bar lines are known. media: true attaches it as an MCP image or audio content block, which then enters the chat context; without it only the text answer comes back: scope (mix or tracks), range, bar lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. revision pins the exact render (a replaced file is refused). Only renders of the open project.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders) |
+| `from_bar` | integer |  | First bar (instead of offset_s), when the render's bars are known |
+| `height` | integer |  | Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram) |
+| `kind` | `audio` \| `waveform` \| `spectrogram` |  | default waveform |
+| `length_s` | number |  | Length in seconds (default: 10 s of audio, the whole render up to 600 s for images) |
+| `media` | boolean |  | Attach the media as an MCP content block (opt-in: it enters the chat context). Default false: text only |
+| `mono` | boolean |  | Audio: fold the channels to mono (half the size) |
+| `offset_s` | number |  | Start in seconds from the start of the render (default 0) |
+| `revision` | string |  | The render's revision (from export_mix): refuse if the file was replaced since |
+| `to_bar` | integer |  | Bar the excerpt ends at (exclusive) |
+| `width` | integer |  | Image width in pixels, 64 to 2000 (default 1000) |
+
+## measure_render_variation
+
+**Measure normal render variation**
+
+How much unchanged renders of one passage differ, before a small difference is taken for an edit's effect. Renders [from, to) (default between the locators; 'tracks' for stems) 'renders' times (the budget, 2 to 8, nothing extra by default; progress per pass, cancellable) and reports, per metric (loudness, true peak, RMS, crest, loudness range, stereo, every band, centroid), the raw values of each pass, min, max and spread, the metrics that could not be measured, and whether the passes were sample-identical (a failing null test is normal for sounds with random modulation). Or 'files': 2 to 16 existing renders of the same passage, nothing rendered. Returns a baseline for analyze_audio and watch_sound. A hand edit during the passes invalidates it; later another project, range, tracks or plug-in routing make it inapplicable. Changes nothing.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `files` | array of string |  | 2 to 16 existing renders of the same unchanged passage |
+| `from` | number or string |  | Position (format: see instructions) |
+| `renders` | integer |  | Number of renders, 2 to 8 (3 or more give a usable spread). Required unless 'files' |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+
+## watch_sound
+
+**Compare a sound before and after a tweak**
+
+Keep a track's sound available while the user tweaks a plug-in by hand, then compare it with the result on the same range. pin: renders the track over [from, to) (default between the locators) as 'before' and, with 'slot', reads the parameters of that insert plug-in ('params': name filters); says what the host can observe. check: reads the parameters twice (no render): what changed in the plug-in's units and whether it has settled (changes while Cubase plays may be automation and are not attributed to the user). capture: renders the same range again and compares at matched loudness (bands, dynamics, stereo, null test; with a baseline, against normal render variation); opaque plug-in state is compared by its sound. stop: ends the watch. Never reverts anything; another open project stops the pin.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `pin` \| `check` \| `capture` \| `stop` \| `list` | yes |  |
+| `baseline` | string |  | pin: a measure_render_variation baseline of this track and range, to qualify small differences |
+| `from` | number or string |  | Position (format: see instructions) |
+| `params` | array of string |  | pin: parameter name filters (substrings); default all |
+| `pin` | string |  | check, capture, stop: the pin id |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `slot` | integer |  | pin: insert slot 1-16 of the plug-in whose parameters to watch (optional: without it only the audio is compared) |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer |  | Track id, index or name |
+
+## audition_takes
+
+**Audition takes blind**
+
+Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) and, blind (default), shuffles the takes once and hides names and metrics behind numbers. vote: a choice (and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: what each take was, with its votes. status: the same without revealing. Kept across restarts. Plays nothing and changes nothing in the project: the companion or the client plays the files at the given gains.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `prepare` \| `vote` \| `reveal` \| `status` | yes |  |
+| `audition` | string |  | vote, reveal, status: the audition id |
+| `blind` | boolean |  | prepare: hide names and metrics until reveal (default true) |
+| `feedback` | string |  | vote: optional words about the choice |
+| `level_match` | boolean |  | prepare: match loudness by playback gain (default true) |
+| `take` | integer |  | vote: the number of the take heard |
+| `takes` | array of ['object', 'string'] |  | prepare: 2 to 8 renders of the same passage |
 
 ## compare_reference
 

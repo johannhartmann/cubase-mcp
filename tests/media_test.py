@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+"""Previews of renders (issue #62), render variation baselines (issue #54) and blind auditions (issue #51) against
+the test host. Starts its own host with a temporary HOME, writes WAV fixtures into that HOME's render cache and never
+touches the user's real files.
+
+    tests/media_test.py <testhost binary> <stdio bridge binary> <port>
+
+The test host has no Cubase: nothing is rendered here. The renders are fixtures (a tone with a sharp onset, silence),
+which is exactly the situation preview_audio is for: an existing render, reused without rendering again."""
+import base64
+import json
+import math
+import os
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import wave
+import zlib
+
+HOST, BRIDGE, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
+URL = f"http://127.0.0.1:{PORT}/mcp"
+V = "2026-07-28"
+failures = 0
+
+
+def report(ok, name, detail=""):
+    global failures
+    failures += not ok
+    detail = " ".join(str(detail).split())[:200]  # one line
+    print(f"{'ok  ' if ok else 'FAIL'} {name}" + (f": {detail}" if detail and not ok else ""))
+
+
+def legacy(name, args=None, client="media-test"):
+    """2025-11-25 request (handleMessage): the whole result"""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}}
+    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": client})
+    return json.load(urllib.request.urlopen(req, timeout=60))["result"]
+
+
+def modern(name, args=None, client="media-modern"):
+    """2026-07-28 request (handleModern): the whole result"""
+    meta = {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientInfo": {"name": client, "version": "1"}}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}, "_meta": meta}}
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": V,
+         "Mcp-Method": "tools/call", "Mcp-Name": name}
+    return json.load(urllib.request.urlopen(urllib.request.Request(URL, json.dumps(body).encode(), h), timeout=60))["result"]
+
+
+def tool(name, args=None, client="media-test"):
+    r = legacy(name, args, client)
+    return r.get("isError", False), r["content"][0]["text"], r.get("structuredContent") or {}
+
+
+home = tempfile.mkdtemp(prefix="cubase-mcp-media-")
+cache = os.path.join(home, "Library", "Caches", "cubase-mcp", "renders")
+support = os.path.join(home, "Library", "Application Support", "cubase-mcp")
+os.makedirs(cache)
+os.makedirs(support)
+RATE = 48000
+
+
+def write_wav(path, seconds, fn, channels=2):
+    frames = bytearray()
+    for i in range(int(seconds * RATE)):
+        v = fn(i / RATE)
+        s = struct.pack("<h", max(-32767, min(32767, int(round(v * 32767)))))
+        frames += s * channels
+    with wave.open(path, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(bytes(frames))
+    return path
+
+
+def tone(freq, gain_db, start=1.0):
+    g = 10 ** (gain_db / 20)
+    return lambda t: 0.0 if t < start else g * math.sin(2 * math.pi * freq * (t - start))
+
+
+def render(name, seconds, fn, channels=2):
+    return write_wav(os.path.join(cache, f"render-{name}.wav"), seconds, fn, channels)
+
+
+TONE = render("1000-0", 4.0, tone(1000, -6))       # silence until 1.0 s, then a 1 kHz tone at -6 dBFS
+SILENCE = render("1001-0", 2.0, lambda t: 0.0)
+
+
+def sidecar(path, rev, project=None, bars=True, tracks=None):
+    meta = {"revision": rev, "project": project, "from_s": 10.0, "to_s": 14.0, "from": "5.1.1.0", "to": "9.1.1.0", "tracks": tracks,
+            "rendered_at": "2026-12-16T12:00:00",
+            "bars": [{"at_s": float(k), "label": f"{k + 5}.1.1.0"} for k in range(4)] if bars else []}
+    with open(path + ".json", "w") as f:
+        json.dump(meta, f)
+
+
+def png_decode(data):
+    """a palette PNG as rows of indices, checking every chunk CRC"""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "signature"
+    pos, chunks = 8, {}
+    idat = b""
+    while pos < len(data):
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + n]
+        crc = struct.unpack(">I", data[pos + 8 + n:pos + 12 + n])[0]
+        assert zlib.crc32(typ + body) & 0xFFFFFFFF == crc, f"CRC of {typ}"
+        chunks[typ] = body
+        if typ == b"IDAT":
+            idat += body
+        pos += 12 + n
+    w, h, depth, ctype = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
+    assert depth == 8 and ctype == 3, "8-bit palette"
+    pal = [tuple(chunks[b"PLTE"][i:i + 3]) for i in range(0, len(chunks[b"PLTE"]), 3)]
+    raw = zlib.decompress(idat)
+    rows, prev = [], bytes(w)
+    for y in range(h):
+        f, line = raw[y * (w + 1)], bytearray(raw[y * (w + 1) + 1:(y + 1) * (w + 1)])
+        assert f in (0, 2), f"filter {f}"
+        if f == 2:
+            line = bytearray((line[x] + prev[x]) & 0xFF for x in range(w))
+        rows.append(bytes(line))
+        prev = bytes(line)
+    return w, h, pal, rows
+
+
+env = dict(os.environ, HOME=home)
+env.pop("CUBASE_MCP_ACCESS", None)
+
+
+def start_host():
+    h = subprocess.Popen([HOST, str(PORT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try:
+            tool("cubase_status")
+            break
+        except Exception:
+            time.sleep(0.1)
+    return h
+
+
+host = start_host()
+try:
+    names = [t["name"] for t in json.load(urllib.request.urlopen(urllib.request.Request(
+        URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(), {"Content-Type": "application/json"})))["result"]["tools"]]
+    report(all(n in names for n in ["preview_audio", "measure_render_variation", "watch_sound", "audition_takes"]), "the new tools are listed")
+    _, _, ev0 = tool("get_events", {"types": ["render.finished"]})
+    cursor = ev0.get("cursor")
+
+    # --- issue #62: text only by default ---------------------------------------------------------------------
+    r = legacy("preview_audio", {"file": TONE})
+    st = r.get("structuredContent", {})
+    rev = st.get("revision", "")
+    report(not r["isError"] and len(r["content"]) == 1 and st["media"]["sent"] is False and "opt-in" in st["media"]["why"],
+           "default: text and metadata only, media opt-in explained", json.dumps(r)[:300])
+    report(st.get("scope", "").startswith("unknown") and st["bars"].startswith("unknown") and st["excerpt"]["sample_rate"] == RATE,
+           "a render without metadata: scope and bars unknown, sample rate given", json.dumps(st)[:300])
+    report(st["summary"]["silent"] is False and st["summary"]["loudest_band"] == "mid" and abs(st["summary"]["peak_dbfs"] + 6) < 0.2,
+           "the text fallback describes the excerpt (peak, loudest band)", json.dumps(st["summary"]))
+    sidecar(TONE, rev)
+    _, _, st = tool("preview_audio", {"file": TONE, "from_bar": 6, "to_bar": 7})
+    report(st["scope"] == "mix" and st["excerpt"]["offset_s"] == 1.0 and st["excerpt"]["length_s"] == 1.0 and st["excerpt"]["project_from_s"] == 11.0
+           and st["bars"] == [{"at_s": 0.0, "bar": "6.1.1.0"}], "bars from the render's metadata: from_bar 6 to_bar 7 is [1, 2) s", json.dumps(st)[:400])
+    report(st["summary"]["onsets_s"][:1] == [0.0], "onset alignment: the tone's onset is at the start of bar 6", json.dumps(st["summary"]))
+
+    # --- media: audio over the legacy path -------------------------------------------------------------------
+    r = legacy("preview_audio", {"file": TONE, "kind": "audio", "from_bar": 6, "to_bar": 7, "media": True})
+    blocks = r["content"]
+    ok = not r["isError"] and len(blocks) == 2 and blocks[1]["type"] == "audio" and blocks[1]["mimeType"] == "audio/wav"
+    report(ok, "media: true attaches one audio content block (base64 WAV)", json.dumps(blocks[0])[:200])
+    if ok:
+        wav = base64.b64decode(blocks[1]["data"])
+        p = os.path.join(home, "excerpt.wav")
+        open(p, "wb").write(wav)
+        with wave.open(p) as w:
+            n, ch, rate = w.getnframes(), w.getnchannels(), w.getframerate()
+            s = struct.unpack(f"<{n * ch}h", w.readframes(n))
+        left = s[0::ch]
+        crossings = sum(1 for i in range(1, len(left)) if (left[i - 1] < 0) != (left[i] < 0))
+        report(n == RATE and ch == 2 and rate == RATE and 1990 <= crossings <= 2010 and max(left) > 16000,
+               "the excerpt is 1 s of the 1 kHz tone at the render's rate", f"{n} {ch} {rate} {crossings} {max(left)}")
+        report("data" not in blocks[0]["text"] and len(blocks[0]["text"]) < 4000 and r["structuredContent"]["media"]["bytes"] == len(wav),
+               "the text block and structured content carry no recording, only its size", str(len(blocks[0]["text"])))
+    r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True, "mono": True})
+    report(not r["isError"] and r["structuredContent"]["media"]["channels"] == 1 and len(base64.b64decode(r["content"][1]["data"])) == 44 + RATE * 2,
+           "mono: one channel, half the size")
+
+    # --- media: waveform and spectrogram over the 2026-07-28 path -----------------------------------------------
+    r = modern("preview_audio", {"file": TONE, "kind": "waveform", "width": 400, "height": 100, "media": True})
+    ok = not r["isError"] and len(r["content"]) == 2 and r["content"][1]["type"] == "image" and r["content"][1]["mimeType"] == "image/png"
+    report(ok, "2026-07-28: waveform as an image content block", json.dumps(r)[:200])
+    if ok:
+        w, h, pal, rows = png_decode(base64.b64decode(r["content"][1]["data"]))
+        lane0 = rows[:50]
+        def colours(x0, x1):
+            return {rows[y][x] for y in range(h) for x in range(x0, x1)}
+        quiet, loud = colours(5, 95), colours(110, 390)  # 0..1 s silence (minus the bar line at 0), 1..4 s tone
+        report(w == 400 and h == 100 and quiet <= {0, 1, 2, 6} and 3 in loud and 4 in loud,
+               "waveform pixels: silence draws only the axis, the tone fills both lanes", f"{sorted(quiet)} {sorted(loud)}")
+        report(all(rows[y][x] == 2 for y in range(0, 6) for x in (100, 200, 300)) and rows[25][50] == 1,
+               "bar lines at 1, 2 and 3 s (x = 100, 200, 300), the axis in the silence")
+    r = modern("preview_audio", {"file": TONE, "kind": "spectrogram", "width": 200, "height": 128, "media": True})
+    ok = not r["isError"] and r["content"][1]["type"] == "image"
+    report(ok, "spectrogram as an image content block", json.dumps(r.get("structuredContent", {}).get("media", {}))[:200])
+    if ok:
+        w, h, pal, rows = png_decode(base64.b64decode(r["content"][1]["data"]))
+        ax = r["structuredContent"]["media"]["axes"]
+        x = 150  # 3 s: the tone
+        bright = max(range(h), key=lambda y: rows[y][x] if rows[y][x] < 254 else -1)
+        f = ax["from_hz"] * (ax["to_hz"] / ax["from_hz"]) ** ((h - 1 - bright + 0.5) / h)
+        report(abs(f - 1000) / 1000 < 0.08 and max(rows[y][20] for y in range(6, h)) == 0,
+               "spectrogram: the brightest row of the tone is at 1 kHz, silence is black", f"{f:.0f} Hz")
+
+    # --- limits and bounds ------------------------------------------------------------------------------------
+    for args, want, name in [({"offset_s": 5}, "out of range", "an excerpt starting after the end"),
+                             ({"offset_s": 3, "length_s": 2}, "ends after", "an excerpt ending after the end"),
+                             ({"kind": "audio", "length_s": 31}, "at most 30 s", "more than 30 s of audio"),
+                             ({"from_bar": 12}, "not in this render", "a bar outside the render"),
+                             ({"kind": "noise"}, "kind is", "an unknown kind")]:
+        err, text, _ = tool("preview_audio", dict({"file": TONE}, **args))
+        report(err and want in text, f"refused: {name}", text[:160])
+    err, text, _ = tool("preview_audio", {"file": "/etc/hosts"})
+    report(err and "not a render of Cubase MCP" in text, "a file outside the render cache is refused", text[:160])
+
+    # --- issue #35: an existing render is reused: no render.finished ---------------------------------------------
+    _, _, ev = tool("get_events", {"cursor": cursor, "types": ["render.finished"]})
+    report(ev.get("events") == [], "previews announce no render.finished", json.dumps(ev)[:200])
+
+    # --- revisions, eviction, project scope ---------------------------------------------------------------------
+    err, text, _ = tool("preview_audio", {"file": TONE, "revision": rev})
+    report(not err, "the current revision is accepted", text[:120])
+    time.sleep(0.01)
+    render("1000-0", 4.0, tone(500, -12))  # re-rendered at the same path
+    err, text, _ = tool("preview_audio", {"file": TONE, "revision": rev})
+    report(err and "was replaced" in text, "a replaced render revision is refused", text[:160])
+    err, text, st = tool("preview_audio", {"file": TONE})
+    report(not err and st["revision"] != rev and st["bars"].startswith("unknown"), "the replaced file's old metadata is not applied", json.dumps(st)[:200])
+    gone = render("1002-0", 1.0, tone(440, -6, 0))
+    os.remove(gone)
+    err, text, _ = tool("preview_audio", {"file": gone})
+    report(err and "no longer in the render cache" in text, "an evicted render says so", text[:160])
+    other = render("1003-0", 1.0, tone(440, -6, 0))
+    _, _, st = tool("preview_audio", {"file": other})
+    sidecar(other, st["revision"], project={"id": "prj_x", "name": "Other song"})
+    err, text, _ = tool("preview_audio", {"file": other, "media": True})
+    report(err and "Other song" in text and "nothing was sent" in text, "a render of another project is refused", text[:200])
+
+    # --- access: observe may preview, paused may not --------------------------------------------------------------
+    cfg = os.path.join(support, "access.json")
+    for mode, allowed in [("observe", True), ("paused", False)]:
+        with open(cfg, "w") as f:
+            json.dump({"default": mode}, f)
+        os.utime(cfg, (time.time(), time.time() + 2 + allowed))
+        err, text, _ = tool("preview_audio", {"file": SILENCE})
+        report((not err) == allowed, f"access {mode}: preview {'allowed' if allowed else 'refused'}", text[:120])
+    os.remove(cfg)
+    time.sleep(0.05)
+
+    # --- the stdio bridge passes media through; a text-only client reads the text block ---------------------------
+    br = subprocess.Popen([BRIDGE], env=dict(env, CUBASE_MCP_PORT=str(PORT)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    meta = {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientInfo": {"name": "media-stdio", "version": "1"}}
+    def bridge_call(i, args):
+        br.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                   "params": {"name": "preview_audio", "arguments": args, "_meta": meta}}) + "\n")
+        br.stdin.flush()
+        ready, _, _ = select.select([br.stdout], [], [], 20)
+        return json.loads(br.stdout.readline()).get("result", {}) if ready else {}
+    direct = legacy("preview_audio", {"file": SILENCE, "kind": "waveform", "width": 300, "height": 60, "media": True})
+    via = bridge_call(1, {"file": SILENCE, "kind": "waveform", "width": 300, "height": 60, "media": True})
+    report(len(via.get("content", [])) == 2 and via["content"][1] == direct["content"][1], "stdio bridge: the image block arrives unchanged")
+    text_only = bridge_call(2, {"file": SILENCE})
+    txt = text_only.get("content", [{}])[0].get("text", "")
+    report(len(text_only.get("content", [])) == 1 and '"silent": true' in txt and "media" in txt,
+           "a text-only client: one text block that says what the excerpt holds", txt[:160])
+    br.stdin.close()
+    br.wait(timeout=5)
+
+    # --- issue #54: render variation from files -------------------------------------------------------------------
+    same = [render(f"2000-{k}", 3.0, tone(440, -10, 0)) for k in range(3)]
+    louder = render("2001-0", 3.0, tone(440, -9, 0))
+    err, text, b = tool("measure_render_variation", {"files": same})
+    base = b.get("baseline", "")
+    report(not err and b["passes"] == 3 and b["variation"]["metrics"]["integrated_lufs"]["spread"] == 0 and
+           b["variation"]["metrics"]["integrated_lufs"]["values"] == [b["variation"]["metrics"]["integrated_lufs"]["min"]] * 3 and
+           b["variation"]["null_test"]["identical"] is True, "identical renders: three raw values, spread 0, null test passes", text[:200])
+    err, text, a = tool("analyze_audio", {"file": louder, "baseline": base})
+    v = a.get("variation", {})
+    report(not err and v.get("valid") and v["metrics"]["integrated_lufs"]["verdict"] == "larger_than_spread" and "better" in json.dumps(v["notes"]),
+           "a 1 dB gain change is larger than the spread (and not called better)", json.dumps(v)[:300])
+    err, text, a = tool("analyze_audio", {"file": same[0], "baseline": base})
+    report(not err and a["variation"]["summary"]["larger_than_spread"] == [], "an unchanged render is within the spread")
+    err, text, _ = tool("analyze_audio", {"file": same[0], "baseline": "base_nope"})
+    report(err and "unknown baseline" in text, "an unknown baseline is an error", text[:120])
+    err, text, _ = tool("measure_render_variation", {"from": 1, "to": 2})
+    report(err and "render budget" in text, "no renders without an explicit budget", text[:160])
+    err, text, _ = tool("measure_render_variation", {"renders": 3, "from": 1, "to": 2})
+    report(err and ("not connected" in text or "host interfaces not available" in text), "with a budget it renders (not possible in the test host)", text[:160])
+
+    # --- issue #64: no Cubase, no pin; unknown pins ----------------------------------------------------------------
+    err, text, _ = tool("watch_sound", {"action": "check", "pin": "snd_nope"})
+    report(err and "unknown pin" in text, "watch_sound: an unknown pin", text[:120])
+    err, text, _ = tool("watch_sound", {"action": "pin", "track": "Synth", "slot": 1})
+    report(err and ("not connected" in text or "host interfaces not available" in text), "watch_sound pin needs Cubase", text[:120])
+
+    # --- issue #51: blind audition of three takes ------------------------------------------------------------------
+    takes = [render("3000-0", 2.0, tone(440, -6, 0)), render("3001-0", 2.0, tone(440, -12, 0)), render("3002-0", 2.0, tone(660, -9, 0))]
+    err, text, au = tool("audition_takes", {"action": "prepare", "takes": [{"file": takes[0], "label": "original"},
+                                                                         {"file": takes[1], "label": "quieter", "candidate": "var_1"},
+                                                                         {"file": takes[2], "label": "fifth up", "candidate": "var_2"}]})
+    aid = au.get("audition", "")
+    heard = au.get("takes", [])
+    report(not err and len(heard) == 3 and all("label" not in t and "metrics" not in t for t in heard) and
+           "original" not in text and "quieter" not in text, "blind: three numbered takes, no names or metrics", text[:300])
+    gains = sorted(t["gain_db"] for t in heard)
+    report(gains[2] == 0 and abs(gains[0] + 6) < 0.3 and abs(gains[1] + 3) < 0.3 and all(g <= 0 for g in gains),
+           "level matching turns the louder takes down to the quietest, never up", json.dumps(gains))
+    err, text, vote = tool("audition_takes", {"action": "vote", "audition": aid, "take": 2, "feedback": "warmer"})
+    report(not err and vote["recorded"]["take"] == 2 and "hidden" in vote.get("note", ""), "a vote is bound to the take heard", text[:200])
+    replaced = next(t["file"] for t in heard if t["take"] == 3)
+    time.sleep(0.01)
+    write_wav(replaced, 2.0, tone(220, -9, 0))
+    err, text, _ = tool("audition_takes", {"action": "vote", "audition": aid, "take": 3})
+    report(err and "re-rendered" in text, "a vote on a re-rendered take is refused", text[:160])
+    host.terminate()
+    host.wait(timeout=5)
+    host = start_host()
+    err, text, s = tool("audition_takes", {"action": "status", "audition": aid})
+    report(not err and s["revealed"] is False and [t["votes"] for t in s["takes"]] == [0, 1, 0] and "label" not in json.dumps(s["takes"]),
+           "after a restart: the audition, its order and votes are kept, still blind", text[:200])
+    err, text, rv = tool("audition_takes", {"action": "reveal", "audition": aid})
+    mapping = {t["take"]: t["label"] for t in rv.get("takes", [])}
+    voted = next(v for v in rv.get("votes", []) if v["take"] == 2)
+    report(not err and sorted(mapping.values()) == ["fifth up", "original", "quieter"] and voted["revision"] ==
+           next(t["revision"] for t in rv["takes"] if t["take"] == 2) and [t["current"] for t in rv["takes"] if t["take"] == 3] == [False],
+           "reveal: what each number was, the vote's exact revision, the replaced take marked", json.dumps(rv)[:300])
+    err, text, _ = tool("audition_takes", {"action": "prepare", "takes": [takes[0], takes[0], takes[1]]})
+    report(err and "twice" in text, "the same render twice is refused", text[:120])
+    short = render("3003-0", 1.0, tone(440, -6, 0))
+    err, text, au2 = tool("audition_takes", {"action": "prepare", "blind": False, "takes": [takes[0], takes[1], short, SILENCE]})
+    notes = " ".join(au2.get("notes", []))
+    report(not err and "differ in length" in notes and "silent" in notes and au2["takes"][0].get("label"),
+           "open audition: names shown; different lengths and a silent take explained", notes[:300])
+finally:
+    host.terminate()
+    try:
+        host.wait(timeout=5)
+    except Exception:
+        host.kill()
+
+print(f"{failures} failure(s)")
+sys.exit(1 if failures else 0)

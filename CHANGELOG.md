@@ -87,6 +87,27 @@ checkout: README, Quick start).
   peak differences, tonal balance matched by the median band difference (a gain change shows no tonal change),
   dynamics, stereo, and the limits of the comparison (no alignment, short or silent excerpts, sample rates).
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
+- `preview_audio`: an existing render as a short audio excerpt (16-bit WAV, at most 30 s), a waveform or a
+  spectrogram (PNG, at most 600 s) by seconds or bars, as an MCP `audio` or `image` content block only with
+  `media: true` (it enters the chat context); otherwise, and for clients that show only text, a compact description
+  (scope, range, bar lines, loudness, peaks, loudest band, onsets). Both HTTP response paths and the stdio bridge
+  carry the blocks. Only renders of the open project from the render cache; nothing is rendered and no
+  `render.finished` is announced. Every render has a sidecar with its revision, project, range, tracks and bar
+  lines; `export_mix` and `analyze_audio` name the revision, and a replaced file is refused (issue #62).
+- `measure_render_variation`: renders one passage 2 to 8 times (an explicit budget, with progress and
+  cancellation) or reads existing renders, and reports the raw values, min, max and spread of loudness, true peak,
+  levels, stereo, every band and the centroid, the metrics that could not be measured and whether the passes were
+  sample-identical. `analyze_audio` with `baseline` calls each metric within the spread, larger, insufficient
+  evidence (fewer than 3 passes, borderline) or unavailable; a hand edit during the passes invalidates the baseline,
+  another project, range, tracks or plug-in routing make it inapplicable (issue #54).
+- `watch_sound`: pins a track's sound over a range (a render kept as "before") and, optionally, the parameters of
+  one insert plug-in; `check` reads them twice without rendering (changed values in the plug-in's units, settled or
+  still moving, changes during playback not attributed to the user, a replaced plug-in), `capture` renders the same
+  range again and compares at matched loudness with an optional baseline. Never reverts; another project stops it
+  (issue #64).
+- `audition_takes`: 2 to 8 existing renders of one passage bound to their revisions, level-matched by turning
+  down (never up), blind by default (shuffled once, names and metrics hidden until `reveal`), votes with feedback
+  against the exact take heard (refused once a take was re-rendered), kept across restarts (issue #51).
 
 ### Companion: listening and setup
 - The demo song starts only after a successful check that the open project is empty and unchanged, stops if
@@ -104,6 +125,10 @@ checkout: README, Quick start).
   project, bars and tracks before rendering A (issue #39).
 - The demo's first suggested edit is a measurable velocity change in the chorus, with a Check Demo Keys button and
   a hint when A is silent; the chorus hi-hats are swung, so the groove dry run shows a timing difference (issue #40).
+- Core for auditions of several takes (the player UI is not built yet): an `audition_takes` answer as the player's
+  state (numbers until reveal), one loop clock over the shortest take that keeps the position when switching, keys
+  1 to 9, arrows and space, votes bound to the take's revision and refused once it was re-rendered, N-take level
+  matching that only turns down (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the
   compatibility and regression issue forms can be filled in when the extension does not load and `diagnostics`
   cannot run (issue #44).
