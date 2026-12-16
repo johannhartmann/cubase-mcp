@@ -1373,6 +1373,63 @@ def main():
         report(tool("get_inserts", {"track": K}).get("inserts") == [], "inserts removed again")
     step("presets", presets)
 
+    # --- audition_sounds (issue #55) and find_similar_sounds (issue #56) ----------------------------------
+    def sound_audition():
+        lst = tool("list_presets", {"kind": "instrument", "category": "Piano", "limit": 50})
+        if not report(lst.get("total", 0) >= 3, "audition: three piano presets available", str(lst.get("total"))):
+            return
+        S = PREFIX + "Phrase"
+        tool("add_track", {"type": "instrument", "name": S})
+        created.append(S)
+        tool("load_preset", {"track": S, "preset": lst["presets"][0]["preset"]})
+        tool("write_notes", {"track": S, "start": 41, "notes": [{"pitch": p, "start": i, "length": 1, "velocity": 90}
+                                                               for i, p in enumerate([60, 64, 67, 72])]})
+        tool("write_controllers", {"track": S, "start": 41, "events": [{"type": "cc", "controller": 64, "start": 0, "value": 127},
+                                                                     {"type": "cc", "controller": 64, "start": 3.5, "value": 0}]})
+        time.sleep(15)  # the source's samples
+        before_tracks = {t["id"] for t in tool("project_overview")["tracks"]}
+        before_inst = tool("get_inserts", {"track": S}).get("instrument")
+        picks = [p["preset"] for p in lst["presets"][1:3]] + ["/nonexistent/x.vstpreset"]
+        r = tool("audition_sounds", {"track": S, "from": 41, "to": 42, "presets": picks, "wait_s": 30}, timeout=900)
+        c = r.get("candidates", [])
+        ready = [x for x in c if x.get("status") == "ready"]
+        report(len(ready) == 2 and c[2].get("status") == "unavailable", "audition_sounds: two ready, the missing preset unavailable",
+               json.dumps([(x.get("name"), x.get("status")) for x in c]))
+        lv = [x["solo"].get("matched_lufs") for x in ready]
+        src = (r.get("source") or {}).get("integrated_lufs")
+        report(src is not None and all(v is not None and abs(v - src) < 1.0 for v in lv),
+               "audition_sounds: solo phrases matched to the source's level", f"{src} {lv}")
+        report(all(x.get("in_context", {}).get("source_muted") for x in ready), "audition_sounds: in context the source was muted")
+        report(r["phrase"]["controller_events"] == 2, "audition_sounds: the sustain pedal was copied")
+        report(tool("get_inserts", {"track": S}).get("instrument") == before_inst and
+               not next((ch for ch in tool("get_mixer")["channels"] if ch["track"] == S), {}).get("mute"),
+               "audition_sounds: the source instrument untouched and unmuted again")
+        # a user edit on one preview keeps it; finishing with keep removes only the other unedited one
+        edited = ready[1]["track_id"]
+        tool("write_notes", {"track": edited, "start": 41, "notes": [{"pitch": 48, "start": 0.5, "length": 0.5}]})
+        f = tool("audition_sounds", {"audition": r["audition"], "keep": ready[0]["track_id"]})
+        now = {t["id"] for t in tool("project_overview")["tracks"]}
+        report(ready[0]["track_id"] in now and edited in now and len(f.get("removed", [])) == 0 and f.get("kept_because_edited"),
+               "audition_sounds finish: the kept and the edited preview stay", json.dumps(f)[:300])
+        for tid in (ready[0]["track_id"], edited):
+            tool("update_track", {"track": tid, "delete": True})
+        report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "audition_sounds: no preview left over")
+        # find_similar_sounds: the first audition render as the reference; the same preset should rank first
+        ref = ready[0]["solo"]["file"]
+        t0 = time.time()
+        fs = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4, "wait_s": 30}, timeout=900)
+        cold = time.time() - t0
+        ranked = fs.get("ranked", [])
+        report(len(ranked) >= 2 and all("differences" in x for x in ranked), "find_similar_sounds: ranked with differences in words",
+               json.dumps([(x["name"], x["distance"]) for x in ranked]))
+        t0 = time.time()
+        fs2 = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4, "adjust": {"brightness": "darker"}}, timeout=900)
+        warm = time.time() - t0
+        report(all(x.get("cached") for x in fs2.get("ranked", [])) and warm < cold / 3, "find_similar_sounds: the second search uses the cache",
+               f"cold {cold:.1f} s, warm {warm:.1f} s")
+        report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "find_similar_sounds: the probe tracks are gone")
+    step("sound audition", sound_audition)
+
     # --- audio quantize: slices at the attacks, moved to the grid ------------------------------------
     Q = PREFIX + "Quantize"
 

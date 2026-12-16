@@ -231,6 +231,17 @@ A review of what the tools answer and do (not whether they hold up) found these,
   set the version before the live checks.
 - `render.finished` (issue #35) is announced only for calls that rendered; `compare_reference` of an existing
   `file` only reads it and announces nothing.
+- `audition_sounds` (issue #55): a MIDI phrase played by up to four presets, each on a preview instrument track
+  with a copy of the phrase's notes and controllers and the source's output; the source's instrument is never
+  touched. Each preview is rendered alone (waiting for samplers that load in the background), its fader matched to
+  the source's loudness, then in the mix with the source muted and only that preview playing; mute states are put
+  back. Ready, silent and unavailable presets are told apart, and inserts and sends a preview does not copy are
+  named. Finishing keeps the chosen preview and removes only the previews the user did not edit; cancelling
+  removes them all.
+- `find_similar_sounds` (issue #56): instrument presets ranked by how they sound against a reference excerpt
+  (attack, decay, brightness, low end; level does not count), optionally shifted ("shorter decay, darker"), with
+  the differences in words. Candidates come from the MediaBay text and category search; each plays a probe note on
+  a temporary track. Measurements are cached per preset file and probe; the MediaBay database is only read.
 - `create_variations` (issue #49): variations of one MIDI part as proposals that change nothing. Repeatable
   transformations (sparse, with space around focus pitches such as the snare; anticipate, chord changes first;
   dynamics) with amount and seed, and candidates the client writes itself; locks (first note of each bar,

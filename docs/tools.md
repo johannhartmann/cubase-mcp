@@ -54,6 +54,8 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`get_inserts`](#get_inserts) | Read a track's insert effects | read-only, idempotent |
 | [`set_insert`](#set_insert) | Put an effect into an insert slot | destructive, idempotent |
 | [`list_presets`](#list_presets) | Find sounds and effect presets | read-only, idempotent |
+| [`audition_sounds`](#audition_sounds) | Hear a phrase with other sounds | destructive |
+| [`find_similar_sounds`](#find_similar_sounds) | Find sounds that sound like a reference |  |
 | [`load_preset`](#load_preset) | Load an instrument sound or an effect preset | destructive |
 | [`set_instrument`](#set_instrument) | Load the instrument of an instrument track | destructive, idempotent |
 | [`get_plugin_params`](#get_plugin_params) | Read effect parameters | read-only, idempotent |
@@ -536,6 +538,43 @@ Search Cubase's preset library (the MediaBay: factory and installed content) and
 | `limit` | integer |  | Default 50, at most 500 |
 | `plugin` | string |  | Plug-in name, e.g. HALion Sonic, Retrologue, Groove Agent SE |
 | `query` | string |  | Words in the name, character or style |
+
+## audition_sounds
+
+**Hear a phrase with other sounds**
+
+Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from list_presets, without touching the source's instrument: each preset gets a preview instrument track with a copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then in the mix with the source muted and only that preview playing (context: false skips it); mute states are put back. Results: per preset ready, silent or unavailable, the files and levels, and what a preview does not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that preview and removes the other previews the user did not edit (without keep, all unedited previews go). Cancelling removes the previews made so far.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `audition` | string |  | Finish an audition: its id |
+| `context` | boolean |  | Also render each in the mix, replacing the source (default true) |
+| `from` | number or string |  | Position (format: see instructions) |
+| `keep` | string |  | With audition: the preview track (id) or preset to keep |
+| `presets` | array of string |  | 1-4 'preset' values from list_presets (kind instrument) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer |  | Track id, index or name |
+| `wait_s` | integer |  | Seconds to wait for a sound that is still loading (default 20, at most 60) |
+
+## find_similar_sounds
+
+**Find sounds that sound like a reference**
+
+Rank instrument presets by how they sound compared with a reference excerpt (a WAV/AIFF file, e.g. a render from audition_sounds): attack, decay, brightness and low end, independent of level, optionally shifted by adjust ("a shorter decay and less top end": decay shorter, brightness darker). Candidates come from the MediaBay search (query, plugin, category; at most 'limit', default 6, max 12); each one not measured before plays one probe note on a temporary track that is deleted again (net no change; the steps are in the undo history). Measurements are cached per preset file and probe, so a second search is fast. Results explain the differences in words; presets that could not be measured are listed as metadata_only with the reason.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `adjust` | object |  |  |
+| `category` | string |  | Only this category (Piano, Bass, Synth Pad ...) |
+| `limit` | integer |  | Candidates to measure (default 6, at most 12) |
+| `plugin` | string |  | Only presets of this instrument |
+| `probe_pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `query` | string |  | MediaBay text search (name, character, style) |
+| `reference` | string | yes | WAV or AIFF file with the sound to match |
+| `reference_from` | number or string |  | Seconds in the file (75, "1:15") |
+| `reference_to` | number or string |  | Seconds in the file |
+| `wait_s` | integer |  | Seconds to wait for a sound that is still loading (default 15) |
 
 ## load_preset
 

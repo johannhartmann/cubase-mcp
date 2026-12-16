@@ -85,4 +85,19 @@ struct Overlap
 };
 Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges = 5);
 
+/** How a sound behaves (issue #56), independent of its level: measured on the loudest attack of a buffer.
+ *  attack: from the start of the attack to 90 % of its peak; decay: from the peak until the level is 20 dB below
+ *  it (capped at the end of the buffer: 'sustained' when it never falls that far); brightness: the spectral
+ *  centroid around the peak (Hz); low: the share of energy below 250 Hz (dB, 0 = all of it). */
+struct SoundDescriptors
+{
+	bool valid = false;  // false: silence
+	double attackMs = 0, decayS = 0, centroidHz = 0, lowDb = 0;
+	bool sustained = false;
+};
+SoundDescriptors describeSound (const Buffer& b);
+/** distance of a candidate from a target (0 = alike; about 1 = clearly different in one respect), and the
+ *  differences in words, the largest first */
+double soundDistance (const SoundDescriptors& target, const SoundDescriptors& c, std::vector<std::string>* why = nullptr);
+
 } // namespace CubaseMcp::Audio

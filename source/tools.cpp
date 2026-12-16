@@ -1458,6 +1458,553 @@ static json createVariations (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Sound audition (issue #55): a phrase played by a few presets, each on a preview track of its own; the source
+// instrument is never touched
+//------------------------------------------------------------------------
+struct Audition
+{
+	std::string project, source;
+	struct Preview
+	{
+		std::string track, preset, notes; // notes: what was written (a changed preview is the user's and is kept)
+	};
+	std::vector<Preview> previews;
+};
+static std::map<std::string, Audition> gAuditions;
+static std::mutex gAuditionMutex;
+static int gAuditionSeq = 0;
+
+/** the notes of a track in [from, to) as text, to tell whether the user changed a preview */
+static std::string previewNotes (const std::string& track, const json& from, const json& to, const P::TimeMap& tm)
+{
+	json got = P::getNotes ({{"track", track}, {"from", from}, {"to", to}}, tm);
+	std::string out;
+	for (auto& p : got.value ("parts", json::array ()))
+		for (auto& n : p.value ("notes", json::array ()))
+			out += n.value ("pos", "") + ":" + std::to_string (n.value ("pitch", 0)) + ":" + std::to_string (n.value ("velocity", 0)) + ":" +
+			       std::to_string (n.value ("length", 0.0)) + ";";
+	return out;
+}
+
+static double mixerValue (const std::string& track, const char* key, double fallback)
+{
+	json m = P::getMixer ({{"track", track}});
+	for (auto& c : m.value ("channels", json::array ()))
+		if (c.value ("id", "") == track && c.contains (key))
+		{
+			if (c[key].is_number ())
+				return c[key].get<double> ();
+			if (c[key].is_boolean ())
+				return c[key].get<bool> () ? 1 : 0;
+		}
+	return fallback;
+}
+
+static json auditionFinish (const json& a)
+{
+	std::string id = a["audition"].get<std::string> ();
+	Audition au;
+	{
+		std::lock_guard<std::mutex> l (gAuditionMutex);
+		auto it = gAuditions.find (id);
+		if (it == gAuditions.end ())
+			throw std::runtime_error ("unknown audition " + id + " (finished already, or Cubase was restarted)");
+		au = it->second;
+	}
+	if (P::projectId () != au.project)
+		throw std::runtime_error ("audition " + id + " was made in another project; open it again to finish");
+	auto tm = timeMap ();
+	std::string keep = a.value ("keep", "");
+	json kept = json::array (), removed = json::array (), userKept = json::array ();
+	bool found = keep.empty ();
+	for (auto& pv : au.previews)
+	{
+		json t;
+		try
+		{
+			t = findTrack (pv.track, tm);
+		}
+		catch (const std::exception&)
+		{
+			continue; // deleted by hand already
+		}
+		if (pv.track == keep || pv.preset == keep)
+		{
+			found = true;
+			kept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track}, {"preset", pv.preset}});
+			continue;
+		}
+		// only previews the user left as they were are removed; an edited one is theirs now
+		std::string now;
+		bool edited = false;
+		for (auto& p : t.value ("parts", json::array ()))
+			now += p.value ("start", "") + "-" + p.value ("end", "") + ";";
+		json parts = t.value ("parts", json::array ());
+		if (!parts.empty ())
+			edited = previewNotes (pv.track, parts.front ()["start"], parts.back ()["end"], tm) != pv.notes;
+		if (edited)
+		{
+			userKept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track}, {"why", "its notes were changed after the audition"}});
+			continue;
+		}
+		checked (P::updateTrack ({{"track", pv.track}, {"delete", true}}));
+		removed.push_back ({{"track", t.value ("name", "")}, {"preset", pv.preset}});
+	}
+	if (!found)
+		throw std::runtime_error ("keep: '" + keep + "' is not a preview track or preset of " + id + ". Nothing was removed");
+	{
+		std::lock_guard<std::mutex> l (gAuditionMutex);
+		gAuditions.erase (id);
+	}
+	json out = {{"audition", id}, {"kept", kept}, {"removed", removed}};
+	if (!userKept.empty ())
+		out["kept_because_edited"] = userKept;
+	out["source"] = "unchanged (its instrument was never touched)";
+	return out;
+}
+
+static json auditionSounds (const json& a)
+{
+	if (a.contains ("audition"))
+		return auditionFinish (a);
+	auto tm = timeMap ();
+	json src = findTrack (a.value ("track", json ()), tm);
+	std::string type = src.value ("type", "");
+	if (type != "midi" && type != "instrument")
+		throw std::runtime_error ("track '" + src.value ("name", "") + "' is a " + type + " track: the audition plays a MIDI phrase");
+	if (!a.contains ("from") || !a.contains ("to"))
+		throw std::runtime_error ("give the phrase: from and to (or a section)");
+	json presets = a.value ("presets", json::array ());
+	if (!presets.is_array () || presets.empty () || presets.size () > 4)
+		throw std::runtime_error ("presets: 1 to 4 'preset' values from list_presets (kind instrument)");
+	const std::string srcId = src["id"];
+	json notes = P::getNotes ({{"track", srcId}, {"from", a["from"]}, {"to", a["to"]}}, tm);
+	json noteList = json::array ();
+	for (auto& p : notes.value ("parts", json::array ()))
+		for (auto& n : p.value ("notes", json::array ()))
+			noteList.push_back ({{"pitch", n["pitch"]}, {"pos", n["pos"]}, {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
+	if (noteList.empty ())
+		throw std::runtime_error ("no notes of '" + src.value ("name", "") + "' start in that range: nothing to audition");
+	json ctl = P::getControllers ({{"track", srcId}, {"from", a["from"]}, {"to", a["to"]}}, tm);
+	json ctlList = json::array ();
+	for (auto& e : ctl.value ("events", json::array ()))
+	{
+		json w = {{"type", e.value ("type", "cc")}, {"pos", e["pos"]}, {"value", e["value"]}, {"channel", e.value ("channel", 1)}};
+		if (e.contains ("controller"))
+			w[e.value ("type", "cc") == "poly_pressure" ? "pitch" : "controller"] = e["controller"];
+		ctlList.push_back (w);
+	}
+	// what a preview cannot copy: the source's insert effects and sends (its output is copied)
+	json differences = json::array ();
+	if (type == "instrument")
+	{
+		try
+		{
+			json ins = P::getInserts ({{"track", srcId}});
+			for (auto& i : ins.value ("inserts", json::array ()))
+				differences.push_back ("insert " + std::to_string (i.value ("slot", 0)) + " (" + i.value ("plugin", std::string ("?")) + ") is not on the previews");
+			json se = P::getSends ({{"track", srcId}});
+			for (auto& x : se.value ("sends", json::array ()))
+				if (x.value ("on", true) && x.contains ("destination") && x["destination"].is_string ())
+					differences.push_back ("send to " + x["destination"].get<std::string> () + " is not on the previews");
+		}
+		catch (const std::exception&)
+		{
+		}
+	}
+	else
+		differences.push_back ("the source is a MIDI track: its external or other-track instrument is not compared in context");
+	std::string output;
+	try
+	{
+		json m = P::getMixer ({{"track", srcId}});
+		for (auto& c : m.value ("channels", json::array ()))
+			if (c.value ("id", "") == srcId && c.contains ("output") && c["output"].is_string ())
+				output = c["output"];
+	}
+	catch (const std::exception&)
+	{
+	}
+	const bool context = a.value ("context", true);
+	const int waitS = std::clamp (a.value ("wait_s", 20), 0, 60);
+	tStages = 1 + (int)presets.size () * (context ? 2 : 1);
+	tStage = 0;
+	json reach = {{"from", a["from"]}, {"to", a["to"]}};
+
+	// the source alone: the level every preview is matched to
+	json ra = reach;
+	ra["tracks"] = json::array ({srcId});
+	double srcLufs = NAN;
+	json srcOut;
+	if (type == "instrument")
+	{
+		auto r = renderMix (ra, tm, "wav");
+		json res = Audio::analyze (Audio::read (r.file));
+		srcLufs = res["loudness"]["integrated_lufs"].is_number () ? res["loudness"]["integrated_lufs"].get<double> () : NAN;
+		srcOut = {{"file", r.file}, {"integrated_lufs", res["loudness"]["integrated_lufs"]}};
+	}
+	++tStage;
+
+	Audition au;
+	au.project = P::projectId ();
+	au.source = srcId;
+	std::string auId;
+	{
+		std::lock_guard<std::mutex> l (gAuditionMutex);
+		auId = "aud_" + std::to_string (++gAuditionSeq);
+	}
+	json cands = json::array ();
+	std::vector<std::string> created;
+	auto cleanup = [&] {
+		for (auto& id : created)
+			try
+			{
+				P::updateTrack ({{"track", id}, {"delete", true}});
+			}
+			catch (...)
+			{
+			}
+	};
+	try
+	{
+		for (auto& pr : presets)
+		{
+			throwIfCancelled ();
+			std::string preset = pr.get<std::string> ();
+			std::string label = std::filesystem::path (preset).stem ().string ();
+			json c = {{"preset", preset}, {"name", label}};
+			json t = checked (P::addTrack ({{"type", "instrument"}, {"name", "Audition " + label}}));
+			std::string tid = t["id"];
+			created.push_back (tid);
+			c["track_id"] = tid;
+			c["track"] = t.value ("name", "");
+			json lp = P::loadPreset ({{"track", tid}, {"preset", preset}});
+			if (lp.contains ("error"))
+			{ // an unavailable preset: the empty preview goes again
+				c["status"] = "unavailable";
+				c["why"] = lp["error"];
+				P::updateTrack ({{"track", tid}, {"delete", true}});
+				created.pop_back ();
+				cands.push_back (c);
+				tStage += context ? 2 : 1;
+				continue;
+			}
+			checked (P::writeNotes ({{"track", tid}, {"start", a["from"]}, {"notes", noteList}}, tm));
+			if (!ctlList.empty ())
+				checked (P::writeControllers ({{"track", tid}, {"start", a["from"]}, {"events", ctlList}}, tm));
+			if (!output.empty ())
+				P::setMixer ({{"track", tid}, {"output", output}});
+			// sampler content loads in the background: render until it sounds, at most wait_s
+			json solo;
+			double lufs = NAN;
+			auto loaded = std::chrono::steady_clock::now ();
+			for (int attempt = 0;; ++attempt)
+			{
+				json rs = reach;
+				rs["tracks"] = json::array ({tid});
+				auto r = renderMix (rs, tm, "wav");
+				json res = Audio::analyze (Audio::read (r.file));
+				lufs = res["loudness"]["integrated_lufs"].is_number () ? res["loudness"]["integrated_lufs"].get<double> () : NAN;
+				solo = {{"file", r.file}, {"integrated_lufs", res["loudness"]["integrated_lufs"]}, {"attempts", attempt + 1}};
+				double waited = std::chrono::duration<double> (std::chrono::steady_clock::now () - loaded).count ();
+				if (std::isfinite (lufs) || waited >= waitS)
+					break;
+				for (int i = 0; i < 30; ++i) // 3 s, cancellable
+				{
+					throwIfCancelled ();
+					std::this_thread::sleep_for (std::chrono::milliseconds (100));
+				}
+			}
+			++tStage;
+			if (!std::isfinite (lufs))
+			{
+				c["status"] = "silent";
+				c["why"] = "still silent after " + std::to_string (waitS) + " s: the sound may still be loading (render again later) or "
+				           "it plays nothing in this range (a pad with a slow attack, a key range that misses the notes)";
+			}
+			else
+				c["status"] = "ready";
+			// level match on the phrase alone; the context render keeps that level
+			double gain = 0;
+			if (std::isfinite (lufs) && std::isfinite (srcLufs))
+			{
+				gain = std::clamp (srcLufs - lufs, -40.0, 6.0);
+				if (std::fabs (gain) > 0.05)
+					P::setMixer ({{"track", tid}, {"volume_db", std::round (gain * 10) / 10}});
+				solo["matched_lufs"] = std::round ((lufs + gain) * 10) / 10;
+			}
+			solo["gain_db"] = std::round (gain * 10) / 10;
+			c["solo"] = solo;
+			Audition::Preview p {tid, preset, previewNotes (tid, a["from"], a["to"], tm)};
+			au.previews.push_back (p);
+			cands.push_back (c);
+		}
+		// in context: the whole mix with the source muted and exactly one preview playing
+		if (context)
+		{
+			std::vector<std::pair<std::string, double>> mutes; // what to put back
+			std::vector<std::string> ids = {srcId};
+			for (auto& pv : au.previews)
+				ids.push_back (pv.track);
+			for (auto& id : ids)
+				mutes.push_back ({id, mixerValue (id, "mute", 0) != 0 ? 1.0 : 0.0});
+			auto restore = [&] {
+				for (auto& [id, m] : mutes)
+					try
+					{
+						P::setMixer ({{"track", id}, {"mute", m != 0}});
+					}
+					catch (...)
+					{
+					}
+			};
+			try
+			{
+				bool sourceMuted = type == "instrument" && !P::setMixer ({{"track", srcId}, {"mute", true}}).contains ("error");
+				for (auto& c : cands)
+				{
+					if (c.value ("status", "") == "unavailable")
+						continue;
+					throwIfCancelled ();
+					for (auto& pv : au.previews)
+						P::setMixer ({{"track", pv.track}, {"mute", pv.track != c["track_id"]}});
+					auto r = renderMix (reach, tm, "wav");
+					json res = Audio::analyze (Audio::read (r.file));
+					c["in_context"] = {{"file", r.file}, {"integrated_lufs", res["loudness"]["integrated_lufs"]},
+					                   {"source_muted", sourceMuted}};
+					++tStage;
+				}
+			}
+			catch (...)
+			{
+				restore ();
+				throw;
+			}
+			restore ();
+		}
+	}
+	catch (...)
+	{ // cancelled or failed: nothing of the audition stays
+		cleanup ();
+		throw;
+	}
+	{
+		std::lock_guard<std::mutex> l (gAuditionMutex);
+		gAuditions[auId] = au;
+	}
+	json out = {{"audition", auId},
+	            {"phrase", {{"track", src.value ("name", "")}, {"track_id", srcId}, {"from", tm.format (tm.parsePosition (a["from"]))},
+	                        {"to", tm.format (tm.parsePosition (a["to"]))}, {"notes", noteList.size ()}, {"controller_events", ctlList.size ()}}},
+	            {"source", srcOut.is_null () ? json ("not rendered (a MIDI track)") : srcOut},
+	            {"candidates", cands},
+	            {"next", "Listen to the files (solo: matched to the source's level; in_context: the mix with only that preview "
+	                     "playing). Then audition_sounds with audition: " + auId + " and keep: <track id or preset> keeps that "
+	                     "preview track and removes the others the user did not edit; without keep all unedited ones go."}};
+	if (!differences.empty ())
+		out["not_reproduced"] = differences;
+	return out;
+}
+
+//------------------------------------------------------------------------
+// Sounds by how they sound (issue #56): each candidate preset plays one probe note on a temporary track; its
+// attack, decay, brightness and low end are compared with a reference excerpt. Measurements are cached per preset
+// file (path, size, modification time) and probe; the MediaBay database is only read.
+//------------------------------------------------------------------------
+static double fileSeconds (const json& v, const char* what);
+
+static std::filesystem::path soundCachePath ()
+{
+	return renderCache ().parent_path () / "sound-descriptors.json";
+}
+
+static json soundCacheLoad ()
+{
+	std::ifstream f (soundCachePath ());
+	json j = json::object ();
+	if (f)
+		try
+		{
+			f >> j;
+		}
+		catch (...)
+		{
+			j = json::object ();
+		}
+	return j.is_object () ? j : json::object ();
+}
+
+static json descriptorsJson (const Audio::SoundDescriptors& d)
+{
+	return {{"attack_ms", d.attackMs}, {"decay_s", d.decayS}, {"sustained", d.sustained}, {"brightness_hz", d.centroidHz}, {"low_db", d.lowDb}};
+}
+
+static Audio::SoundDescriptors descriptorsFrom (const json& j)
+{
+	Audio::SoundDescriptors d;
+	d.valid = true;
+	d.attackMs = j.value ("attack_ms", 0.0);
+	d.decayS = j.value ("decay_s", 0.0);
+	d.sustained = j.value ("sustained", false);
+	d.centroidHz = j.value ("brightness_hz", 0.0);
+	d.lowDb = j.value ("low_db", 0.0);
+	return d;
+}
+
+static json findSimilarSounds (const json& a)
+{
+	std::string ref = a.value ("reference", "");
+	if (ref.empty ())
+		throw std::runtime_error ("reference: a WAV or AIFF file with the sound to match (e.g. a render from audition_sounds or export_mix)");
+	Audio::Buffer rb = Audio::read (ref);
+	if (a.contains ("reference_from") || a.contains ("reference_to"))
+		rb = Audio::slice (rb, a.contains ("reference_from") ? fileSeconds (a["reference_from"], "reference_from") : 0,
+		                   a.contains ("reference_to") ? fileSeconds (a["reference_to"], "reference_to") : rb.seconds ());
+	Audio::SoundDescriptors target = Audio::describeSound (rb);
+	if (!target.valid)
+		throw std::runtime_error ("the reference is silent there: nothing to compare with");
+	json measured = descriptorsJson (target);
+	// what the musician asked to change about it
+	json adjust = a.value ("adjust", json::object ());
+	auto want = [&] (const char* key, const char* down, const char* up) -> int {
+		if (!adjust.contains (key))
+			return 0;
+		std::string v = adjust[key];
+		if (v == down)
+			return -1;
+		if (v == up)
+			return 1;
+		throw std::runtime_error (std::string ("adjust.") + key + ": '" + down + "' or '" + up + "'");
+	};
+	int att = want ("attack", "harder", "softer"), dec = want ("decay", "shorter", "longer"), bri = want ("brightness", "darker", "brighter"),
+	    low = want ("low_end", "less", "more");
+	target.attackMs *= std::pow (2.0, att);
+	target.decayS *= std::pow (2.0, dec);
+	target.centroidHz *= std::pow (1.41421356, bri);
+	target.lowDb += 6 * low;
+
+	// candidates: the MediaBay search with the caller's text and category filters
+	json q = {{"kind", "instrument"}, {"limit", std::clamp (a.value ("limit", 6), 1, 12)}};
+	for (const char* k : {"query", "plugin", "category"})
+		if (a.contains (k))
+			q[k] = a[k];
+	json found = checked (P::listPresets (q));
+	json list = found.value ("presets", found.value ("results", json::array ()));
+	if (list.empty ())
+		throw std::runtime_error ("no instrument presets match that search: widen query, plugin or category");
+
+	auto tm = timeMap ();
+	const int pitch = P::parsePitch (a.value ("probe_pitch", json ("C3")));
+	const int waitS = std::clamp (a.value ("wait_s", 15), 0, 60);
+	const std::string method = "probe pitch " + std::to_string (pitch) + ", 1.5 s at velocity 100, 4 s render";
+	// the probe plays after everything in the project: solo, so nothing else sounds anyway
+	double endS = 0;
+	for (auto& t : json (P::overview (tm)["tracks"]))
+		for (auto& p : t.value ("parts", json::array ()))
+			endS = std::max (endS, p.value ("end_s", 0.0));
+	double startB = tm.barStartBeats (tm.secondsToBeats (endS) + 1e-6) + 2 * tm.barLengthBeats (tm.secondsToBeats (endS));
+	double startS = tm.beatsToSeconds (startB), lenB = tm.secondsToBeats (startS + 1.5) - startB;
+	json cache = soundCacheLoad ();
+	json ranked = json::array (), unmeasured = json::array ();
+	tStages = (int)list.size ();
+	tStage = 0;
+	for (auto& pr : list)
+	{
+		throwIfCancelled ();
+		std::string preset = pr.value ("preset", "");
+		std::string name = pr.value ("name", std::filesystem::path (preset).stem ().string ());
+		std::error_code ec;
+		auto size = std::filesystem::file_size (preset, ec);
+		long long mtime = ec ? 0 : (long long)std::filesystem::last_write_time (preset, ec).time_since_epoch ().count ();
+		std::string key = preset + "|" + std::to_string ((unsigned long long)size) + "|" + std::to_string (mtime) + "|" + method;
+		json entry = {{"preset", preset}, {"name", name}};
+		if (pr.contains ("category"))
+			entry["category"] = pr["category"];
+		Audio::SoundDescriptors d;
+		if (cache.contains (key))
+		{
+			d = descriptorsFrom (cache[key]);
+			entry["cached"] = true;
+		}
+		else
+		{
+			std::string tid;
+			try
+			{
+				json t = checked (P::addTrack ({{"type", "instrument"}, {"name", "Sound probe"}}));
+				tid = t["id"];
+				json lp = P::loadPreset ({{"track", tid}, {"preset", preset}});
+				if (lp.contains ("error"))
+					throw std::runtime_error (lp["error"].is_string () ? lp["error"].get<std::string> () : "the preset did not load");
+				checked (P::writeNotes ({{"track", tid}, {"start", std::to_string (startS) + "s"}, {"notes", {{{"pitch", pitch}, {"length", lenB}, {"velocity", 100}}}}}, tm));
+				auto loaded = std::chrono::steady_clock::now ();
+				for (;;)
+				{
+					auto r = renderMix ({{"from", std::to_string (startS) + "s"}, {"to", std::to_string (startS + 4) + "s"}, {"tracks", json::array ({tid})}}, tm, "wav");
+					d = Audio::describeSound (Audio::read (r.file));
+					std::filesystem::remove (r.file, ec);
+					if (d.valid || std::chrono::duration<double> (std::chrono::steady_clock::now () - loaded).count () >= waitS)
+						break;
+					for (int i = 0; i < 30; ++i)
+					{
+						throwIfCancelled ();
+						std::this_thread::sleep_for (std::chrono::milliseconds (100));
+					}
+				}
+				P::updateTrack ({{"track", tid}, {"delete", true}});
+				tid.clear ();
+			}
+			catch (const Cancelled&)
+			{
+				if (!tid.empty ())
+					P::updateTrack ({{"track", tid}, {"delete", true}});
+				throw;
+			}
+			catch (const std::exception& e)
+			{
+				if (!tid.empty ())
+					P::updateTrack ({{"track", tid}, {"delete", true}});
+				entry["why"] = std::string ("not measured: ") + e.what ();
+				unmeasured.push_back (entry);
+				++tStage;
+				continue;
+			}
+			if (!d.valid)
+			{
+				entry["why"] = "silent on the probe note after " + std::to_string (waitS) + " s (still loading, or no sound at that pitch)";
+				unmeasured.push_back (entry);
+				++tStage;
+				continue;
+			}
+			cache[key] = descriptorsJson (d);
+			entry["cached"] = false;
+		}
+		std::vector<std::string> why;
+		entry["distance"] = Audio::soundDistance (target, d, &why);
+		entry["differences"] = why.empty () ? json::array ({"close in attack, decay, brightness and low end"}) : json (why);
+		entry["measured"] = descriptorsJson (d);
+		ranked.push_back (entry);
+		++tStage;
+	}
+	{
+		std::error_code ec;
+		std::filesystem::create_directories (soundCachePath ().parent_path (), ec);
+		std::ofstream f (soundCachePath ());
+		if (f)
+			f << cache.dump ();
+	}
+	std::stable_sort (ranked.begin (), ranked.end (), [] (const json& x, const json& y) { return x["distance"].get<double> () < y["distance"].get<double> (); });
+	json out = {{"reference", {{"file", ref}, {"measured", measured}, {"target", descriptorsJson (target)}}},
+	            {"ranked", ranked},
+	            {"method", method + "; level does not count (attack, decay, brightness and low end are measured relative to the sound "
+	                                "itself). The reference is measured on its loudest attack: a phrase at another pitch than the "
+	                                "probe shifts brightness. Text and category filters chose the candidates; the ranking is acoustic."}};
+	if (!unmeasured.empty ())
+		out["metadata_only"] = unmeasured;
+	out["next"] = "Hear the best ones on the phrase with audition_sounds (presets: the 'preset' values).";
+	return out;
+}
+
+//------------------------------------------------------------------------
 // Reference comparison (issue #18)
 //------------------------------------------------------------------------
 /** seconds in a file: 75, "75s", "1:15" or "1:15.5" */
@@ -2189,6 +2736,54 @@ t.push_back ({"list_presets",
 	                    {"limit", integer ("Default 50, at most 500")}}),
 	              {true, false, true},
 	              [] (const json& a) { return checked (P::listPresets (a)); }});
+
+	t.push_back ({"audition_sounds",
+	              "Hear a phrase with other sounds",
+	              "Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from "
+	              "list_presets, without touching the source's instrument: each preset gets a preview instrument track with a "
+	              "copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, "
+	              "at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then "
+	              "in the mix with the source muted and only that preview playing (context: false skips it); mute states are "
+	              "put back. Results: per preset ready, silent or unavailable, the files and levels, and what a preview does "
+	              "not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that "
+	              "preview and removes the other previews the user did not edit (without keep, all unedited previews go). "
+	              "Cancelling removes the previews made so far.",
+	              obj ({{"track", kTrack},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"presets", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "1-4 'preset' values from list_presets (kind instrument)"}}},
+	                    {"context", boolean ("Also render each in the mix, replacing the source (default true)")},
+	                    {"wait_s", integer ("Seconds to wait for a sound that is still loading (default 20, at most 60)")},
+	                    {"audition", str ("Finish an audition: its id")},
+	                    {"keep", str ("With audition: the preview track (id) or preset to keep")}}),
+	              {false, true, false},
+	              [] (const json& a) { return auditionSounds (a); }});
+
+	t.push_back ({"find_similar_sounds",
+	              "Find sounds that sound like a reference",
+	              "Rank instrument presets by how they sound compared with a reference excerpt (a WAV/AIFF file, e.g. a render "
+	              "from audition_sounds): attack, decay, brightness and low end, independent of level, optionally shifted by "
+	              "adjust (\"a shorter decay and less top end\": decay shorter, brightness darker). Candidates come from the "
+	              "MediaBay search (query, plugin, category; at most 'limit', default 6, max 12); each one not measured before "
+	              "plays one probe note on a temporary track that is deleted again (net no change; the steps are in the undo "
+	              "history). Measurements are cached per preset file and probe, so a second search is fast. Results explain "
+	              "the differences in words; presets that could not be measured are listed as metadata_only with the reason.",
+	              obj ({{"reference", str ("WAV or AIFF file with the sound to match")},
+	                    {"reference_from", {{"type", {"number", "string"}}, {"description", "Seconds in the file (75, \"1:15\")"}}},
+	                    {"reference_to", {{"type", {"number", "string"}}, {"description", "Seconds in the file"}}},
+	                    {"adjust", obj ({{"attack", oneOf ({"harder", "softer"}, "")},
+	                                     {"decay", oneOf ({"shorter", "longer"}, "")},
+	                                     {"brightness", oneOf ({"darker", "brighter"}, "")},
+	                                     {"low_end", oneOf ({"less", "more"}, "")}})},
+	                    {"query", str ("MediaBay text search (name, character, style)")},
+	                    {"plugin", str ("Only presets of this instrument")},
+	                    {"category", str ("Only this category (Piano, Bass, Synth Pad ...)")},
+	                    {"limit", integer ("Candidates to measure (default 6, at most 12)")},
+	                    {"probe_pitch", kPitch},
+	                    {"wait_s", integer ("Seconds to wait for a sound that is still loading (default 15)")}},
+	                   {"reference"}),
+	              {false, false, false},
+	              [] (const json& a) { return findSimilarSounds (a); }});
 
 	t.push_back ({"load_preset",
 	              "Load an instrument sound or an effect preset",
@@ -3358,7 +3953,7 @@ static const std::vector<Feature>& features ()
 	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument"},
 	     {"VstParamValue::plugin", "VstParamValue::index", "PlugIn::parameterHost", "ParameterHost::editController", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::listPlugins (json::object ()); }},
-	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset"},
+	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset", "audition_sounds", "find_similar_sounds"},
 	     {"FNPath::FNPath", "FNPath::size", "PathToVstPresetMedium::convert", "VstPresetMedium::VstPresetMedium", "VstPresetMedium::size",
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},

@@ -299,8 +299,55 @@ static void variations ()
 	check ("variations: sparse around the snare keeps every snare and clears around it first", snares == 16 && nearHalf < 16, std::to_string (nearHalf));
 }
 
+/** issue #56: synthetic sounds, 3 s at 48 kHz: harmonics (bright) or a sine (dark), plucked (decays) or held */
+static Audio::Buffer synth (bool bright, bool pluck, double gain = 0.3)
+{
+	Audio::Buffer b;
+	b.sampleRate = 48000;
+	b.channels.assign (2, std::vector<float> (3 * 48000, 0.0f));
+	for (size_t i = 4800; i < 3 * 48000; ++i)
+	{
+		double t = (i - 4800) / 48000.0, env = pluck ? std::exp (-t / 0.12) : std::min (1.0, t / 0.005) * (t < 2.0 ? 1.0 : 0.0), v = 0;
+		for (int k = 1; k <= (bright ? 24 : 1); ++k)
+			v += std::sin (2 * M_PI * 220.0 * k * t) / k;
+		b.channels[0][i] = b.channels[1][i] = (float)(gain * env * v / (bright ? 2.5 : 1.0));
+	}
+	return b;
+}
+
+static void soundDescriptors ()
+{
+	auto bp = Audio::describeSound (synth (true, true)), bq = Audio::describeSound (synth (true, true, 0.02)),
+	     dp = Audio::describeSound (synth (false, true)), ds = Audio::describeSound (synth (false, false)),
+	     bs = Audio::describeSound (synth (true, false));
+	check ("sounds: a gain change alone (-23.5 dB) is no difference", Audio::soundDistance (bp, bq) < 0.15, std::to_string (Audio::soundDistance (bp, bq)));
+	std::vector<std::string> why;
+	double d = Audio::soundDistance (bp, dp, &why);
+	check ("sounds: bright against dark is a clear difference, said as 'darker'", d > 1 && !why.empty () && why[0].rfind ("darker", 0) == 0,
+	       std::to_string (d) + " " + (why.empty () ? "" : why[0]));
+	why.clear ();
+	Audio::soundDistance (dp, ds, &why);
+	check ("sounds: a note held 2 s against a pluck has a longer decay (until it stops)", !why.empty () && why[0].find ("longer decay") != std::string::npos &&
+	       ds.decayS > 1.9 && ds.decayS < 2.1 && !dp.sustained,
+	       why.empty () ? "" : why[0]);
+	check ("sounds: the pluck falls 20 dB in about 0.28 s (tau 0.12 s: 0.12 * ln 10)", dp.decayS > 0.24 && dp.decayS < 0.32, std::to_string (dp.decayS));
+	check ("sounds: brightness is the centre of the spectrum", bp.centroidHz > 2 * dp.centroidHz && dp.centroidHz > 150 && dp.centroidHz < 300,
+	       std::to_string (bp.centroidHz) + " / " + std::to_string (dp.centroidHz));
+	// the nearest to a dark pluck among a bright pluck, a dark held note and a quiet dark pluck: the quiet dark pluck
+	auto quiet = Audio::describeSound (synth (false, true, 0.01));
+	double a = Audio::soundDistance (dp, bp), b = Audio::soundDistance (dp, ds), c = Audio::soundDistance (dp, quiet);
+	check ("sounds: ranking prefers the same sound at another level over a different sound", c < a && c < b && c < 0.15,
+	       std::to_string (a) + " " + std::to_string (b) + " " + std::to_string (c));
+	check ("sounds: the bright held sound is far from the dark pluck in two respects", Audio::soundDistance (dp, bs) > Audio::soundDistance (dp, bp));
+	Audio::Buffer silent;
+	silent.sampleRate = 48000;
+	silent.channels.assign (1, std::vector<float> (48000, 0.0f));
+	check ("sounds: silence has no descriptors", !Audio::describeSound (silent).valid && !std::isfinite (Audio::soundDistance (dp, Audio::describeSound (silent))));
+}
+
 int main ()
 {
+	soundDescriptors ();
 	variations ();
 	bandOverlap ();
 	verifiedBuilds ();

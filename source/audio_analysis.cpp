@@ -1022,6 +1022,110 @@ BandFrames bandFrames (const Buffer& b)
 	return out;
 }
 
+SoundDescriptors describeSound (const Buffer& b)
+{
+	SoundDescriptors d;
+	if (b.sampleRate <= 0 || b.channels.empty () || b.frames () == 0)
+		return d;
+	// a 5 ms envelope (mean square over the channels)
+	const size_t hop = std::max<size_t> (1, (size_t)(0.005 * b.sampleRate));
+	std::vector<double> env;
+	for (size_t s = 0; s < b.frames (); s += hop)
+	{
+		double sum = 0;
+		size_t n = 0;
+		for (auto& ch : b.channels)
+			for (size_t i = s; i < std::min (b.frames (), s + hop); ++i)
+				sum += (double)ch[i] * ch[i], ++n;
+		env.push_back (n ? sum / n : 0);
+	}
+	size_t peak = std::max_element (env.begin (), env.end ()) - env.begin ();
+	if (env[peak] < 1e-10) // below -100 dBFS: silence
+		return d;
+	d.valid = true;
+	// the attack starts where the level was last 30 dB below the peak before it
+	size_t start = peak;
+	while (start > 0 && env[start - 1] > env[peak] * 1e-3)
+		--start;
+	size_t at90 = start;
+	while (at90 < peak && env[at90] < env[peak] * 0.81) // 90 % amplitude = 81 % power
+		++at90;
+	d.attackMs = std::round ((at90 - start) * hop / b.sampleRate * 1000 * 10) / 10;
+	size_t end = peak;
+	while (end < env.size () && env[end] > env[peak] * 0.01) // -20 dB
+		++end;
+	d.sustained = end >= env.size ();
+	d.decayS = std::round ((end - peak) * hop / b.sampleRate * 1000) / 1000;
+	// spectrum of up to 200 ms from the peak: brightness and the low share, independent of the level
+	size_t from = peak * hop, n = 4096;
+	while (n > 256 && n > b.frames ())
+		n >>= 1;
+	if (from + n > b.frames ())
+		from = b.frames () > n ? b.frames () - n : 0;
+	std::vector<std::complex<double>> a (n);
+	std::vector<double> P (n / 2 + 1, 0.0);
+	for (auto& ch : b.channels)
+	{
+		for (size_t i = 0; i < n; ++i)
+			a[i] = (from + i < ch.size () ? ch[from + i] : 0.0f) * (0.5 - 0.5 * std::cos (2 * M_PI * i / n));
+		fft (a);
+		for (size_t k = 0; k <= n / 2; ++k)
+			P[k] += std::norm (a[k]);
+	}
+	double tot = 0, cen = 0, low = 0;
+	for (size_t k = 1; k <= n / 2; ++k)
+	{
+		double hz = k * b.sampleRate / n;
+		if (hz < 20)
+			continue;
+		tot += P[k];
+		cen += P[k] * hz;
+		if (hz < 250)
+			low += P[k];
+	}
+	d.centroidHz = tot > 0 ? std::round (cen / tot) : 0;
+	d.lowDb = tot > 0 && low > 0 ? std::round (10 * std::log10 (low / tot) * 10) / 10 : -60;
+	return d;
+}
+
+double soundDistance (const SoundDescriptors& t, const SoundDescriptors& c, std::vector<std::string>* why)
+{
+	if (!t.valid || !c.valid)
+		return INFINITY;
+	struct Part
+	{
+		double d;
+		std::string text;
+	};
+	std::vector<Part> parts;
+	auto fmt = [] (double v, const char* unit) {
+		char b[48];
+		snprintf (b, sizeof b, v >= 100 ? "%.0f %s" : "%.2g %s", v, unit);
+		return std::string (b);
+	};
+	// ratios on a log scale: twice as long, twice as bright is "1"
+	double att = std::log2 (std::max (1.0, c.attackMs) / std::max (1.0, t.attackMs)) / 2;
+	double dec = std::log2 (std::max (0.02, c.decayS) / std::max (0.02, t.decayS));
+	double cen = std::log2 (std::max (50.0, c.centroidHz) / std::max (50.0, t.centroidHz));
+	double low = (c.lowDb - t.lowDb) / 12;
+	parts.push_back ({att, att > 0 ? "softer attack (" + fmt (c.attackMs, "ms") + " vs " + fmt (t.attackMs, "ms") + ")"
+	                                : "harder attack (" + fmt (c.attackMs, "ms") + " vs " + fmt (t.attackMs, "ms") + ")"});
+	parts.push_back ({dec, (dec > 0 ? "longer decay (" : "shorter decay (") + fmt (c.decayS, "s") + (c.sustained ? "+" : "") + " vs " + fmt (t.decayS, "s") + ")"});
+	parts.push_back ({cen, (cen > 0 ? "brighter (" : "darker (") + fmt (c.centroidHz, "Hz") + " vs " + fmt (t.centroidHz, "Hz") + " centre of the spectrum)"});
+	parts.push_back ({low, (low > 0 ? "more low end (" : "less low end (") + fmt (c.lowDb, "dB") + " vs " + fmt (t.lowDb, "dB") + " below 250 Hz)"});
+	double sum = 0;
+	for (auto& p : parts)
+		sum += p.d * p.d;
+	if (why)
+	{
+		std::sort (parts.begin (), parts.end (), [] (const Part& a, const Part& b) { return std::fabs (a.d) > std::fabs (b.d); });
+		for (auto& p : parts)
+			if (std::fabs (p.d) >= 0.25)
+				why->push_back (p.text);
+	}
+	return std::round (std::sqrt (sum) * 100) / 100;
+}
+
 Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges)
 {
 	Overlap o;
