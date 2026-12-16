@@ -7,6 +7,8 @@
 #include "audio_analysis.h"
 #include "music_analysis.h"
 #include "note_selection.h"
+#include "revoice.h"
+#include "takes.h"
 #include "variations.h"
 #include "host_bridge.h"
 #include "introspect.h"
@@ -1229,6 +1231,222 @@ static json transferGroove (const json& a)
 //------------------------------------------------------------------------
 // Variations of one MIDI part (issue #49): proposals change nothing; apply writes one of them back
 //------------------------------------------------------------------------
+/** The harmony a revoice reads (issue #53): estimates per chord onset of the part, with the other pitched MIDI tracks
+ *  (the parts scope of #48) or from the part alone, and what the chord track says. */
+struct Harmony
+{
+	std::vector<Variations::Reading> context, part, authored;
+	json report;
+};
+
+/** A chord track event as a reading. Cubase's GetMusicalTrack gives root, mask and bassNote; how they are coded is
+ *  assumed here (root and bassNote pitch classes, 0 = C; mask one bit per chord tone) and reported as such. */
+static Variations::Reading authoredReading (const json& e)
+{
+	namespace V = Variations;
+	V::Reading r;
+	r.source = "authored";
+	for (const char* k : {"name", "chord", "symbol", "text"})
+		if (e.contains (k) && e[k].is_string () && V::parseChord (e[k].get<std::string> (), r))
+			return r.source = "authored", r;
+	auto intOf = [&] (const char* k) -> long {
+		if (!e.contains (k))
+			return -1;
+		if (e[k].is_number ())
+			return (long)e[k].get<double> ();
+		if (e[k].is_string ())
+			try
+			{
+				return std::stol (e[k].get<std::string> ());
+			}
+			catch (...)
+			{
+			}
+		return -1;
+	};
+	long root = intOf ("root"), mask = intOf ("mask"), bass = intOf ("bassNote");
+	r.readable = false;
+	r.name = utf8Prefix (e.dump (), 80);
+	if (root < 0 || root > 11 || mask <= 0)
+		return r;
+	bool rel = mask & 1, abs = (mask >> root) & 1;
+	if (!rel && !abs)
+		return r;
+	std::set<int> iv;
+	for (int b = 0; b < 24; ++b)
+		if ((mask >> b) & 1)
+			iv.insert (rel ? b % 12 : (((b - (int)root) % 12) + 12) % 12);
+	std::vector<int> tones = {0};
+	for (auto group : {std::vector<int> {4, 3, 5, 2}, std::vector<int> {7, 6, 8}, std::vector<int> {10, 11, 9}})
+		for (int x : group)
+			if (iv.count (x))
+			{
+				tones.push_back (x);
+				break;
+			}
+	for (int x : iv)
+		if (std::find (tones.begin (), tones.end (), x) == tones.end ())
+			tones.push_back (x);
+	r.root = (int)root;
+	r.tones = tones;
+	r.bass = bass >= 0 && bass < 12 ? (int)bass : -1;
+	std::string suffix = "(" + std::to_string (iv.size ()) + " tones)";
+	for (auto& [sfx, ts] : V::chordTable ())
+	{
+		std::set<int> want;
+		for (int x : ts)
+			want.insert (x % 12);
+		if (want == iv)
+		{
+			suffix = sfx;
+			break;
+		}
+	}
+	r.name = Music::pitchClassName ((int)root) + suffix + (r.bass >= 0 && r.bass != r.root ? "/" + Music::pitchClassName (r.bass) : "");
+	r.readable = true;
+	return r;
+}
+
+static Harmony harmonyFor (const json& a, const json& t, const std::vector<Variations::Note>& src, double b0, double b1, double ps, double pe,
+                           const P::TimeMap& tm)
+{
+	namespace V = Variations;
+	Harmony h;
+	auto pos = [&] (double rel) { return tm.format (tm.beatsToSeconds (b0 + rel)); };
+	std::vector<double> starts;
+	for (auto& g : V::groups (src))
+		if (g.size () >= 2)
+			starts.push_back (src[g.front ()].start);
+	std::vector<Music::Note> own, ctx;
+	for (auto& n : src)
+		own.push_back ({n.pitch, n.start, n.start + n.length, n.velocity, n.channel});
+	ctx = own;
+	json used = json::array (), excluded = json::array ();
+	int mutedParts = 0;
+	const std::string scope = a.value ("parts", std::string ("unmuted"));
+	for (auto& tn : midiNotes ({{"parts", scope}}, tm))
+	{
+		if (tn.id == t.value ("id", ""))
+			continue;
+		mutedParts += tn.mutedParts;
+		std::vector<Music::Note> in;
+		for (auto& n : tn.notes)
+			if (n.end > b0 && n.start < b1)
+				in.push_back ({n.pitch, n.start - b0, n.end - b0, n.velocity, n.channel});
+		if (in.empty ())
+			continue;
+		if (!Music::unpitched (in).empty ())
+		{
+			excluded.push_back (tn.name);
+			continue;
+		}
+		used.push_back (tn.name);
+		ctx.insert (ctx.end (), in.begin (), in.end ());
+	}
+	for (size_t i = 0; i < starts.size (); ++i)
+	{
+		double from = starts[i], to = i + 1 < starts.size () ? starts[i + 1] : b1 - b0;
+		h.context.push_back (V::inferred (Music::chordIn (ctx, from, to), from, to));
+		h.part.push_back (V::inferred (Music::chordIn (own, from, to), from, to));
+	}
+	// the chord track: the chord sounding at the part start may begin before it
+	json ev = authoredEvents ("Chord", 0, pe, tm);
+	std::vector<json> evs;
+	for (auto& e : ev)
+		if (e.contains ("start_time") && e["start_time"].is_number ())
+			evs.push_back (e);
+	std::sort (evs.begin (), evs.end (), [] (const json& x, const json& y) { return x["start_time"].get<double> () < y["start_time"].get<double> (); });
+	json authored = json::array ();
+	bool decoded = false;
+	for (size_t i = 0; i < evs.size (); ++i)
+	{
+		double s0 = evs[i]["start_time"].get<double> (), s1 = i + 1 < evs.size () ? evs[i + 1]["start_time"].get<double> () : pe;
+		if (s1 <= ps + 1e-6 || s0 >= pe - 1e-6)
+			continue;
+		V::Reading r = authoredReading (evs[i]);
+		r.start = tm.secondsToBeats (std::max (s0, ps)) - b0;
+		r.end = tm.secondsToBeats (std::min (s1, pe)) - b0;
+		decoded = decoded || (r.readable && !evs[i].contains ("name") && !evs[i].contains ("chord"));
+		json row = {{"pos", pos (r.start)}, {"chord", r.readable ? json (r.name) : json (nullptr)}};
+		if (!r.readable || decoded)
+			row["event"] = evs[i];
+		authored.push_back (row);
+		h.authored.push_back (r);
+	}
+	h.report = {{"scope", {{"parts", scope}}}, {"estimated_with", used}, {"chord_track", authored}};
+	if (mutedParts)
+		h.report["scope"]["muted_parts_left_out"] = mutedParts;
+	if (!excluded.empty ())
+		h.report["unpitched_left_out"] = excluded;
+	if (decoded)
+		h.report["chord_track_decoding"] = "assumed: root and bassNote are pitch classes (0 = C), mask has one bit per chord tone; "
+		                                   "the raw events are shown. Check a known chord before relying on it";
+	h.report["precedence"] = "chosen (chords) before the chord track before the estimate; an ambiguous estimate is left as played";
+	return h;
+}
+
+/** a revoice candidate from its request entry */
+static Variations::Candidate revoiceCandidate (const json& js, const std::vector<Variations::Note>& src, const std::vector<Variations::Bar>& bars,
+                                               const Variations::Constraints& c, const Harmony& h, const std::function<std::string (double)>& pos,
+                                               const P::TimeMap& tm, double b0, double b1)
+{
+	namespace V = Variations;
+	V::RevoiceSpec rs;
+	rs.voicing = js.value ("voicing", std::string ("close"));
+	if (js.contains ("keep"))
+	{
+		rs.keepTop = rs.keepBass = false;
+		for (auto& k : js["keep"])
+		{
+			std::string v = k.is_string () ? k.get<std::string> () : "";
+			if (v == "top")
+				rs.keepTop = true;
+			else if (v == "bass")
+				rs.keepBass = true;
+			else
+				throw std::runtime_error ("revoice: keep is a list of 'top' and 'bass' (lock other notes with lock.notes)");
+		}
+	}
+	if (js.contains ("range"))
+	{
+		rs.low = js["range"].contains ("low") ? P::parsePitch (js["range"]["low"]) : 0;
+		rs.high = js["range"].contains ("high") ? P::parsePitch (js["range"]["high"]) : 127;
+	}
+	std::vector<V::Reading> chosen;
+	for (auto& ch : js.value ("chords", json::array ()))
+	{
+		V::Reading r;
+		std::string name = ch.value ("chord", std::string ());
+		if (!V::parseChord (name, r))
+			throw std::runtime_error ("revoice: '" + name + "' is not a chord name this reads (C, Am7, F#m7b5, Bb/D, C6, Am7/C, Gsus4, Cadd9)");
+		r.source = "chosen";
+		r.start = ch.contains ("from") ? tm.secondsToBeats (tm.parsePosition (ch["from"])) - b0 : ch.value ("start", 0.0);
+		r.end = ch.contains ("to") ? tm.secondsToBeats (tm.parsePosition (ch["to"])) - b0 : -1;
+		chosen.push_back (r);
+	}
+	std::sort (chosen.begin (), chosen.end (), [] (auto& x, auto& y) { return x.start < y.start; });
+	for (size_t i = 0; i < chosen.size (); ++i)
+		if (chosen[i].end < 0)
+			chosen[i].end = i + 1 < chosen.size () ? chosen[i + 1].start : b1 - b0;
+	std::string hm = js.value ("harmony", std::string ("context"));
+	if (hm != "context" && hm != "part")
+		throw std::runtime_error ("revoice: harmony is 'context' (default: with the other pitched tracks) or 'part' (this part alone)");
+	return V::revoice (rs, src, bars, c, V::mergeReadings (chosen, h.authored, hm == "part" ? h.part : h.context), pos);
+}
+
+/** the peak of a rendered file in dBFS (null: silent) */
+static json peakDb (const std::string& file)
+{
+	auto b = Audio::read (file);
+	float peak = 0;
+	for (auto& ch : b.channels)
+		for (float x : ch)
+			peak = std::max (peak, std::fabs (x));
+	if (peak <= 0)
+		return nullptr;
+	return std::round (20 * std::log10 (peak) * 10) / 10;
+}
+
 static json createVariations (const json& a)
 {
 	namespace V = Variations;
@@ -1271,11 +1489,18 @@ static json createVariations (const json& a)
 		}
 		part = hit[0];
 	}
-	const double ps = part["start_s"].get<double> (), pe = part["end_s"].get<double> ();
+	double ps = part["start_s"].get<double> (), pe = part["end_s"].get<double> ();
+	{ // the overview rounds to the ms; writes into the part use its exact start
+		auto spans = P::eventSpans ();
+		if (auto sp = spans.find (part.value ("id", "")); sp != spans.end ())
+			ps = sp->second.first, pe = sp->second.second;
+	}
+	// parts of the same track over the same time: apply and previews write into this part only (by its id, never by
+	// position), but the others play along
+	json overlapping = json::array ();
 	for (auto& p : parts)
 		if (p["id"] != part["id"] && p.value ("end_s", 0.0) > ps + 1e-6 && p.value ("start_s", 0.0) < pe - 1e-6)
-			throw std::runtime_error ("part " + p.value ("id", "") + " overlaps " + part.value ("id", "") +
-			                          ": a variation would also replace its notes. Move or shorten one of them first");
+			overlapping.push_back (p.value ("id", ""));
 	const double b0 = tm.secondsToBeats (ps), b1 = tm.secondsToBeats (pe);
 	auto pos = [&] (double rel) { return tm.format (tm.beatsToSeconds (b0 + rel)); };
 
@@ -1287,7 +1512,17 @@ static json createVariations (const json& a)
 			for (auto& n : gp.value ("notes", json::array ()))
 				src.push_back ({n.value ("id", ""), n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0),
 				                n.value ("velocity", 100), n.value ("channel", 1)});
+	bool partMuted = false;
+	for (auto& gp : got.value ("parts", json::array ()))
+		if (gp.value ("id", "") == part["id"])
+			partMuted = gp.value ("muted", false);
 	json ctl = P::getControllers ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}}, tm);
+	auto controls = [] (const json& events) {
+		std::vector<V::Control> out;
+		for (auto& e : events)
+			out.push_back ({e.value ("start", 0.0), e.value ("type", std::string ("cc")), e.value ("controller", 0), e.value ("value", 0.0)});
+		return out;
+	};
 	std::vector<V::Bar> bars;
 	for (double b = tm.barStartBeats (b0 + 1e-9); b < b1 - 1e-6;)
 	{
@@ -1347,6 +1582,107 @@ static json createVariations (const json& a)
 		V::Candidate cand;
 	};
 	std::vector<Made> made;
+
+	// harmony for revoice (issue #53): read only when a revoice is asked for
+	Harmony harmony;
+	bool wantsHarmony = false;
+	for (auto& js : specs)
+		wantsHarmony = wantsHarmony || (js.is_object () && js.value ("kind", "") == "revoice");
+	if (wantsHarmony)
+		harmony = harmonyFor (a, t, src, b0, b1, ps, pe, tm);
+
+	// combine (issue #52): a take is an earlier entry (index or label, or its id), "original", or a part over the same time
+	auto donorFor = [&] (const json& ref, size_t upTo) {
+		V::Donor d;
+		d.from = 0, d.to = b1 - b0;
+		std::string want = ref.is_string () ? ref.get<std::string> () : ref.dump ();
+		d.label = want;
+		if (ref.is_number_integer ())
+		{
+			int i = ref.get<int> ();
+			if (i < 0 || i >= (int)upTo)
+				return d.known = false, d.problem = "is not an earlier entry of variations (0-" + std::to_string ((int)upTo - 1) + ")", d;
+			d.label = made[(size_t)i].label;
+			if (!made[(size_t)i].cand.refused.empty ())
+				return d.known = false, d.problem = "is refused itself: " + made[(size_t)i].cand.refused.front (), d;
+			d.notes = made[(size_t)i].cand.notes;
+			return d;
+		}
+		for (size_t i = 0; i < upTo; ++i)
+			if (made[i].label == want || made[i].id == want)
+			{
+				if (!made[i].cand.refused.empty ())
+					return d.known = false, d.problem = "is refused itself: " + made[i].cand.refused.front (), d;
+				d.notes = made[i].cand.notes;
+				return d;
+			}
+		if (want == "original" || want == part.value ("id", ""))
+			return d.notes = src, d;
+		if (want.rfind ("prt_", 0) == 0)
+		{ // a part over the same time on any MIDI track: its notes by project position
+			json ov = P::overview (tm);
+			for (auto& tr : ov.value ("tracks", json::array ()))
+				for (auto& p : tr.value ("parts", json::array ()))
+					if (p.value ("id", "") == want)
+					{
+						if (p.value ("type", "midi") != "midi")
+							return d.known = false, d.problem = "is not a MIDI part", d;
+						json dn = P::getNotes ({{"track", tr["id"]}, {"from", p["start"]}, {"to", p["end"]}, {"_exact", true}}, tm);
+						for (auto& gp : dn.value ("parts", json::array ()))
+							if (gp.value ("id", "") == want)
+								for (auto& n : gp.value ("notes", json::array ()))
+									d.notes.push_back ({"", n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0), n.value ("velocity", 100),
+									                    n.value ("channel", 1)});
+						d.from = tm.secondsToBeats (p.value ("start_s", 0.0)) - b0;
+						d.to = tm.secondsToBeats (p.value ("end_s", 0.0)) - b0;
+						d.controls = controls (P::getControllers ({{"track", tr["id"]}, {"from", p["start"]}, {"to", p["end"]}}, tm).value ("events", json::array ()));
+						for (auto& cc : d.controls)
+							cc.start += d.from;
+						d.label = want + " (" + tr.value ("name", "") + ")";
+						return d;
+					}
+			return d.known = false, d.problem = "is not a part of this project (stale id? re-read with project_overview)", d;
+		}
+		return d.known = false, d.problem = "is not an earlier entry's label or id, 'original' or a MIDI part id", d;
+	};
+	auto combineCandidate = [&] (const json& js, size_t upTo) {
+		V::Donor base = donorFor (js.value ("base", json ("original")), upTo);
+		if (!base.known)
+		{
+			V::Candidate bad;
+			bad.notes = src;
+			bad.refused.push_back ("base '" + base.label + "' " + base.problem);
+			return bad;
+		}
+		std::vector<V::Donor> donors;
+		std::vector<V::TakeRange> ranges;
+		for (auto& r : js.value ("ranges", json::array ()))
+		{
+			json ref = r.value ("take", json ());
+			donors.push_back (donorFor (ref, upTo));
+			int di = (int)donors.size () - 1;
+			std::string label = donors.back ().label;
+			if (r.contains ("every_bars"))
+			{
+				json beat = r.value ("beat", json ("last"));
+				int b = beat.is_number () ? beat.get<int> () : 0;
+				if (beat.is_string () && beat != "last")
+					throw std::runtime_error ("ranges: beat is a number (1 = the first beat of the bar) or \"last\"");
+				auto pr = V::barPattern (bars, r.value ("every_bars", 1), r.value ("bar", r.value ("every_bars", 1)), b, r.value ("beats", 1.0));
+				if (pr.empty ())
+					ranges.push_back ({0, 0, di, label}); // reported as empty
+				for (auto& [f, to] : pr)
+					ranges.push_back ({f, to, di, label});
+			}
+			else
+			{
+				if (!r.contains ("from") || !r.contains ("to"))
+					throw std::runtime_error ("ranges: each range has from and to (positions), or every_bars (with bar, beat, beats)");
+				ranges.push_back ({tm.secondsToBeats (tm.parsePosition (r["from"])) - b0, tm.secondsToBeats (tm.parsePosition (r["to"])) - b0, di, label});
+			}
+		}
+		return V::combine (base, donors, ranges, bars, b1 - b0, controls (ctlEvents), pos);
+	};
 	for (auto& js : specs)
 	{
 		V::Spec sp;
@@ -1369,7 +1705,12 @@ static json createVariations (const json& a)
 			}
 		}
 		Made m;
-		m.cand = V::transform (sp, src, bars, c);
+		if (sp.kind == "revoice")
+			m.cand = revoiceCandidate (js, src, bars, c, harmony, pos, tm, b0, b1);
+		else if (sp.kind == "combine")
+			m.cand = combineCandidate (js, made.size ());
+		else
+			m.cand = V::transform (sp, src, bars, c);
 		if (m.cand.refused.empty ())
 			V::check (m.cand, src, bars, c, pos);
 		m.id = "var_" + V::hex (V::fnv (revision + "|" + V::canonical (m.cand.notes)));
@@ -1378,32 +1719,215 @@ static json createVariations (const json& a)
 		made.push_back (std::move (m));
 	}
 
-	// apply: the same request again, bound to the revision it was proposed for
+	// apply and preview: the same request again, bound to the revision it was proposed for
+	auto pickFor = [&] (const std::string& want, const char* what) -> const Made& {
+		if (a.value ("revision", "") != revision)
+			throw std::runtime_error ("the part changed since the proposal (revision " + a.value ("revision", std::string ("missing")) + ", now " + revision +
+			                          "): propose again and choose from the new candidates (or keep this part and write the take to another "
+			                          "track with write_notes). Nothing was changed");
+		for (auto& m : made)
+			if (m.id == want)
+			{
+				if (!m.cand.refused.empty ())
+					throw std::runtime_error (want + " breaks the constraints: " + m.cand.refused.front () + ". Nothing was changed");
+				return m;
+			}
+		throw std::runtime_error (std::string ("this request does not produce ") + want + " (for " + what +
+		                          "): send the same variations and constraints as the proposal; a revoice also changes when the chord track or "
+		                          "the other tracks change, a combine when a donor part changes. Nothing was changed");
+	};
+	// the part as it is now, by its id (verification after a write)
+	auto readPart = [&] () {
+		std::vector<V::Note> now;
+		json g = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}}, tm);
+		for (auto& gp : g.value ("parts", json::array ()))
+			if (gp.value ("id", "") == part["id"])
+				for (auto& n : gp.value ("notes", json::array ()))
+					now.push_back ({n.value ("id", ""), n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0), n.value ("velocity", 100),
+					                n.value ("channel", 1)});
+		return now;
+	};
+	// one undo step: the candidate replaces the part's notes, written into this part by its id (never found by position)
+	auto writeInto = [&] (const std::vector<V::Note>& ns) {
+		json notes = json::array ();
+		for (auto& n : ns)
+			notes.push_back ({{"pitch", n.pitch}, {"start", n.start}, {"length", n.length}, {"velocity", n.velocity}, {"channel", n.channel}});
+		char at[48]; // the part's own start in seconds: a formatted position is rounded to a tick
+		snprintf (at, sizeof at, "%.9fs", ps);
+		return checked (P::writeNotes ({{"track", t["id"]}, {"start", at}, {"length", b1 - b0}, {"mode", "replace"}, {"notes", notes}, {"_part", part["id"]}}, tm));
+	};
+	if (a.contains ("apply") && a.contains ("preview"))
+		throw std::runtime_error ("apply or preview, not both: listen first, then apply the one to keep");
 	if (a.contains ("apply"))
 	{
 		std::string want = a["apply"].get<std::string> ();
-		if (a.value ("revision", "") != revision)
-			throw std::runtime_error ("the part changed since the proposal (revision " + a.value ("revision", std::string ("missing")) + ", now " + revision +
-			                          "): propose again and choose from the new candidates. Nothing was changed");
-		const Made* pick = nullptr;
-		for (auto& m : made)
-			if (m.id == want)
-				pick = &m;
-		if (!pick)
-			throw std::runtime_error ("this request does not produce " + want + ": send the same variations and constraints as the proposal. Nothing was changed");
-		if (!pick->cand.refused.empty ())
-			throw std::runtime_error (want + " breaks the constraints: " + pick->cand.refused.front () + ". Nothing was changed");
-		if (V::canonical (pick->cand.notes) == V::canonical (src))
+		const Made& pick = pickFor (want, "apply");
+		if (V::canonical (pick.cand.notes) == V::canonical (src))
 			return {{"applied", want}, {"changed", false}, {"why", "this candidate is the part as it is"}, {"recovery", {{"kind", "unchanged"}}}};
-		json notes = json::array ();
-		for (auto& n : pick->cand.notes)
-			notes.push_back ({{"pitch", n.pitch}, {"start", n.start}, {"length", n.length}, {"velocity", n.velocity}, {"channel", n.channel}});
-		json r = checked (P::writeNotes ({{"track", t["id"]}, {"start", part["start"]}, {"length", b1 - b0}, {"mode", "replace"}, {"notes", notes}}, tm));
-		json out = {{"applied", want}, {"label", pick->label}, {"part", part["id"]}, {"notes", notes.size ()},
-		            {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", true}};
+		json r = writeInto (pick.cand.notes);
+		bool verified = V::canonical (readPart ()) == V::canonical (pick.cand.notes);
+		json out = {{"applied", want}, {"label", pick.label}, {"part", part["id"]}, {"notes", pick.cand.notes.size ()},
+		            {"verified", verified}, {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", true}};
+		if (!verified)
+			out["warning"] = "the part does not hold exactly the candidate after writing: check it (get_notes) or undo";
 		if (r.contains ("note_ids"))
 			out["note_ids"] = r["note_ids"];
 		out["recovery"] = {{"kind", "undo"}};
+		return out;
+	}
+
+	// preview (issue #50): each candidate is written into the part, rendered through the track's own instrument and
+	// routing, and undone; the project is checked to be as before after each one
+	if (a.contains ("preview"))
+	{
+		if (!a["preview"].is_array () || a["preview"].empty () || a["preview"].size () > 6)
+			throw std::runtime_error ("preview: 1 to 6 candidate ids");
+		std::vector<const Made*> picks;
+		for (auto& id : a["preview"])
+			picks.push_back (&pickFor (id.is_string () ? id.get<std::string> () : id.dump (), "preview"));
+		if (partMuted)
+			throw std::runtime_error ("part " + part.value ("id", "") + " is muted, so a preview would be silent. Unmute it (update_events) to listen; nothing was changed");
+		const std::string listen = a.value ("listen", std::string ("track"));
+		if (listen != "track" && listen != "mix")
+			throw std::runtime_error ("listen: 'track' (default: this track alone) or 'mix'");
+		json range = {{"from", a.contains ("preview_from") ? a["preview_from"] : part["start"]}, {"to", a.contains ("preview_to") ? a["preview_to"] : part["end"]}};
+		if (listen == "track")
+			range["tracks"] = json::array ({t["id"]});
+		const std::string project = P::projectId ();
+		std::string fpBase = P::fingerprint (tm); // the project before each preview
+		bool allRestored = true;
+		json previews = json::array ();
+		int left = 0, undoneTotal = 0; // steps of previews still in Cubase's history (only when an undo was not safe), steps undone
+		bool stopped = false;
+		std::exception_ptr pending;
+		for (const Made* m : picks)
+		{
+			json pv = {{"id", m->id}, {"label", m->label}};
+			if (stopped)
+			{
+				pv["skipped"] = "an earlier preview could not be restored by undo";
+				previews.push_back (pv);
+				continue;
+			}
+			if (P::fingerprint (tm) != fpBase)
+			{
+				pv["skipped"] = "the project changed between previews (not by this call): nothing more is written";
+				previews.push_back (pv);
+				stopped = true;
+				continue;
+			}
+			const bool same = V::canonical (m->cand.notes) == V::canonical (src);
+			int steps0 = P::undoStepsRecorded (), written = 0;
+			std::string fp1;
+			try
+			{
+				if (!same)
+				{
+					writeInto (m->cand.notes);
+					written = P::undoStepsRecorded () - steps0;
+					pv["sounding_as_proposed"] = V::canonical (readPart ()) == V::canonical (m->cand.notes);
+				}
+				else
+					pv["sounding_as_proposed"] = true, pv["written"] = false;
+				fp1 = P::fingerprint (tm);
+				auto rd = renderMix (range, tm, "wav");
+				pv["file"] = rd.file;
+				pv["length_s"] = std::round ((rd.to - rd.from) * 1000.0) / 1000.0;
+				try
+				{
+					pv["peak_db"] = peakDb (rd.file);
+				}
+				catch (const std::exception& e)
+				{
+					pv["peak_db"] = nullptr, pv["peak_note"] = std::string ("the render could not be read: ") + e.what ();
+				}
+				if (pv["peak_db"].is_null () || pv["peak_db"].get<double> () < -70)
+					pv["warning"] = "the render is silent: the track may be muted in the mixer, or its instrument not loaded";
+			}
+			catch (...)
+			{
+				pending = std::current_exception (); // restore first, then report
+				pv["error"] = "the preview failed (see error); the part was restored as 'restored' says";
+			}
+			written = P::undoStepsRecorded () - steps0; // also what a write that failed half-way recorded
+			if (written > 0)
+			{ // undo only when nothing else changed meanwhile; otherwise the original notes are written back
+				bool untouched = !fp1.empty () && P::fingerprint (tm) == fp1;
+				int undone = 0;
+				if (untouched)
+					for (; undone < written; ++undone)
+						if (!Introspect::command ("Edit", "Undo", false).value ("executed", false))
+							break;
+				undoneTotal += undone;
+				if (undone == written)
+				{
+					bool back = V::canonical (readPart ()) == V::canonical (src);
+					pv["restored"] = back ? "undo" : "failed";
+					if (!back)
+					{
+						pv["restore_note"] = "after the undo the part does not hold its original notes: check it (get_notes); Edit > History in Cubase shows the steps";
+						allRestored = false, stopped = true;
+					}
+				}
+				else
+				{ // something else changed during the render: never undo another edit; write the part's notes back
+					try
+					{
+						int before = P::undoStepsRecorded ();
+						writeInto (src);
+						left += (written - undone) + (P::undoStepsRecorded () - before);
+						bool back = V::canonical (readPart ()) == V::canonical (src);
+						pv["restored"] = back ? "rewritten" : "failed";
+						allRestored = allRestored && back;
+						pv["restore_note"] = "the project changed during the render (not by this call): the part's notes were written back instead of undone; "
+						                     "the preview and the restore stay in Cubase's history";
+					}
+					catch (const std::exception& e)
+					{
+						left += written - undone;
+						allRestored = false;
+						pv["restored"] = "failed";
+						pv["restore_note"] = std::string ("could not restore the part: ") + e.what () + ". Undo in Cubase (Edit > History)";
+					}
+					stopped = true;
+				}
+			}
+			fpBase = P::fingerprint (tm);
+			previews.push_back (pv);
+			if (pending)
+				break;
+		}
+		std::string failure;
+		bool cancelled = false;
+		if (pending)
+		{ // reported, not thrown: the steps written and undone in this call must reach the change record as they are
+			try
+			{
+				std::rethrow_exception (pending);
+			}
+			catch (const Cancelled& e)
+			{
+				failure = e.what (), cancelled = true;
+			}
+			catch (const std::exception& e)
+			{
+				failure = e.what ();
+			}
+			catch (...)
+			{
+				failure = "unknown error";
+			}
+		}
+		json out = {{"previews", previews}, {"project", project}, {"revision", revision}, {"part", part["id"]}, {"listen", listen},
+		            {"range", {range["from"], range["to"]}}, {"all_restored", allRestored}, {"history_steps_left", left},
+		            {"undone_in_call", undoneTotal}};
+		if (!failure.empty ())
+			out["error"] = failure, out["cancelled"] = cancelled;
+		if (!overlapping.empty ())
+			out["also_playing"] = {{"parts", overlapping}, {"note", "these parts of the track overlap this one and play in the previews too"}};
+		out["next"] = left == 0 ? "Nothing was changed: each candidate was written, rendered and undone. Listen to the files; apply: <id> with revision " +
+		                              revision + " keeps one (one undo step). Note ids of the part may be new after the undo."
+		                        : "A preview could not be undone safely; see restored. The part holds its original notes.";
 		return out;
 	}
 
@@ -1428,6 +1952,8 @@ static json createVariations (const json& a)
 			cj["same_as_earlier"] = true; // another request gave exactly these notes
 		seen.insert (m.id);
 		cj["diff"] = V::diff (src, m.cand.notes, bars.size (), pos);
+		if (!m.cand.detail.is_null ())
+			cj["detail"] = m.cand.detail;
 		if (m.cand.refused.empty ())
 		{
 			json twins = json::array ();
@@ -1447,14 +1973,20 @@ static json createVariations (const json& a)
 	json lockedOut = json::array ();
 	for (size_t i : V::lockedNotes (src, bars, c))
 		lockedOut.push_back (src[i].id);
-	return {{"source", {{"track", t.value ("name", "")}, {"track_id", t["id"]}, {"part", part["id"]}, {"from", part["start"]}, {"to", part["end"]},
-	                    {"bars", bars.size ()}, {"meter", meter}, {"notes", src.size ()}, {"controller_events", ctlEvents.size ()},
-	                    {"locked_notes", lockedOut}}},
-	        {"revision", revision},
-	        {"candidates", cands},
-	        {"edits", 0},
-	        {"next", "Nothing was changed. To use one: the same call with apply: <candidate id> and revision: " + revision +
-	                     " (one undo step; controllers stay). A candidate's notes start in beats from the part start."}};
+	json out = {{"source", {{"track", t.value ("name", "")}, {"track_id", t["id"]}, {"part", part["id"]}, {"from", part["start"]}, {"to", part["end"]},
+	                        {"bars", bars.size ()}, {"meter", meter}, {"notes", src.size ()}, {"controller_events", ctlEvents.size ()},
+	                        {"locked_notes", lockedOut}, {"muted", partMuted}}},
+	            {"revision", revision},
+	            {"candidates", cands},
+	            {"edits", 0},
+	            {"next", "Nothing was changed. To listen: the same call with preview: [candidate ids] and revision: " + revision +
+	                         " (each is written, rendered and undone). To keep one: apply: <candidate id> with the revision (one undo step; "
+	                         "controllers stay). A candidate's notes start in beats from the part start."}};
+	if (!overlapping.empty ())
+		out["source"]["overlapping_parts"] = overlapping;
+	if (wantsHarmony)
+		out["harmony"] = harmony.report;
+	return out;
 }
 
 //------------------------------------------------------------------------
@@ -2378,26 +2910,34 @@ static std::vector<Tool> makeTools ()
 	              [] (const json& a) { return transferGroove (a); }});
 
 	t.push_back ({"create_variations",
-	              "Propose variations of a MIDI part",
+	              "Propose, hear and keep variations of a MIDI part",
 	              "Variations of one MIDI part, as proposals: the part's notes, controllers, tempo and meter are read and bound "
 	              "to a revision; nothing is changed. Kinds: original, sparse (leave out the weakest onsets first; focus: "
 	              "pitches to make space around, e.g. the snare, within 'step' beats), anticipate (move onsets on a beat, chord "
-	              "changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays) and notes (a "
-	              "candidate the client wrote). amount 0-1 and seed make each repeatable. lock keeps notes as they are "
-	              "(first_of_bar, downbeats, note ids, positions); register and min/max_length limit candidates, which are "
-	              "refused when they break a limit. Each candidate has a stable id and a musical diff (notes moved, added, "
-	              "removed, pitches, onsets, density per bar, velocity), and rhythm_identical_to names takes with the same "
-	              "onsets. apply: <id> with the revision writes that candidate into the part (one undo step; controllers stay); "
-	              "it is refused when the part changed since.",
+	              "changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays), notes (a "
+	              "candidate the client wrote), revoice (new inner voices for the chords: the top and bass notes and locked "
+	              "notes stay exactly, close or open, within 'range', with little movement; harmony: the chord track, else an "
+	              "estimate with the other tracks; an ambiguous estimate stays as played unless 'chords' chooses a reading; "
+	              "detail explains each bar) and combine (a base take with ranges from other takes: earlier entries by index or "
+	              "label, 'original', or a part over the same time by id; ranges as from/to or a bar pattern such as the last "
+	              "beat of every fourth bar; detail lists which bars came from which take and the joins to listen to). amount "
+	              "0-1 and seed make each repeatable. lock keeps notes as they are (first_of_bar, downbeats, note ids, "
+	              "positions); register and min/max_length limit candidates, which are refused when they break a limit. Each "
+	              "candidate has a stable id and a musical diff, and rhythm_identical_to names takes with the same onsets. "
+	              "preview: [ids] with the revision writes each candidate into the part, renders it through the track's own "
+	              "instrument (listen: track or mix) and undoes it, checking the part is as before (nothing is kept). apply: "
+	              "<id> with the revision writes that candidate into the part by its id (one undo step; controllers stay; "
+	              "verified). Both are refused when the part changed since.",
 	              obj ({{"track", kTrack},
 	                    {"part", str ("Part id (from project_overview); or from/to around exactly one MIDI part")},
 	                    {"from", kPos},
 	                    {"to", kPos},
+	                    {"parts", oneOf ({"unmuted", "all"}, "revoice estimates: the other tracks' unmuted parts (default) or all of them")},
 	                    {"variations",
 	                     {{"type", "array"},
 	                      {"description", "Default: original, sparse 0.3, anticipate 0.5"},
-	                      {"items", obj ({{"kind", oneOf ({"original", "sparse", "anticipate", "dynamics", "notes"}, "What to make")},
-	                                      {"label", str ("A name for it")},
+	                      {"items", obj ({{"kind", oneOf ({"original", "sparse", "anticipate", "dynamics", "notes", "revoice", "combine"}, "What to make")},
+	                                      {"label", str ("A name for it (combine refers to it)")},
 	                                      {"amount", number ("0-1 (default 0.5): how much of the part changes")},
 	                                      {"seed", integer ("Default 1: the same seed gives the same result")},
 	                                      {"step", number ("Beats (default 0.5): how much earlier (anticipate), the space around focus notes (sparse)")},
@@ -2406,7 +2946,22 @@ static std::vector<Tool> makeTools ()
 	                                                 {"items", obj ({{"pitch", kPitch}, {"start", number ("Beats from the part start")}, {"pos", kPos},
 	                                                                 {"length", number ("Beats (default 1)")}, {"velocity", integer ("1-127 (default 100)")},
 	                                                                 {"channel", integer ("1-16 (default 1)")}},
-	                                                                {"pitch"})}}}},
+	                                                                {"pitch"})}}},
+	                                      {"voicing", oneOf ({"close", "open"}, "revoice: close (default; within an octave below the top) or open (spread)")},
+	                                      {"keep", {{"type", "array"}, {"items", oneOf ({"top", "bass"}, "")}, {"description", "revoice: outer voices kept exactly (default both)"}}},
+	                                      {"range", obj ({{"low", kPitch}, {"high", kPitch}})},
+	                                      {"chords", {{"type", "array"}, {"description", "revoice: the reading to use, e.g. C6 or Am7/C, from a position (until the next)"},
+	                                                  {"items", obj ({{"chord", str ("Chord name: C, Am7, F#m7b5, Bb/D, C6, Am7/C, Gsus4, Cadd9")}, {"from", kPos}, {"to", kPos}}, {"chord"})}}},
+	                                      {"harmony", oneOf ({"context", "part"}, "revoice estimates: with the other pitched tracks (default) or the part alone")},
+	                                      {"base", {{"type", {"string", "integer"}}, {"description", "combine: the take kept outside the ranges (default 'original')"}}},
+	                                      {"ranges", {{"type", "array"}, {"description", "combine: where another take is used, in order"},
+	                                                  {"items", obj ({{"take", {{"type", {"string", "integer"}}, {"description", "An earlier entry (index or label), 'original' or a MIDI part id"}}},
+	                                                                  {"from", kPos}, {"to", kPos},
+	                                                                  {"every_bars", integer ("Bar pattern: every n-th bar of the part")},
+	                                                                  {"bar", integer ("Bar pattern: the first of them (1 = the part's first bar; default every_bars)")},
+	                                                                  {"beat", {{"type", {"string", "integer"}}, {"description", "Bar pattern: 1-based beat or \"last\" (default)"}}},
+	                                                                  {"beats", number ("Bar pattern: how many beats (default 1)")}},
+	                                                                 {"take"})}}}},
 	                                     {"kind"})}}},
 	                    {"lock",
 	                     obj ({{"first_of_bar", boolean ("Keep the first note(s) of every bar")},
@@ -2416,8 +2971,12 @@ static std::vector<Tool> makeTools ()
 	                    {"register", obj ({{"low", kPitch}, {"high", kPitch}})},
 	                    {"min_length", number ("Beats: shortest note a candidate may have")},
 	                    {"max_length", number ("Beats: longest note a candidate may have")},
+	                    {"preview", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Candidate ids to hear: each is written, rendered and undone"}}},
+	                    {"listen", oneOf ({"track", "mix"}, "preview: this track alone (default) or the whole mix")},
+	                    {"preview_from", kPos},
+	                    {"preview_to", kPos},
 	                    {"apply", str ("A candidate id: write it into the part")},
-	                    {"revision", str ("With apply: the revision of the proposal")}},
+	                    {"revision", str ("With apply or preview: the revision of the proposal")}},
 	                   {"track"}),
 	              {false, false, false},
 	              [] (const json& a) { return createVariations (a); }});
@@ -4398,6 +4957,22 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
 		      }
 	      }}},
+	    {"create_variations", // a preview writes each candidate and undoes it: only what could not be undone stays
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (!out.contains ("previews"))
+			      return;
+		      int left = out.value ("history_steps_left", 0);
+		      rec["undone_in_call"] = out.value ("undone_in_call", 0);
+		      if (left == 0 && out.value ("all_restored", false))
+			      rec = {{"kind", "unchanged"}, {"undo_steps", 0}, {"note", "previews were written, rendered and undone"}};
+		      else
+		      {
+			      rec["kind"] = "undo";
+			      rec["undo_steps"] = left;
+			      rec["note"] = "a preview could not be undone safely: its write and the restore stay in Cubase's history";
+		      }
+	      }}},
 	    {"import_audio", // Cubase's CreateTracks service records one undo step (checked with Cubase 16.0.5); the
 	                     // counter only sees the extension's own transactions
 	     {nullptr,
@@ -4453,7 +5028,7 @@ static bool changesProject (const Tool& t, const json& a)
 		return false;
 	if (t.name == "revert_changes" && !flagArg (a, "confirm"))
 		return false;
-	if (t.name == "create_variations" && !a.contains ("apply")) // a proposal only reads
+	if (t.name == "create_variations" && !a.contains ("apply") && !a.contains ("preview")) // a proposal only reads; a preview writes and undoes
 		return false;
 	return true;
 }
@@ -4655,6 +5230,9 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	{
 		r.recovery = res.structured.value ("recovery", json::object ());
 		// steps Cubase records that the extension's counter does not see (import_audio: Cubase's CreateTracks service)
+		// steps the call took back itself (create_variations previews) are not in Cubase's history any more
+		if (r.recovery.contains ("undone_in_call") && r.recovery["undone_in_call"].is_number_integer ())
+			r.undo = std::max (0, r.undo - r.recovery["undone_in_call"].get<int> ());
 		if (r.recovery.contains ("undo_steps") && r.recovery["undo_steps"].is_number_integer ())
 			r.undo = std::max (r.undo, r.recovery["undo_steps"].get<int> ());
 		if (!r.recovery.is_object ())

@@ -59,6 +59,7 @@ struct Candidate
 	std::vector<Note> notes;
 	std::vector<std::string> refused; // why it cannot be used (empty: usable)
 	std::vector<std::string> notes_;  // remarks that do not refuse it
+	nlohmann::json detail;            // what a kind explains on top of the diff (revoice: per bar; combine: sources, joins)
 };
 
 constexpr double kEps = 1e-4;
@@ -92,6 +93,13 @@ inline std::string hex (uint64_t h, int digits = 12)
 	for (int i = digits - 1; i >= 0; --i)
 		out += d[(h >> (4 * i)) & 15];
 	return out;
+}
+
+/** a pitch as Cubase names it: 60 = C3 */
+inline std::string pitchLabel (int p)
+{
+	static const char* n[] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
+	return n[((p % 12) + 12) % 12] + std::to_string (p / 12 - 2);
 }
 
 inline long ticks (double beats) { return std::lround (beats * 480); } // Cubase's resolution: 480 per quarter

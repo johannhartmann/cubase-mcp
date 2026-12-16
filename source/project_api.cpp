@@ -1357,7 +1357,20 @@ json writeNotes (const json& args, const TimeMap& tm)
 			}
 		}
 		bool created = false;
-		FUnknown* part = targetPart (s, t, startS, rangeEndB, tm, created);
+		FUnknown* part = nullptr;
+		const std::string only = args.value ("_part", std::string ()); // an explicit part: never one found by position
+		if (!only.empty ())
+		{
+			for (auto p : midiParts (t))
+				if (idOf ("prt_", p->po) == only)
+					part = p->po;
+			if (!part)
+				throw std::runtime_error ("part " + only + " is not on '" + Session::name (t.po) + "' any more (deleted or recreated); nothing was changed");
+			if (std::fabs (Session::start (part, tctx) - startS) > 0.002) // positions in the overview are rounded to the ms
+				throw std::runtime_error ("part " + only + " moved (it starts at " + tm.format (Session::start (part, tctx)) + "); nothing was changed");
+		}
+		else
+			part = targetPart (s, t, startS, rangeEndB, tm, created);
 		const double partStart = Session::start (part, tctx);
 		// the target part grows to hold its notes (and the range), never over the next part: a note goes into the
 		// part its start is in, and one that starts in no part at all is refused (it would not play)
@@ -1381,6 +1394,8 @@ json writeNotes (const json& args, const TimeMap& tm)
 				needEndB = std::max (needEndB, tm.secondsToBeats (d.end));
 				continue;
 			}
+			if (!only.empty ())
+				throw std::runtime_error ("a note at " + tm.format (d.start) + " is outside part " + only + "; nothing was changed");
 			if (FUnknown* other = containing (d.start))
 				home[i] = other;
 			else
@@ -1394,14 +1409,16 @@ json writeNotes (const json& args, const TimeMap& tm)
 		if (Session::end (part, tctx) < newEnd - 1e-9)
 			e.setEnd (part, tctx, newEnd);
 		int removed = 0;
-		if (mode == "replace") // every part of the track: the range may cross parts
+		if (mode == "replace") // every part of the track: the range may cross parts (with _part: that part only)
 			for (auto p : midiParts (t))
 			{
+				if (!only.empty () && p->po != part)
+					continue;
 				auto c = partCtx (s, p->po, &t);
 				for (auto n : notesOf (p->po))
 				{
 					auto d = readNote (n, c);
-					if (d.start >= startS - 1e-9 && d.start < rangeEndS - 1e-9)
+					if (d.start >= (only.empty () ? startS : std::min (startS, partStart)) - 1e-9 && d.start < rangeEndS - 1e-9)
 					{
 						e.remove (c.ctx, n);
 						++removed;

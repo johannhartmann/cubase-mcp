@@ -35,7 +35,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`analyze_harmony`](#analyze_harmony) | Chords and key from the notes | read-only, idempotent |
 | [`analyze_timing`](#analyze_timing) | Timing and velocity of a passage | read-only, idempotent |
 | [`transfer_groove`](#transfer_groove) | Make notes follow another track's groove |  |
-| [`create_variations`](#create_variations) | Propose variations of a MIDI part |  |
+| [`create_variations`](#create_variations) | Propose, hear and keep variations of a MIDI part |  |
 | [`begin_changes`](#begin_changes) | Start a named change set | idempotent |
 | [`end_changes`](#end_changes) | Finish the change set | idempotent |
 | [`list_changes`](#list_changes) | What was changed | read-only, idempotent |
@@ -250,28 +250,40 @@ Move the notes of a MIDI track (or only the given note ids, or [from, to)) towar
 
 ## create_variations
 
-**Propose variations of a MIDI part**
+**Propose, hear and keep variations of a MIDI part**
 
-Variations of one MIDI part, as proposals: the part's notes, controllers, tempo and meter are read and bound to a revision; nothing is changed. Kinds: original, sparse (leave out the weakest onsets first; focus: pitches to make space around, e.g. the snare, within 'step' beats), anticipate (move onsets on a beat, chord changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays) and notes (a candidate the client wrote). amount 0-1 and seed make each repeatable. lock keeps notes as they are (first_of_bar, downbeats, note ids, positions); register and min/max_length limit candidates, which are refused when they break a limit. Each candidate has a stable id and a musical diff (notes moved, added, removed, pitches, onsets, density per bar, velocity), and rhythm_identical_to names takes with the same onsets. apply: <id> with the revision writes that candidate into the part (one undo step; controllers stay); it is refused when the part changed since.
+Variations of one MIDI part, as proposals: the part's notes, controllers, tempo and meter are read and bound to a revision; nothing is changed. Kinds: original, sparse (leave out the weakest onsets first; focus: pitches to make space around, e.g. the snare, within 'step' beats), anticipate (move onsets on a beat, chord changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays), notes (a candidate the client wrote), revoice (new inner voices for the chords: the top and bass notes and locked notes stay exactly, close or open, within 'range', with little movement; harmony: the chord track, else an estimate with the other tracks; an ambiguous estimate stays as played unless 'chords' chooses a reading; detail explains each bar) and combine (a base take with ranges from other takes: earlier entries by index or label, 'original', or a part over the same time by id; ranges as from/to or a bar pattern such as the last beat of every fourth bar; detail lists which bars came from which take and the joins to listen to). amount 0-1 and seed make each repeatable. lock keeps notes as they are (first_of_bar, downbeats, note ids, positions); register and min/max_length limit candidates, which are refused when they break a limit. Each candidate has a stable id and a musical diff, and rhythm_identical_to names takes with the same onsets. preview: [ids] with the revision writes each candidate into the part, renders it through the track's own instrument (listen: track or mix) and undoes it, checking the part is as before (nothing is kept). apply: <id> with the revision writes that candidate into the part by its id (one undo step; controllers stay; verified). Both are refused when the part changed since.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `apply` | string |  | A candidate id: write it into the part |
 | `from` | number or string |  | Position (format: see instructions) |
+| `listen` | `track` \| `mix` |  | preview: this track alone (default) or the whole mix |
 | `lock` | object |  |  |
 | `max_length` | number |  | Beats: longest note a candidate may have |
 | `min_length` | number |  | Beats: shortest note a candidate may have |
 | `part` | string |  | Part id (from project_overview); or from/to around exactly one MIDI part |
+| `parts` | `unmuted` \| `all` |  | revoice estimates: the other tracks' unmuted parts (default) or all of them |
+| `preview` | array of string |  | Candidate ids to hear: each is written, rendered and undone |
+| `preview_from` | number or string |  | Position (format: see instructions) |
+| `preview_to` | number or string |  | Position (format: see instructions) |
 | `register` | object |  |  |
-| `revision` | string |  | With apply: the revision of the proposal |
+| `revision` | string |  | With apply or preview: the revision of the proposal |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 | `variations` | array of objects |  | Default: original, sparse 0.3, anticipate 0.5 |
 | `variations[].amount` | number |  | 0-1 (default 0.5): how much of the part changes |
+| `variations[].base` | string or integer |  | combine: the take kept outside the ranges (default 'original') |
+| `variations[].chords` | array of objects |  | revoice: the reading to use, e.g. C6 or Am7/C, from a position (until the next) |
+| `variations[].chords[].chord` | string | yes | Chord name: C, Am7, F#m7b5, Bb/D, C6, Am7/C, Gsus4, Cadd9 |
+| `variations[].chords[].from` | number or string |  | Position (format: see instructions) |
+| `variations[].chords[].to` | number or string |  | Position (format: see instructions) |
 | `variations[].focus` | array of ['integer', 'string'] |  | sparse: make space around these pitches |
-| `variations[].kind` | `original` \| `sparse` \| `anticipate` \| `dynamics` \| `notes` | yes | What to make |
-| `variations[].label` | string |  | A name for it |
+| `variations[].harmony` | `context` \| `part` |  | revoice estimates: with the other pitched tracks (default) or the part alone |
+| `variations[].keep` | array of string |  | revoice: outer voices kept exactly (default both) |
+| `variations[].kind` | `original` \| `sparse` \| `anticipate` \| `dynamics` \| `notes` \| `revoice` \| `combine` | yes | What to make |
+| `variations[].label` | string |  | A name for it (combine refers to it) |
 | `variations[].notes` | array of objects |  | kind notes: start (beats from the part start) or pos, pitch, length, velocity, channel |
 | `variations[].notes[].channel` | integer |  | 1-16 (default 1) |
 | `variations[].notes[].length` | number |  | Beats (default 1) |
@@ -279,8 +291,18 @@ Variations of one MIDI part, as proposals: the part's notes, controllers, tempo 
 | `variations[].notes[].pos` | number or string |  | Position (format: see instructions) |
 | `variations[].notes[].start` | number |  | Beats from the part start |
 | `variations[].notes[].velocity` | integer |  | 1-127 (default 100) |
+| `variations[].range` | object |  |  |
+| `variations[].ranges` | array of objects |  | combine: where another take is used, in order |
+| `variations[].ranges[].bar` | integer |  | Bar pattern: the first of them (1 = the part's first bar; default every_bars) |
+| `variations[].ranges[].beat` | string or integer |  | Bar pattern: 1-based beat or "last" (default) |
+| `variations[].ranges[].beats` | number |  | Bar pattern: how many beats (default 1) |
+| `variations[].ranges[].every_bars` | integer |  | Bar pattern: every n-th bar of the part |
+| `variations[].ranges[].from` | number or string |  | Position (format: see instructions) |
+| `variations[].ranges[].take` | string or integer | yes | An earlier entry (index or label), 'original' or a MIDI part id |
+| `variations[].ranges[].to` | number or string |  | Position (format: see instructions) |
 | `variations[].seed` | integer |  | Default 1: the same seed gives the same result |
 | `variations[].step` | number |  | Beats (default 0.5): how much earlier (anticipate), the space around focus notes (sparse) |
+| `variations[].voicing` | `close` \| `open` |  | revoice: close (default; within an octave below the top) or open (spread) |
 
 ## begin_changes
 

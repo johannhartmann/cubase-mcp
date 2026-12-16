@@ -4,6 +4,8 @@
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
 #include "note_selection.h"
+#include "revoice.h"
+#include "takes.h"
 #include "variations.h"
 #include "verified_builds.h"
 #include "window_choice.h"
@@ -345,10 +347,288 @@ static void soundDescriptors ()
 	check ("sounds: silence has no descriptors", !Audio::describeSound (silent).valid && !std::isfinite (Audio::soundDistance (dp, Audio::describeSound (silent))));
 }
 
+//--- revoicing (issue #53) ----------------------------------------------------------------------
+static V::Reading chosen (const std::string& name, double from, double to, const char* source = "chosen")
+{
+	V::Reading r;
+	V::parseChord (name, r);
+	r.start = from, r.end = to, r.source = source;
+	return r;
+}
+
+/** the estimate for each chord onset of a part, as the tool makes it (context: other notes sounding with it) */
+static std::vector<V::Reading> estimates (const std::vector<V::Note>& part, const std::vector<Music::Note>& context, double partLength)
+{
+	std::vector<Music::Note> all = context;
+	for (auto& n : part)
+		all.push_back ({n.pitch, n.start, n.start + n.length, n.velocity, n.channel});
+	std::vector<V::Reading> out;
+	auto gs = V::groups (part);
+	for (size_t i = 0; i < gs.size (); ++i)
+	{
+		double from = part[gs[i].front ()].start, to = i + 1 < gs.size () ? part[gs[i + 1].front ()].start : partLength;
+		out.push_back (V::inferred (Music::chordIn (all, from, to), from, to));
+	}
+	return out;
+}
+
+static bool sameNote (const V::Note& a, const V::Note& b)
+{
+	return a.id == b.id && a.pitch == b.pitch && a.start == b.start && a.length == b.length && a.velocity == b.velocity && a.channel == b.channel;
+}
+
+static const V::Note* byId (const std::vector<V::Note>& n, const std::string& id)
+{
+	for (auto& x : n)
+		if (x.id == id)
+			return &x;
+	return nullptr;
+}
+
+static void revoicing ()
+{
+	auto pos = [] (double b) { return std::to_string (b); };
+	std::vector<V::Bar> bars;
+	for (int b = 0; b < 4; ++b)
+		bars.push_back ({b * 4.0, 4, 1});
+	V::Constraints c;
+	c.partLength = 16;
+	V::RevoiceSpec close;
+
+	V::Reading r;
+	check ("revoice: chord names parse (Am7/C, C6, F#m7b5, Bb/D)", V::parseChord ("Am7/C", r) && r.root == 9 && r.bass == 0 && r.tones.size () == 4 &&
+	       V::parseChord ("C6", r) && r.tones[3] == 9 && V::parseChord ("F#m7b5", r) && r.root == 6 && V::parseChord ("Bb/D", r) && r.bass == 2 && !V::parseChord ("H7", r));
+
+	// a crowded C chord under a vocal: bass C2, inner E3 G3 C4 D4?, top E4; with the outer voices locked
+	std::vector<V::Note> crowd = {{"b", 48, 0, 4, 90, 1}, {"i1", 64, 0, 4, 80, 1}, {"i2", 65, 0, 4, 81, 1}, {"i3", 67, 0, 4, 82, 1}, {"t", 76, 0, 4, 100, 1}};
+	auto rv = V::revoice (close, crowd, bars, c, {chosen ("C", 0, 16)}, pos);
+	V::check (rv, crowd, bars, c, pos);
+	bool tonesOnly = true, between = true, timing = true;
+	std::set<int> pcs, pitches;
+	for (size_t i = 0; i < rv.notes.size (); ++i)
+	{
+		int p = rv.notes[i].pitch;
+		tonesOnly = tonesOnly && (p % 12 == 0 || p % 12 == 4 || p % 12 == 7);
+		between = between && (i == 0 || i == 4 || (p > 48 && p < 76));
+		timing = timing && rv.notes[i].start == crowd[i].start && rv.notes[i].length == crowd[i].length && rv.notes[i].velocity == crowd[i].velocity;
+		pcs.insert (p % 12);
+		pitches.insert (p);
+	}
+	check ("revoice: a crowded C chord gets chord tones only, between the kept bass and top, timing and velocity as played",
+	       rv.refused.empty () && tonesOnly && between && timing && pitches.size () == 5 && pcs.size () == 3 && sameNote (rv.notes[0], crowd[0]) &&
+	           sameNote (rv.notes[4], crowd[4]),
+	       rv.detail.dump ().substr (0, 400));
+	check ("revoice: the bar explanation names the moved voices and the kept outer voices",
+	       rv.detail["voices_moved"].get<int> () >= 1 && rv.detail["bars"][0]["chords"][0]["kept"].size () == 2 && rv.detail["bars"][0]["chords"][0]["source"] == "chosen");
+
+	// inversions: C/E stays in first inversion (the bass is kept), the inner voices cover C and G
+	std::vector<V::Note> inv = {{"b", 52, 0, 4, 90, 1}, {"i1", 53, 0, 4, 80, 1}, {"i2", 55, 0, 4, 80, 1}, {"t", 67, 0, 4, 100, 1}};
+	auto ri = V::revoice (close, inv, bars, c, {chosen ("C/E", 0, 16)}, pos);
+	std::set<int> ipc;
+	for (auto& n : ri.notes)
+		ipc.insert (n.pitch % 12);
+	check ("revoice: an inversion keeps its bass and gets the missing chord tones", ri.notes[0].pitch == 52 && ipc.count (0) && ipc.count (4) && ipc.count (7) &&
+	       ipc.size () == 3, ri.detail.dump ().substr (0, 300));
+
+	// a sustained top line: E4 held over two chords; under it C, then Am; the held note stays, the inner voices below it
+	std::vector<V::Note> held = {{"top", 76, 0, 8, 100, 1}, {"b1", 48, 0, 4, 90, 1}, {"x1", 60, 0, 4, 80, 1}, {"x2", 62, 0, 4, 80, 1},
+	                             {"b2", 45, 4, 4, 90, 1}, {"y1", 59, 4, 4, 80, 1}, {"y2", 62, 4, 4, 80, 1}, {"y3", 65, 4, 4, 80, 1}};
+	auto rh = V::revoice (close, held, bars, c, {chosen ("C", 0, 4), chosen ("Am", 4, 8)}, pos);
+	V::check (rh, held, bars, c, pos);
+	bool below = true, amTones = true;
+	for (size_t i = 5; i < 8; ++i)
+	{
+		below = below && rh.notes[i].pitch < 76 && rh.notes[i].pitch > 45;
+		int pc = rh.notes[i].pitch % 12;
+		amTones = amTones && (pc == 9 || pc == 0 || pc == 4);
+	}
+	check ("revoice: a sustained top line stays exactly and the chord under it stays below it", sameNote (rh.notes[0], held[0]) && below && amTones &&
+	       rh.detail["bars"][1]["chords"][0]["kept"][0].get<std::string> ().find ("held") != std::string::npos,
+	       rh.detail.dump ().substr (0, 500));
+
+	// C6 or Am7/C: the keys play C2 ... C4 over a pad holding E G A; the estimate is ambiguous and nothing moves until a
+	// reading is chosen; C6 wants the third (E), Am7/C the seventh (G)
+	std::vector<V::Note> amb = {{"b", 48, 0, 4, 90, 1}, {"m", 60, 0, 4, 80, 1}, {"t", 72, 0, 4, 100, 1}};
+	std::vector<Music::Note> pad = {{64, 0, 4, 70, 2}, {67, 0, 4, 70, 2}, {69, 0, 4, 70, 2}};
+	auto est = estimates (amb, pad, 16);
+	auto ra = V::revoice (close, amb, bars, c, est, pos);
+	auto& row = ra.detail["bars"][0]["chords"][0];
+	check ("revoice: C6 versus Am7/C is ambiguous and stays as played, with both readings", V::canonical (ra.notes) == V::canonical (amb) &&
+	       row.contains ("readings") && row["readings"].dump ().find ("C6") != std::string::npos && row["readings"].dump ().find ("Am7/C") != std::string::npos,
+	       row.dump ());
+	auto r6 = V::revoice (close, amb, bars, c, V::mergeReadings ({chosen ("C6", 0, 16)}, {}, est), pos);
+	auto r7 = V::revoice (close, amb, bars, c, V::mergeReadings ({chosen ("Am7/C", 0, 16)}, {}, est), pos);
+	check ("revoice: with C6 chosen the free voice is the third, with Am7/C the seventh", r6.notes[1].pitch % 12 == 4 && r7.notes[1].pitch % 12 == 7 &&
+	       r7.detail["bars"][0]["chords"][0]["estimate"] == "C6",
+	       std::to_string (r6.notes[1].pitch) + " " + std::to_string (r7.notes[1].pitch) + " " + r7.detail["bars"][0]["chords"][0].dump ());
+
+	// a modulation: C G | D A (from C major to D major), voiced low and muddy: the estimates follow the new key, the
+	// moved inner voices take F# and C#
+	std::vector<V::Note> mod;
+	int chords[4][5] = {{36, 40, 43, 48, 72}, {31, 35, 38, 43, 71}, {38, 42, 45, 50, 69}, {33, 37, 40, 45, 69}};
+	for (int b = 0; b < 4; ++b)
+		for (int k = 0; k < 5; ++k)
+			mod.push_back ({"m" + std::to_string (b) + std::to_string (k), chords[b][k], b * 4.0, 4, 90, 1});
+	auto rm = V::revoice (close, mod, bars, c, estimates (mod, {}, 16), pos);
+	V::check (rm, mod, bars, c, pos);
+	bool fsharp = false, csharp = false, noNaturals = true;
+	int movedLate = 0;
+	for (size_t i = 10; i < 20; ++i)
+	{
+		movedLate += rm.notes[i].pitch != mod[i].pitch;
+		fsharp = fsharp || (rm.notes[i].pitch % 12 == 6 && rm.notes[i].pitch != mod[i].pitch);
+		csharp = csharp || (rm.notes[i].pitch % 12 == 1 && rm.notes[i].pitch != mod[i].pitch);
+		noNaturals = noNaturals && rm.notes[i].pitch % 12 != 5 && rm.notes[i].pitch % 12 != 0;
+	}
+	check ("revoice: after a modulation the moved voices follow the new key (F#, C#, no F or C)", rm.refused.empty () && movedLate > 0 && fsharp && csharp &&
+	       noNaturals && rm.detail["bars"][2]["chords"][0]["chord"] == "D" && rm.detail["bars"][3]["chords"][0]["chord"] == "A",
+	       rm.detail["bars"].dump ().substr (0, 900));
+
+	// authored harmony that differs from the estimate: the notes say C, the chord track says Am
+	std::vector<V::Note> au = {{"b", 48, 0, 4, 90, 1}, {"i1", 64, 0, 4, 80, 1}, {"i2", 67, 0, 4, 80, 1}, {"t", 76, 0, 4, 100, 1}};
+	auto ae = estimates (au, {}, 4);
+	auto ra2 = V::revoice (close, au, bars, c, V::mergeReadings ({}, {chosen ("Am", 0, 4, "authored")}, ae), pos);
+	bool hasA = false;
+	for (auto& n : ra2.notes)
+		hasA = hasA || n.pitch % 12 == 9;
+	auto& arow = ra2.detail["bars"][0]["chords"][0];
+	check ("revoice: an authored chord wins over the estimate and says what the estimate was", hasA && arow["source"] == "authored" && arow["chord"] == "Am" &&
+	       arow["estimate"] == "C", arow.dump ());
+
+	// an impossible register: two voices, a range of two semitones without two chord tones
+	V::RevoiceSpec narrow;
+	narrow.low = 70, narrow.high = 71;
+	auto rn = V::revoice (narrow, crowd, bars, c, {chosen ("C", 0, 16)}, pos);
+	check ("revoice: an impossible range leaves the chord as played and says why", V::canonical (rn.notes) == V::canonical (crowd) &&
+	       rn.detail["unsatisfied"].get<int> () == 1 && rn.detail["bars"][0]["chords"][0]["unchanged"].get<std::string> ().find ("no room") != std::string::npos,
+	       rn.detail.dump ().substr (0, 300));
+	V::RevoiceSpec upside;
+	upside.low = 80, upside.high = 60;
+	check ("revoice: a range upside down is refused", !V::revoice (upside, crowd, bars, c, {chosen ("C", 0, 16)}, pos).refused.empty ());
+
+	// locked notes stay identical: an inner voice by id, the outer voices, every one of them in every field
+	V::Constraints lc = c;
+	lc.lockIds = {"i2"};
+	auto rl = V::revoice (close, crowd, bars, lc, {chosen ("C", 0, 16)}, pos);
+	V::check (rl, crowd, bars, lc, pos);
+	check ("revoice: locked notes remain identical (id, pitch, start, length, velocity, channel)", rl.refused.empty () && sameNote (*byId (rl.notes, "i2"), crowd[2]) &&
+	       sameNote (*byId (rl.notes, "b"), crowd[0]) && sameNote (*byId (rl.notes, "t"), crowd[4]) && rl.detail["retained"]["locked_notes"] == 1,
+	       rl.detail.dump ().substr (0, 300));
+	V::RevoiceSpec open;
+	open.voicing = "open";
+	auto ro = V::revoice (open, crowd, bars, c, {chosen ("C", 0, 16)}, pos);
+	int span = 0;
+	for (size_t i = 1; i < 4; ++i)
+		span = std::max (span, 76 - ro.notes[i].pitch);
+	check ("revoice: open spreads the inner voices over more than an octave below the top", ro.refused.empty () && span > 12, std::to_string (span));
+	// minimal movement: the same chord twice in a row gets the same voicing
+	std::vector<V::Note> twice = crowd;
+	for (auto n : crowd)
+		n.id += "2", n.start = 4, twice.push_back (n);
+	auto rt = V::revoice (close, twice, bars, c, {chosen ("C", 0, 16)}, pos);
+	bool same = true;
+	for (size_t i = 0; i < 5; ++i)
+		same = same && rt.notes[i].pitch == rt.notes[i + 5].pitch;
+	check ("revoice: a repeated chord keeps its voicing (no needless movement)", same);
+}
+
+//--- combining takes (issue #52) ----------------------------------------------------------------
+static bool cleanTake (const std::vector<V::Note>& n, std::string& why)
+{
+	for (size_t i = 0; i < n.size (); ++i)
+	{
+		if (!(n[i].length > 0))
+			return why = "a note without length", false;
+		for (size_t j = 0; j < n.size (); ++j)
+			if (i != j && n[i].pitch == n[j].pitch && n[i].channel == n[j].channel && n[i].start <= n[j].start && n[j].start < n[i].start + n[i].length - 1e-9)
+				return why = "the same pitch twice at " + std::to_string (n[j].start), false;
+	}
+	return true;
+}
+
+static void combining ()
+{
+	auto pos = [] (double b) { return std::to_string (b); };
+	std::vector<V::Bar> bars;
+	for (int b = 0; b < 8; ++b)
+		bars.push_back ({b * 4.0, 4, 1});
+	auto keys = demoChorus ("keys");
+	V::Donor B {"B", keys}, C {"C", {}};
+	for (auto n : keys) // take C: the same chords an octave up, and a pickup into bar 5 that holds into it
+		n.id = "", n.pitch += 12, C.notes.push_back (n);
+	C.notes.push_back ({"", 69, 15.5, 1.0, 95, 1}); // A3 pickup, held over the bar line
+	B.notes.push_back ({"held", 69, 12, 4, 80, 1});  // B holds A3 through bar 4
+	const auto bCopy = V::canonical (B.notes), cCopy = V::canonical (C.notes);
+
+	auto last4 = V::barPattern (bars, 4, 4, 0, 1);
+	check ("combine: 'the last beat of every fourth bar' is beat 4 of bars 4 and 8", last4.size () == 2 && last4[0].first == 15 && last4[0].second == 16 &&
+	       last4[1].first == 31);
+	std::vector<V::TakeRange> ranges;
+	for (auto& [f, t] : last4)
+		ranges.push_back ({f, t, 0, "C"});
+	auto k = V::combine (B, {C}, ranges, bars, 32, {}, pos);
+	std::string why;
+	check ("combine: B with the last beat of every fourth bar from C has no double trigger and no hanging note", k.refused.empty () && cleanTake (k.notes, why), why);
+	check ("combine: the parent takes are not changed", V::canonical (B.notes) == bCopy && V::canonical (C.notes) == cCopy);
+	int fromC = 0, outside = 0;
+	for (auto& n : k.notes)
+	{
+		bool inRange = (n.start >= 15 && n.start < 16) || (n.start >= 31 && n.start < 32);
+		fromC += inRange;
+		outside += !inRange && n.pitch > 72;
+	}
+	check ("combine: only notes starting in the ranges come from C", fromC == 1 && outside == 0, std::to_string (fromC));
+	const V::Note* heldNote = byId (k.notes, "held");
+	check ("combine: a note sustained into a range ends where the same pitch starts from the other take", heldNote && heldNote->length == 3.5,
+	       heldNote ? std::to_string (heldNote->length) : "missing");
+	auto& j0 = k.detail["joins"][0];
+	check ("combine: the joins are listed with a loop range and what to listen for", k.detail["joins"].size () == 3 && j0["from_take"] == "B" &&
+	       j0["to_take"] == "C" && j0.contains ("check") && j0["loop"].size () == 2,
+	       k.detail["joins"].dump ().substr (0, 500));
+	// the pickup: C's A3 at 15.5 holds into bar 5 and ends where B plays A3 again at 16
+	V::Donor B2 = B;
+	B2.notes.push_back ({"down", 69, 16, 1, 90, 1});
+	auto k2 = V::combine (B2, {C}, {{15, 16, 0, "C"}}, bars, 32, {}, pos);
+	const V::Note* pickup = nullptr;
+	for (auto& n : k2.notes)
+		if (n.start == 15.5)
+			pickup = &n;
+	check ("combine: a pickup before the chorus ends where the chorus plays its pitch (no double trigger)", pickup && pickup->length == 0.5 && cleanTake (k2.notes, why),
+	       pickup ? std::to_string (pickup->length) : why);
+	check ("combine: the bars are attributed to their takes", k.detail["bars_from_other_takes"].size () == 2 && k.detail["bars_from_other_takes"][0]["takes"].size () == 2);
+
+	// a meter change: 4/4, 3/4, 4/4: the last beat of the 3/4 bar is its third beat
+	std::vector<V::Bar> mixed = {{0, 4, 1}, {4, 3, 1}, {7, 4, 1}};
+	auto lm = V::barPattern (mixed, 2, 2, 0, 1);
+	check ("combine: across a meter change the last beat of a 3/4 bar is beat 3", lm.size () == 1 && lm[0].first == 6 && lm[0].second == 7);
+
+	// an empty donor passage: the range becomes rests and says so
+	V::Donor E {"E", {{"", 60, 0, 1, 90, 1}}};
+	auto ke = V::combine (B, {E}, {{4, 8, 0, "E"}}, bars, 32, {}, pos);
+	int inBar2 = 0;
+	for (auto& n : ke.notes)
+		inBar2 += n.start >= 4 && n.start < 8;
+	check ("combine: an empty passage of the donor becomes rests and is flagged", inBar2 == 0 && ke.detail["ranges"][0].contains ("empty"));
+
+	// the sustain pedal down at a join is flagged; controllers are never combined
+	std::vector<V::Control> pedal = {{14, "cc", 64, 127}};
+	auto kp = V::combine (B, {C}, {{15, 16, 0, "C"}}, bars, 32, pedal, pos);
+	check ("combine: the sustain pedal held across a join is flagged", kp.detail["joins"][0]["check"].dump ().find ("pedal") != std::string::npos);
+
+	// requests that cannot be combined are explained before anything is made
+	auto bad = V::combine (B, {C}, {{4, 9, 0, "C"}, {8, 12, 0, "C"}, {30, 40, 0, "C"}, {2, 3, 5, "X"}}, bars, 32, {}, pos);
+	check ("combine: overlapping, out-of-bounds and unknown ranges are refused with reasons", bad.refused.size () == 3, std::to_string (bad.refused.size ()));
+	V::Donor part {"prt_x", {}};
+	part.from = 8, part.to = 16;
+	check ("combine: a range outside the donor part is refused", V::combine (B, {part}, {{4, 8, 0, "prt_x"}}, bars, 32, {}, pos).refused.size () == 1);
+}
+
 int main ()
 {
 	soundDescriptors ();
 	variations ();
+	revoicing ();
+	combining ();
 	bandOverlap ();
 	verifiedBuilds ();
 	windowChoice ();
