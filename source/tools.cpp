@@ -5,6 +5,8 @@
 #include "compat.h"
 #include "abi_resolver.h"
 #include "audio_analysis.h"
+#include "delivery.h"
+#include "review.h"
 #include "music_analysis.h"
 #include "note_selection.h"
 #include "revoice.h"
@@ -19,6 +21,12 @@
 #include "listening.h"
 
 #include <fstream>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <crt_externs.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <libproc.h>
@@ -3530,6 +3538,1129 @@ static json compareReference (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Song form against a reference (issue #65)
+//------------------------------------------------------------------------
+static std::string seconds (double s);
+/** [{name, from, to}] in seconds of a file */
+static std::vector<Audio::Segment> fileSections (const json& v, const char* what, double fileSeconds_)
+{
+	std::vector<Audio::Segment> out;
+	if (!v.is_array ())
+		throw std::runtime_error (std::string (what) + ": a list of {name, from, to} (seconds in the file)");
+	for (auto& s : v)
+	{
+		if (!s.is_object () || !s.contains ("from") || !s.contains ("to"))
+			throw std::runtime_error (std::string (what) + ": every section has 'from' and 'to' (seconds in the file), got " + s.dump ());
+		double a = fileSeconds (s["from"], what), e = fileSeconds (s["to"], what);
+		if (e <= a || a < 0 || a >= fileSeconds_)
+			throw std::runtime_error (std::string (what) + ": section " + s.dump () + " is empty or outside the file (" + std::to_string ((int)fileSeconds_) + " s)");
+		out.push_back ({a, std::min (e, fileSeconds_), s.value ("name", "")});
+	}
+	std::sort (out.begin (), out.end (), [] (auto& x, auto& y) { return x.from < y.from; });
+	for (size_t i = 1; i < out.size (); ++i)
+		if (out[i].from < out[i - 1].to - 1e-6)
+			throw std::runtime_error (std::string (what) + ": sections overlap ('" + out[i - 1].label + "' and '" + out[i].label + "')");
+	return out;
+}
+
+/** bar number of a formatted position "17.1.1.0" */
+static double barNumberOf (const std::string& pos) { return std::atof (pos.c_str ()); }
+
+static json compareStructure (const json& a)
+{
+	std::string refPath = a.value ("reference", "");
+	if (refPath.empty ())
+		throw std::runtime_error ("'reference': the path of the reference file (WAV or AIFF)");
+	Audio::Buffer ref = Audio::read (refPath);
+	Audio::FormOptions ro;
+	ro.bpm = a.value ("reference_bpm", 0.0);
+	ro.beatsPerBar = a.value ("reference_beats_per_bar", 4.0);
+	if (a.contains ("reference_first_bar"))
+		ro.downbeat = fileSeconds (a["reference_first_bar"], "reference_first_bar");
+	if (ro.bpm < 0 || ro.bpm > 400 || ro.beatsPerBar < 1 || ro.beatsPerBar > 32)
+		throw std::runtime_error ("reference_bpm: 20..400; reference_beats_per_bar: 1..32");
+	if (a.contains ("reference_sections"))
+		ro.sections = fileSections (a["reference_sections"], "reference_sections", ref.seconds ());
+	throwIfCancelled ();
+
+	json out;
+	Audio::Buffer mix;
+	Audio::FormOptions mo;
+	std::optional<P::TimeMap> tm;
+	double projectFrom = 0;
+	if (a.contains ("file"))
+	{
+		mix = Audio::read (a["file"].get<std::string> ());
+		mo.bpm = a.value ("bpm", 0.0);
+		if (a.contains ("sections"))
+			mo.sections = fileSections (a["sections"], "sections", mix.seconds ());
+		out["project"] = {{"file", a["file"]}};
+	}
+	else
+	{
+		if (a.contains ("sections") || a.contains ("bpm"))
+			throw std::runtime_error ("'sections' and 'bpm' describe a 'file'; for the project, the cycle markers are the sections");
+		tm = timeMap ();
+		json markers = P::getMarkers (*tm).value ("markers", json::array ());
+		std::vector<std::pair<double, double>> cycles;
+		std::vector<std::string> names;
+		for (auto& m : markers)
+			if (m.value ("type", "") == "cycle" && m.contains ("end"))
+			{
+				cycles.push_back ({tm->parsePosition (m["pos"]), tm->parsePosition (m["end"])});
+				names.push_back (m.value ("name", ""));
+			}
+		json ra = a;
+		if (!a.contains ("from") && !a.contains ("to") && !cycles.empty ())
+		{ // the song: from the first section to the end of the last
+			double s0 = 1e18, s1 = 0;
+			for (auto& [x, y] : cycles)
+				s0 = std::min (s0, x), s1 = std::max (s1, y);
+			ra["from"] = seconds (s0);
+			ra["to"] = seconds (s1);
+		}
+		auto r = renderMix (ra, *tm, "wav");
+		mix = Audio::read (r.file);
+		projectFrom = r.from;
+		out["project"] = {{"file", r.file}, {"from", tm->format (r.from)}, {"to", tm->format (r.to)}};
+		if (!r.tracks.is_null ())
+			out["project"]["tracks"] = r.tracks;
+		for (size_t i = 0; i < cycles.size (); ++i)
+		{
+			double x = std::max (cycles[i].first, r.from), y = std::min (cycles[i].second, r.to);
+			if (y - x > 0.05)
+				mo.sections.push_back ({x - r.from, y - r.from, names[i]});
+		}
+		std::sort (mo.sections.begin (), mo.sections.end (), [] (auto& x, auto& y) { return x.from < y.from; });
+		for (size_t i = 1; i < mo.sections.size (); ++i) // overlapping cycle markers: the later one starts where the earlier ends
+			mo.sections[i].from = std::max (mo.sections[i].from, mo.sections[i - 1].to);
+		mo.sections.erase (std::remove_if (mo.sections.begin (), mo.sections.end (), [] (auto& s) { return s.to - s.from < 0.05; }), mo.sections.end ());
+		mo.sectionSource = "markers";
+		// bar lines of the time map, as seconds in the render
+		double b = tm->barStartBeats (std::round (tm->secondsToBeats (r.from) * 480.0) / 480.0);
+		if (tm->beatsToSeconds (b) < r.from - 1e-6)
+			b += tm->barLengthBeats (b);
+		mo.barNumber0 = barNumberOf (tm->format (tm->beatsToSeconds (b)));
+		for (int guard = 0; tm->beatsToSeconds (b) < r.to - 1e-6 && guard < 20000; ++guard)
+		{
+			mo.barStarts.push_back (tm->beatsToSeconds (b) - r.from);
+			b += tm->barLengthBeats (b);
+		}
+		P::TimeMap map = *tm;
+		mo.position = [map, from = r.from] (double s) { return map.format (from + s); };
+	}
+	throwIfCancelled ();
+	Audio::Form rf = Audio::form (ref, ro);
+	throwIfCancelled ();
+	Audio::Form mf = Audio::form (mix, mo);
+	Audio::matchRepeats (rf, mf);
+	if (tm && !mf.sections.empty ())
+	{
+		double bpm = 0; // the project's tempo at the start, for the tempo comparison
+		double b0 = tm->secondsToBeats (projectFrom);
+		bpm = 60.0 / (tm->beatsToSeconds (b0 + 1) - tm->beatsToSeconds (b0));
+		mf.bpm = std::round (bpm * 10) / 10;
+	}
+	out["reference"] = Audio::formJson (rf);
+	out["reference"]["file"] = refPath;
+	json pj = Audio::formJson (mf);
+	pj.update (out["project"]);
+	out["project"] = pj;
+	json cmp = Audio::compareForms (rf, mf);
+
+	// --- the proposal in project terms: ranges, the parts there, and the calls that would do it (not made) ------
+	if (tm && cmp.value ("comparable", false))
+	{
+		json tracks = P::overview (*tm).value ("tracks", json::array ());
+		auto range = [&] (size_t j) { return std::make_pair (projectFrom + mf.sections[j].from, projectFrom + mf.sections[j].to); };
+		auto partsIn = [&] (double x, double y, bool crossingOnly) {
+			json list = json::array ();
+			for (auto& t : tracks)
+				for (auto& p : t.value ("parts", json::array ()))
+				{
+					double s = p.value ("start_s", 0.0), e = p.value ("end_s", 0.0);
+					bool inside = s < y - 1e-6 && e > x + 1e-6;
+					bool crossing = (s < x - 1e-6 && e > x + 1e-6) || (s < y - 1e-6 && e > y + 1e-6);
+					if (crossingOnly ? crossing : inside)
+						list.push_back ({{"id", p["id"]}, {"track", t.value ("name", "")}, {"start", p["start"]}, {"end", p["end"]}});
+				}
+			return list;
+		};
+		auto barsBack = [&] (double endS, double nBars) { // the position nBars before a bar line
+			double b = tm->secondsToBeats (endS);
+			for (int k = 0; k < (int)std::lround (nBars); ++k)
+				b = tm->barStartBeats (b - 1e-6);
+			return tm->beatsToSeconds (b);
+		};
+		auto isLowTrack = [] (const std::string& name) {
+			std::string l;
+			for (char c : name)
+				l += (char)std::tolower ((unsigned char)c);
+			for (const char* k : {"bass", "sub", "808", "kick", "bd"})
+				if (l.find (k) != std::string::npos)
+					return true;
+			return false;
+		};
+		for (auto& p : cmp["proposal"])
+		{
+			std::string kind = p.value ("kind", "");
+			if (p.contains ("project_section") && (kind == "shorten" || kind == "omit"))
+			{
+				size_t j = p["project_section"];
+				auto [x, y] = range (j);
+				double cutFrom = kind == "omit" ? x : barsBack (y, p.value ("project_bars", 0.0) - p.value ("reference_bars", 0.0));
+				if (kind == "shorten" && !p.contains ("project_bars"))
+					cutFrom = y - (p.value ("project_seconds", 0.0) - p.value ("reference_seconds", 0.0));
+				p["range"] = {{"from", tm->format (cutFrom)}, {"to", tm->format (y)}};
+				p["would_call"] = {{"tool", "edit_time"}, {"arguments", {{"action", "delete"}, {"from", tm->format (cutFrom)}, {"to", tm->format (y)}}}};
+				p["at_risk"] = {{"removed_parts", partsIn (cutFrom, y, false)}, {"split_parts", partsIn (cutFrom, y, true)},
+				                {"moves_earlier", "everything after " + tm->format (y) + ", markers included"}};
+			}
+			else if (kind == "lengthen" && p.contains ("project_section"))
+			{
+				size_t j = p["project_section"];
+				auto [x, y] = range (j);
+				p["range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				p["how"] = "insert time at the end of the section, then copy its last bars there (edit_time insert, edit_arrangement copy)";
+				p["at_risk"] = {{"split_parts", partsIn (y, y, true)}, {"moves_later", "everything after " + tm->format (y)}};
+			}
+			else if (kind == "repeat")
+			{
+				json like = p.value ("repeat_project_section", json ());
+				if (!like.is_number ())
+					continue;
+				auto [x, y] = range (like.get<size_t> ());
+				double at = p["insert_before_project_section"].is_number () ? range (p["insert_before_project_section"].get<size_t> ()).first : projectFrom + mf.seconds;
+				p["repeat_range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				p["insert_at"] = tm->format (at);
+				p["parts_to_copy"] = partsIn (x, y, false);
+				p["would_call"] = json::array ({{{"tool", "edit_time"}, {"arguments", {{"action", "insert"}, {"from", tm->format (at)}, {"to", tm->format (at + (y - x))}}}},
+				                                {{"tool", "edit_arrangement"}, {"arguments", {{"op", "copy"}, {"to", tm->format (at)}, {"ids", "the ids of parts_to_copy"}}}}});
+				p["at_risk"] = {{"split_parts", partsIn (at, at, true)}, {"moves_later", "everything after " + tm->format (at)},
+				                {"note", "inserting time keeps tempo changes where they are in bars; parts crossing the insert point are split"}};
+			}
+			else if (kind == "delay_low_end" || kind == "earlier_low_end")
+			{
+				size_t f0 = p["from_project_section"], u = p["until_project_section"];
+				double x = range (f0).first, y = range (std::min (u, mf.sections.size () - 1)).first;
+				if (kind == "earlier_low_end")
+					y = range (u).first;
+				json parts = json::array ();
+				for (auto& t : tracks)
+					if (isLowTrack (t.value ("name", "")))
+						for (auto& q : t.value ("parts", json::array ()))
+							if (q.value ("start_s", 0.0) < y - 1e-6 && q.value ("end_s", 0.0) > x + 1e-6)
+								parts.push_back ({{"id", q["id"]}, {"track", t.value ("name", "")}, {"start", q["start"]}, {"end", q["end"]}, {"muted", q.value ("muted", false)}});
+				p["range"] = {{"from", tm->format (x)}, {"to", tm->format (y)}};
+				if (kind == "delay_low_end")
+				{
+					p["low_parts_by_name"] = parts;
+					if (parts.empty ())
+						p["note"] = "no track is named like a bass or kick (bass, sub, 808, kick): choose the tracks";
+					else
+						p["would_call"] = {{"tool", "update_events"}, {"arguments", {{"changes", "[{id, muted: true}] for low_parts_by_name inside the range"}}}},
+						p["note"] = "tracks chosen by name only; muting is reversible, parts crossing the range need a split first";
+				}
+				else
+					p["note"] = "the project has no low end in this range yet: new material or copies of later bass parts would be needed";
+			}
+		}
+	}
+	out["comparison"] = cmp;
+	out["note"] = "Measured values and inferred ones (tempo, boundaries, roles) are kept apart, with confidence. Nothing was "
+	              "changed: the proposal only names the calls that would do it. The reference file is only read.";
+	return out;
+}
+
+//------------------------------------------------------------------------
+// Delivery sets (issue #66): named versions written outside the render cache, measured, with codec previews
+//------------------------------------------------------------------------
+struct ProcessResult
+{
+	int status = -1;     // exit status, -1: could not start or was stopped
+	std::string output;  // stderr and stdout (cut)
+	bool timedOut = false;
+};
+
+/** Runs a program outside the Cubase process (posix_spawn), waits up to timeoutS; a cancelled call stops it. */
+static ProcessResult runProcess (const std::vector<std::string>& argv, double timeoutS)
+{
+	ProcessResult r;
+	char tmpl[] = "/tmp/cubase-mcp-proc-XXXXXX";
+	int fd = mkstemp (tmpl);
+	if (fd < 0)
+	{
+		r.output = "cannot create a temporary file";
+		return r;
+	}
+	posix_spawn_file_actions_t fa;
+	posix_spawn_file_actions_init (&fa);
+	posix_spawn_file_actions_adddup2 (&fa, fd, 1);
+	posix_spawn_file_actions_adddup2 (&fa, fd, 2);
+	posix_spawn_file_actions_addopen (&fa, 0, "/dev/null", O_RDONLY, 0);
+	std::vector<char*> args;
+	for (auto& a : argv)
+		args.push_back (const_cast<char*> (a.c_str ()));
+	args.push_back (nullptr);
+	pid_t pid = 0;
+	int rc = posix_spawn (&pid, argv[0].c_str (), &fa, nullptr, args.data (), *_NSGetEnviron ()); // a bundle has no 'environ'
+	posix_spawn_file_actions_destroy (&fa);
+	if (rc != 0)
+	{
+		close (fd);
+		unlink (tmpl);
+		r.output = std::string ("cannot start ") + argv[0] + ": " + strerror (rc);
+		return r;
+	}
+	auto start = std::chrono::steady_clock::now ();
+	int st = 0;
+	bool stopped = false;
+	while (true)
+	{
+		pid_t w = waitpid (pid, &st, WNOHANG);
+		if (w == pid)
+			break;
+		if (w < 0)
+		{
+			stopped = true;
+			break;
+		}
+		bool late = std::chrono::duration<double> (std::chrono::steady_clock::now () - start).count () > timeoutS;
+		if (late || (tCall && tCall->cancelled))
+		{
+			kill (pid, SIGKILL);
+			waitpid (pid, &st, 0);
+			r.timedOut = late;
+			stopped = true;
+			break;
+		}
+		std::this_thread::sleep_for (std::chrono::milliseconds (40));
+	}
+	char buf[2048];
+	lseek (fd, 0, SEEK_SET);
+	ssize_t n = read (fd, buf, sizeof (buf) - 1);
+	r.output = n > 0 ? std::string (buf, (size_t)n) : "";
+	while (!r.output.empty () && (r.output.back () == '\n' || r.output.back () == ' '))
+		r.output.pop_back ();
+	close (fd);
+	unlink (tmpl);
+	r.status = stopped ? -1 : (WIFEXITED (st) ? WEXITSTATUS (st) : -1);
+	return r;
+}
+
+struct Codec
+{
+	const char *name, *fileType, *dataFormat, *ext;
+	int bitrate;
+};
+static const Codec kCodecs[] = {{"aac", "m4af", "aac", "m4a", 256000}, {"mp3", "MPG3", ".mp3", "mp3", 320000}, {"opus", "caff", "opus", "caf", 160000}};
+
+static std::string afconvertPath ()
+{
+	const char* env = getenv ("CUBASE_MCP_AFCONVERT"); // tests: a missing encoder
+	return env && *env ? env : "/usr/bin/afconvert";
+}
+
+/** Encodes one verified WAV to each codec (afconvert, its own process), decodes it again and compares with the PCM
+ *  source. The source is only read; previews go to previewDir, decoded copies to a temporary folder. */
+static json codecPreviews (const std::string& wav, const Audio::Buffer& src, const json& srcResult, const json& codecs, const std::string& previewDir)
+{
+	namespace fs = std::filesystem;
+	json out = json::array ();
+	std::error_code ec;
+	fs::create_directories (previewDir, ec);
+	std::string conv = afconvertPath ();
+	bool haveConv = access (conv.c_str (), X_OK) == 0;
+	for (auto& c : codecs)
+	{
+		std::string want = c.is_string () ? c.get<std::string> () : "";
+		const Codec* k = nullptr;
+		for (auto& x : kCodecs)
+			if (want == x.name)
+				k = &x;
+		json one = {{"codec", want}};
+		if (!k)
+		{
+			one["available"] = false, one["why"] = "unknown codec (aac, mp3 or opus)";
+			out.push_back (one);
+			continue;
+		}
+		if (!haveConv)
+		{
+			one["available"] = false, one["why"] = "no encoder: " + conv + " is missing (it ships with macOS)";
+			out.push_back (one);
+			continue;
+		}
+		throwIfCancelled ();
+		fs::path dst = fs::path (previewDir) / (fs::path (wav).stem ().string () + "." + k->ext);
+		fs::path tmp = fs::path (previewDir) / (".encoding-" + fs::path (wav).stem ().string () + "." + k->ext);
+		fs::remove (tmp, ec);
+		ProcessResult enc;
+		int kbps = k->bitrate;
+		for (int rate : {k->bitrate, k->bitrate * 3 / 4, k->bitrate / 2, k->bitrate / 4}) // low sample rates take lower bit rates
+		{
+			fs::remove (tmp, ec);
+			enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.string ()}, 600);
+			throwIfCancelled ();
+			kbps = rate;
+			if (enc.status == 0 || enc.timedOut || enc.output.find ("fmt?") != std::string::npos)
+				break; // done, or this format cannot be written at all
+		}
+		if (enc.status != 0 || !fs::exists (tmp, ec) || fs::file_size (tmp, ec) == 0)
+		{
+			fs::remove (tmp, ec);
+			one["available"] = false;
+			one["why"] = enc.timedOut ? "the encoder took longer than 10 minutes" : "this Mac's afconvert cannot encode " + want + " here" +
+			             (enc.output.empty () ? "" : " (" + utf8Prefix (enc.output, 160) + ")");
+			out.push_back (one);
+			continue;
+		}
+		fs::rename (tmp, dst, ec);
+		one["available"] = true;
+		one["file"] = dst.string ();
+		one["kbps"] = kbps / 1000;
+		char dtmpl[] = "/tmp/cubase-mcp-decode-XXXXXX";
+		std::string dir = mkdtemp (dtmpl) ? dtmpl : "";
+		std::string decoded = dir + "/decoded.wav";
+		auto dec = runProcess ({conv, "-f", "WAVE", "-d", "LEF32", dst.string (), decoded}, 600);
+		if (dec.status != 0)
+			one["why"] = "encoded, but decoding failed" + (dec.output.empty () ? std::string () : " (" + utf8Prefix (dec.output, 160) + ")");
+		else
+			try
+			{
+				Audio::Buffer d = Audio::read (decoded);
+				one.update (Audio::compareDecoded (src, srcResult, d));
+			}
+			catch (const std::exception& e)
+			{
+				one["why"] = std::string ("the decoded preview cannot be read: ") + e.what ();
+			}
+		if (!dir.empty ())
+			fs::remove_all (dir, ec);
+		out.push_back (one);
+	}
+	return out;
+}
+
+/** Measures one delivery file: format, length against the expected length, loudness, peaks, silence, clipping. */
+static json measureDelivery (const std::string& name, const std::string& file, double expectedSeconds, Audio::Buffer& buf, json& analysis)
+{
+	json v = {{"name", name}, {"file", file}};
+	json problems = json::array ();
+	try
+	{
+		buf = Audio::read (file);
+		analysis = Audio::analyze (buf);
+	}
+	catch (const std::exception& e)
+	{
+		v["verified"] = false;
+		v["problems"] = json::array ({std::string ("cannot read it: ") + e.what ()});
+		return v;
+	}
+	double secs = buf.seconds ();
+	v["sample_rate"] = buf.sampleRate;
+	v["channels"] = buf.channels.size ();
+	v["frames"] = buf.frames ();
+	v["seconds"] = std::round (secs * 1000) / 1000;
+	if (expectedSeconds > 0)
+	{
+		v["expected_seconds"] = std::round (expectedSeconds * 1000) / 1000;
+		if (std::fabs (secs - expectedSeconds) > 2.0 / buf.sampleRate + 0.001)
+			problems.push_back ("length " + std::to_string (secs) + " s, expected " + std::to_string (expectedSeconds) + " s");
+	}
+	v["integrated_lufs"] = analysis["loudness"]["integrated_lufs"];
+	v["true_peak_dbtp"] = analysis["level"]["true_peak_dbtp"];
+	v["peak_dbfs"] = analysis["level"]["peak_dbfs"];
+	v["clipped_samples"] = analysis["level"]["clipped_samples"];
+	v["silent"] = analysis.value ("silent", false);
+	if (v["silent"].get<bool> ())
+		problems.push_back ("silent: is anything audible in this version (muted tracks, an instrument still loading)?");
+	if (analysis["level"]["clipped_samples"].get<long> () > 0)
+		problems.push_back ("clipped: " + std::to_string (analysis["level"]["clipped_samples"].get<long> ()) + " samples at full scale");
+	auto tp = analysis["level"]["true_peak_dbtp"];
+	if (tp.is_number () && tp.get<double> () > -1.0)
+		v["note"] = "true peak above -1 dBTP: lossy versions may clip (see previews)";
+	v["problems"] = problems;
+	v["verified"] = problems.empty ();
+	return v;
+}
+
+/** Whether every verified version lines up: same sample rate, channels and number of samples (same start). */
+static json alignmentOf (const json& versions)
+{
+	std::set<std::string> shapes;
+	for (auto& v : versions)
+		if (v.value ("verified", false))
+			shapes.insert (std::to_string (v.value ("sample_rate", 0.0)) + "/" + std::to_string (v.value ("channels", 0)) + "/" + std::to_string (v.value ("frames", 0)));
+	if (shapes.empty ())
+		return {{"aligned", false}, {"why", "no verified version"}};
+	if (shapes.size () == 1)
+		return {{"aligned", true}, {"why", "every verified version has the same sample rate, channels and length; rendered from the same start, they line up on import"}};
+	return {{"aligned", false}, {"why", "the verified versions differ in sample rate, channels or length"}};
+}
+
+static json checkDelivery (const json& a)
+{
+	if (!a.contains ("files") || !a["files"].is_array () || a["files"].empty () || a["files"].size () > 16)
+		throw std::runtime_error ("'files': 1 to 16 audio files (paths, or {name, file})");
+	double expected = a.contains ("expected_seconds") ? a["expected_seconds"].get<double> () : 0.0;
+	json codecs = a.value ("encode", json::array ());
+	std::string previewDir = a.value ("preview_folder", (renderCache ().parent_path () / "previews").string ());
+	json versions = json::array ();
+	for (auto& f : a["files"])
+	{
+		throwIfCancelled ();
+		std::string file = f.is_string () ? f.get<std::string> () : f.value ("file", "");
+		std::string name = f.is_object () ? f.value ("name", std::filesystem::path (file).stem ().string ()) : std::filesystem::path (file).stem ().string ();
+		if (file.empty () || file[0] != '/')
+			throw std::runtime_error ("files: every entry is an absolute path or {name, file}, got " + f.dump ());
+		Audio::Buffer buf;
+		json res;
+		json v = measureDelivery (name, file, expected, buf, res);
+		if (v.value ("verified", false) && !codecs.empty ())
+			v["previews"] = codecPreviews (file, buf, res, codecs, previewDir);
+		versions.push_back (v);
+	}
+	json out = {{"versions", versions}, {"alignment", alignmentOf (versions)}};
+	if (!codecs.empty ())
+		out["preview_folder"] = previewDir;
+	out["note"] = "The files are only read; previews are written to preview_folder and decoded copies are removed.";
+	return out;
+}
+
+static std::string nowIso ();
+/** What a set wrote so far, next to the files, rewritten after every version: the outputs stay identifiable when the
+ *  call is cancelled and its answer never arrives. */
+static void writeManifest (const std::filesystem::path& path, const std::string& project, const json& range, const json& results)
+{
+	json m = {{"project", project}, {"range", range}, {"written", nowIso ()}, {"versions", json::array ()}};
+	for (auto& r : results)
+	{
+		json v = {{"name", r.value ("name", "")}, {"file", r.value ("file", "")}, {"verified", r.value ("verified", false)}, {"status", r.value ("status", "")}};
+		for (const char* k : {"seconds", "sample_rate", "channels", "integrated_lufs", "true_peak_dbtp", "clipped_samples", "silent", "problems"})
+			if (r.contains (k))
+				v[k] = r[k];
+		m["versions"].push_back (v);
+	}
+	std::ofstream f (path.string () + ".tmp");
+	f << m.dump (2) << "\n";
+	f.close ();
+	std::error_code ec;
+	std::filesystem::rename (path.string () + ".tmp", path, ec);
+}
+
+/** The mixer state a delivery must leave as it found it: mute and solo per channel. */
+static json muteSoloState ()
+{
+	json m = json::object ();
+	for (auto& c : P::getMixer (json::object ()).value ("channels", json::array ()))
+		if (c.contains ("id"))
+			m[c["id"].get<std::string> ()] = {{"mute", c.value ("mute", false)}, {"solo", c.value ("solo", false)}};
+	return m;
+}
+
+static json exportDelivery (const json& a)
+{
+	namespace fs = std::filesystem;
+	auto tm = timeMap ();
+	json ov = P::overview (tm);
+	json mixer = muteSoloState ();
+	std::vector<Delivery::Track> tracks;
+	for (auto& t : ov.value ("tracks", json::array ()))
+	{
+		Delivery::Track d {t.value ("id", ""), t.value ("name", ""), t.value ("type", ""), t.value ("index", 0L), false};
+		if (mixer.contains (d.id))
+			d.muted = mixer[d.id].value ("mute", false);
+		tracks.push_back (d);
+	}
+	std::string project = P::projectBrief ().value ("name", "");
+	std::vector<std::string> setErrors;
+	auto plan = Delivery::plan (tracks, a.value ("versions", json ()), Delivery::safeFileName (project), setErrors);
+	// --- the common range: read once, so every version has the same start and end -------------------------
+	double from = 0, to = 0;
+	if (a.contains ("from") || a.contains ("to"))
+	{
+		if (!a.contains ("from") || !a.contains ("to"))
+			throw std::runtime_error ("give both 'from' and 'to', or neither (locators)");
+		from = tm.parsePosition (a["from"]);
+		to = tm.parsePosition (a["to"]);
+	}
+	else
+	{
+		auto g = cubase ({{"command", "Locators"}, {"action", "Get"}});
+		from = g.value ("left_locator_time", 0.0);
+		to = g.value ("right_locator_time", 0.0);
+	}
+	double tail = a.value ("tail_s", 0.0);
+	if (tail < 0 || tail > 60)
+		setErrors.push_back ("tail_s: 0 to 60 seconds after 'to' for reverb and delay tails");
+	if (!(to > from))
+		setErrors.push_back ("the range is empty: 'to' must be after 'from' (or set the locators)");
+	const char* home = getenv ("HOME");
+	fs::path folder = a.contains ("folder") ? fs::path (a["folder"].get<std::string> ())
+	                                         : fs::path (home ? home : "/tmp") / "Music" / "Cubase MCP Deliveries" / Delivery::safeFileName (project.empty () ? "Project" : project);
+	if (folder.is_relative ())
+		setErrors.push_back ("folder: an absolute path");
+	std::error_code ec;
+	if (folder.lexically_normal ().string ().rfind (renderCache ().string (), 0) == 0)
+		setErrors.push_back ("folder: not the rolling render cache (its files are deleted after 50 renders)");
+	bool overwrite = a.value ("overwrite", false);
+	json soloOn = json::array ();
+	for (auto& [id, st] : mixer.items ())
+		if (st.value ("solo", false))
+			for (auto& t : tracks)
+				if (t.id == id)
+					soloOn.push_back (t.name);
+	json versions = json::array ();
+	bool blocked = !setErrors.empty ();
+	for (auto& v : plan)
+	{
+		fs::path file = folder / v.file;
+		if (fs::exists (file, ec))
+			(overwrite ? v.warnings : v.errors).push_back ("'" + file.string () + "' exists" + (overwrite ? ": it will be replaced" : ": choose another name or folder, or overwrite: true"));
+		if (v.fullMix && !soloOn.empty ())
+			v.warnings.push_back ("solo is on in the mixer (" + soloOn[0].get<std::string> () + (soloOn.size () > 1 ? " and others" : "") +
+			                      "): the full mix plays only the soloed tracks");
+		json j = {{"name", v.name}, {"file", file.string ()}, {"plays", v.fullMix ? json ("the whole mix, as it is") : json (v.names)}};
+		if (!v.fullMix)
+			j["track_ids"] = v.ids;
+		if (!v.leftOut.empty ())
+			j["left_out"] = v.leftOut;
+		if (v.gainDb != 0)
+			j["gain_db"] = v.gainDb, j["format"] = "32-bit float WAV (the gain is applied to the rendered file, not in Cubase)";
+		if (!v.warnings.empty ())
+			j["warnings"] = v.warnings;
+		if (!v.errors.empty ())
+			j["errors"] = v.errors, blocked = true;
+		versions.push_back (j);
+	}
+	json range = {{"from", tm.format (from)}, {"to", tm.format (to)}, {"tail_s", tail}, {"render_to", tm.format (to + tail)},
+	              {"seconds", std::round ((to + tail - from) * 1000) / 1000}};
+	json out = {{"project", project}, {"range", range}, {"folder", folder.string ()}, {"versions", versions}};
+	if (!setErrors.empty ())
+		out["errors"] = setErrors;
+	out["routing"] = "Each version solos its tracks for the render (groups and FX channels follow them, so a shared reverb "
+	                 "carries only what they send); solo buttons are restored after each render, mutes, routing and locators "
+	                 "are not touched.";
+	if (!a.value ("confirm", false) || blocked)
+	{
+		out["preview"] = true;
+		out["next"] = blocked ? "fix the errors, then preview again" : "export_delivery with the same arguments and confirm: true renders and writes these files";
+		return out;
+	}
+
+	// --- export ------------------------------------------------------------------------------------------------
+	fs::create_directories (folder, ec);
+	if (ec)
+		throw std::runtime_error ("cannot create " + folder.string () + ": " + ec.message ());
+	std::string before = P::fingerprint (tm);
+	json results = json::array ();
+	json codecs = a.value ("encode", json::array ());
+	bool cancelled = false;
+	tStages = (int)plan.size ();
+	for (size_t i = 0; i < plan.size (); ++i)
+	{
+		auto& v = plan[i];
+		fs::path file = folder / v.file;
+		json r = {{"name", v.name}, {"file", file.string ()}};
+		if (cancelled)
+		{
+			r["status"] = "not rendered (cancelled)";
+			results.push_back (r);
+			continue;
+		}
+		tStage = (int)i;
+		bool written = false;
+		fs::path tmp = folder / (".writing-" + v.file);
+		try
+		{
+			json ra = {{"from", seconds (from)}, {"to", seconds (to + tail)}};
+			if (!v.fullMix)
+				ra["tracks"] = v.ids;
+			auto rendered = renderMix (ra, tm, "wav");
+			if (!overwrite && fs::exists (file, ec))
+				throw std::runtime_error ("'" + file.string () + "' appeared meanwhile; not replaced");
+			if (v.gainDb != 0)
+				Audio::writeFloatWav (tmp.string (), Audio::withGain (Audio::read (rendered.file), v.gainDb));
+			else
+			{
+				fs::copy_file (rendered.file, tmp, fs::copy_options::overwrite_existing, ec);
+				if (ec)
+					throw std::runtime_error ("cannot write " + tmp.string () + ": " + ec.message ());
+			}
+			fs::rename (tmp, file, ec);
+			if (ec)
+				throw std::runtime_error ("cannot write " + file.string () + ": " + ec.message ());
+			written = true;
+			Audio::Buffer buf;
+			json res;
+			r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
+			r["status"] = r.value ("verified", false) ? "written and verified" : "written, with problems";
+			if (r.value ("verified", false) && !codecs.empty ())
+				r["previews"] = codecPreviews (file.string (), buf, res, codecs, (folder / "previews").string ());
+		}
+		catch (const Cancelled&)
+		{
+			cancelled = true;
+			if (written)
+			{ // the file is complete; only its check or previews were stopped
+				Audio::Buffer buf;
+				json res;
+				r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
+				r["status"] = "written; previews cancelled";
+			}
+			else
+				r["status"] = "cancelled while rendering: no file";
+		}
+		catch (const std::exception& e)
+		{
+			fs::remove (tmp, ec); // never leave a half-written file behind
+			r["status"] = "failed";
+			r["problems"] = json::array ({e.what ()});
+			r["verified"] = false;
+		}
+		results.push_back (r);
+		writeManifest (folder / Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"), project, range, results);
+	}
+	tStage = 0;
+	tStages = 1;
+	json after;
+	try
+	{
+		bool same = P::fingerprint (tm) == before;
+		json mixNow = muteSoloState ();
+		json changed = json::array ();
+		for (auto& [id, st] : mixer.items ())
+			if (!mixNow.contains (id) || mixNow[id] != st)
+				changed.push_back (id);
+		after = {{"unchanged", same && changed.empty ()}, {"content_unchanged", same}, {"mute_solo_changed", changed}};
+	}
+	catch (const std::exception& e)
+	{
+		after = {{"unchanged", nullptr}, {"why", std::string ("cannot be read: ") + e.what ()}};
+	}
+	json done = {{"project", project}, {"range", range}, {"folder", folder.string ()}, {"versions", results},
+	             {"manifest", (folder / Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json")).string ()},
+	             {"alignment", alignmentOf (results)}, {"session", after}};
+	int ok = 0;
+	for (auto& r : results)
+		ok += r.value ("verified", false);
+	done["summary"] = std::to_string (ok) + " of " + std::to_string (results.size ()) + " versions written and verified" +
+	                  (cancelled ? "; cancelled, the files written before stay" : "");
+	if (cancelled)
+		done["cancelled"] = true;
+	return done;
+}
+
+//------------------------------------------------------------------------
+// Opt-in review of a new recording or an edited passage (issue #63)
+//------------------------------------------------------------------------
+struct ArmedReview
+{
+	std::string project, trackId, trackName, trackType;
+	double from = 0, to = 0;
+	std::string cursor;              // the journal position the tracker has read up to
+	Review::Tracker tracker;
+	Review::Snapshot baseline;
+	std::set<std::string> reviewed;  // content already reported (a repeated notification brings nothing new)
+	json analyses = json::array ({"timing", "harmony"});
+	std::string armedAt;
+	int delivered = 0;
+};
+static std::mutex gReviewMutex;
+static std::map<std::string, ArmedReview> gReviews; // per client connection: opt-in, one passage each
+
+static std::string contentHash (const std::string& s)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (unsigned char c : s)
+		h = (h ^ c) * 1099511628211ull;
+	char b[20];
+	snprintf (b, sizeof b, "%016llx", (unsigned long long)h);
+	return b;
+}
+
+/** The parts and audio events of the track that overlap [from, to), by content. */
+static Review::Snapshot reviewSnapshot (const std::string& trackId, const std::string& type, double from, double to, const P::TimeMap& tm)
+{
+	Review::Snapshot s;
+	auto overlaps = [&] (const json& p) { return p.value ("start_s", 0.0) < to - 1e-6 && p.value ("end_s", 0.0) > from + 1e-6; };
+	if (type == "midi" || type == "instrument")
+	{
+		json r = P::getNotes ({{"track", trackId}, {"_exact", true}}, tm);
+		for (auto& p : r.value ("parts", json::array ()))
+		{
+			if (!overlaps (p))
+				continue;
+			std::string c;
+			for (auto& n : p.value ("notes", json::array ()))
+				c += std::to_string (n.value ("pitch", 0)) + "@" + std::to_string (std::lround (n.value ("beat_exact", 0.0) * 4800)) + "+" +
+				     std::to_string (std::lround (n.value ("length", 0.0) * 1000)) + "v" + std::to_string (n.value ("velocity", 0)) + ";";
+			Review::Part part {p.value ("id", ""), "midi", p.value ("start_s", 0.0), p.value ("end_s", 0.0), contentHash (c),
+			                   (int)p.value ("notes", json::array ()).size (), p.value ("muted", false)};
+			s[part.id] = part;
+		}
+		return s;
+	}
+	for (auto& t : P::overview (tm).value ("tracks", json::array ()))
+		if (t.value ("id", "") == trackId)
+			for (auto& p : t.value ("parts", json::array ()))
+			{
+				if (!overlaps (p))
+					continue;
+				json c = p;
+				c.erase ("start");
+				c.erase ("end");
+				Review::Part part {p.value ("id", ""), p.value ("type", "audio"), p.value ("start_s", 0.0), p.value ("end_s", 0.0), contentHash (c.dump ()), 0,
+				                   p.value ("muted", false)};
+				s[part.id] = part;
+			}
+	return s;
+}
+
+static Review::Event reviewEvent (const Events::Event& e, const std::string& trackId)
+{
+	Review::Event r {e.seq, e.name, e.origin == "user", e.ms, false, false};
+	if (e.name == "project.edited" && !e.data.contains ("tracks"))
+		r.touchesTrack = true; // a client's edit does not name its tracks: it may have touched this one (the content decides later)
+	else if (e.name == "project.edited")
+		for (auto& t : e.data.value ("tracks", json::array ()))
+			if (t.value ("id", "") == trackId)
+			{
+				r.touchesTrack = true;
+				r.trackRemoved = t.value ("change", "") == "removed";
+			}
+	return r;
+}
+
+/** Reads the journal since the review's cursor into its tracker. Caller holds gReviewMutex. */
+static void reviewFeed (ArmedReview& rv)
+{
+	for (int page = 0; page < 20; ++page)
+	{
+		auto b = Events::read (rv.cursor, nullptr, 500);
+		if (b.truncated)
+			rv.tracker.truncated = true;
+		for (auto& e : b.events)
+			rv.tracker.feed (reviewEvent (e, rv.trackId));
+		rv.cursor = b.cursor;
+		if (!b.hasMore)
+			break;
+	}
+}
+
+static json partsJson (const std::vector<Review::Part>& v, const P::TimeMap& tm)
+{
+	json a = json::array ();
+	for (auto& p : v)
+	{
+		json j = {{"id", p.id}, {"type", p.type}, {"start", tm.format (p.start)}, {"end", tm.format (p.end)}};
+		if (p.type == "midi")
+			j["notes"] = p.notes;
+		if (p.muted)
+			j["muted"] = true;
+		a.push_back (j);
+	}
+	return a;
+}
+
+/** Timing of the confirmed passage: the hits (MIDI notes of the changed parts, or the audio's attacks), the worst
+ *  outliers against the grid and the bar that drifts most. */
+static json reviewTiming (const ArmedReview& rv, const std::vector<Review::Part>& parts, double from, double to, const P::TimeMap& tm)
+{
+	json a = {{"track", rv.trackId}, {"from", seconds (from)}, {"to", seconds (to)}, {"grid", "1/16"}, {"parts", "all"}};
+	if (rv.trackType != "audio")
+	{ // only the notes of the confirmed parts
+		json ids = json::array ();
+		json r = P::getNotes ({{"track", rv.trackId}, {"_exact", true}}, tm);
+		for (auto& p : r.value ("parts", json::array ()))
+			for (auto& q : parts)
+				if (q.id == p.value ("id", ""))
+					for (auto& n : p.value ("notes", json::array ()))
+						if (n.value ("beat_exact", 0.0) >= tm.secondsToBeats (from) - 1e-9 && n.value ("beat_exact", 0.0) < tm.secondsToBeats (to) - 1e-9)
+							ids.push_back (n["id"]);
+		if (ids.empty ())
+			return {{"status", "insufficient_evidence"}, {"why", "no notes in the confirmed parts inside the armed range"}};
+		a["notes"] = ids;
+		a.erase ("parts");
+	}
+	std::string kind;
+	Music::BarStart bars = [&tm] (double b) { return tm.barStartBeats (b); };
+	auto hits = trackHits (a["track"], a, "from", "to", tm, &kind);
+	json out = {{"source", kind}, {"hits", hits.size ()}};
+	if (hits.size () < 4)
+	{
+		out["status"] = "insufficient_evidence";
+		out["why"] = kind == "audio attacks" ? "fewer than four clear attacks: a legato or quiet take gives no reliable timing evidence"
+		                                     : "fewer than four notes";
+		return out;
+	}
+	struct Off
+	{
+		double beat, ms;
+	};
+	std::vector<Off> offs;
+	for (auto& h : hits)
+	{
+		double pos = Music::gridPosition (h.beat, 0.25, bars);
+		offs.push_back ({h.beat, offsetMs (pos, h.beat - pos, tm)});
+	}
+	double mean = 0, m2 = 0;
+	for (auto& o : offs)
+		mean += o.ms, m2 += o.ms * o.ms;
+	mean /= offs.size ();
+	double spread = std::sqrt (std::max (0.0, m2 / offs.size () - mean * mean));
+	auto sorted = offs;
+	std::sort (sorted.begin (), sorted.end (), [&] (const Off& x, const Off& y) { return std::fabs (x.ms - mean) > std::fabs (y.ms - mean); });
+	json outliers = json::array ();
+	double limit = std::max (15.0, 2.5 * spread);
+	for (auto& o : sorted)
+		if (outliers.size () < 5 && std::fabs (o.ms - mean) >= limit)
+			outliers.push_back ({{"pos", tm.format (tm.beatsToSeconds (o.beat))}, {"offset_ms", std::round (o.ms * 10) / 10}});
+	// the bar that drifts most (mean offset per bar)
+	std::map<double, std::pair<double, int>> perBar;
+	for (auto& o : offs)
+	{
+		auto& x = perBar[tm.barStartBeats (o.beat + 1e-9)];
+		x.first += o.ms, ++x.second;
+	}
+	double worstBar = -1, worstMs = 0;
+	for (auto& [b, x] : perBar)
+		if (x.second >= 2 && std::fabs (x.first / x.second) > std::fabs (worstMs))
+			worstBar = b, worstMs = x.first / x.second;
+	out["mean_offset_ms"] = std::round (mean * 10) / 10;
+	out["spread_ms"] = std::round (spread * 10) / 10;
+	out["outliers"] = outliers;
+	out["outlier_limit_ms"] = std::round (limit * 10) / 10;
+	if (worstBar >= 0)
+	{
+		double s0 = tm.beatsToSeconds (worstBar);
+		out["worst_bar"] = {{"bar", tm.format (s0)}, {"mean_offset_ms", std::round (worstMs * 10) / 10}};
+		// a loop with a bar of context on each side, not set: the call that would set it
+		double l = tm.beatsToSeconds (tm.barStartBeats (worstBar - 1e-6)), r = tm.beatsToSeconds (worstBar + tm.barLengthBeats (worstBar));
+		r = tm.beatsToSeconds (tm.secondsToBeats (r) + tm.barLengthBeats (tm.secondsToBeats (r)));
+		out["loop"] = {{"from", tm.format (l)}, {"to", tm.format (r)}, {"call", {{"tool", "locators"}, {"arguments", {{"left", tm.format (l)}, {"right", tm.format (r)}}}}},
+		               {"note", "the worst bar with one bar before and after; not set: call it to loop there"}};
+	}
+	out["status"] = "ok";
+	if (kind == "audio attacks")
+		out["evidence"] = "attacks found in the rendered track (as quantize_audio finds them): reliable for percussive takes, less for legato or pads";
+	return out;
+}
+
+static json reviewPassage (const json& a)
+{
+	std::string act = a.value ("action", "");
+	std::string me = clientKey ();
+	if (act == "status" || act == "disarm")
+	{
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		auto it = gReviews.find (me);
+		if (it == gReviews.end ())
+			return {{"armed", false}, {"note", "no review armed for this client (action: arm)"}};
+		json j = {{"armed", act == "status"}, {"track", it->second.trackName}, {"track_id", it->second.trackId}, {"armed_at", it->second.armedAt},
+		          {"reviews_delivered", it->second.delivered}};
+		if (act == "disarm")
+			gReviews.erase (it), j["note"] = "review stopped";
+		return j;
+	}
+	auto tm = timeMap ();
+	if (act == "arm")
+	{
+		json t = findTrack (a.value ("track", json ()), tm);
+		std::string type = t.value ("type", "");
+		if (type != "midi" && type != "instrument" && type != "audio")
+			throw std::runtime_error ("track '" + t.value ("name", "") + "' is a " + type + " track: a review needs MIDI notes or audio");
+		if (!a.contains ("from") || !a.contains ("to"))
+			throw std::runtime_error ("give the musical range: 'from' and 'to', or 'section' (a cycle marker)");
+		ArmedReview rv;
+		rv.project = P::projectId ();
+		rv.trackId = t.value ("id", "");
+		rv.trackName = t.value ("name", "");
+		rv.trackType = type;
+		rv.from = tm.parsePosition (a["from"]);
+		rv.to = tm.parsePosition (a["to"]);
+		if (!(rv.to > rv.from))
+			throw std::runtime_error ("'to' must be after 'from'");
+		if (a.contains ("analyses"))
+			rv.analyses = a["analyses"];
+		rv.tracker.settleMs = (long long)(std::clamp (a.value ("settle_s", 1.5), 0.5, 30.0) * 1000);
+		rv.cursor = Events::cursorNow ();
+		rv.baseline = reviewSnapshot (rv.trackId, type, rv.from, rv.to, tm);
+		rv.armedAt = tm.format (rv.from) + " - " + tm.format (rv.to);
+		json out = {{"armed", true}, {"track", rv.trackName}, {"track_id", rv.trackId}, {"from", tm.format (rv.from)}, {"to", tm.format (rv.to)},
+		            {"baseline", partsJson ([&] { std::vector<Review::Part> v; for (auto& [k, p] : rv.baseline) v.push_back (p); return v; }(), tm)},
+		            {"analyses", rv.analyses},
+		            {"next", "record or edit in Cubase, then review_passage check (wait_s to wait for it); nothing is changed by the review"}};
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		gReviews[me] = rv; // one passage per client: arming again replaces the earlier one
+		return out;
+	}
+	if (act != "check")
+		throw std::runtime_error ("action: arm, check, status or disarm");
+
+	// --- check: follow the journal, wait for the passage to settle, then confirm by content -------------------------
+	double waitS = std::clamp (num (a.value ("wait_s", json (0)), 0), 0.0, 600.0);
+	auto until = std::chrono::steady_clock::now () + std::chrono::milliseconds ((long long)(waitS * 1000));
+	CallContext* ctx = tCall;
+	std::string state;
+	ArmedReview snap;
+	bool rebase = false, rebased = false;
+	Events::ListenScope listening;
+	while (true)
+	{
+		{
+			std::lock_guard<std::mutex> l (gReviewMutex);
+			auto it = gReviews.find (me);
+			if (it == gReviews.end ())
+				return {{"armed", false}, {"note", "no review armed for this client (action: arm)"}};
+			auto& rv = it->second;
+			reviewFeed (rv);
+			if (pausedFor (client ()))
+				rv.tracker.stop = "Cubase MCP is paused for this client";
+			else if (P::projectId () != rv.project)
+				rv.tracker.stop = "another project is open";
+			state = rv.tracker.state (std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ()).count ());
+			snap = rv;
+			if (state == "stopped")
+				gReviews.erase (it);
+			else if (state == "idle" && rv.tracker.clientEdits > 0)
+				rv.tracker.clientEdits = 0, rebase = true;
+		}
+		if (rebase)
+		{ // only an assistant changed the track: its own edits are not reviewed, they become the new baseline
+			rebase = false;
+			auto fresh = reviewSnapshot (snap.trackId, snap.trackType, snap.from, snap.to, tm);
+			std::lock_guard<std::mutex> l (gReviewMutex);
+			auto it = gReviews.find (me);
+			if (it != gReviews.end () && !it->second.tracker.userChanged ())
+				it->second.baseline = fresh, rebased = true;
+		}
+		if (state == "ready" || state == "stopped" || std::chrono::steady_clock::now () >= until || (ctx && ctx->cancelled))
+			break;
+		if (ctx && ctx->progress)
+			ctx->progress (0, 0, "review: " + state);
+		Events::wait (snap.cursor, 250, nullptr, [&] { return ctx && ctx->cancelled; });
+	}
+	throwIfCancelled ();
+	auto& tr = snap.tracker;
+	json seen = {{"user_runs", tr.userRuns}, {"playback_only_stops", tr.playbackOnly}, {"edits_while_running", tr.editsDuringRun},
+	             {"edits_with_a_stop", tr.editsWithStop}, {"edits_while_stopped", tr.editsWhileStopped},
+	             {"assistant_edits_ignored", tr.clientEdits}, {"other_events_ignored", tr.ignored}};
+	if (tr.truncated)
+		seen["events_missed"] = true;
+	json out = {{"state", state}, {"track", snap.trackName}, {"range", {{"from", tm.format (snap.from)}, {"to", tm.format (snap.to)}}}, {"events", seen}};
+	if (rebased)
+		out["baseline_updated"] = "an assistant edited the track: its edits are not reviewed and became the new starting state";
+	if (state == "stopped")
+	{
+		out["why"] = tr.stop;
+		out["note"] = "watching ended; arm again to review another passage";
+		return out;
+	}
+	if (state != "ready")
+	{
+		out["why"] = state == "idle"
+		                 ? (tr.playbackOnly ? "playback ended without a change to the track: nothing to review" : "no change to the track yet")
+		                 : state == "recording" ? "the transport is still running with new material: waiting for the stop" : "waiting until the edits settle";
+		return out;
+	}
+	// ready: what changed, by content
+	Review::Snapshot now = reviewSnapshot (snap.trackId, snap.trackType, snap.from, snap.to, tm);
+	auto d = Review::diff (snap.baseline, now);
+	std::vector<Review::Part> confirmed = d.fresh;
+	confirmed.insert (confirmed.end (), d.changed.begin (), d.changed.end ());
+	std::string key;
+	for (auto& p : confirmed)
+		key += p.id + ":" + p.content + ";";
+	bool already = !key.empty () && snap.reviewed.count (key);
+	{
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		auto it = gReviews.find (me);
+		if (it != gReviews.end ())
+		{ // delivered: the next check starts from here (repeated notifications coalesce)
+			it->second.baseline = now;
+			it->second.tracker = Review::Tracker {};
+			it->second.tracker.settleMs = snap.tracker.settleMs;
+			it->second.cursor = snap.cursor;
+			if (!key.empty ())
+				it->second.reviewed.insert (key), ++it->second.delivered;
+		}
+	}
+	out["fresh_parts"] = partsJson (d.fresh, tm);
+	out["changed_parts"] = partsJson (d.changed, tm);
+	if (!d.removed.empty ())
+		out["removed_parts"] = partsJson (d.removed, tm);
+	if (confirmed.empty ())
+	{
+		out["state"] = "nothing_confirmed";
+		out["why"] = d.removed.empty () ? "the events named the track, but nothing in the armed range changed (an edit elsewhere on the track, or undone)"
+		                                : "parts were removed, nothing new to review";
+		return out;
+	}
+	if (already)
+	{
+		out["state"] = "already_reviewed";
+		out["why"] = "the same content was reviewed before (a repeated notification)";
+		return out;
+	}
+	out["provenance"] = Review::provenance (d, tr);
+	double from = snap.to, to = snap.from;
+	for (auto& p : confirmed)
+		from = std::min (from, std::max (p.start, snap.from)), to = std::max (to, std::min (p.end, snap.to));
+	out["passage"] = {{"from", tm.format (from)}, {"to", tm.format (to)}};
+	json res = json::object ();
+	auto wants = [&] (const char* k) {
+		for (auto& x : snap.analyses)
+			if (x == k)
+				return true;
+		return false;
+	};
+	if (wants ("timing"))
+		try
+		{
+			res["timing"] = reviewTiming (snap, confirmed, from, to, tm);
+		}
+		catch (const std::exception& e)
+		{
+			res["timing"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	if (wants ("harmony") && snap.trackType != "audio")
+		try
+		{
+			json h = analyzeHarmony ({{"tracks", json::array ({snap.trackId})}, {"from", seconds (from)}, {"to", seconds (to)}, {"parts", "all"}});
+			json chords = json::array ();
+			for (auto& c : h.value ("chords", json::array ()))
+				if (chords.size () < 16)
+					chords.push_back (c);
+			res["harmony"] = {{"status", h.value ("status", "")}, {"key", h.value ("key", json ())}, {"chords", chords}};
+			if (h.contains ("why"))
+				res["harmony"]["why"] = h["why"];
+			res["harmony"]["voicings"] = "alternative voicings are not generated yet; chords come with their alternatives";
+		}
+		catch (const std::exception& e)
+		{
+			res["harmony"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	if (wants ("levels"))
+		try
+		{
+			auto r = renderMix ({{"from", seconds (from)}, {"to", seconds (to)}, {"tracks", json::array ({snap.trackId})}}, tm, "wav");
+			json m = Audio::analyze (Audio::read (r.file));
+			res["levels"] = {{"file", r.file}, {"integrated_lufs", m["loudness"]["integrated_lufs"]}, {"true_peak_dbtp", m["level"]["true_peak_dbtp"]},
+			                 {"peak_dbfs", m["level"]["peak_dbfs"]}, {"clipped_samples", m["level"]["clipped_samples"]}, {"notes", m["notes"]}};
+		}
+		catch (const std::exception& e)
+		{
+			res["levels"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	out["analyses"] = res;
+	out["note"] = "Observational: nothing was changed. Editing (quantize_notes, transfer_groove, edit_notes) or setting the loop takes an explicit call.";
+	return out;
+}
+
+//------------------------------------------------------------------------
 // project_summary (issue #12): a bounded, deterministic overview of a large project
 //------------------------------------------------------------------------
 static json firstN (const json& list, size_t n, const char* more)
@@ -4855,6 +5986,89 @@ t.push_back ({"list_presets",
 	              {false, false, true},
 	              [] (const json& a) { return compareReference (a); }});
 
+	t.push_back ({"compare_structure",
+	              "Compare the song form with a reference",
+	              "Map the form of a reference recording and of the project, align their sections and compare what happens "
+	              "at each transition, e.g. why the reference chorus feels bigger. Project sections are its cycle markers (the "
+	              "render covers them, or [from, to)); or give 'file' with 'sections'. Reference sections are given "
+	              "(reference_sections, seconds in the file) or inferred: boundaries where the band balance, the attacks per "
+	              "second or the width change (never from loudness alone: a gain or fade is listed under level_changes), each "
+	              "with a confidence and 'ambiguous' for a spread-out change; tempo given (reference_bpm, reference_first_bar "
+	              "for a pickup) or inferred with a confidence; roles (intro, verse, chorus...) inferred and marked as such. "
+	              "Measured values (loudness, true peak, low end, top end, attacks per second, side to mid) are kept apart from "
+	              "inferred ones. transitions: per boundary in the reference and its counterpart in the project, the changes "
+	              "in level, low end, top end, rhythm and width, with times and bars, the likely instruments (or unknown) and "
+	              "the differences. proposal (read-only): sections to shorten, lengthen, omit or repeat, the low-end entry, "
+	              "tempo; in the project with the ranges, the parts at risk and the calls that would do it, none made. Both "
+	              "files are only read.",
+	              obj ({{"reference", str ("Reference audio file (WAV or AIFF); only read")},
+	                    {"reference_sections", {{"type", "array"}, {"items", obj ({{"name", str ("e.g. Verse, Chorus")}, {"from", {{"type", {"number", "string"}}}}, {"to", {{"type", {"number", "string"}}}}}, {"from", "to"})},
+	                                            {"description", "Sections you marked in the reference (seconds, \"75s\" or \"1:15\"): used instead of inferred boundaries"}}},
+	                    {"reference_bpm", number ("Tempo of the reference, if known (else inferred)")},
+	                    {"reference_beats_per_bar", number ("Beats per bar of the reference (default 4)")},
+	                    {"reference_first_bar", {{"type", {"number", "string"}}, {"description", "Where bar 1 starts in the reference (seconds), e.g. after a pickup"}}},
+	                    {"file", str ("A mix file to compare instead of rendering the project")},
+	                    {"sections", {{"type", "array"}, {"items", obj ({{"name", str ("Section name")}, {"from", {{"type", {"number", "string"}}}}, {"to", {{"type", {"number", "string"}}}}}, {"from", "to"})},
+	                                  {"description", "With 'file': its sections in seconds (else inferred)"}}},
+	                    {"bpm", number ("With 'file': its tempo, if known")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"tracks", kTracks}},
+	                   {"reference"}),
+	              {false, false, true},
+	              [] (const json& a) { return compareStructure (a); }});
+
+	t.push_back ({"export_delivery",
+	              "Export a delivery set of named versions",
+	              "Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, "
+	              "end and tail, write them outside the render cache and check each written file. Each version is the whole "
+	              "mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally "
+	              "with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the "
+	              "range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, "
+	              "existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: "
+	              "one render per version (solo buttons restored after each, mutes, routing and locators untouched); per "
+	              "version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence "
+	              "and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written "
+	              "and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by afconvert in its own "
+	              "process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, "
+	              "clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether "
+	              "the project's content, mutes and solos are as before) end the result.",
+	              obj ({{"versions", {{"type", "array"}, {"minItems", 1}, {"maxItems", 8},
+	                                  {"items", obj ({{"name", str ("Version name, e.g. \"Instrumental\"; it becomes the file name")},
+	                                                  {"tracks", {{"type", "array"}, {"items", kTrack}, {"description", "Only these tracks (soloed)"}}},
+	                                                  {"without", {{"type", "array"}, {"items", kTrack}, {"description", "Every audio and instrument track except these"}}},
+	                                                  {"gain_db", number ("Gain applied to the written file (-24..+12 dB); the file becomes 32-bit float")}},
+	                                                 {"name"})},
+	                                  {"description", "1 to 8 versions; none of tracks/without = the whole mix"}}},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"tail_s", number ("Seconds rendered after 'to' for reverb and delay tails (0..60, default 0), the same for every version")},
+	                    {"folder", str ("Output folder (absolute; default ~/Music/Cubase MCP Deliveries/<project>)")},
+	                    {"overwrite", boolean ("Replace existing files of the same name (default false: refused)")},
+	                    {"encode", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"aac", "mp3", "opus"}}}}, {"description", "Codec previews to make and check"}}},
+	                    {"confirm", boolean ("Render and write (default false: preview only)")}},
+	                   {"versions"}),
+	              {false, false, false},
+	              [] (const json& a) { return exportDelivery (a); }});
+
+	t.push_back ({"check_delivery",
+	              "Check delivery files and codec previews",
+	              "Measure audio files meant for delivery without rendering: per file the sample rate, channels, length "
+	              "(against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, "
+	              "and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by "
+	              "afconvert in its own process, decoded again and compared with the source (codec delay, padding, coding "
+	              "error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is "
+	              "reported as unavailable. The files are only read.",
+	              obj ({{"files", {{"type", "array"}, {"minItems", 1}, {"maxItems", 16},
+	                               {"items", {{"type", {"string", "object"}}, {"description", "A path, or {name, file}"}}},
+	                               {"description", "WAV or AIFF files"}}},
+	                    {"expected_seconds", number ("Expected length of every file")},
+	                    {"encode", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"aac", "mp3", "opus"}}}}, {"description", "Codec previews to make and check"}}},
+	                    {"preview_folder", str ("Where previews go (default ~/Library/Caches/cubase-mcp/previews)")}},
+	                   {"files"}),
+	              {false, false, true},
+	              [] (const json& a) { return checkDelivery (a); }});
+
 	t.push_back ({"compare_tracks",
 	              "Compare tracks by frequency",
 	              "Render each of the given tracks on its own over [from, to) (default: between the locators) and compare "
@@ -5334,6 +6548,31 @@ t.push_back ({"list_presets",
 	              },
 	              true});
 
+	t.push_back ({"review_passage",
+	              "Review a new recording or an edited passage (opt-in)",
+	              "Opt in to a review of one passage of one track for this client: action arm (track, from/to or section; "
+	              "analyses: timing, harmony, levels; settle_s) captures the parts there by id and content. check (wait_s up "
+	              "to 600 to wait for it) follows Cubase's events: playback that only ended, the assistant's own edits, "
+	              "renders, other tracks and duplicate events after a reconnection are ignored; after the user's stop or edit "
+	              "it waits until the track settles, then confirms fresh, changed and removed parts by id and content and "
+	              "says where they came from (recording, edit or uncertain, with why). Only the confirmed passage is "
+	              "analyzed: timing outliers and the bar that drifts most (MIDI notes, or the attacks of an audio track, "
+	              "with insufficient evidence named), chords with alternatives, levels, and a loop with a bar of context "
+	              "as a locators call that is not made. A delivered review is not repeated; watching ends on a project "
+	              "switch, a deleted track, a pause or disarm. status shows it. Observational: nothing is ever changed.",
+	              obj ({{"action", oneOf ({"arm", "check", "status", "disarm"}, "arm a passage, check it, show or stop the review")},
+	                    {"track", kTrack},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name instead of from/to")},
+	                    {"analyses", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"timing", "harmony", "levels"}}}},
+	                                  {"description", "What a review analyzes (default timing and harmony; levels renders the track)"}}},
+	                    {"settle_s", number ("Quiet time after the last change before reviewing (0.5..30, default 1.5)")},
+	                    {"wait_s", number ("check: wait up to this long for a change to review (0..600, default 0)")}},
+	                   {"action"}),
+	              {false, false, false},
+	              [] (const json& a) { return reviewPassage (a); }});
+
 	t.push_back ({"get_events",
 	              "What happened in Cubase",
 	              "Events in Cubase that you did not cause: the user edited the project by hand (tracks, parts, notes, "
@@ -5551,7 +6790,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound", "compare_structure", "export_delivery"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -6051,6 +7290,7 @@ static bool changesProject (const Tool& t, const json& a)
 {
 	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
 	                                         "measure_render_variation", "watch_sound", "audition_takes",
+	                                         "compare_structure", "export_delivery", "check_delivery", "review_passage",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;

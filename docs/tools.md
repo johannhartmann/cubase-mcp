@@ -84,6 +84,9 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`watch_sound`](#watch_sound) | Compare a sound before and after a tweak |  |
 | [`audition_takes`](#audition_takes) | Audition takes blind |  |
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
+| [`compare_structure`](#compare_structure) | Compare the song form with a reference | idempotent |
+| [`export_delivery`](#export_delivery) | Export a delivery set of named versions |  |
+| [`check_delivery`](#check_delivery) | Check delivery files and codec previews | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
 | [`locators`](#locators) | Get or set the locators | destructive, idempotent |
 | [`transport`](#transport) | Transport and play position |  |
@@ -94,6 +97,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`debug_runloop`](#debug_runloop) | Main run loop mode (debug) | read-only |
 | [`debug_windows`](#debug_windows) | Cubase's windows (debug) |  |
 | [`debug_inspect`](#debug_inspect) | Inspect host objects (debug) | destructive |
+| [`review_passage`](#review_passage) | Review a new recording or an edited passage (opt-in) |  |
 | [`get_events`](#get_events) | What happened in Cubase | read-only, idempotent |
 | [`wait_for_event`](#wait_for_event) | Wait for the user | read-only |
 | [`debug_event`](#debug_event) | Record an event (debug) |  |
@@ -1032,6 +1036,68 @@ Compare a section of the mix (render of [from, to), default between the locators
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 
+## compare_structure
+
+**Compare the song form with a reference**
+
+Map the form of a reference recording and of the project, align their sections and compare what happens at each transition, e.g. why the reference chorus feels bigger. Project sections are its cycle markers (the render covers them, or [from, to)); or give 'file' with 'sections'. Reference sections are given (reference_sections, seconds in the file) or inferred: boundaries where the band balance, the attacks per second or the width change (never from loudness alone: a gain or fade is listed under level_changes), each with a confidence and 'ambiguous' for a spread-out change; tempo given (reference_bpm, reference_first_bar for a pickup) or inferred with a confidence; roles (intro, verse, chorus...) inferred and marked as such. Measured values (loudness, true peak, low end, top end, attacks per second, side to mid) are kept apart from inferred ones. transitions: per boundary in the reference and its counterpart in the project, the changes in level, low end, top end, rhythm and width, with times and bars, the likely instruments (or unknown) and the differences. proposal (read-only): sections to shorten, lengthen, omit or repeat, the low-end entry, tempo; in the project with the ranges, the parts at risk and the calls that would do it, none made. Both files are only read.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `bpm` | number |  | With 'file': its tempo, if known |
+| `file` | string |  | A mix file to compare instead of rendering the project |
+| `from` | number or string |  | Position (format: see instructions) |
+| `reference` | string | yes | Reference audio file (WAV or AIFF); only read |
+| `reference_beats_per_bar` | number |  | Beats per bar of the reference (default 4) |
+| `reference_bpm` | number |  | Tempo of the reference, if known (else inferred) |
+| `reference_first_bar` | number or string |  | Where bar 1 starts in the reference (seconds), e.g. after a pickup |
+| `reference_sections` | array of objects |  | Sections you marked in the reference (seconds, "75s" or "1:15"): used instead of inferred boundaries |
+| `reference_sections[].from` | number or string | yes |  |
+| `reference_sections[].name` | string |  | e.g. Verse, Chorus |
+| `reference_sections[].to` | number or string | yes |  |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `sections` | array of objects |  | With 'file': its sections in seconds (else inferred) |
+| `sections[].from` | number or string | yes |  |
+| `sections[].name` | string |  | Section name |
+| `sections[].to` | number or string | yes |  |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+
+## export_delivery
+
+**Export a delivery set of named versions**
+
+Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by afconvert in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `confirm` | boolean |  | Render and write (default false: preview only) |
+| `encode` | array of string |  | Codec previews to make and check |
+| `folder` | string |  | Output folder (absolute; default ~/Music/Cubase MCP Deliveries/<project>) |
+| `from` | number or string |  | Position (format: see instructions) |
+| `overwrite` | boolean |  | Replace existing files of the same name (default false: refused) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `tail_s` | number |  | Seconds rendered after 'to' for reverb and delay tails (0..60, default 0), the same for every version |
+| `to` | number or string |  | Position (format: see instructions) |
+| `versions` | array of objects | yes | 1 to 8 versions; none of tracks/without = the whole mix |
+| `versions[].gain_db` | number |  | Gain applied to the written file (-24..+12 dB); the file becomes 32-bit float |
+| `versions[].name` | string | yes | Version name, e.g. "Instrumental"; it becomes the file name |
+| `versions[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
+| `versions[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these |
+
+## check_delivery
+
+**Check delivery files and codec previews**
+
+Measure audio files meant for delivery without rendering: per file the sample rate, channels, length (against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by afconvert in its own process, decoded again and compared with the source (codec delay, padding, coding error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is reported as unavailable. The files are only read.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `encode` | array of string |  | Codec previews to make and check |
+| `expected_seconds` | number |  | Expected length of every file |
+| `files` | array of ['string', 'object'] | yes | WAV or AIFF files |
+| `preview_folder` | string |  | Where previews go (default ~/Library/Caches/cubase-mcp/previews) |
+
 ## compare_tracks
 
 **Compare tracks by frequency**
@@ -1151,6 +1217,23 @@ Reverse-engineering aid: inspect live Cubase objects. action describe(handle) | 
 | `ret` | string |  |  |
 | `size` | integer |  |  |
 | `slot` | integer |  |  |
+
+## review_passage
+
+**Review a new recording or an edited passage (opt-in)**
+
+Opt in to a review of one passage of one track for this client: action arm (track, from/to or section; analyses: timing, harmony, levels; settle_s) captures the parts there by id and content. check (wait_s up to 600 to wait for it) follows Cubase's events: playback that only ended, the assistant's own edits, renders, other tracks and duplicate events after a reconnection are ignored; after the user's stop or edit it waits until the track settles, then confirms fresh, changed and removed parts by id and content and says where they came from (recording, edit or uncertain, with why). Only the confirmed passage is analyzed: timing outliers and the bar that drifts most (MIDI notes, or the attacks of an audio track, with insufficient evidence named), chords with alternatives, levels, and a loop with a bar of context as a locators call that is not made. A delivered review is not repeated; watching ends on a project switch, a deleted track, a pause or disarm. status shows it. Observational: nothing is ever changed.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `arm` \| `check` \| `status` \| `disarm` | yes | arm a passage, check it, show or stop the review |
+| `analyses` | array of string |  | What a review analyzes (default timing and harmony; levels renders the track) |
+| `from` | number or string |  | Position (format: see instructions) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `settle_s` | number |  | Quiet time after the last change before reviewing (0.5..30, default 1.5) |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer |  | Track id, index or name |
+| `wait_s` | number |  | check: wait up to this long for a change to review (0..600, default 0) |
 
 ## get_events
 

@@ -86,6 +86,29 @@ checkout: README, Quick start).
 - `compare_reference`: a mix section against an excerpt of a reference file (independent ranges): raw loudness and
   peak differences, tonal balance matched by the median band difference (a gain change shows no tonal change),
   dynamics, stereo, and the limits of the comparison (no alignment, short or silent excerpts, sample rates).
+- `compare_structure` (issue #65): the song form of a reference and of the project, aligned section by section, and
+  what changes at each transition (level, low end, top end, attacks per second, width) with times, bars and the
+  likely instruments, or unknown. Project sections are its cycle markers; reference sections are given or inferred
+  from changes of band balance, rhythm and width, never from loudness alone (a gain step or fade is listed as a
+  level change), each boundary with a confidence and ambiguous ranges for spread-out changes. Tempo and bar lines
+  given (also after a pickup) or inferred with a confidence; roles inferred and marked as such; measured and inferred
+  values kept apart. A read-only proposal: sections to shorten, lengthen, omit or repeat (a chorus played twice is
+  split to align with chorus, verse, chorus), the low-end entry and the tempo, in the project with ranges, the parts
+  at risk and the calls that would do it. Tested with generated songs: known sections, a gain-only copy, a gain step,
+  a missing verse, an ambiguous boundary, a pickup and a sparse instrumental.
+- `export_delivery` (issue #66): a delivery set of up to eight named versions (the whole mix, `tracks` only, or
+  `without` some audio and instrument tracks, optionally with `gain_db` applied to the written file) rendered with
+  the same start, end and tail. Without `confirm` a preview that writes nothing: the resolved range, the tracks of
+  each version by id, the output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or
+  warnings (muted tracks, solo already on, MIDI tracks). With `confirm` the files go to a folder outside the render
+  cache (default `~/Music/Cubase MCP Deliveries/<project>`), each measured (expected and actual length, sample rate,
+  channels, integrated loudness, true peak, silence, clipping) and verified or listed with its problems; a failure
+  does not stop the set, a cancel keeps what was written and a `delivery.json` manifest names it; solo buttons are
+  restored after each render, mutes, routing and locators are not touched, and the result says whether the
+  project's content, mutes and solos are as before. `check_delivery` measures existing files the same way.
+  `encode`: AAC, MP3 or Opus previews made by `afconvert` in its own process, decoded and compared with the WAV
+  (codec delay by cross-correlation, padding, coding error, peak, true peak, samples over full scale, loudness
+  change); a codec the Mac cannot encode (MP3 on current macOS) is reported as unavailable. The WAVs are only read.
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
 - `preview_audio`: an existing render as a short audio excerpt (16-bit WAV, at most 30 s), a waveform or a
   spectrogram (PNG, at most 600 s) by seconds or bars, as an MCP `audio` or `image` content block only with
@@ -149,6 +172,17 @@ checkout: README, Quick start).
 - `get_events` and `wait_for_event` (returns on the first matching event; progress, cancellable).
 - The MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415) on the 2026-07-28 endpoint: `events/list`,
   `events/poll`, `events/stream`, also through `cubase-mcp-stdio`. `tests/events_test.py` covers all three ways.
+- `review_passage` (issue #63): an opt-in review per client of one passage of one track. `arm` captures its parts by
+  id and content; `check` (optionally waiting) follows the journal, ignores playback that only ended, the
+  assistant's own edits (they become the new baseline), renders, other tracks and events repeated after a
+  reconnection, waits until the track settles after the user's stop or edit, then confirms fresh, changed and removed
+  parts by content and names their origin (recording, edit or uncertain, with why; missed events make it
+  uncertain). Only the confirmed passage is analyzed: timing outliers and the bar that drifts most (MIDI notes or the
+  attacks of an audio track, insufficient evidence named), chords with alternatives, optionally levels, and a loop
+  with a bar of context offered as a `locators` call that is not made. A delivered review is not repeated; watching
+  ends on a project switch, a deleted track, a pause or `disarm`. It never changes anything and works in observe
+  mode. The decisions are pure logic (`review.h`) with unit tests for playback-only stops, loop recording, a take
+  written with the stop, an edit right after stopping, own edits, duplicates and an interrupted event stream.
 
 ### Recovery
 - Every result of a change carries `recovery`: the undo steps the call actually recorded in Cubase (counted, also

@@ -392,6 +392,16 @@ try:
         b.stdin.close()
         b.wait(timeout=5)
 
+    # issue #63: the review is opt-in per client; without Cubase nothing can be armed, and nothing is reviewed unasked
+    err, text, st = tool("review_passage", {"action": "check"}, client="ev-review")
+    report(not err and st.get("armed") is False, "review_passage: nothing armed, nothing reviewed (opt-in)", text[:120])
+    err, text, _ = tool("review_passage", {"action": "arm", "track": "Bass", "from": 1, "to": 5}, client="ev-review")
+    report(err, "review_passage: arming needs the track in Cubase (the passage's parts are captured)", text[:120])
+    err, text, st = tool("review_passage", {"action": "status"}, client="ev-review")
+    report(not err and st.get("armed") is False, "review_passage: status without a review", text[:120])
+    err, text, _ = tool("review_passage", {"action": "sing"}, client="ev-review")
+    report(err, "review_passage: an unknown action is refused", text[:120])
+
     # issue #38: cubase_status names the clients that called successfully (a read counts), not the failed ones
     tool("get_events", {"types": ["nope"]}, client="ev-reader")  # refused: not counted
     tool("cubase_status", client="ev-reader2")

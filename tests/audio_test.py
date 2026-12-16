@@ -7,9 +7,11 @@
 
 Runs without Cubase: analyze_audio with 'file' does not need the host. Standard library only.
 """
+import array
 import json
 import math
 import os
+import random
 import struct
 import sys
 import tempfile
@@ -235,6 +237,254 @@ try:
     check_true("reference_from beyond the file is refused", False)
 except RuntimeError as e:
     check_true("reference_from beyond the file is refused", "outside" in str(e), str(e)[:80])
+
+# --- compare_structure (issue #65): song form from generated songs with known sections ---------------
+# 120 BPM, 4/4, four-bar sections: intro (pad), verse (+ bass, kick, hats), chorus (+ a wide lead, louder), outro (pad)
+
+FRATE = 24000
+BAR = 2 * FRATE  # 120 BPM, 4/4
+
+
+def write_f32(name, L, R, rate=FRATE):
+    path = os.path.join(DIR, name)
+    inter = array.array("f", [0.0]) * (2 * len(L))
+    inter[0::2] = array.array("f", L)
+    inter[1::2] = array.array("f", R)
+    data = inter.tobytes()
+    fmt = struct.pack("<HHIIHH", 3, 2, rate, rate * 8, 8, 32)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(data)) + data
+    open(path, "wb").write(b"RIFF" + struct.pack("<I", len(body)) + body)
+    return path
+
+
+def layer_bars():
+    rnd = random.Random(7)
+    t = [i / FRATE for i in range(BAR)]
+    pad = [0.05 * (math.sin(2 * math.pi * 330 * x) + math.sin(2 * math.pi * 440 * x) + math.sin(2 * math.pi * 554 * x)) for x in t]
+    beat = BAR // 4
+    bass = [0.0] * BAR
+    kick = [0.0] * BAR
+    hats = [0.0] * BAR
+    for b in range(4):
+        for i in range(beat):
+            x = i / FRATE
+            bass[b * beat + i] = 0.25 * math.exp(-x * 3) * (math.sin(2 * math.pi * 55 * x) + 0.5 * math.sin(2 * math.pi * 110 * x))
+        if b in (0, 2):
+            for i in range(int(0.12 * FRATE)):
+                x = i / FRATE
+                kick[b * beat + i] = 0.5 * math.exp(-x * 30) * math.sin(2 * math.pi * (90 - 200 * x) * x)
+    prev = 0.0
+    noise = []
+    for i in range(int(0.03 * FRATE)):
+        v = rnd.uniform(-1, 1)
+        noise.append(v - prev)
+        prev = v
+    for e in range(8):
+        s = e * beat // 2
+        for i, v in enumerate(noise):
+            hats[s + i] = 0.15 * v * math.exp(-i / FRATE * 120)
+    leadL = [0.06 * (math.sin(2 * math.pi * 880 * x) + 0.5 * math.sin(2 * math.pi * 2640 * x)) for x in t]
+    leadR = [0.06 * (math.sin(2 * math.pi * 883 * x + 1.0) + 0.5 * math.sin(2 * math.pi * 2652 * x + 2.0)) for x in t]
+    return pad, bass, kick, hats, leadL, leadR
+
+
+PAD, BASS, KICK, HATS, LEADL, LEADR = layer_bars()
+
+
+def bar(kind, gain=1.0, lead=None):
+    """one bar of a section kind: (L, R)"""
+    L = list(PAD)
+    if kind in ("verse", "chorus"):
+        L = [a + b + c + d for a, b, c, d in zip(PAD, BASS, KICK, HATS)]
+    R = list(L)
+    lg = 1.0 if kind == "chorus" else 0.0
+    if lead is not None:
+        lg = lead
+    if lg:
+        L = [a + lg * b for a, b in zip(L, LEADL)]
+        R = [a + lg * b for a, b in zip(R, LEADR)]
+    g = gain * (1.4 if kind == "chorus" else 1.0)
+    return [0.5 * g * v for v in L], [0.5 * g * v for v in R]
+
+
+def song(plan):
+    """plan: list of (kind, bars, options{gain_from_bar: (bar, gain), crossfade: bars})"""
+    L, R = [], []
+    for kind, n, opt in plan:
+        for k in range(n):
+            gain = opt.get("gain", 1.0)
+            if "gain_from_bar" in opt and k >= opt["gain_from_bar"][0]:
+                gain *= opt["gain_from_bar"][1]
+            lead = None
+            if "lead_ramp" in opt:  # the lead fades in over the first bars (an ambiguous boundary)
+                ramp = opt["lead_ramp"]
+                lead = min(1.0, (k + 1) / (ramp + 1))
+            l, r = bar(kind, gain, lead)
+            L += l
+            R += r
+    return L, R
+
+
+def sparse(seconds=48, seed=3):
+    rnd = random.Random(seed)
+    n = seconds * FRATE
+    L = [0.03 * math.sin(2 * math.pi * 330 * i / FRATE) for i in range(n)]
+    t = 0.7
+    while t < seconds - 1:
+        s = int(t * FRATE)
+        for i in range(int(0.1 * FRATE)):
+            L[s + i] += 0.4 * math.exp(-i / FRATE * 25) * math.sin(2 * math.pi * 70 * i / FRATE)
+        t += rnd.uniform(1.3, 4.1)
+    return L, list(L)
+
+
+SONG = [("intro", 4, {}), ("verse", 4, {}), ("chorus", 4, {}), ("verse", 4, {}), ("chorus", 4, {}), ("outro", 4, {})]
+
+
+def structure(**args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "compare_structure", "arguments": args}}
+    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=300))["result"]
+    if r.get("isError"):
+        raise RuntimeError(r["content"][0]["text"])
+    return r["structuredContent"]
+
+
+def starts(form):
+    return [s["from_s"] for s in form["sections"]]
+
+
+L, R = song(SONG)
+song_f = write_f32("form-song.wav", L, R)
+gain_f = write_f32("form-gain.wav", [0.5 * v for v in L], [0.5 * v for v in R])
+r = structure(reference=song_f, file=song_f)
+ref = r["reference"]
+check("form: tempo inferred", ref["tempo"].get("bpm"), 120.0, 0.6)
+check_true("form: tempo marked as inferred, with a confidence", ref["tempo"]["source"] == "inferred" and ref["tempo"]["confidence"] >= 0.5, json.dumps(ref["tempo"]))
+check_true("form: the six known sections", starts(ref) == [0, 8, 16, 24, 32, 40], str(starts(ref)))
+check_true("form: bars from the inferred tempo", [s.get("bar") for s in ref["sections"]] == [1, 5, 9, 13, 17, 21], str([s.get("bar") for s in ref["sections"]]))
+roles = [s["inferred"]["role"] for s in ref["sections"]]
+check_true("form: roles inferred (intro, verse, chorus, outro) and marked as inferred", roles == ["intro", "verse", "chorus", "verse", "chorus", "outro"]
+           and all(s["boundary"]["source"] == "inferred" for s in ref["sections"]), str(roles))
+check_true("form: measured apart from inferred", all("loudness_lufs" in s["measured"] and "role" in s["inferred"] for s in ref["sections"]))
+v2c = next(t for t in r["comparison"]["transitions"] if t["from"].startswith("verse") and t["to"].startswith("chorus"))
+check_true("form: verse to chorus gets louder and wider, with time and bar", v2c["reference"]["level_lu"] > 3 and v2c["reference"]["width_db"] > 10
+           and v2c["reference"]["at_s"] == 16 and v2c["reference"]["bar"] == 9, json.dumps(v2c["reference"]))
+i2v = r["comparison"]["transitions"][0]
+check_true("form: the low end enters with the verse", any("low end enters" in x for x in i2v["reference"]["likely"]), json.dumps(i2v["reference"]["likely"]))
+check_true("form: the same file has no differences and no proposal",
+           all(not t.get("differences") for t in r["comparison"]["transitions"]) and r["comparison"]["proposal"] == [], json.dumps(r["comparison"]["proposal"]))
+
+# gain alone never changes the arrangement: a copy 6 dB quieter, and a 6 dB step inside a verse
+r = structure(reference=song_f, file=gain_f)
+check_true("gain-only copy: the same sections", starts(r["project"]) == starts(r["reference"]), str(starts(r["project"])))
+check_true("gain-only copy: no transition differences, no proposal",
+           all(not t.get("differences") for t in r["comparison"]["transitions"]) and r["comparison"]["proposal"] == [], json.dumps(r["comparison"]))
+check("gain-only copy: transitions measure the same change", r["comparison"]["transitions"][1]["project"]["level_lu"], r["comparison"]["transitions"][1]["reference"]["level_lu"], 0.15)
+L3, R3 = song([("intro", 4, {}), ("verse", 4, {"gain_from_bar": (2, 2.0)}), ("chorus", 4, {"lead_ramp": 3}), ("verse", 4, {}), ("chorus", 4, {}), ("outro", 4, {})])
+amb_f = write_f32("form-ambiguous.wav", L3, R3)
+r = structure(reference=amb_f, file=song_f)
+ref = r["reference"]
+check_true("gain step inside a verse: no boundary there", 12 not in starts(ref), str(starts(ref)))
+check_true("... reported as a level change instead", any(abs(x["at_s"] - 12) < 0.01 and abs(x["change_db"] - 6) < 1 for x in ref["level_changes"]), json.dumps(ref["level_changes"]))
+amb = [s for s in ref["sections"] if s["boundary"].get("ambiguous")]
+check_true("a lead fading in over bars: an ambiguous boundary with a range and lower confidence",
+           len(amb) == 1 and amb[0]["boundary"]["between_s"][0] <= 16 <= amb[0]["boundary"]["between_s"][1] + 2 and amb[0]["boundary"]["confidence"] < 0.6, json.dumps(amb))
+
+# a missing verse: the project plays chorus, chorus where the reference has chorus, verse, chorus
+L2, R2 = song([("intro", 4, {}), ("verse", 4, {}), ("chorus", 4, {}), ("chorus", 4, {}), ("outro", 4, {})])
+miss_f = write_f32("form-missing.wav", L2, R2)
+r = structure(reference=song_f, file=miss_f)
+rep = [p for p in r["comparison"]["proposal"] if p["kind"] == "repeat"]
+check_true("missing verse: one repeat proposed, of the project's verse, before its second chorus",
+           len(rep) == 1 and rep[0]["repeat_project_section"] == 1 and rep[0]["insert_before_project_section"] == 3, json.dumps(r["comparison"]["proposal"]))
+check_true("... the repeated chorus is split and marked as a repetition", any(s["boundary"].get("repeat") for s in r["project"]["sections"]), str(starts(r["project"])))
+
+# user-marked sections, a longer intro in the project, a pickup: aligned by name, lengths in bars
+named = [{"name": n, "from": 8 * i, "to": 8 * (i + 1)} for i, n in enumerate(["Intro", "Verse 1", "Chorus 1", "Verse 2", "Chorus 2", "Outro"])]
+L4, R4 = song([("intro", 8, {})] + SONG[1:])
+long_f = write_f32("form-long-intro.wav", L4, R4)
+proj_named = [{"name": "Intro", "from": 0, "to": 16}] + [{"name": n, "from": 8 + 8 * i, "to": 16 + 8 * i} for i, n in enumerate(["Verse 1", "Chorus 1", "Verse 2", "Chorus 2", "Outro"], 1)]
+r = structure(reference=song_f, reference_sections=named, reference_bpm=120, file=long_f, sections=proj_named, bpm=120)
+check_true("user sections: kept as given and aligned by name", r["comparison"]["aligned_by"] == "section names"
+           and all(s["boundary"]["source"] == "user" for s in r["reference"]["sections"]), r["comparison"]["aligned_by"])
+sh = [p for p in r["comparison"]["proposal"] if p["kind"] == "shorten"]
+check_true("longer intro: shorten it from 8 to 4 bars", len(sh) == 1 and sh[0]["project_section"] == 0 and sh[0]["project_bars"] == 8 and sh[0]["reference_bars"] == 4,
+           json.dumps(r["comparison"]["proposal"]))
+check_true("... the first chorus arrives 4 bars later in the project", r["comparison"]["first_chorus"]["reference"] == 8 and r["comparison"]["first_chorus"]["project"] == 12,
+           json.dumps(r["comparison"].get("first_chorus")))
+pick = [0.0] * FRATE + L  # one second of silence before the song: bar 1 is given
+r = structure(reference=write_f32("form-pickup.wav", pick, [0.0] * FRATE + R), reference_bpm=120, reference_first_bar=1, file=song_f)
+check_true("given first bar after a pickup: the verse starts at bar 5", any(s.get("bar") == 5 and abs(s["from_s"] - 9) < 0.01 for s in r["reference"]["sections"]),
+           str([(s["from_s"], s.get("bar")) for s in r["reference"]["sections"]]))
+
+# a sparse instrumental: no reliable tempo, no invented sections or roles
+Ls, Rs = sparse()
+r = structure(reference=write_f32("form-sparse.wav", Ls, Rs), file=song_f)
+ref = r["reference"]
+check_true("sparse: tempo uncertain, no bars", ref["tempo"].get("confidence", 0) < 0.35 and "bar" not in ref["sections"][0], json.dumps(ref["tempo"]))
+check_true("sparse: one section, role unknown, the reason in limits", len(ref["sections"]) == 1 and ref["sections"][0]["inferred"]["role"] == "unknown"
+           and any("no change of sound" in x for x in ref["limits"]), json.dumps(ref["limits"]))
+before = os.path.getmtime(song_f), os.path.getsize(song_f)
+structure(reference=song_f, file=gain_f)
+check_true("the reference file is left as it was", (os.path.getmtime(song_f), os.path.getsize(song_f)) == before)
+try:
+    structure(reference=song_f, file=gain_f, sections=[{"from": 0, "to": 8}, {"from": 4, "to": 12}])
+    check_true("overlapping sections are refused", False)
+except RuntimeError as e:
+    check_true("overlapping sections are refused", "overlap" in str(e), str(e)[:80])
+
+# --- check_delivery (issue #66): delivery files and codec previews, decoded and compared -------------------
+def delivery(**args):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "check_delivery", "arguments": args}}
+    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=600))["result"]
+    if r.get("isError"):
+        raise RuntimeError(r["content"][0]["text"])
+    return r["structuredContent"]
+
+
+import hashlib  # noqa: E402
+rnd = random.Random(5)
+music = [0.35 * math.sin(2 * math.pi * 220 * i / 48000) + 0.1 * rnd.uniform(-1, 1) for i in range(48000 * 6)]
+vocal = [0.3 * math.sin(2 * math.pi * (600 + 40 * math.sin(i / 9000)) * i / 48000) for i in range(48000 * 6)]
+full_d = write("dl-full.wav", [[a + b for a, b in zip(music, vocal)]] * 2, kind="float32")
+inst_d = write("dl-instrumental.wav", [music] * 2, kind="float32")
+gain_d = write("dl-full-6db.wav", [[0.5 * (a + b) for a, b in zip(music, vocal)]] * 2, kind="float32")
+hot_d = write("dl-hot.wav", [[max(-0.995, min(0.995, 1.6 * (a + b))) for a, b in zip(music, vocal)]] * 2, kind="float32")
+silent_d = write("dl-silent.wav", [[0.0] * (48000 * 6)] * 2, kind="float32")
+digest = {f: hashlib.sha256(open(f, "rb").read()).hexdigest() for f in (full_d, inst_d, hot_d)}
+prev = os.path.join(DIR, "previews")
+r = delivery(files=[{"name": "Full", "file": full_d}, {"name": "Instrumental", "file": inst_d}, gain_d, silent_d], expected_seconds=6)
+v = {x["name"]: x for x in r["versions"]}
+check_true("delivery: full mix and instrumental verified, the same length", v["Full"]["verified"] and v["Instrumental"]["verified"]
+           and v["Full"]["frames"] == v["Instrumental"]["frames"] == 288000, json.dumps(v["Full"])[:200])
+check("delivery: gain-only version is 6 dB quieter", v["dl-full-6db"]["integrated_lufs"] - v["Full"]["integrated_lufs"], -6.0, 0.1)
+check_true("delivery: the silent file fails with the reason", not v["dl-silent"]["verified"] and any("silent" in p for p in v["dl-silent"]["problems"]),
+           json.dumps(v["dl-silent"]["problems"]))
+check_true("delivery: the verified versions line up", r["alignment"]["aligned"], json.dumps(r["alignment"]))
+r = delivery(files=[full_d], expected_seconds=7)
+check_true("delivery: a wrong length is a problem", not r["versions"][0]["verified"] and "expected" in r["versions"][0]["problems"][0], json.dumps(r["versions"][0]["problems"]))
+r = delivery(files=[{"name": "Full", "file": full_d}, {"name": "Hot", "file": hot_d}], encode=["aac", "mp3", "opus"], preview_folder=prev)
+pv = {x["name"]: {p["codec"]: p for p in x["previews"]} for x in r["versions"]}
+aac = pv["Full"]["aac"]
+check_true("delivery: AAC preview made outside the process and decoded", aac["available"] and os.path.exists(aac["file"]), json.dumps(aac)[:200])
+check_true("delivery: AAC codec delay and padding accounted for (aligned, same length)", abs(aac["delay_samples"]) <= 1 and aac["length_difference_samples"] == 0
+           and aac["match"] > 0.95, json.dumps(aac)[:300])
+check("delivery: AAC keeps the loudness", aac["loudness_change_lu"], 0.0, 0.3)
+check_true("delivery: a hot master clips after AAC decoding", pv["Hot"]["aac"]["clips"] and pv["Hot"]["aac"]["decoded"]["samples_at_or_over_full_scale"] > 0,
+           json.dumps(pv["Hot"]["aac"])[:300])
+check_true("delivery: the quieter master does not clip after decoding", not aac["clips"], json.dumps(aac["decoded"]))
+mp3 = pv["Full"]["mp3"]
+check_true("delivery: a codec this Mac cannot encode is reported (or measured if it can)",
+           (mp3["available"] is False and mp3.get("why")) or (mp3["available"] and "loudness_change_lu" in mp3), json.dumps(mp3)[:200])
+check_true("delivery: Opus preview reported (made or unavailable with a reason)", pv["Full"]["opus"]["available"] or pv["Full"]["opus"].get("why"), json.dumps(pv["Full"]["opus"])[:200])
+check_true("delivery: the WAVs are untouched", all(hashlib.sha256(open(f, "rb").read()).hexdigest() == h for f, h in digest.items()))
+try:
+    delivery(files=["relative.wav"])
+    check_true("delivery: a relative path is refused", False)
+except RuntimeError as e:
+    check_true("delivery: a relative path is refused", "absolute" in str(e), str(e)[:80])
 
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

@@ -1769,6 +1769,112 @@ def main():
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("audition_takes", auditions)
 
+    # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------
+    def review():
+        RV = PREFIX + "Review"
+        tool("add_track", {"type": "midi", "name": RV})
+        created.append(RV)
+        tool("write_notes", {"track": RV, "start": 9, "notes": [{"pitch": 48, "start": b * 0.5, "length": 0.4, "velocity": 90} for b in range(16)]})
+        armed = tool("review_passage", {"action": "arm", "track": RV, "from": 9, "to": 13})
+        report(armed.get("armed") and len(armed["baseline"]) == 1 and armed["baseline"][0]["notes"] == 16,
+               "review_passage arm: the passage's part captured by id and content", json.dumps(armed["baseline"]))
+        tool("write_notes", {"track": RV, "start": 11, "notes": [{"pitch": 50, "start": 0.03, "length": 0.4}]})  # the assistant's own edit
+        tool("transport", {"action": "play"})
+        time.sleep(1.0)
+        tool("transport", {"action": "stop"})
+        r = tool("review_passage", {"action": "check", "wait_s": 4}, timeout=60)
+        report(r["state"] == "idle" and r["events"]["assistant_edits_ignored"] >= 1 and "baseline_updated" in r,
+               "review_passage: the assistant's own edit and playback start no review; its edit becomes the baseline", json.dumps(r)[:300])
+        st = tool("review_passage", {"action": "status"})
+        report(st.get("armed") is True, "review_passage status: still armed", json.dumps(st))
+        r2 = tool("review_passage", {"action": "check"})
+        report(r2["state"] == "idle" and not r2.get("fresh_parts"), "review_passage: nothing to review twice", json.dumps(r2)[:200])
+        report(tool("review_passage", {"action": "disarm"}).get("armed") is False and
+               tool("review_passage", {"action": "check"}).get("armed") is False, "review_passage disarm: watching stops")
+    step("review_passage", review)
+
+    # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
+    def delivery():
+        import glob
+        import shutil
+        folder = tempfile.mkdtemp(prefix="cubase-mcp-delivery-")
+        mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+        sets = tool("list_changes", {"limit": 1})["total"]
+        ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
+                            {"name": "Full -6", "gain_db": -6}],
+               "from": 1, "to": 3, "tail_s": 1, "folder": folder}
+        try:
+            pv = tool("export_delivery", ask)
+            report(pv.get("preview") is True and not os.listdir(folder) and all("errors" not in v for v in pv["versions"]),
+                   "export_delivery: the preview resolves every version and writes nothing", json.dumps(pv["versions"])[:300])
+            report(pv["versions"][2].get("track_ids") and A not in pv["versions"][1]["plays"],
+                   "export_delivery: track membership by id, 'without' leaves the track out", json.dumps(pv["versions"][1:3])[:300])
+            r = tool("export_delivery", dict(ask, confirm=True, encode=["aac", "mp3"]), timeout=900)
+            v = {x["name"]: x for x in r["versions"]}
+            report(v["Full"]["verified"] and v["Only A"]["verified"] and abs(v["Full"]["seconds"] - (2 * 2 + 1)) < 0.01,
+                   "export_delivery: versions written and verified, range plus tail", json.dumps({k: x.get("status") for k, x in v.items()}))
+            report(v["Without A"]["verified"] or any("silent" in p for p in v["Without A"].get("problems", [])),
+                   "export_delivery: a version without the only sounding track is verified or reported silent", json.dumps(v["Without A"])[:200])
+            report(abs(v["Full -6"]["integrated_lufs"] - v["Full"]["integrated_lufs"] + 6) < 0.2, "export_delivery: gain-only version 6 dB quieter",
+                   f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
+            frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
+            report(len(frames) == 1 and r["alignment"]["aligned"], "export_delivery: every written version has the same length (aligns on import)", str(frames))
+            aac = [p for p in v["Full"].get("previews", []) if p["codec"] == "aac"]
+            report(aac and aac[0]["available"] and abs(aac[0]["delay_samples"]) <= 1 and aac[0]["length_difference_samples"] == 0,
+                   "export_delivery: AAC preview decoded and aligned with its WAV", json.dumps(aac)[:300])
+            report(r["session"]["unchanged"] is True and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before
+                   and tool("list_changes", {"limit": 1})["total"] == sets, "export_delivery: content, mutes and solos as before, no change recorded",
+                   json.dumps(r["session"]))
+            report(os.path.exists(r["manifest"]) and not r["folder"].startswith(os.path.expanduser("~/Library/Caches")),
+                   "export_delivery: outside the render cache, with a manifest", r["manifest"])
+            again = tool("export_delivery", ask)
+            report(any("exists" in e for x in again["versions"] for e in x.get("errors", [])), "export_delivery: existing files are refused before export")
+            # cancellation in the middle of a set: files written before stay, solo restored
+            events, final = stream_call("export_delivery", dict(ask, folder=os.path.join(folder, "cancel"), confirm=True, to="400s", tail_s=0,
+                                                                versions=[{"name": "One", "tracks": [A]}, {"name": "Two"}]),
+                                        token="lt-delivery", close_after=4)
+            time.sleep(2)
+            report(final == "closed" and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before,
+                   "export_delivery: cancelled mid-set, mutes and solos as before")
+            man = glob.glob(os.path.join(folder, "cancel", "*delivery.json"))
+            report(bool(man) and all(x["status"] != "written and verified" or os.path.exists(x["file"]) for x in json.load(open(man[0]))["versions"]),
+                   "export_delivery: the manifest lists what a cancelled set wrote", man[0] if man else "no manifest")
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    step("export_delivery", delivery)
+
+    # --- issue #65: song form against a reference; cycle markers are the project's sections ----------
+    def structure():
+        ref = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")
+        sine_wav(ref, seconds=16)
+        stamp = (os.path.getmtime(ref), os.path.getsize(ref))
+        added = tool("write_markers", {"add": [{"name": PREFIX + " Intro", "pos": 1, "end": 5}, {"name": PREFIX + " Main", "pos": 5, "end": 9}]})
+        ids = [m["id"] for m in added.get("added", [])]
+        try:
+            sets = tool("list_changes", {"limit": 1})["total"]
+            r = tool("compare_structure", {"reference": ref, "from": 1, "to": 9}, timeout=600)
+            names = [s.get("name") for s in r["project"]["sections"]]
+            report(names == [PREFIX + " Intro", PREFIX + " Main"] and all(s["boundary"]["source"] == "markers" for s in r["project"]["sections"]),
+                   "compare_structure: the cycle markers are the project's sections", json.dumps(names))
+            report([s.get("bar") for s in r["project"]["sections"]] == [1, 5] and [s.get("bars") for s in r["project"]["sections"]] == [4, 4],
+                   "compare_structure: project bars from the time map", json.dumps([(s.get("bar"), s.get("bars")) for s in r["project"]["sections"]]))
+            report(r["project"]["tempo"]["source"] == "project" and r["reference"]["tempo"]["source"] in ("inferred", "none"),
+                   "compare_structure: project tempo measured, reference tempo inferred", json.dumps([r["project"]["tempo"], r["reference"]["tempo"]]))
+            report(r["comparison"].get("comparable") is True and isinstance(r["comparison"].get("proposal"), list),
+                   "compare_structure: alignment and a read-only proposal", json.dumps(r["comparison"].get("proposal"))[:300])
+            for p in r["comparison"]["proposal"]:
+                if p.get("would_call"):
+                    report("at_risk" in p, "compare_structure: a proposed edit names the material at risk", json.dumps(p)[:300])
+                    break
+            report(tool("list_changes", {"limit": 1})["total"] == sets and (os.path.getmtime(ref), os.path.getsize(ref)) == stamp,
+                   "compare_structure: no change recorded, the reference file untouched")
+            bad, why = tool_error("compare_structure", {"reference": ref, "sections": [{"from": 0, "to": 4}]})
+            report(bad and "file" in why, "compare_structure: 'sections' only with a file", why[:120])
+        finally:
+            if ids:
+                tool("write_markers", {"delete": ids})
+    step("compare_structure", structure)
+
     # --- commands ---------------------------------------------------------------------------------
     def commands():
         r = tool("run_command", {"category": "Transport", "name": "Start", "check_only": True})

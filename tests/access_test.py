@@ -81,6 +81,10 @@ try:
            "observe: proposing variations (revoice, combine) only reads")
     r, text = refused("create_variations", {"track": 1, "preview": ["var_0"], "revision": "rev_0"})
     report(r, "observe: a preview (written, rendered, undone) is a change", text[:120])
+    report(not refused("review_passage", {"action": "check"})[0] and not refused("check_delivery", {"files": ["/nonexistent.wav"]})[0]
+           and not refused("compare_structure", {"reference": "/nonexistent.wav"})[0]
+           and not refused("export_delivery", {"versions": [{"name": "Full"}]})[0],
+           "observe: reviews, structure comparison and delivery checks and previews are allowed (they change nothing)")
 
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")
