@@ -1521,6 +1521,30 @@ def main():
                f"status {status}, final {str(final)[:80]}, solo {solo}")
     step("long renders", long_renders)
 
+    # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------
+    def review():
+        RV = PREFIX + "Review"
+        tool("add_track", {"type": "midi", "name": RV})
+        created.append(RV)
+        tool("write_notes", {"track": RV, "start": 9, "notes": [{"pitch": 48, "start": b * 0.5, "length": 0.4, "velocity": 90} for b in range(16)]})
+        armed = tool("review_passage", {"action": "arm", "track": RV, "from": 9, "to": 13})
+        report(armed.get("armed") and len(armed["baseline"]) == 1 and armed["baseline"][0]["notes"] == 16,
+               "review_passage arm: the passage's part captured by id and content", json.dumps(armed["baseline"]))
+        tool("write_notes", {"track": RV, "start": 11, "notes": [{"pitch": 50, "start": 0.03, "length": 0.4}]})  # the assistant's own edit
+        tool("transport", {"action": "play"})
+        time.sleep(1.0)
+        tool("transport", {"action": "stop"})
+        r = tool("review_passage", {"action": "check", "wait_s": 4}, timeout=60)
+        report(r["state"] == "idle" and r["events"]["assistant_edits_ignored"] >= 1 and "baseline_updated" in r,
+               "review_passage: the assistant's own edit and playback start no review; its edit becomes the baseline", json.dumps(r)[:300])
+        st = tool("review_passage", {"action": "status"})
+        report(st.get("armed") is True, "review_passage status: still armed", json.dumps(st))
+        r2 = tool("review_passage", {"action": "check"})
+        report(r2["state"] == "idle" and not r2.get("fresh_parts"), "review_passage: nothing to review twice", json.dumps(r2)[:200])
+        report(tool("review_passage", {"action": "disarm"}).get("armed") is False and
+               tool("review_passage", {"action": "check"}).get("armed") is False, "review_passage disarm: watching stops")
+    step("review_passage", review)
+
     # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
     def delivery():
         import glob

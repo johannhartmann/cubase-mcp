@@ -4,6 +4,7 @@
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
 #include "delivery.h"
+#include "review.h"
 #include "note_selection.h"
 #include "variations.h"
 #include "verified_builds.h"
@@ -366,8 +367,89 @@ static void delivery ()
 	check ("delivery: a decoded copy over full scale clips", h["clips"] == true && h["loudness_change_lu"].get<double> () > 8, h.dump ().substr (0, 200));
 }
 
+static void review ()
+{
+	using namespace Review;
+	auto ev = [] (uint64_t seq, const char* name, long long ms, bool user = true, bool track = false) {
+		return Event {seq, name, user, ms, track, false};
+	};
+	Part a {"prt_a", "midi", 0, 2, "h1", 4, false}, a2 {"prt_a", "midi", 0, 2, "h2", 5, false}, b {"prt_b", "midi", 2, 4, "h3", 8, false};
+	Snapshot before {{"prt_a", a}};
+
+	Tracker play; // ordinary playback: start, stop, nothing edited
+	play.feed (ev (1, "transport.started", 1000));
+	play.feed (ev (2, "transport.stopped", 9000));
+	check ("review: playback that only ended is nothing to review", play.state (20000) == "idle" && play.playbackOnly == 1, play.state (20000));
+
+	Tracker loop; // loop recording: edits while running (two takes), then the stop
+	loop.feed (ev (1, "transport.started", 1000));
+	loop.feed (ev (2, "project.edited", 5000, true, true));
+	check ("review: while the transport runs with new material it waits", loop.state (5100) == "recording", loop.state (5100));
+	loop.feed (ev (3, "project.edited", 9000, true, true));
+	loop.feed (ev (4, "transport.stopped", 9500));
+	check ("review: right after the stop it settles first", loop.state (10000) == "settling", loop.state (10000));
+	check ("review: then it is ready", loop.state (11100) == "ready", loop.state (11100));
+	Part take2 {"prt_c", "midi", 2, 4, "h4", 8, false};
+	auto d = diff (before, {{"prt_a", a}, {"prt_b", b}, {"prt_c", take2}});
+	auto p = provenance (d, loop);
+	check ("review: two new parts while running are a loop recording", d.fresh.size () == 2 && p["kind"] == "recording" &&
+	       p["why"].get<std::string> ().find ("takes") != std::string::npos, p.dump ());
+
+	Tracker take; // Cubase writes the take as the transport stops
+	take.feed (ev (1, "transport.started", 1000));
+	take.feed (ev (2, "transport.stopped", 8000));
+	take.feed (ev (3, "project.edited", 8400, true, true));
+	check ("review: a take written with the stop is not ordinary playback", take.playbackOnly == 0 && take.editsWithStop == 1);
+	p = provenance (diff (before, {{"prt_a", a}, {"prt_b", b}}), take);
+	check ("review: ... and a new part then is a recording", p["kind"] == "recording", p.dump ());
+
+	Tracker quick; // a manual edit immediately after stopping playback: existing notes changed
+	quick.feed (ev (1, "transport.started", 1000));
+	quick.feed (ev (2, "transport.stopped", 8000));
+	quick.feed (ev (3, "project.edited", 8600, true, true));
+	p = provenance (diff (before, {{"prt_a", a2}}), quick);
+	check ("review: an edit right after a stop that changed an existing part is uncertain", p["kind"] == "uncertain", p.dump ());
+
+	Tracker edit; // stopped, an edit later
+	edit.feed (ev (1, "project.edited", 30000, true, true));
+	p = provenance (diff (before, {{"prt_a", a2}}), edit);
+	check ("review: changed while stopped is an edit", edit.state (32000) == "ready" && p["kind"] == "edit", p.dump ());
+
+	Tracker own; // the assistant's own edits, renders, other tracks, a client's playback: ignored
+	own.feed (ev (1, "project.edited", 1000, false, true));
+	own.feed (ev (2, "transport.started", 2000, false));
+	own.feed (ev (3, "transport.stopped", 3000, false));
+	own.feed (ev (4, "render.finished", 3000, false));
+	own.feed (ev (5, "project.edited", 4000, true, false));
+	own.feed (ev (6, "mixer.changed", 4000));
+	check ("review: own edits, renders, a client's playback and other tracks start no review", own.state (60000) == "idle" && own.clientEdits == 1 && own.ignored == 5,
+	       std::to_string (own.ignored));
+
+	Tracker dup; // a replay after a reconnection repeats events
+	dup.feed (ev (1, "transport.started", 1000));
+	dup.feed (ev (2, "project.edited", 2000, true, true));
+	dup.feed (ev (3, "transport.stopped", 3000));
+	dup.feed (ev (2, "project.edited", 2000, true, true));
+	dup.feed (ev (3, "transport.stopped", 3000));
+	check ("review: duplicate events count once", dup.editsDuringRun == 1 && dup.userRuns == 1);
+
+	Tracker gap; // an interrupted event stream: judged by content, provenance uncertain
+	gap.truncated = true;
+	p = provenance (diff (before, {{"prt_a", a}, {"prt_b", b}}), gap);
+	check ("review: missed events make the origin uncertain", gap.state (99999) == "ready" && p["kind"] == "uncertain", p.dump ());
+
+	Tracker sw;
+	sw.feed (ev (1, "project.opened", 1000));
+	check ("review: a project switch stops watching", sw.state (2000) == "stopped");
+	Tracker del;
+	del.feed (Event {1, "project.edited", true, 1000, true, true});
+	check ("review: a deleted track stops watching", del.state (2000) == "stopped");
+	check ("review: nothing changed by content gives an empty diff", diff (before, before).fresh.empty () && diff (before, before).changed.empty ());
+}
+
 int main ()
 {
+	review ();
 	delivery ();
 	variations ();
 	bandOverlap ();

@@ -6,6 +6,7 @@
 #include "abi_resolver.h"
 #include "audio_analysis.h"
 #include "delivery.h"
+#include "review.h"
 #include "music_analysis.h"
 #include "note_selection.h"
 #include "variations.h"
@@ -2228,6 +2229,413 @@ static json exportDelivery (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Opt-in review of a new recording or an edited passage (issue #63)
+//------------------------------------------------------------------------
+struct ArmedReview
+{
+	std::string project, trackId, trackName, trackType;
+	double from = 0, to = 0;
+	std::string cursor;              // the journal position the tracker has read up to
+	Review::Tracker tracker;
+	Review::Snapshot baseline;
+	std::set<std::string> reviewed;  // content already reported (a repeated notification brings nothing new)
+	json analyses = json::array ({"timing", "harmony"});
+	std::string armedAt;
+	int delivered = 0;
+};
+static std::mutex gReviewMutex;
+static std::map<std::string, ArmedReview> gReviews; // per client connection: opt-in, one passage each
+
+static std::string contentHash (const std::string& s)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (unsigned char c : s)
+		h = (h ^ c) * 1099511628211ull;
+	char b[20];
+	snprintf (b, sizeof b, "%016llx", (unsigned long long)h);
+	return b;
+}
+
+/** The parts and audio events of the track that overlap [from, to), by content. */
+static Review::Snapshot reviewSnapshot (const std::string& trackId, const std::string& type, double from, double to, const P::TimeMap& tm)
+{
+	Review::Snapshot s;
+	auto overlaps = [&] (const json& p) { return p.value ("start_s", 0.0) < to - 1e-6 && p.value ("end_s", 0.0) > from + 1e-6; };
+	if (type == "midi" || type == "instrument")
+	{
+		json r = P::getNotes ({{"track", trackId}, {"_exact", true}}, tm);
+		for (auto& p : r.value ("parts", json::array ()))
+		{
+			if (!overlaps (p))
+				continue;
+			std::string c;
+			for (auto& n : p.value ("notes", json::array ()))
+				c += std::to_string (n.value ("pitch", 0)) + "@" + std::to_string (std::lround (n.value ("beat_exact", 0.0) * 4800)) + "+" +
+				     std::to_string (std::lround (n.value ("length", 0.0) * 1000)) + "v" + std::to_string (n.value ("velocity", 0)) + ";";
+			Review::Part part {p.value ("id", ""), "midi", p.value ("start_s", 0.0), p.value ("end_s", 0.0), contentHash (c),
+			                   (int)p.value ("notes", json::array ()).size (), p.value ("muted", false)};
+			s[part.id] = part;
+		}
+		return s;
+	}
+	for (auto& t : P::overview (tm).value ("tracks", json::array ()))
+		if (t.value ("id", "") == trackId)
+			for (auto& p : t.value ("parts", json::array ()))
+			{
+				if (!overlaps (p))
+					continue;
+				json c = p;
+				c.erase ("start");
+				c.erase ("end");
+				Review::Part part {p.value ("id", ""), p.value ("type", "audio"), p.value ("start_s", 0.0), p.value ("end_s", 0.0), contentHash (c.dump ()), 0,
+				                   p.value ("muted", false)};
+				s[part.id] = part;
+			}
+	return s;
+}
+
+static Review::Event reviewEvent (const Events::Event& e, const std::string& trackId)
+{
+	Review::Event r {e.seq, e.name, e.origin == "user", e.ms, false, false};
+	if (e.name == "project.edited" && !e.data.contains ("tracks"))
+		r.touchesTrack = true; // a client's edit does not name its tracks: it may have touched this one (the content decides later)
+	else if (e.name == "project.edited")
+		for (auto& t : e.data.value ("tracks", json::array ()))
+			if (t.value ("id", "") == trackId)
+			{
+				r.touchesTrack = true;
+				r.trackRemoved = t.value ("change", "") == "removed";
+			}
+	return r;
+}
+
+/** Reads the journal since the review's cursor into its tracker. Caller holds gReviewMutex. */
+static void reviewFeed (ArmedReview& rv)
+{
+	for (int page = 0; page < 20; ++page)
+	{
+		auto b = Events::read (rv.cursor, nullptr, 500);
+		if (b.truncated)
+			rv.tracker.truncated = true;
+		for (auto& e : b.events)
+			rv.tracker.feed (reviewEvent (e, rv.trackId));
+		rv.cursor = b.cursor;
+		if (!b.hasMore)
+			break;
+	}
+}
+
+static json partsJson (const std::vector<Review::Part>& v, const P::TimeMap& tm)
+{
+	json a = json::array ();
+	for (auto& p : v)
+	{
+		json j = {{"id", p.id}, {"type", p.type}, {"start", tm.format (p.start)}, {"end", tm.format (p.end)}};
+		if (p.type == "midi")
+			j["notes"] = p.notes;
+		if (p.muted)
+			j["muted"] = true;
+		a.push_back (j);
+	}
+	return a;
+}
+
+/** Timing of the confirmed passage: the hits (MIDI notes of the changed parts, or the audio's attacks), the worst
+ *  outliers against the grid and the bar that drifts most. */
+static json reviewTiming (const ArmedReview& rv, const std::vector<Review::Part>& parts, double from, double to, const P::TimeMap& tm)
+{
+	json a = {{"track", rv.trackId}, {"from", seconds (from)}, {"to", seconds (to)}, {"grid", "1/16"}, {"parts", "all"}};
+	if (rv.trackType != "audio")
+	{ // only the notes of the confirmed parts
+		json ids = json::array ();
+		json r = P::getNotes ({{"track", rv.trackId}, {"_exact", true}}, tm);
+		for (auto& p : r.value ("parts", json::array ()))
+			for (auto& q : parts)
+				if (q.id == p.value ("id", ""))
+					for (auto& n : p.value ("notes", json::array ()))
+						if (n.value ("beat_exact", 0.0) >= tm.secondsToBeats (from) - 1e-9 && n.value ("beat_exact", 0.0) < tm.secondsToBeats (to) - 1e-9)
+							ids.push_back (n["id"]);
+		if (ids.empty ())
+			return {{"status", "insufficient_evidence"}, {"why", "no notes in the confirmed parts inside the armed range"}};
+		a["notes"] = ids;
+		a.erase ("parts");
+	}
+	std::string kind;
+	Music::BarStart bars = [&tm] (double b) { return tm.barStartBeats (b); };
+	auto hits = trackHits (a["track"], a, "from", "to", tm, &kind);
+	json out = {{"source", kind}, {"hits", hits.size ()}};
+	if (hits.size () < 4)
+	{
+		out["status"] = "insufficient_evidence";
+		out["why"] = kind == "audio attacks" ? "fewer than four clear attacks: a legato or quiet take gives no reliable timing evidence"
+		                                     : "fewer than four notes";
+		return out;
+	}
+	struct Off
+	{
+		double beat, ms;
+	};
+	std::vector<Off> offs;
+	for (auto& h : hits)
+	{
+		double pos = Music::gridPosition (h.beat, 0.25, bars);
+		offs.push_back ({h.beat, offsetMs (pos, h.beat - pos, tm)});
+	}
+	double mean = 0, m2 = 0;
+	for (auto& o : offs)
+		mean += o.ms, m2 += o.ms * o.ms;
+	mean /= offs.size ();
+	double spread = std::sqrt (std::max (0.0, m2 / offs.size () - mean * mean));
+	auto sorted = offs;
+	std::sort (sorted.begin (), sorted.end (), [&] (const Off& x, const Off& y) { return std::fabs (x.ms - mean) > std::fabs (y.ms - mean); });
+	json outliers = json::array ();
+	double limit = std::max (15.0, 2.5 * spread);
+	for (auto& o : sorted)
+		if (outliers.size () < 5 && std::fabs (o.ms - mean) >= limit)
+			outliers.push_back ({{"pos", tm.format (tm.beatsToSeconds (o.beat))}, {"offset_ms", std::round (o.ms * 10) / 10}});
+	// the bar that drifts most (mean offset per bar)
+	std::map<double, std::pair<double, int>> perBar;
+	for (auto& o : offs)
+	{
+		auto& x = perBar[tm.barStartBeats (o.beat + 1e-9)];
+		x.first += o.ms, ++x.second;
+	}
+	double worstBar = -1, worstMs = 0;
+	for (auto& [b, x] : perBar)
+		if (x.second >= 2 && std::fabs (x.first / x.second) > std::fabs (worstMs))
+			worstBar = b, worstMs = x.first / x.second;
+	out["mean_offset_ms"] = std::round (mean * 10) / 10;
+	out["spread_ms"] = std::round (spread * 10) / 10;
+	out["outliers"] = outliers;
+	out["outlier_limit_ms"] = std::round (limit * 10) / 10;
+	if (worstBar >= 0)
+	{
+		double s0 = tm.beatsToSeconds (worstBar);
+		out["worst_bar"] = {{"bar", tm.format (s0)}, {"mean_offset_ms", std::round (worstMs * 10) / 10}};
+		// a loop with a bar of context on each side, not set: the call that would set it
+		double l = tm.beatsToSeconds (tm.barStartBeats (worstBar - 1e-6)), r = tm.beatsToSeconds (worstBar + tm.barLengthBeats (worstBar));
+		r = tm.beatsToSeconds (tm.secondsToBeats (r) + tm.barLengthBeats (tm.secondsToBeats (r)));
+		out["loop"] = {{"from", tm.format (l)}, {"to", tm.format (r)}, {"call", {{"tool", "locators"}, {"arguments", {{"left", tm.format (l)}, {"right", tm.format (r)}}}}},
+		               {"note", "the worst bar with one bar before and after; not set: call it to loop there"}};
+	}
+	out["status"] = "ok";
+	if (kind == "audio attacks")
+		out["evidence"] = "attacks found in the rendered track (as quantize_audio finds them): reliable for percussive takes, less for legato or pads";
+	return out;
+}
+
+static json reviewPassage (const json& a)
+{
+	std::string act = a.value ("action", "");
+	std::string me = clientKey ();
+	if (act == "status" || act == "disarm")
+	{
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		auto it = gReviews.find (me);
+		if (it == gReviews.end ())
+			return {{"armed", false}, {"note", "no review armed for this client (action: arm)"}};
+		json j = {{"armed", act == "status"}, {"track", it->second.trackName}, {"track_id", it->second.trackId}, {"armed_at", it->second.armedAt},
+		          {"reviews_delivered", it->second.delivered}};
+		if (act == "disarm")
+			gReviews.erase (it), j["note"] = "review stopped";
+		return j;
+	}
+	auto tm = timeMap ();
+	if (act == "arm")
+	{
+		json t = findTrack (a.value ("track", json ()), tm);
+		std::string type = t.value ("type", "");
+		if (type != "midi" && type != "instrument" && type != "audio")
+			throw std::runtime_error ("track '" + t.value ("name", "") + "' is a " + type + " track: a review needs MIDI notes or audio");
+		if (!a.contains ("from") || !a.contains ("to"))
+			throw std::runtime_error ("give the musical range: 'from' and 'to', or 'section' (a cycle marker)");
+		ArmedReview rv;
+		rv.project = P::projectId ();
+		rv.trackId = t.value ("id", "");
+		rv.trackName = t.value ("name", "");
+		rv.trackType = type;
+		rv.from = tm.parsePosition (a["from"]);
+		rv.to = tm.parsePosition (a["to"]);
+		if (!(rv.to > rv.from))
+			throw std::runtime_error ("'to' must be after 'from'");
+		if (a.contains ("analyses"))
+			rv.analyses = a["analyses"];
+		rv.tracker.settleMs = (long long)(std::clamp (a.value ("settle_s", 1.5), 0.5, 30.0) * 1000);
+		rv.cursor = Events::cursorNow ();
+		rv.baseline = reviewSnapshot (rv.trackId, type, rv.from, rv.to, tm);
+		rv.armedAt = tm.format (rv.from) + " - " + tm.format (rv.to);
+		json out = {{"armed", true}, {"track", rv.trackName}, {"track_id", rv.trackId}, {"from", tm.format (rv.from)}, {"to", tm.format (rv.to)},
+		            {"baseline", partsJson ([&] { std::vector<Review::Part> v; for (auto& [k, p] : rv.baseline) v.push_back (p); return v; }(), tm)},
+		            {"analyses", rv.analyses},
+		            {"next", "record or edit in Cubase, then review_passage check (wait_s to wait for it); nothing is changed by the review"}};
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		gReviews[me] = rv; // one passage per client: arming again replaces the earlier one
+		return out;
+	}
+	if (act != "check")
+		throw std::runtime_error ("action: arm, check, status or disarm");
+
+	// --- check: follow the journal, wait for the passage to settle, then confirm by content -------------------------
+	double waitS = std::clamp (num (a.value ("wait_s", json (0)), 0), 0.0, 600.0);
+	auto until = std::chrono::steady_clock::now () + std::chrono::milliseconds ((long long)(waitS * 1000));
+	CallContext* ctx = tCall;
+	std::string state;
+	ArmedReview snap;
+	bool rebase = false, rebased = false;
+	Events::ListenScope listening;
+	while (true)
+	{
+		{
+			std::lock_guard<std::mutex> l (gReviewMutex);
+			auto it = gReviews.find (me);
+			if (it == gReviews.end ())
+				return {{"armed", false}, {"note", "no review armed for this client (action: arm)"}};
+			auto& rv = it->second;
+			reviewFeed (rv);
+			if (pausedFor (client ()))
+				rv.tracker.stop = "Cubase MCP is paused for this client";
+			else if (P::projectId () != rv.project)
+				rv.tracker.stop = "another project is open";
+			state = rv.tracker.state (std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ()).count ());
+			snap = rv;
+			if (state == "stopped")
+				gReviews.erase (it);
+			else if (state == "idle" && rv.tracker.clientEdits > 0)
+				rv.tracker.clientEdits = 0, rebase = true;
+		}
+		if (rebase)
+		{ // only an assistant changed the track: its own edits are not reviewed, they become the new baseline
+			rebase = false;
+			auto fresh = reviewSnapshot (snap.trackId, snap.trackType, snap.from, snap.to, tm);
+			std::lock_guard<std::mutex> l (gReviewMutex);
+			auto it = gReviews.find (me);
+			if (it != gReviews.end () && !it->second.tracker.userChanged ())
+				it->second.baseline = fresh, rebased = true;
+		}
+		if (state == "ready" || state == "stopped" || std::chrono::steady_clock::now () >= until || (ctx && ctx->cancelled))
+			break;
+		if (ctx && ctx->progress)
+			ctx->progress (0, 0, "review: " + state);
+		Events::wait (snap.cursor, 250, nullptr, [&] { return ctx && ctx->cancelled; });
+	}
+	throwIfCancelled ();
+	auto& tr = snap.tracker;
+	json seen = {{"user_runs", tr.userRuns}, {"playback_only_stops", tr.playbackOnly}, {"edits_while_running", tr.editsDuringRun},
+	             {"edits_with_a_stop", tr.editsWithStop}, {"edits_while_stopped", tr.editsWhileStopped},
+	             {"assistant_edits_ignored", tr.clientEdits}, {"other_events_ignored", tr.ignored}};
+	if (tr.truncated)
+		seen["events_missed"] = true;
+	json out = {{"state", state}, {"track", snap.trackName}, {"range", {{"from", tm.format (snap.from)}, {"to", tm.format (snap.to)}}}, {"events", seen}};
+	if (rebased)
+		out["baseline_updated"] = "an assistant edited the track: its edits are not reviewed and became the new starting state";
+	if (state == "stopped")
+	{
+		out["why"] = tr.stop;
+		out["note"] = "watching ended; arm again to review another passage";
+		return out;
+	}
+	if (state != "ready")
+	{
+		out["why"] = state == "idle"
+		                 ? (tr.playbackOnly ? "playback ended without a change to the track: nothing to review" : "no change to the track yet")
+		                 : state == "recording" ? "the transport is still running with new material: waiting for the stop" : "waiting until the edits settle";
+		return out;
+	}
+	// ready: what changed, by content
+	Review::Snapshot now = reviewSnapshot (snap.trackId, snap.trackType, snap.from, snap.to, tm);
+	auto d = Review::diff (snap.baseline, now);
+	std::vector<Review::Part> confirmed = d.fresh;
+	confirmed.insert (confirmed.end (), d.changed.begin (), d.changed.end ());
+	std::string key;
+	for (auto& p : confirmed)
+		key += p.id + ":" + p.content + ";";
+	bool already = !key.empty () && snap.reviewed.count (key);
+	{
+		std::lock_guard<std::mutex> l (gReviewMutex);
+		auto it = gReviews.find (me);
+		if (it != gReviews.end ())
+		{ // delivered: the next check starts from here (repeated notifications coalesce)
+			it->second.baseline = now;
+			it->second.tracker = Review::Tracker {};
+			it->second.tracker.settleMs = snap.tracker.settleMs;
+			it->second.cursor = snap.cursor;
+			if (!key.empty ())
+				it->second.reviewed.insert (key), ++it->second.delivered;
+		}
+	}
+	out["fresh_parts"] = partsJson (d.fresh, tm);
+	out["changed_parts"] = partsJson (d.changed, tm);
+	if (!d.removed.empty ())
+		out["removed_parts"] = partsJson (d.removed, tm);
+	if (confirmed.empty ())
+	{
+		out["state"] = "nothing_confirmed";
+		out["why"] = d.removed.empty () ? "the events named the track, but nothing in the armed range changed (an edit elsewhere on the track, or undone)"
+		                                : "parts were removed, nothing new to review";
+		return out;
+	}
+	if (already)
+	{
+		out["state"] = "already_reviewed";
+		out["why"] = "the same content was reviewed before (a repeated notification)";
+		return out;
+	}
+	out["provenance"] = Review::provenance (d, tr);
+	double from = snap.to, to = snap.from;
+	for (auto& p : confirmed)
+		from = std::min (from, std::max (p.start, snap.from)), to = std::max (to, std::min (p.end, snap.to));
+	out["passage"] = {{"from", tm.format (from)}, {"to", tm.format (to)}};
+	json res = json::object ();
+	auto wants = [&] (const char* k) {
+		for (auto& x : snap.analyses)
+			if (x == k)
+				return true;
+		return false;
+	};
+	if (wants ("timing"))
+		try
+		{
+			res["timing"] = reviewTiming (snap, confirmed, from, to, tm);
+		}
+		catch (const std::exception& e)
+		{
+			res["timing"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	if (wants ("harmony") && snap.trackType != "audio")
+		try
+		{
+			json h = analyzeHarmony ({{"tracks", json::array ({snap.trackId})}, {"from", seconds (from)}, {"to", seconds (to)}, {"parts", "all"}});
+			json chords = json::array ();
+			for (auto& c : h.value ("chords", json::array ()))
+				if (chords.size () < 16)
+					chords.push_back (c);
+			res["harmony"] = {{"status", h.value ("status", "")}, {"key", h.value ("key", json ())}, {"chords", chords}};
+			if (h.contains ("why"))
+				res["harmony"]["why"] = h["why"];
+			res["harmony"]["voicings"] = "alternative voicings are not generated yet; chords come with their alternatives";
+		}
+		catch (const std::exception& e)
+		{
+			res["harmony"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	if (wants ("levels"))
+		try
+		{
+			auto r = renderMix ({{"from", seconds (from)}, {"to", seconds (to)}, {"tracks", json::array ({snap.trackId})}}, tm, "wav");
+			json m = Audio::analyze (Audio::read (r.file));
+			res["levels"] = {{"file", r.file}, {"integrated_lufs", m["loudness"]["integrated_lufs"]}, {"true_peak_dbtp", m["level"]["true_peak_dbtp"]},
+			                 {"peak_dbfs", m["level"]["peak_dbfs"]}, {"clipped_samples", m["level"]["clipped_samples"]}, {"notes", m["notes"]}};
+		}
+		catch (const std::exception& e)
+		{
+			res["levels"] = {{"status", "failed"}, {"why", e.what ()}};
+		}
+	out["analyses"] = res;
+	out["note"] = "Observational: nothing was changed. Editing (quantize_notes, transfer_groove, edit_notes) or setting the loop takes an explicit call.";
+	return out;
+}
+
+//------------------------------------------------------------------------
 // project_summary (issue #12): a bounded, deterministic overview of a large project
 //------------------------------------------------------------------------
 static json firstN (const json& list, size_t n, const char* more)
@@ -3941,6 +4349,31 @@ t.push_back ({"list_presets",
 	              },
 	              true});
 
+	t.push_back ({"review_passage",
+	              "Review a new recording or an edited passage (opt-in)",
+	              "Opt in to a review of one passage of one track for this client: action arm (track, from/to or section; "
+	              "analyses: timing, harmony, levels; settle_s) captures the parts there by id and content. check (wait_s up "
+	              "to 600 to wait for it) follows Cubase's events: playback that only ended, the assistant's own edits, "
+	              "renders, other tracks and duplicate events after a reconnection are ignored; after the user's stop or edit "
+	              "it waits until the track settles, then confirms fresh, changed and removed parts by id and content and "
+	              "says where they came from (recording, edit or uncertain, with why). Only the confirmed passage is "
+	              "analyzed: timing outliers and the bar that drifts most (MIDI notes, or the attacks of an audio track, "
+	              "with insufficient evidence named), chords with alternatives, levels, and a loop with a bar of context "
+	              "as a locators call that is not made. A delivered review is not repeated; watching ends on a project "
+	              "switch, a deleted track, a pause or disarm. status shows it. Observational: nothing is ever changed.",
+	              obj ({{"action", oneOf ({"arm", "check", "status", "disarm"}, "arm a passage, check it, show or stop the review")},
+	                    {"track", kTrack},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name instead of from/to")},
+	                    {"analyses", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"timing", "harmony", "levels"}}}},
+	                                  {"description", "What a review analyzes (default timing and harmony; levels renders the track)"}}},
+	                    {"settle_s", number ("Quiet time after the last change before reviewing (0.5..30, default 1.5)")},
+	                    {"wait_s", number ("check: wait up to this long for a change to review (0..600, default 0)")}},
+	                   {"action"}),
+	              {false, false, false},
+	              [] (const json& a) { return reviewPassage (a); }});
+
 	t.push_back ({"get_events",
 	              "What happened in Cubase",
 	              "Events in Cubase that you did not cause: the user edited the project by hand (tracks, parts, notes, "
@@ -4640,7 +5073,7 @@ static std::string stringArg (const json& a, const char* key);
     cursor, playing and stopping (listening), dry runs and a revert plan without confirm only read. */
 static bool changesProject (const Tool& t, const json& a)
 {
-	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "compare_structure", "export_delivery", "check_delivery", "list_commands", "cubase_status",
+	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "compare_structure", "export_delivery", "check_delivery", "review_passage", "list_commands", "cubase_status",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;

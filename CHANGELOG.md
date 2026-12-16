@@ -147,6 +147,17 @@ checkout: README, Quick start).
 - `get_events` and `wait_for_event` (returns on the first matching event; progress, cancellable).
 - The MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415) on the 2026-07-28 endpoint: `events/list`,
   `events/poll`, `events/stream`, also through `cubase-mcp-stdio`. `tests/events_test.py` covers all three ways.
+- `review_passage` (issue #63): an opt-in review per client of one passage of one track. `arm` captures its parts by
+  id and content; `check` (optionally waiting) follows the journal, ignores playback that only ended, the
+  assistant's own edits (they become the new baseline), renders, other tracks and events repeated after a
+  reconnection, waits until the track settles after the user's stop or edit, then confirms fresh, changed and removed
+  parts by content and names their origin (recording, edit or uncertain, with why; missed events make it
+  uncertain). Only the confirmed passage is analyzed: timing outliers and the bar that drifts most (MIDI notes or the
+  attacks of an audio track, insufficient evidence named), chords with alternatives, optionally levels, and a loop
+  with a bar of context offered as a `locators` call that is not made. A delivered review is not repeated; watching
+  ends on a project switch, a deleted track, a pause or `disarm`. It never changes anything and works in observe
+  mode. The decisions are pure logic (`review.h`) with unit tests for playback-only stops, loop recording, a take
+  written with the stop, an edit right after stopping, own edits, duplicates and an interrupted event stream.
 
 ### Recovery
 - Every result of a change carries `recovery`: the undo steps the call actually recorded in Cubase (counted, also

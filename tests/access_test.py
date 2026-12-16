@@ -77,6 +77,10 @@ try:
     report(not refused("get_notes", {"track": 1})[0], "observe: reading is allowed")
     report(not refused("analyze_audio", {"from": 1, "to": 2})[0], "observe: listening (render, analysis) is allowed")
     report(not refused("list_changes")[0], "observe: the change history can be read")
+    report(not refused("review_passage", {"action": "check"})[0] and not refused("check_delivery", {"files": ["/nonexistent.wav"]})[0]
+           and not refused("compare_structure", {"reference": "/nonexistent.wav"})[0]
+           and not refused("export_delivery", {"versions": [{"name": "Full"}]})[0],
+           "observe: reviews, structure comparison and delivery checks and previews are allowed (they change nothing)")
 
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")

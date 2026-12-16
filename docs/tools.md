@@ -91,6 +91,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`debug_runloop`](#debug_runloop) | Main run loop mode (debug) | read-only |
 | [`debug_windows`](#debug_windows) | Cubase's windows (debug) |  |
 | [`debug_inspect`](#debug_inspect) | Inspect host objects (debug) | destructive |
+| [`review_passage`](#review_passage) | Review a new recording or an edited passage (opt-in) |  |
 | [`get_events`](#get_events) | What happened in Cubase | read-only, idempotent |
 | [`wait_for_event`](#wait_for_event) | Wait for the user | read-only |
 | [`debug_event`](#debug_event) | Record an event (debug) |  |
@@ -1081,6 +1082,23 @@ Reverse-engineering aid: inspect live Cubase objects. action describe(handle) | 
 | `ret` | string |  |  |
 | `size` | integer |  |  |
 | `slot` | integer |  |  |
+
+## review_passage
+
+**Review a new recording or an edited passage (opt-in)**
+
+Opt in to a review of one passage of one track for this client: action arm (track, from/to or section; analyses: timing, harmony, levels; settle_s) captures the parts there by id and content. check (wait_s up to 600 to wait for it) follows Cubase's events: playback that only ended, the assistant's own edits, renders, other tracks and duplicate events after a reconnection are ignored; after the user's stop or edit it waits until the track settles, then confirms fresh, changed and removed parts by id and content and says where they came from (recording, edit or uncertain, with why). Only the confirmed passage is analyzed: timing outliers and the bar that drifts most (MIDI notes, or the attacks of an audio track, with insufficient evidence named), chords with alternatives, levels, and a loop with a bar of context as a locators call that is not made. A delivered review is not repeated; watching ends on a project switch, a deleted track, a pause or disarm. status shows it. Observational: nothing is ever changed.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `arm` \| `check` \| `status` \| `disarm` | yes | arm a passage, check it, show or stop the review |
+| `analyses` | array of string |  | What a review analyzes (default timing and harmony; levels renders the track) |
+| `from` | number or string |  | Position (format: see instructions) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `settle_s` | number |  | Quiet time after the last change before reviewing (0.5..30, default 1.5) |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer |  | Track id, index or name |
+| `wait_s` | number |  | check: wait up to this long for a change to review (0..600, default 0) |
 
 ## get_events
 

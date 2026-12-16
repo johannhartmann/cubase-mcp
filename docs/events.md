@@ -53,6 +53,17 @@ are never taken for the user's. Tests: `tests/events_test.py` (test host) and th
 `tests/live_test.py` (in Cubase: another client's edits, no edit taken for the user's across the whole suite,
 renders, timeouts).
 
+## Reviewing a recording or an edit (issue #63)
+
+`review_passage` builds on these events for one opt-in passage per client: `arm` (track, range, analyses) captures
+the parts there by id and content, `check` (with `wait_s`) reads the journal from that point. A stop by the user
+without an edit of the track is ordinary playback; a client's transport, renders, other tracks and the assistant's own
+edits are ignored (its edits become the new starting state); an event seen twice (a replay after a reconnection) counts
+once. After the user's stop or edit the review waits until the track has been quiet for `settle_s`, then compares the
+content: fresh, changed and removed parts. The origin is "recording" only for new parts that came while the transport
+ran or as it stopped, "edit" for changes while it was stopped, and "uncertain" otherwise (an edit right after a stop,
+recording and edit mixed, missed events). Only that passage is analyzed; nothing is changed.
+
 ## Research (2026-12-15)
 
 ## Why
