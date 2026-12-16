@@ -1,27 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 // Blind auditions of several takes (issue #51): the companion's side of the extension's audition_takes. The extension
-// binds each take to its render revision, matches levels and shuffles once; this keeps what the player needs (files,
-// gains, the take playing, one loop clock, the keys) and what may be shown (numbers until reveal).
+// binds each take to its render revision, matches levels and shuffles once (auditions.json); this keeps what the
+// player needs (files, gains, one loop clock with an optional loop range, the keys), what may be shown (letters until
+// the choice) and writes the musician's choice where audition_takes reads it (audition-choices/<id>.json).
 import Foundation
 
+/** the neutral name of a take heard: 1 = A, 2 = B ... (the extension answers with the same letters) */
+public func auditionLetter(_ number: Int) -> String {
+    guard number >= 1, number <= 26, let u = UnicodeScalar(64 + number) else { return "\(number)" }
+    return String(Character(u))
+}
+
 public struct AuditionTake: Codable, Equatable {
-    public var number: Int        // 1-based: the order heard (shuffled in a blind audition)
+    public var number: Int        // 1-based: the order heard (shuffled in a blind audition), shown as a letter
     public var file: String
     public var revision: String
     public var gainDb: Double     // playback gain, never above 0
-    public var label: String?     // nil while blind
+    public var label: String?     // hidden while blind (nil from prepare; from the record it is known but not shown)
     public var candidate: String? // a create_variations candidate id, when the take is one
-    public var seconds: Double?   // filled by the player when it loads the file
+    public var seconds: Double?   // the measured length (record), or filled by the player when it loads the file
+    public var lufs: Double?      // measured, shown only after the reveal
+    public var truePeak: Double?
+    public var silent: Bool
 
-    public init(number: Int, file: String, revision: String, gainDb: Double, label: String? = nil, candidate: String? = nil) {
+    public init(number: Int, file: String, revision: String, gainDb: Double, label: String? = nil, candidate: String? = nil,
+                seconds: Double? = nil, lufs: Double? = nil, truePeak: Double? = nil, silent: Bool = false) {
         self.number = number
         self.file = file
         self.revision = revision
         self.gainDb = gainDb
         self.label = label
         self.candidate = candidate
+        self.seconds = seconds
+        self.lufs = lufs
+        self.truePeak = truePeak
+        self.silent = silent
     }
+
+    public var letter: String { auditionLetter(number) }
 }
 
 public struct AuditionVote: Codable, Equatable {
@@ -36,15 +53,69 @@ public struct AuditionVote: Codable, Equatable {
     }
 }
 
+/** the musician's pick: the take heard (its number and exact revision), optionally a ranking (best first, the pick
+ *  first) and notes. Written by the companion, merged into the record by the extension. */
+public struct AuditionChoice: Codable, Equatable {
+    public var audition: String
+    public var take: Int
+    public var revision: String
+    public var ranking: [Int]
+    public var notes: String
+    public var by: String
+    public var at: String
+
+    public init(audition: String, take: Int, revision: String, ranking: [Int], notes: String, by: String = "companion", at: String = "") {
+        self.audition = audition
+        self.take = take
+        self.revision = revision
+        self.ranking = ranking
+        self.notes = notes
+        self.by = by
+        self.at = at
+    }
+
+    /** the file audition_takes reads (snake case keys, the letter for people reading it) */
+    public var json: JSON {
+        ["audition": audition, "take": take, "letter": auditionLetter(take), "revision": revision, "ranking": ranking,
+         "notes": notes, "by": by, "at": at]
+    }
+
+    public init?(json j: JSON, audition: String) {
+        guard let t = j["take"] as? Int else { return nil }
+        self.init(audition: audition, take: t, revision: j["revision"] as? String ?? "", ranking: j["ranking"] as? [Int] ?? [t],
+                  notes: j["notes"] as? String ?? "", by: j["by"] as? String ?? "companion", at: j["at"] as? String ?? "")
+    }
+}
+
+public enum AuditionError: Error, Equatable, CustomStringConvertible {
+    case decided(String)          // a choice was made already
+    case noSuchTake(Int)
+    case outdated(String)         // the take's render changed since the audition was prepared
+    case missing(String)
+
+    public var description: String {
+        switch self {
+        case .decided(let l): return "This audition is decided already (\(l))."
+        case .noSuchTake(let n): return "There is no take \(auditionLetter(n))."
+        case .outdated(let l): return "Take \(l) was re-rendered since the audition was prepared: what you hear is not what was measured. Ask your assistant to prepare a new audition."
+        case .missing(let l): return "The render of take \(l) is missing. Ask your assistant to render it again and prepare a new audition."
+        }
+    }
+}
+
 public struct Audition: Codable, Identifiable, Equatable {
     public var id: String
+    public var created: String
     public var blind: Bool
     public var revealed: Bool
-    public var takes: [AuditionTake]
+    public var takes: [AuditionTake]  // in the order heard
     public var levelNote: String
     public var notes: [String]
     public var votes: [AuditionVote]
-    public var current: Int // the take playing (number)
+    public var current: Int           // the take playing (number)
+    public var choice: AuditionChoice?
+    public var choicePending: Bool    // written by the companion, not yet read by the extension
+    public var choiceRefused: String? // the extension did not accept the choice (why)
 
     /** from audition_takes prepare (or status) */
     public init(prepared r: JSON) throws {
@@ -52,6 +123,7 @@ public struct Audition: Codable, Identifiable, Equatable {
             throw MCPError.protocolError("audition_takes did not return an audition")
         }
         self.id = id
+        created = ""
         blind = r["blind"] as? Bool ?? true
         revealed = r["revealed"] as? Bool ?? !blind
         takes = list.compactMap { t in
@@ -63,14 +135,52 @@ public struct Audition: Codable, Identifiable, Equatable {
         notes = r["notes"] as? [String] ?? []
         votes = []
         current = takes.first?.number ?? 1
+        choice = nil
+        choicePending = false
+        choiceRefused = nil
     }
 
-    /** what the player shows: a number while blind, the label after reveal */
-    public func displayName(_ number: Int) -> String {
-        guard let t = takes.first(where: { $0.number == number }) else { return "Take \(number)" }
-        if blind && !revealed { return "Take \(number)" }
-        return t.label.map { "\(number): \($0)" } ?? "Take \(number)"
+    /** from a record of auditions.json (the extension's own file): the takes in the order heard, as the extension
+     *  stored it once. The mapping is never shuffled again here, so it is the same after every reload and restart. */
+    public init(record r: JSON) throws {
+        guard let id = r["id"] as? String, let stored = r["takes"] as? [JSON], let order = r["order"] as? [Int], !order.isEmpty,
+              order.allSatisfy({ $0 >= 0 && $0 < stored.count }), Set(order).count == order.count else {
+            throw MCPError.protocolError("an audition record without takes or order")
+        }
+        self.id = id
+        created = r["created"] as? String ?? ""
+        blind = r["blind"] as? Bool ?? true
+        revealed = r["revealed"] as? Bool ?? !blind
+        let gains = r["gain_db"] as? [Double] ?? []
+        takes = order.enumerated().map { k, i in
+            let t = stored[i]
+            let m = t["metrics"] as? JSON ?? [:]
+            return AuditionTake(number: k + 1, file: t["file"] as? String ?? "", revision: t["revision"] as? String ?? "",
+                                gainDb: min(0, k < gains.count ? gains[k] : 0), label: t["label"] as? String, candidate: t["candidate"] as? String,
+                                seconds: m["length_s"] as? Double, lufs: m["integrated_lufs"] as? Double, truePeak: m["true_peak_dbtp"] as? Double,
+                                silent: m["silent"] as? Bool ?? false)
+        }
+        levelNote = r["level_note"] as? String ?? ""
+        notes = r["notes"] as? [String] ?? []
+        votes = (r["votes"] as? [JSON] ?? []).compactMap { v in
+            guard let t = v["take"] as? Int else { return nil }
+            return AuditionVote(take: t, revision: v["revision"] as? String ?? "", feedback: v["feedback"] as? String ?? "")
+        }
+        current = 1
+        choice = (r["choice"] as? JSON).flatMap { AuditionChoice(json: $0, audition: id) }
+        choicePending = false
+        choiceRefused = (r["choice_refused"] as? JSON)?["why"] as? String
     }
+
+    /** a neutral letter while blind and undecided; the letter and what it was after the reveal */
+    public func displayName(_ number: Int) -> String {
+        guard let t = takes.first(where: { $0.number == number }) else { return auditionLetter(number) }
+        if blind && !revealed { return t.letter }
+        return t.label.map { "\(t.letter) · \($0)" } ?? t.letter
+    }
+
+    /** waiting for the musician (no choice yet, also none written by the companion) */
+    public var isPending: Bool { choice == nil }
 
     /** the labels and candidates from audition_takes reveal */
     public mutating func reveal(_ r: JSON) {
@@ -83,15 +193,23 @@ public struct Audition: Codable, Identifiable, Equatable {
         revealed = true
     }
 
-    /** a key pressed in the player: 1 to 9 choose that take at the current position, arrows step, space plays */
-    public enum Key: Equatable { case select(Int), playPause }
+    /** a key pressed in the player: 1 to 9 or a to h choose that take at the current position, arrows and [ ] step,
+     *  space plays, i and o set the loop's start and end at the playhead, l clears the loop */
+    public enum Key: Equatable { case select(Int), playPause, loopIn, loopOut, loopClear }
     public func key(_ characters: String) -> Key? {
-        switch characters {
+        switch characters.lowercased() {
         case " ": return .playPause
         case "\u{F703}", "]": return .select(current % takes.count + 1)                 // right arrow
         case "\u{F702}", "[": return .select((current + takes.count - 2) % takes.count + 1) // left arrow
+        case "i": return .loopIn
+        case "o": return .loopOut
+        case "l": return .loopClear
         default:
             if let n = Int(characters), n >= 1, n <= takes.count { return .select(n) }
+            if let c = characters.lowercased().unicodeScalars.first, characters.count == 1, c.value >= 97 {
+                let n = Int(c.value) - 96
+                if n <= takes.count, n <= 8 { return .select(n) }
+            }
             return nil
         }
     }
@@ -109,12 +227,111 @@ public struct Audition: Codable, Identifiable, Equatable {
         votes.append(v)
         return v
     }
+
+    /** "B C, a" or "2 3 1": take numbers, best first; letters and numbers beyond the takes and repeats are left out */
+    public func parseRanking(_ text: String) -> [Int] {
+        var out: [Int] = []
+        for word in text.split(whereSeparator: { " ,;>/".contains($0) }) {
+            let w = word.trimmingCharacters(in: .whitespaces).uppercased()
+            let n = Int(w) ?? (w.count == 1 ? w.unicodeScalars.first.map { Int($0.value) - 64 } : nil)
+            if let n, n >= 1, n <= takes.count, !out.contains(n) { out.append(n) }
+        }
+        return out
+    }
+
+    /** the pick, bound to the exact take heard: refused when undecidable (decided already, outdated or missing take).
+     *  The ranking starts with the pick; the reveal comes with it. */
+    public mutating func choose(take n: Int, ranking: [Int] = [], notes: String = "", currentRevisions: [String: String], at: String) throws -> AuditionChoice {
+        if let c = choice { throw AuditionError.decided(auditionLetter(c.take)) }
+        guard let t = takes.first(where: { $0.number == n }) else { throw AuditionError.noSuchTake(n) }
+        let now = currentRevisions[t.file] ?? ""
+        if now.isEmpty { throw AuditionError.missing(t.letter) }
+        if now != t.revision { throw AuditionError.outdated(t.letter) }
+        var rank = [n]
+        for r in ranking where r >= 1 && r <= takes.count && !rank.contains(r) { rank.append(r) }
+        let c = AuditionChoice(audition: id, take: n, revision: t.revision, ranking: rank, notes: String(notes.prefix(2000)), at: at)
+        choice = c
+        choicePending = true
+        revealed = true
+        return c
+    }
 }
 
-/** One clock for every take: the loop is the shortest take (longer ones are cut, said in the notes), and switching
- *  keeps the position. */
+//------------------------------------------------------------------------
+/** The extension's audition files: auditions.json (read only here; the extension writes it) and one choice file per
+ *  decided audition in audition-choices/ (written only here, atomically; the extension reads and removes it). */
+public struct AuditionFiles {
+    public let root: URL
+
+    public init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/cubase-mcp")) {
+        self.root = root
+    }
+
+    public var auditions: URL { root.appendingPathComponent("auditions.json") }
+    public var choices: URL { root.appendingPathComponent("audition-choices") }
+    public func choiceFile(_ id: String) -> URL { choices.appendingPathComponent("\(id).json") }
+
+    /** newest first, with a choice the companion wrote and the extension has not read yet; a broken file is an
+     *  error (not an empty list) */
+    public func load() throws -> [Audition] {
+        guard FileManager.default.fileExists(atPath: auditions.path) else { return [] }
+        let data = try Data(contentsOf: auditions)
+        guard let list = try JSONSerialization.jsonObject(with: data) as? [JSON] else {
+            throw MCPError.protocolError("\(auditions.path) is not a list of auditions")
+        }
+        return list.compactMap { r -> Audition? in
+            guard var a = try? Audition(record: r) else { return nil }
+            if a.choice == nil, !a.id.contains("/"), let d = try? Data(contentsOf: choiceFile(a.id)),
+               let j = try? JSONSerialization.jsonObject(with: d) as? JSON, let c = AuditionChoice(json: j, audition: a.id) {
+                a.choice = c
+                a.choicePending = true
+                a.revealed = true
+            }
+            return a
+        }.reversed()
+    }
+
+    /** writes the choice atomically (a temporary file, then rename) */
+    public func write(_ c: AuditionChoice) throws {
+        guard !c.audition.isEmpty, !c.audition.contains("/") else { throw MCPError.protocolError("an audition id without a name") }
+        try FileManager.default.createDirectory(at: choices, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: c.json, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: choiceFile(c.audition), options: .atomic)
+    }
+}
+
+/** a render's revision as the extension computes it (fileRevision in tools.cpp: FNV-1a 64 of name|size|mtime);
+ *  "" when the file is missing. A file re-rendered at the same path gets another revision. */
+public func renderRevision(_ path: String) -> String {
+    var st = stat()
+    guard stat(path, &st) == 0 else { return "" }
+    let key = "\((path as NSString).lastPathComponent)|\(Int64(st.st_size))|\(Int64(st.st_mtimespec.tv_sec)).\(Int64(st.st_mtimespec.tv_nsec))"
+    return "rv_" + String(String(format: "%016llx", fnv64(key)).prefix(12))
+}
+
+public func fnv64(_ s: String) -> UInt64 {
+    var h: UInt64 = 1469598103934665603
+    for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+    return h
+}
+
+//------------------------------------------------------------------------
+/** a passage of the takes to loop, in seconds from their start */
+public struct LoopRange: Equatable, Codable {
+    public var start: Double
+    public var end: Double
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
+    public var length: Double { end - start }
+}
+
+/** One clock for every take: the loop is the shortest take (longer ones are cut, said in the notes), optionally
+ *  narrowed to a range; switching keeps the position, a new range or a restart carries it over. */
 public struct LoopClock: Equatable {
     public let length: Double
+    public static let shortestLoop = 0.25 // seconds: anything shorter is not a passage
 
     /** nil when a take has no length (missing or empty file) */
     public init?(lengths: [Double]) {
@@ -127,6 +344,36 @@ public struct LoopClock: Equatable {
         let p = (start + elapsed).truncatingRemainder(dividingBy: length)
         return p < 0 ? p + length : p
     }
+
+    /** the same with a loop range: playback from 'start' runs to the range's end, then loops the range */
+    public func position(elapsed: Double, start: Double, loop: LoopRange?) -> Double {
+        guard let l = loop else { return position(elapsed: elapsed, start: start) }
+        let p = start + max(0, elapsed)
+        if p < l.end { return p }
+        return l.start + (p - l.end).truncatingRemainder(dividingBy: l.length)
+    }
+
+    /** a loop range from two playhead positions (in any order), inside the takes; nil when it is too short or
+     *  covers everything (that is no loop range, the whole passage loops anyway) */
+    public func loop(_ a: Double, _ b: Double) -> LoopRange? {
+        let s = max(0, min(a, b)), e = min(length, max(a, b))
+        guard e - s >= Self.shortestLoop, s > 0 || e < length else { return nil }
+        return LoopRange(start: s, end: e)
+    }
+
+    /** where playback goes on after a switch of the range or a restart: the same position when it is inside the
+     *  range, otherwise the range's start */
+    public func carry(_ position: Double, into loop: LoopRange?) -> Double {
+        let p = min(max(0, position), length)
+        guard let l = loop else { return p >= length ? 0 : p }
+        return p >= l.start && p < l.end ? p : l.start
+    }
+}
+
+/** the playback gain of a take: its matched gain (never above 0 dB, so nothing clips that did not), or unity with
+ *  matching off */
+public func playbackGain(db: Double, matching: Bool) -> Float {
+    matching ? dbToGain(min(0, db)) : 1
 }
 
 /** N takes: each turned down to the quietest measurable one (gain <= 0, so matching never clips); silent ones stay. */

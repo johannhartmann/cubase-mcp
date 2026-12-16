@@ -22,7 +22,7 @@ func runAuditionTests() async {
     }
     check(mock.calls == ["audition_takes"] && au.takes.map(\.number) == [1, 2, 3] && au.takes.allSatisfy { $0.gainDb <= 0 },
           "audition: prepared through audition_takes, in the order heard, gains never above 0")
-    check(au.displayName(2) == "Take 2" && au.takes.allSatisfy { $0.label == nil }, "audition: blind shows numbers only")
+    check(au.displayName(2) == "B" && au.takes.allSatisfy { $0.label == nil }, "audition: blind shows neutral letters only")
     // keys: numbers choose, arrows step around, space plays
     au.current = 3
     check(au.key("2") == .select(2) && au.key("]") == .select(1) && au.key("[") == .select(2) && au.key(" ") == .playPause && au.key("7") == nil,
@@ -47,11 +47,132 @@ func runAuditionTests() async {
     check(back == au && back?.votes.count == 1, "audition: the mapping and votes survive a restart (Codable)")
     au.reveal(["takes": [["take": 1, "label": "var 2", "candidate": "var_2"], ["take": 2, "label": "var 1", "candidate": "var_1"],
                          ["take": 3, "label": "original"]]])
-    check(au.revealed && au.displayName(3) == "3: original" && au.takes[1].candidate == "var_1", "audition: reveal names every take")
+    check(au.revealed && au.displayName(3) == "C · original" && au.takes[1].candidate == "var_1", "audition: reveal names every take")
     // N-take level matching
     let m = [Metrics(lufs: -14, truePeak: -1, seconds: 8, sampleRate: 48000), Metrics(lufs: -11, truePeak: 0.5, seconds: 8, sampleRate: 48000),
              Metrics(lufs: nil, truePeak: nil, seconds: 8, sampleRate: 48000), Metrics(lufs: -16.5, truePeak: -3, seconds: 8, sampleRate: 48000)]
     let g = matchLevels(m)
     check(g == [-2.5, -5.5, 0, 0], "audition: N takes turned down to the quietest, a silent one unchanged", "\(g)")
     check(matchLevels(m, enabled: false) == [0, 0, 0, 0] && matchLevels([m[0], m[2]]) == [0, 0], "audition: off, or one measurable take: no matching")
+    await runAuditionPlayerTests()
+}
+
+/** the player's side (#51): the record as the extension keeps it, letters that never reshuffle, one clock with a loop
+ *  range that carries the playhead, gains, keys, and the choice file audition_takes reads */
+func runAuditionPlayerTests() async {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("companion-audition-\(getpid())")
+    try? FileManager.default.removeItem(at: tmp)
+    try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    let files = AuditionFiles(root: tmp)
+    check((try? files.load())?.isEmpty == true, "audition files: no auditions.json is no auditions, not an error")
+
+    // three renders on disk, so revisions are real
+    var paths: [String] = []
+    for n in ["a", "b", "c"] {
+        let p = tmp.appendingPathComponent("render-\(n).wav").path
+        FileManager.default.createFile(atPath: p, contents: Data(repeating: 1, count: 100))
+        paths.append(p)
+    }
+    // the revision as the extension computes it: a fixed file, size and mtime against a value computed independently
+    let fixed = tmp.appendingPathComponent("take.wav")
+    FileManager.default.createFile(atPath: fixed.path, contents: Data(count: 10))
+    var times = [timespec(tv_sec: 1_700_000_000, tv_nsec: 123_456_789), timespec(tv_sec: 1_700_000_000, tv_nsec: 123_456_789)]
+    _ = utimensat(AT_FDCWD, fixed.path, &times, 0)
+    check(String(format: "%016llx", fnv64("abc")) == "e16801510db89efd" && renderRevision(fixed.path) == "rv_0d126c66dc1e",
+          "audition files: the render revision is the extension's (FNV-1a of name, size, mtime)", renderRevision(fixed.path))
+    check(renderRevision(tmp.appendingPathComponent("none.wav").path) == "", "audition files: a missing render has no revision")
+    let rev = Dictionary(uniqueKeysWithValues: paths.map { ($0, renderRevision($0)) })
+
+    // auditions.json as tools.cpp writes it: takes in the order given, 'order' = which one is heard first
+    func take(_ i: Int, _ label: String, _ cand: Any, _ lufs: Double) -> JSON {
+        ["label": label, "candidate": cand, "file": paths[i], "revision": rev[paths[i]]!,
+         "metrics": ["integrated_lufs": lufs, "true_peak_dbtp": -1.0, "length_s": 8.0, "silent": false]]
+    }
+    let rec: JSON = ["id": "aud_1234abcd", "created": "2026-12-16T10:00:00", "blind": true, "revealed": false,
+                     "takes": [take(0, "original", NSNull(), -14), take(1, "var 1", "var_1", -11), take(2, "var 2", "var_2", -12)],
+                     "order": [2, 0, 1], "gain_db": [-2.0, 0.0, -3.0], "level_note": "Matched", "notes": [String](), "votes": [JSON]()]
+    let old: JSON = ["id": "aud_old", "created": "2026-12-15T10:00:00", "blind": false, "revealed": true,
+                     "takes": [take(0, "x", NSNull(), -14), take(1, "y", NSNull(), -14)], "order": [0, 1], "gain_db": [0.0, 0.0], "votes": [JSON](),
+                     "choice": ["take": 2, "revision": "rv_y", "ranking": [2, 1], "notes": "", "by": "claude", "at": "t"]]
+    func writeRecords(_ list: [JSON]) { try? JSONSerialization.data(withJSONObject: list).write(to: files.auditions) }
+    writeRecords([old, rec])
+    guard let loaded = try? files.load(), loaded.count == 2, var au = loaded.first else {
+        check(false, "audition files: auditions.json read")
+        return
+    }
+    check(au.id == "aud_1234abcd" && loaded[1].id == "aud_old" && au.isPending && !loaded[1].isPending,
+          "audition files: newest first; pending until a choice")
+    check(au.takes.map(\.file) == [paths[2], paths[0], paths[1]] && au.takes.map(\.gainDb) == [-2, 0, -3] && au.takes.map(\.letter) == ["A", "B", "C"],
+          "audition: the extension's order is the letters' order, each with its own gain")
+    let again = try? files.load()
+    check(again?.first?.takes == au.takes, "audition: the letters stay the same after a reload (shuffled once, by the extension)")
+    check(au.takes.map { au.displayName($0.number) } == ["A", "B", "C"] && au.takes[0].label == "var 2",
+          "audition: the record knows the names, the player shows only letters until the choice")
+
+    // keys: letters as shown, loop keys
+    au.current = 1
+    check(au.key("c") == .select(3) && au.key("B") == .select(2) && au.key("d") == nil && au.key("i") == .loopIn && au.key("o") == .loopOut
+          && au.key("l") == .loopClear && au.key("\u{F702}") == .select(3), "audition: keys a-c choose, i/o/l set and clear the loop, left wraps")
+
+    // one clock with a loop range: playback from the playhead runs to the loop's end, then loops the range
+    let clock = LoopClock(lengths: [8.0, 8.0, 7.9])!
+    let loop = clock.loop(5.0, 2.0)!
+    check(loop == LoopRange(start: 2, end: 5) && clock.loop(1, 1.1) == nil && clock.loop(0, 7.9) == nil && clock.loop(-1, 99) == nil,
+          "audition: a loop range from two playheads, in any order; too short or everything is no range")
+    check(abs(clock.position(elapsed: 1.0, start: 3.0, loop: loop) - 4.0) < 1e-9 && abs(clock.position(elapsed: 2.5, start: 3.0, loop: loop) - 2.5) < 1e-9
+          && abs(clock.position(elapsed: 7.0, start: 2.0, loop: loop) - 3.0) < 1e-9 && abs(clock.position(elapsed: 9.4, start: 0, loop: nil) - 1.5) < 1e-9,
+          "audition: the playhead runs to the loop's end, then loops the range; without a range, the shortest take")
+    check(clock.carry(3.5, into: loop) == 3.5 && clock.carry(6.0, into: loop) == 2.0 && clock.carry(1.0, into: nil) == 1.0 && clock.carry(7.9, into: nil) == 0,
+          "audition: a new range or a restart carries the playhead over when it is inside, else starts the range")
+
+    // level matching: the extension's gains, never above 0; off = as rendered
+    check(playbackGain(db: -6.0206, matching: true) < 0.501 && playbackGain(db: -6.0206, matching: true) > 0.499 && playbackGain(db: 3, matching: true) == 1
+          && playbackGain(db: -6, matching: false) == 1, "audition: playback gain from gain_db, never louder, unity when matching is off")
+
+    // ranking, then the choice: refused for a re-rendered or missing take, the ranking starts with the pick
+    check(au.parseRanking("c, a b a x 9") == [3, 1, 2] && au.parseRanking("2 > 3") == [2, 3], "audition: a ranking from letters or numbers, best first")
+    var changed = rev
+    changed[paths[0]] = "rv_other"
+    var refused: AuditionError?
+    do { _ = try au.choose(take: 2, currentRevisions: changed, at: "t") } catch { refused = error as? AuditionError }
+    check(refused == .outdated("B") && !au.revealed && au.choice == nil, "audition: a pick of a re-rendered take is refused and reveals nothing")
+    changed[paths[0]] = ""
+    do { _ = try au.choose(take: 2, currentRevisions: changed, at: "t") } catch { refused = error as? AuditionError }
+    check(refused == .missing("B"), "audition: a pick of a missing render is refused")
+    guard let c = try? au.choose(take: 3, ranking: [1, 3, 9], notes: "airier", currentRevisions: rev, at: "2026-12-16T10:05:00") else {
+        check(false, "audition: a pick")
+        return
+    }
+    check(c.take == 3 && c.revision == rev[paths[1]] && c.ranking == [3, 1] && au.revealed && au.displayName(3) == "C · var 1",
+          "audition: the pick names the exact take heard, its ranking starts with it, and only now the names show")
+    do { _ = try au.choose(take: 1, currentRevisions: rev, at: "t") } catch { refused = error as? AuditionError }
+    check(refused == .decided("C"), "audition: one choice per audition")
+
+    // the choice file: where audition_takes reads it, the letter for people, atomic, and seen again after a restart
+    try? files.write(c)
+    let written = (try? Data(contentsOf: files.choiceFile("aud_1234abcd"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? JSON }
+    check(written?["take"] as? Int == 3 && written?["letter"] as? String == "C" && written?["revision"] as? String == rev[paths[1]]
+          && written?["ranking"] as? [Int] == [3, 1] && written?["notes"] as? String == "airier" && written?["audition"] as? String == "aud_1234abcd",
+          "audition files: the choice is written to audition-choices/<id>.json", "\(written ?? [:])")
+    let reloaded = (try? files.load())?.first
+    check(reloaded?.choice == c && reloaded?.choicePending == true && reloaded?.revealed == true && reloaded?.isPending == false,
+          "audition files: after a restart the written choice is shown, waiting for the extension to read it")
+    // the extension merged it (and removed the file): the record carries the choice
+    try? FileManager.default.removeItem(at: files.choiceFile("aud_1234abcd"))
+    var merged = rec
+    merged["revealed"] = true
+    merged["choice"] = ["take": 3, "file": paths[1], "revision": rev[paths[1]]!, "ranking": [3, 1], "notes": "airier", "by": "companion", "at": "x"]
+    writeRecords([old, merged])
+    let m2 = (try? files.load())?.first
+    check(m2?.choice?.take == 3 && m2?.choicePending == false && m2?.revealed == true, "audition files: a choice the extension read is no longer pending")
+    var refusedRec = rec
+    refusedRec["choice_refused"] = ["take": 1, "why": "take A was re-rendered: prepare a new audition"]
+    writeRecords([refusedRec])
+    check((try? files.load())?.first?.choiceRefused?.contains("re-rendered") == true && (try? files.load())?.first?.isPending == true,
+          "audition files: a refused choice is explained and the audition is open again")
+    check((try? AuditionFiles(root: tmp).write(AuditionChoice(audition: "../x", take: 1, revision: "", ranking: [], notes: ""))) == nil,
+          "audition files: an id with a path is refused")
+    try? Data("{ broken".utf8).write(to: files.auditions)
+    check((try? files.load()) == nil, "audition files: a broken auditions.json is an error, not an empty list")
+    try? FileManager.default.removeItem(at: tmp)
 }

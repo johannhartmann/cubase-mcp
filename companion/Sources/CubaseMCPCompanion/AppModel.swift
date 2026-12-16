@@ -31,6 +31,10 @@ final class AppModel: ObservableObject {
     @Published var summary: JSON = [:]             // project_summary, for the range choices (#39)
     @Published var selection: JSON?                // get_selection, for the range choices
     @Published var summaryProject = ""             // the project the summary is from
+    @Published var auditions: [Audition] = []      // audition_takes, newest first (#51)
+    @Published var auditionsError: String?
+    @Published var takeRevisions: [String: String] = [:] // each take's render as it is now (re-rendered or missing = changed)
+    let auditionFiles = AuditionFiles()
     private var readOnlyTools: Set<String> = []
 
     private var streams: [EventStream] = []
@@ -58,6 +62,7 @@ final class AppModel: ObservableObject {
         if simulated { return }
         loadAccess()
         comparisons = store.all()
+        loadAuditions()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.poll() }
         }
@@ -87,6 +92,7 @@ final class AppModel: ObservableObject {
     func poll() async {
         guard !simulated else { return }
         lastPoll = Date()
+        loadAuditions() // files only: also while Cubase is closed
         let running = Self.cubaseRunning
         do {
             let s = try await mcp.call("cubase_status", timeout: 5)
@@ -118,6 +124,40 @@ final class AppModel: ObservableObject {
         }
         guard let d = try? await mcp.call("diagnostics", timeout: 5) else { return }
         activity.ingest(diagnostics: d, own: mcp.ownUsage, readOnly: readOnlyTools, project: projectId)
+    }
+
+    // --- blind auditions of several takes (#51) ----------------------------------------------------------------
+    /** auditions.json as the extension wrote it, with choices written here; published only when something changed,
+     *  so the player is not reloaded by the poll */
+    func loadAuditions() {
+        guard !simulated else { return }
+        do {
+            let list = try auditionFiles.load()
+            if list != auditions { auditions = list }
+            auditionsError = nil
+        } catch {
+            auditionsError = "The auditions cannot be read (\(error)). The extension writes \(auditionFiles.auditions.path)."
+        }
+        var revs: [String: String] = [:]
+        for a in auditions where a.isPending { for t in a.takes { revs[t.file] = renderRevision(t.file) } }
+        if revs != takeRevisions { takeRevisions = revs }
+    }
+
+    /** the pick, against the takes' renders as they are right now; written where audition_takes reads it */
+    func choose(_ id: String, take: Int, ranking: String, notes: String) -> String? {
+        guard var a = auditions.first(where: { $0.id == id }) else { return "This audition is gone (the extension keeps the newest 20)." }
+        let revs = Dictionary(a.takes.map { ($0.file, renderRevision($0.file)) }, uniquingKeysWith: { x, _ in x })
+        do {
+            let c = try a.choose(take: take, ranking: a.parseRanking(ranking), notes: notes, currentRevisions: revs,
+                                 at: ISO8601DateFormatter().string(from: Date()))
+            try auditionFiles.write(c)
+            if let i = auditions.firstIndex(where: { $0.id == id }) { auditions[i] = a }
+            return nil
+        } catch let e as AuditionError {
+            return e.description
+        } catch {
+            return "The choice could not be saved: \(error)"
+        }
     }
 
     // --- connection tests (read-only) ------------------------------------------------------------------------

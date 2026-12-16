@@ -32,7 +32,7 @@ struct CompanionApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "Overview", setup = "Setup", activity = "Activity", listen = "Listen", access = "Access", connect = "Connect", updates = "Updates"
+    case overview = "Overview", setup = "Setup", activity = "Activity", listen = "Listen", auditions = "Auditions", access = "Access", connect = "Connect", updates = "Updates"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -40,6 +40,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .setup: return "list.number"
         case .activity: return "clock.arrow.circlepath"
         case .listen: return "headphones"
+        case .auditions: return "rectangle.stack"
         case .access: return "lock.shield"
         case .connect: return "link"
         case .updates: return "arrow.down.circle"
@@ -75,6 +76,7 @@ struct MainView: View {
                 case .setup: SetupPage()
                 case .activity: ActivityPage()
                 case .listen: ListenPage()
+                case .auditions: AuditionsPage()
                 case .access: AccessPage()
                 case .connect: ConnectPage()
                 case .updates: UpdatesPage()

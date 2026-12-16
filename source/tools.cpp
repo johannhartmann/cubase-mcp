@@ -1841,11 +1841,99 @@ static void saveAuditions (const json& list)
 		throw std::runtime_error ("cannot write " + auditionsPath () + ": " + ec.message ());
 }
 
+/** the companion's player writes a choice to audition-choices/<id>.json (it never writes auditions.json, so the two
+ *  processes never overwrite each other); the next audition_takes call merges it into the record once */
+static std::string auditionChoicesDir ()
+{
+	const char* home = getenv ("HOME");
+	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/audition-choices";
+}
+
+/** the neutral name of a take heard: 1 = A, 2 = B ... (the companion's player shows these) */
+static std::string takeLetter (int k)
+{
+	return k >= 1 && k <= 26 ? std::string (1, (char)('A' + k - 1)) : std::to_string (k);
+}
+
+/** merges choice files into their records; true when a record changed. A choice is accepted only for the exact
+ *  audio heard: the revision the player read must be the one prepared and still the file's current one. */
+static bool mergeAuditionChoices (json& all)
+{
+	bool changed = false;
+	for (auto& rec : all)
+	{
+		const std::string id = rec.value ("id", "");
+		if (id.empty () || id.find ('/') != std::string::npos)
+			continue;
+		const std::string path = auditionChoicesDir () + "/" + id + ".json";
+		json c;
+		{
+			std::ifstream in (path);
+			if (!in)
+				continue;
+			c = json::parse (in, nullptr, false);
+		}
+		std::error_code ec;
+		std::filesystem::remove (path, ec);
+		if (rec.contains ("choice"))
+			continue; // decided already: a second choice is not taken
+		changed = true;
+		const int n = (int)rec["order"].size ();
+		const int k = c.is_object () && c.contains ("take") && c["take"].is_number_integer () ? c["take"].get<int> () : 0;
+		std::string why;
+		if (k < 1 || k > n)
+			why = "the choice names no take of this audition";
+		const json* t = why.empty () ? &rec["takes"][(size_t)rec["order"][(size_t)(k - 1)].get<int> ()] : nullptr;
+		if (t && (!c.contains ("revision") || c["revision"] != (*t)["revision"]))
+			why = "the player heard another render of take " + takeLetter (k) + " than the one prepared";
+		else if (t && fileRevision ((*t)["file"].get<std::string> ()) != (*t)["revision"])
+			why = "take " + takeLetter (k) + " was re-rendered or removed since the audition was prepared";
+		if (!why.empty ())
+		{
+			rec["choice_refused"] = {{"take", k}, {"why", why + ": prepare a new audition"}, {"at", nowIso ()}};
+			continue;
+		}
+		json ranking = json::array ({k});
+		if (c.contains ("ranking") && c["ranking"].is_array ())
+			for (auto& r : c["ranking"])
+				if (r.is_number_integer () && r.get<int> () >= 1 && r.get<int> () <= n && std::find (ranking.begin (), ranking.end (), r) == ranking.end ())
+					ranking.push_back (r);
+		std::string notes = c.contains ("notes") && c["notes"].is_string () ? c["notes"].get<std::string> () : "";
+		if (notes.size () > 2000)
+			notes = utf8Prefix (notes, 2000);
+		std::string by = c.contains ("by") && c["by"].is_string () ? utf8Prefix (c["by"].get<std::string> (), 80) : "companion";
+		std::string at = c.contains ("at") && c["at"].is_string () ? utf8Prefix (c["at"].get<std::string> (), 40) : nowIso ();
+		rec["choice"] = {{"take", k}, {"file", (*t)["file"]}, {"revision", (*t)["revision"]}, {"ranking", ranking}, {"notes", notes}, {"by", by}, {"at", at}};
+		rec["votes"].push_back ({{"take", k}, {"file", (*t)["file"]}, {"revision", (*t)["revision"]}, {"feedback", notes}, {"client", by}, {"at", at}});
+		rec["revealed"] = true; // the reveal comes with the choice
+		rec.erase ("choice_refused");
+	}
+	return changed;
+}
+
+/** what the musician chose, in the words of the takes heard (letters), with what it was once revealed */
+static json auditionChoiceOut (const json& rec)
+{
+	const json& c = rec["choice"];
+	json ranking = json::array ();
+	for (auto& r : c["ranking"])
+		ranking.push_back (takeLetter (r.get<int> ()));
+	const int k = c["take"].get<int> ();
+	json out = {{"take", k}, {"letter", takeLetter (k)}, {"ranking", ranking}, {"by", c["by"]}, {"at", c["at"]}};
+	if (!c.value ("notes", std::string ()).empty ())
+		out["notes"] = c["notes"];
+	const json& t = rec["takes"][(size_t)rec["order"][(size_t)(k - 1)].get<int> ()];
+	out["label"] = t["label"], out["candidate"] = t["candidate"], out["revision"] = t["revision"];
+	return out;
+}
+
 static json auditionTakes (const json& a)
 {
 	const std::string action = a.value ("action", "");
 	std::lock_guard<std::mutex> l (gAuditionMutex);
 	json all = loadAuditions ();
+	if (mergeAuditionChoices (all))
+		saveAuditions (all);
 	auto find = [&] () -> json& {
 		std::string id = a.value ("audition", "");
 		for (auto& x : all)
@@ -1877,7 +1965,7 @@ static json auditionTakes (const json& a)
 			std::string label = t.is_object () && t.contains ("label") && t["label"].is_string () ? t["label"].get<std::string> ()
 			                                                                                        : std::filesystem::path (file).filename ().string ();
 			Listening::Take x;
-			x.label = blind ? "take " + std::to_string (i + 1) : label; // renamed below to the number heard
+			x.label = blind ? "take " + takeLetter ((int)i + 1) : label; // renamed below to the letter heard
 			if (an["loudness"]["integrated_lufs"].is_number () && !an.value ("silent", false))
 				x.lufs = an["loudness"]["integrated_lufs"].get<double> ();
 			if (an["level"]["true_peak_dbtp"].is_number ())
@@ -1902,13 +1990,13 @@ static json auditionTakes (const json& a)
 		if (!blind)
 			for (size_t i = 0; i < takes.size (); ++i)
 				order.push_back ((int)i);
-		// level matching and compatibility in the order heard (blind: the notes name numbers, not takes)
+		// level matching and compatibility in the order heard (blind: the notes name letters, not takes)
 		std::vector<Listening::Take> heard;
 		for (size_t k = 0; k < order.size (); ++k)
 		{
 			heard.push_back (lt[(size_t)order[k]]);
 			if (blind)
-				heard.back ().label = "take " + std::to_string (k + 1);
+				heard.back ().label = "take " + takeLetter ((int)k + 1);
 		}
 		auto matching = Listening::matchLevels (heard, match);
 		auto notes = Listening::compatibility (heard);
@@ -1921,7 +2009,7 @@ static json auditionTakes (const json& a)
 		for (size_t k = 0; k < order.size (); ++k)
 		{
 			json& t = takes[(size_t)order[k]];
-			json h = {{"take", k + 1}, {"file", t["file"]}, {"revision", t["revision"]}, {"gain_db", matching.gainDb[k]}};
+			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"file", t["file"]}, {"revision", t["revision"]}, {"gain_db", matching.gainDb[k]}};
 			if (!blind)
 				h["label"] = t["label"], h["candidate"] = t["candidate"], h["metrics"] = t["metrics"];
 			heardList.push_back (h);
@@ -1947,7 +2035,9 @@ static json auditionTakes (const json& a)
 		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
 		                      "shows only the numbers). "
 		                    : "") +
-		             "vote records a choice against the exact audio heard; reveal shows what each take was. Nothing in the project changes.";
+		             "The companion's Auditions page plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
+		             "status then shows the choice. vote records a choice against the exact audio heard; " +
+		             (blind ? std::string ("reveal shows what each take was, after a choice. ") : std::string ()) + "Nothing in the project changes.";
 		return out;
 	}
 	if (action == "vote")
@@ -1972,9 +2062,30 @@ static json auditionTakes (const json& a)
 			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until reveal.";
 		return out;
 	}
+	if (action == "list")
+	{
+		json list = json::array ();
+		for (auto it = all.rbegin (); it != all.rend (); ++it)
+		{
+			const json& rec = *it;
+			json e = {{"audition", rec["id"]}, {"created", rec["created"]}, {"takes", rec["order"].size ()}, {"blind", rec["blind"]},
+			          {"revealed", rec.value ("revealed", false)}, {"votes", rec["votes"].size ()}};
+			e["chosen"] = rec.contains ("choice") ? json (takeLetter (rec["choice"]["take"].get<int> ())) : json (nullptr);
+			if (rec.contains ("choice_refused"))
+				e["choice_refused"] = rec["choice_refused"]["why"];
+			list.push_back (e);
+		}
+		return {{"auditions", list},
+		        {"note", "Newest first, the newest " + std::to_string (kKeepAuditions) + " are kept. status <id> shows one; names stay hidden until a choice."}};
+	}
 	if (action == "reveal" || action == "status")
 	{
 		json& rec = find ();
+		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && rec["votes"].empty () && !rec.contains ("choice"))
+			throw std::runtime_error ("audition " + rec["id"].get<std::string> () +
+			                          " is blind and nobody has chosen yet: the reveal comes after the choice, so it cannot sway it. "
+			                          "The musician picks in the companion (Auditions page), or tells you a take for vote; status shows "
+			                          "the state without revealing.");
 		if (action == "reveal" && !rec.value ("revealed", false))
 		{
 			rec["revealed"] = true;
@@ -1986,7 +2097,7 @@ static json auditionTakes (const json& a)
 		{
 			const json& t = rec["takes"][(size_t)rec["order"][k].get<int> ()];
 			std::string now = fileRevision (t["file"].get<std::string> ());
-			json h = {{"take", k + 1}, {"gain_db", rec["gain_db"][k]}, {"current", now == t["revision"]}};
+			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"gain_db", rec["gain_db"][k]}, {"current", now == t["revision"]}};
 			if (open)
 				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"];
 			int votes = 0, outdated = 0;
@@ -2001,12 +2112,29 @@ static json auditionTakes (const json& a)
 		json out = {{"audition", rec["id"]}, {"blind", rec["blind"]}, {"revealed", open}, {"takes", list}, {"level_match", rec["level_note"]}, {"notes", rec["notes"]}};
 		if (open)
 			out["votes"] = rec["votes"];
-		out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
-		                     "Keeping the original needs nothing: auditioning changed nothing."
-		                   : "reveal shows what each take is.";
+		if (rec.contains ("choice_refused"))
+			out["choice_refused"] = rec["choice_refused"];
+		if (rec.contains ("choice"))
+		{
+			json c = auditionChoiceOut (rec);
+			out["choice"] = c;
+			std::string what = "The musician chose take " + std::to_string (c["take"].get<int> ()) + " (" + c["letter"].get<std::string> () + ") in " +
+			                   (c["by"] == "companion" || c["by"].get<std::string> ().find ("ompanion") != std::string::npos ? "the companion's player" : c["by"].get<std::string> ()) +
+			                   ": \"" + c["label"].get<std::string> () + "\"" + (rec.value ("blind", true) ? ", revealed only after the choice" : "") + ". ";
+			out["next"] = what + (c["candidate"].is_string ()
+			                          ? "To keep it: create_variations with apply: " + c["candidate"].get<std::string> () +
+			                                " and the revision of its proposal (refused if the part changed since)."
+			                          : "It is not a create_variations candidate: if it is the original, keeping it needs nothing (auditioning changed "
+			                            "nothing); otherwise make the change it was rendered from.");
+		}
+		else
+			out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
+			                     "Keeping the original needs nothing: auditioning changed nothing."
+			                   : "Waiting for a choice: the musician picks in the companion (Auditions page) or tells you a take for vote. "
+			                     "reveal shows what each take is, after a choice.";
 		return out;
 	}
-	throw std::runtime_error ("action is prepare, vote, reveal or status");
+	throw std::runtime_error ("action is prepare, vote, reveal, status or list");
 }
 
 //------------------------------------------------------------------------
@@ -6925,11 +7053,14 @@ t.push_back ({"list_presets",
 	              "Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take "
 	              "to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, "
 	              "never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) "
-	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers. vote: a choice "
-	              "(and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: what "
-	              "each take was, with its votes. status: the same without revealing. Kept across restarts. Plays nothing and "
-	              "changes nothing in the project: the companion or the client plays the files at the given gains.",
-	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status"}, "")},
+	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C "
+	              "... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, "
+	              "level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a "
+	              "choice (and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: "
+	              "what each take was, with its votes; a blind audition is revealed only after a choice. status: the same "
+	              "without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in "
+	              "the project.",
+	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status", "list"}, "")},
 	                    {"takes", {{"type", "array"},
 	                               {"items", {{"type", {"object", "string"}},
 	                                          {"description", "a render path, or {file, revision, label, candidate}: label names it (e.g. \"original\"), "

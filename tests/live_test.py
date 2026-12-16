@@ -2062,6 +2062,19 @@ def main():
             rv = tool("audition_takes", {"action": "reveal", "audition": au["audition"]})
             report(sorted(t["label"] for t in rv["takes"]) == sorted(f["label"] for f in files) and len(rv["votes"]) == 1,
                    "reveal: the labels behind the numbers and the vote", json.dumps(rv)[:300])
+            # the companion's pick (#51): a choice file in audition-choices/, read by the next call; reveal only after it
+            au2 = tool("audition_takes", {"action": "prepare", "takes": files})
+            report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au2["audition"]})[1],
+                   "a blind audition is not revealed before a choice")
+            b = next(t for t in au2["takes"] if t["take"] == 2)
+            d = os.path.expanduser("~/Library/Application Support/cubase-mcp/audition-choices")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, au2["audition"] + ".json"), "w") as f:
+                json.dump({"audition": au2["audition"], "take": 2, "letter": "B", "revision": b["revision"], "ranking": [2, 1],
+                           "notes": "live test", "by": "companion", "at": "live"}, f)
+            st = tool("audition_takes", {"action": "status", "audition": au2["audition"]})
+            report(st["revealed"] and st["choice"]["letter"] == "B" and st["choice"]["label"].startswith("MidGain")
+                   and "revealed only after the choice" in st["next"], "the companion's pick is read, revealed and explained", json.dumps(st)[:300])
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("audition_takes", auditions)
