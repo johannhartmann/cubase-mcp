@@ -1011,6 +1011,7 @@ Puts an event into the event journal as if Cubase or another client had caused i
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `connection` | string |  | Which instance of that client (default: the last one that called) |
 | `data` | object |  |  |
 | `name` | string | yes | Event type |
 | `origin` | string |  | "user" (default) or a client label |

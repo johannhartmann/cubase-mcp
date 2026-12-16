@@ -189,6 +189,17 @@ A review of what the tools answer and do (not whether they hold up) found these,
   project window is not unique; the window must end with " - <project name>" ("Song" no longer matches "Song
   Alt"), and the key window is checked again in the same main-thread turn as the dispatch, so a focus change in
   between cannot redirect the command.
+- Two running instances of the same client (issue #33), e.g. two stdio bridges both calling themselves "AppC 1",
+  are told apart by their connection: each keeps its own open change set, its own events (an instance is not told
+  its own edits, the other one is) and its own request ids for cancellation; the client name shown stays the same.
+- Event replay (issue #34): `notifications/events/active` announces where the replay starts, not where it ends, so a
+  client cut off before the pending events arrive resumes without losing them; the companion stores a cursor only
+  after the event it belongs to was handled, and keeps a history-gap flag when the journal no longer reached back.
+- Verified compatibility (issue #43) holds for the tested pair of Cubase build and extension version: a newer
+  extension on the same Cubase build reports its features as untested and names the version that was checked.
+  The checked pairs (with commit, date and suite) live in `source/verified_builds.h`, which the extension reports
+  from; `scripts/check_compat_table.py` keeps the table in docs/compatibility.md in step, and the release steps
+  set the version before the live checks.
 - `render.finished` (issue #35) is announced only for calls that rendered; `compare_reference` of an existing
   `file` only reads it and announces nothing.
 - Documentation (issue #42): the tool reference no longer claims that every destructive tool is undoable in Cubase;

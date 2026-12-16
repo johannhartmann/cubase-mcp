@@ -300,6 +300,7 @@ static json beginChanges (const json& a);
 static json endChanges (const json& a);
 static json listChanges (const json& a);
 static json revertChanges (const json& a);
+static std::string connectionOf (const std::string& label);
 static bool accessPaused ();
 static json accessJson ();
 static json getEvents (const json& a);
@@ -450,7 +451,7 @@ static std::atomic<int> gRendering {0};
 static std::atomic<long long> gRenderEndMs {0};
 static std::atomic<long long> gTransportCallMs {0};
 static std::mutex gTransportClientMutex;
-static std::string gTransportClient;
+static std::string gTransportClient, gTransportKey;
 
 static long long steadyNowMs ()
 {
@@ -2794,13 +2795,15 @@ t.push_back ({"list_presets",
 	t.push_back ({"debug_event",
 	              "Record an event (debug)",
 	              "Puts an event into the event journal as if Cubase or another client had caused it (tests of event delivery).",
-	              obj ({{"name", str ("Event type")}, {"data", {{"type", "object"}}}, {"origin", str ("\"user\" (default) or a client label")}}, {"name"}),
+	              obj ({{"name", str ("Event type")}, {"data", {{"type", "object"}}}, {"origin", str ("\"user\" (default) or a client label")},
+	                    {"connection", str ("Which instance of that client (default: the last one that called)")}}, {"name"}),
 	              {false, false, false},
 	              [] (const json& a) {
 		              json d = a.value ("data", json::object ());
 		              if (!d.contains ("summary"))
 			              d["summary"] = "test event";
-		              Events::emit (a.value ("name", ""), d, a.value ("origin", "user"));
+		              std::string origin = a.value ("origin", "user");
+		              Events::emit (a.value ("name", ""), d, origin, a.value ("connection", connectionOf (origin)));
 		              return json {{"recorded", true}, {"cursor", Events::cursorNow ()}};
 	              },
 	              true});
@@ -3053,7 +3056,14 @@ static json featureReport ()
 		else if (verified)
 		{
 			e["status"] = "verified";
-			e["evidence"] = std::string (verified->evidence) + " (cubase-mcp " + verified->extension + ", " + verified->date + ")";
+			e["evidence"] = std::string (verified->suite) + " (cubase-mcp " + verified->extension + " at " + verified->commit + ", " +
+			                verified->date + ")";
+		}
+		else if (const Compat::Verified* other = Compat::verifiedOtherVersion ())
+		{ // the same Cubase build, checked with another version of the extension: not this one (issue #43)
+			e["status"] = "untested";
+			e["reason"] = "Everything this feature needs was found. This Cubase build (" + b.version + ") passed the live suite with "
+			              "cubase-mcp " + other->extension + " (" + other->date + "), not with this version (" CUBASE_MCP_VERSION_STR ").";
 		}
 		else
 		{
@@ -3098,7 +3108,8 @@ static json diagnostics ()
 	for (auto& f : feats)
 		summary[f["id"].get<std::string> ()] = f["status"];
 	return {{"cubase_mcp", CUBASE_MCP_VERSION_STR},
-	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"verified_build", v != nullptr}}},
+	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"verified_build", v != nullptr},
+	                      {"verified_with", v ? json ({{"extension", v->extension}, {"commit", v->commit}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 	        {"macos", macosVersion ()},
 	        {"connected", HostBridge::instance ().hasHost ()},
 	        {"debug_tools", debugEnabled ()},
@@ -3498,6 +3509,7 @@ struct ChangeRecord
 {
 	int seq = 0;
 	std::string time, client, project, tool, title, set;
+	std::string connection; // the instance of the client that made it
 	json args, fullArgs;
 	json recovery = json::object (), result = json::object (); // result: ids the call created (note_ids, part_id, id)
 	json afterSnap;               // the values the call left (for restore-kind records), to spot later hand edits
@@ -3512,6 +3524,7 @@ struct ChangeRecord
 struct ChangeSet
 {
 	std::string id, name, client, project, status = "open", started, finished;
+	std::string connection; // which instance of the client owns it while open (issue #33)
 	bool named = false;
 	std::vector<int> records; // seqs
 };
@@ -3519,10 +3532,27 @@ struct ChangeSet
 static std::mutex gHistMutex;
 static std::deque<ChangeRecord> gHistory;
 static std::deque<ChangeSet> gSets;
-static std::map<std::string, std::string> gOpenSet; // client -> named set id
+static std::map<std::string, std::string> gOpenSet; // client connection (clientKey) -> named set id
 static int gSeq = 0, gSetSeq = 0;
 thread_local std::string tClient = "unknown client";
-void setClient (const std::string& name) { tClient = name.empty () ? "unknown client" : name; }
+thread_local std::string tConnection;
+static std::mutex gConnectionsMutex;
+static std::map<std::string, std::string> gLastConnection; // client label -> the connection that called last
+void setClient (const std::string& name, const std::string& connection)
+{
+	tClient = name.empty () ? "unknown client" : name;
+	tConnection = connection.empty () || connection == tClient ? tClient : tClient + " @ " + connection;
+	std::lock_guard<std::mutex> l (gConnectionsMutex);
+	gLastConnection[tClient] = tConnection;
+}
+/** the connection that called last under this label (debug_event's default), or the label */
+static std::string connectionOf (const std::string& label)
+{
+	std::lock_guard<std::mutex> l (gConnectionsMutex);
+	auto it = gLastConnection.find (label);
+	return it == gLastConnection.end () ? label : it->second;
+}
+std::string clientKey () { return tConnection.empty () ? tClient : tConnection; }
 std::string client () { return tClient; }
 
 static std::string nowIso ()
@@ -3617,6 +3647,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	ChangeRecord r;
 	r.time = nowIso ();
 	r.client = tClient;
+	r.connection = clientKey ();
 	r.tool = t.name;
 	r.title = t.title;
 	r.args = briefArgs (a);
@@ -3667,7 +3698,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	r.seq = ++gSeq;
 	ChangeSet* set = nullptr;
-	if (auto o = gOpenSet.find (r.client); o != gOpenSet.end ())
+	if (auto o = gOpenSet.find (r.connection); o != gOpenSet.end ())
 	{
 		set = findSet (o->second);
 		if (set && set->project != r.project && !r.project.empty ())
@@ -3684,6 +3715,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 		c.id = "cs_" + std::to_string (++gSetSeq);
 		c.name = t.title;
 		c.client = r.client;
+		c.connection = r.connection;
 		c.project = r.project;
 		c.started = c.finished = r.time;
 		c.status = "finished";
@@ -3699,7 +3731,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			ev["project"] = {{"id", r.project}};
 		if (set->named)
 			ev["change_set_name"] = set->name;
-		Events::emit ("project.edited", ev, r.client);
+		Events::emit ("project.edited", ev, r.client, r.connection);
 	}
 	gHistory.push_back (std::move (r));
 	while (gHistory.size () > 500)
@@ -3707,7 +3739,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	while (gSets.size () > 100)
 	{
 		if (gSets.front ().status == "open")
-			gOpenSet.erase (gSets.front ().client);
+			gOpenSet.erase (gSets.front ().connection);
 		gSets.pop_front ();
 	}
 }
@@ -3727,7 +3759,7 @@ static json beginChanges (const json& a)
 	}
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	json out;
-	if (auto o = gOpenSet.find (tClient); o != gOpenSet.end ())
+	if (auto o = gOpenSet.find (clientKey ()); o != gOpenSet.end ())
 		if (auto prev = findSet (o->second))
 		{
 			prev->status = "finished";
@@ -3738,11 +3770,12 @@ static json beginChanges (const json& a)
 	c.id = "cs_" + std::to_string (++gSetSeq);
 	c.name = name;
 	c.client = tClient;
+	c.connection = clientKey ();
 	c.project = project;
 	c.started = nowIso ();
 	c.named = true;
 	gSets.push_back (c);
-	gOpenSet[tClient] = c.id;
+	gOpenSet[clientKey ()] = c.id;
 	out["change_set"] = c.id;
 	out["name"] = name;
 	out["note"] = "Changes by this client now go into this set until end_changes. revert_changes takes the set back as a whole.";
@@ -3752,7 +3785,7 @@ static json beginChanges (const json& a)
 static json endChanges (const json&)
 {
 	std::lock_guard<std::mutex> lock (gHistMutex);
-	auto o = gOpenSet.find (tClient);
+	auto o = gOpenSet.find (clientKey ());
 	if (o == gOpenSet.end ())
 		throw std::runtime_error ("no change set is open for this client (begin_changes starts one)");
 	ChangeSet* c = findSet (o->second);
@@ -3804,6 +3837,7 @@ static json runDirect (const std::string& name, const json& args)
 }
 
 static json revertChanges (const json& a);
+static std::string connectionOf (const std::string& label);
 
 /** a snapshot without what moves by itself (meters and displays of plug-ins): only what a change set can leave */
 static json comparable (const json& j)
@@ -3873,7 +3907,7 @@ static json revertChanges (const json& a)
 		  // (issue #24); the plan is computed again from the history right here when it is confirmed
 			c->status = "finished";
 			c->finished = nowIso ();
-			gOpenSet.erase (c->client);
+			gOpenSet.erase (c->connection);
 		}
 		recorded = c->records.size ();
 		for (int seq : c->records)
@@ -4525,7 +4559,7 @@ static json eventBrief (const Events::Event& e)
 static void addSinceLastCall (Result& r)
 {
 	size_t total = 0;
-	auto evs = Events::unseenBy (tClient, 12, &total);
+	auto evs = Events::unseenBy (clientKey (), 12, &total);
 	if (evs.empty ())
 		return;
 	json list = json::array ();
@@ -4564,20 +4598,20 @@ static std::function<bool (const Events::Event&)> eventFilter (const json& a, co
 					throw std::runtime_error ("unknown event type '" + t.get<std::string> () + "'");
 				types.insert (t);
 			}
-	return [types, client] (const Events::Event& e) { return (types.empty () || types.count (e.name)) && e.origin != client; };
+	return [types, client] (const Events::Event& e) { return (types.empty () || types.count (e.name)) && e.instance != client; };
 }
 
 static json getEvents (const json& a)
 {
 	Events::touch ();
-	auto filter = eventFilter (a, tClient);
+	auto filter = eventFilter (a, clientKey ());
 	size_t limit = (size_t)std::clamp (a.value ("limit", 20), 1, 200);
 	std::string cursor = a.value ("cursor", "");
 	auto b = cursor.empty () ? Events::latest (filter, limit) : Events::read (cursor, filter, limit);
 	json list = json::array ();
 	for (auto& e : b.events)
 		list.push_back (eventBrief (e));
-	Events::unseenBy (tClient, 0, nullptr); // the client has seen everything up to now
+	Events::unseenBy (clientKey (), 0, nullptr); // the client has seen everything up to now
 	json r = {{"events", list}, {"cursor", b.cursor}};
 	if (b.truncated)
 		r["truncated"] = "events from before this cursor are gone (Cubase restarted or too many events since)";
@@ -4590,7 +4624,7 @@ static json getEvents (const json& a)
 
 static json waitForEvent (const json& a)
 {
-	auto filter = eventFilter (a, tClient);
+	auto filter = eventFilter (a, clientKey ());
 	double timeout = std::clamp (num (a.value ("timeout_s", json (120)), 120), 1.0, 600.0);
 	std::string cursor = a.value ("cursor", "");
 	if (cursor.empty ())
@@ -4623,7 +4657,7 @@ static json waitForEvent (const json& a)
 	json list = json::array ();
 	for (auto& e : b.events)
 		list.push_back (eventBrief (e));
-	Events::unseenBy (tClient, 0, nullptr);
+	Events::unseenBy (clientKey (), 0, nullptr);
 	json r = {{"timed_out", false}, {"events", list}, {"cursor", b.cursor}};
 	if (b.hasMore)
 		r["more"] = true; // more than 20 came: the cursor stops after the last one returned
@@ -4636,11 +4670,13 @@ std::mutex& changeMutex () { return gChangeMutex; }
 
 bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRenderEndMs < graceMs; }
 
-std::string transportClient (int withinMs)
+std::string transportClient (int withinMs, std::string* key)
 {
 	if (steadyNowMs () - gTransportCallMs > withinMs)
 		return "";
 	std::lock_guard<std::mutex> l (gTransportClientMutex);
+	if (key)
+		*key = gTransportKey;
 	return gTransportClient;
 }
 
@@ -4816,6 +4852,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	{ // play, stop, record: the transport event that follows is this client's (reading the cursor is no reason)
 		std::lock_guard<std::mutex> l (gTransportClientMutex);
 		gTransportClient = tClient;
+		gTransportKey = clientKey ();
 		gTransportCallMs = steadyNowMs ();
 	}
 	if (!r.isError && !tRendered.empty ())
@@ -4843,7 +4880,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 					ev[k] = r.structured[k];
 			ev["summary"] = tClient + " rendered " + (ev.contains ("from") ? ev["from"].get<std::string> () + "-" + ev.value ("to", "") : std::string ("a range")) +
 			                " (" + name + ")";
-			Events::emit ("render.finished", ev, tClient);
+			Events::emit ("render.finished", ev, tClient, clientKey ());
 		}
 	}
 	if (name != "get_events" && name != "wait_for_event" && !it->debug)

@@ -495,12 +495,13 @@ static void checkTransport ()
 		return;
 	}
 	gTransport = r;
-	std::string client = Tools::transportClient (2000);
+	std::string clientConnection;
+	std::string client = Tools::transportClient (2000, &clientConnection);
 	std::string who = client.empty () ? "The user" : client;
 	json ev = {{"by", client.empty () ? "user" : "client"}, {"summary", who + (r ? " started playback" : " stopped playback")}};
 	if (!client.empty ())
 		ev["client"] = client;
-	Events::emit (r ? "transport.started" : "transport.stopped", ev, client.empty () ? "user" : client);
+	Events::emit (r ? "transport.started" : "transport.stopped", ev, client.empty () ? "user" : client, clientConnection);
 }
 
 /** removes the dependent from the watched project and drops our reference on it. Caller holds gStateMutex. */

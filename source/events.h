@@ -22,11 +22,13 @@ struct Event
 	std::string time;     // ISO 8601 UTC
 	long long ms = 0;     // milliseconds since the epoch
 	std::string origin;   // "user" (in Cubase) or the client label that caused it
+	std::string instance; // which connection of that client caused it ("" for the user): a client is not told its own
 	nlohmann::json data;  // payload; always has "summary"
 };
 
-/** Record an event (thread-safe, never blocks for long). */
-void emit (const std::string& name, nlohmann::json data, const std::string& origin);
+/** Record an event (thread-safe, never blocks for long). 'instance' tells two connections of the same client apart
+ *  (issue #33); it defaults to the origin. */
+void emit (const std::string& name, nlohmann::json data, const std::string& origin, const std::string& instance = "");
 
 /** The event as the Events extension sends it: eventId, name, timestamp, data. */
 nlohmann::json occurrence (const Event& e);
@@ -43,6 +45,7 @@ struct Batch
 {
 	std::vector<Event> events;
 	std::string cursor;     // position after the last event returned (or now)
+	std::string start;      // position before the first event returned: resuming there replays this batch (issue #34)
 	bool truncated = false; // events may have been missed (cursor from before a restart or older than the journal)
 	bool hasMore = false;
 };

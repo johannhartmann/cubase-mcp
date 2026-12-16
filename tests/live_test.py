@@ -1423,6 +1423,18 @@ def main():
         report(len(c.get("commands", [])) > 0, "list_commands", f"{len(c.get('commands', []))} matches")
     step("commands", commands)
 
+    # --- issue #43: verified status is for the tested pair of Cubase build and extension version ---------
+    def verified_status():
+        d = tool("diagnostics")
+        st = tool("cubase_status")
+        fd = {f["id"]: f["status"] for f in d["features"]}
+        fs = {f["id"]: f["status"] for f in st.get("features", [])} if isinstance(st.get("features"), list) else st.get("features", {})
+        report(fd and all(fs.get(k, v) == v for k, v in fd.items()), "diagnostics and cubase_status agree on every feature", json.dumps([fd, fs])[:300])
+        vw = d["cubase"].get("verified_with")
+        report((vw is None) or (vw.get("extension") == d["cubase_mcp"] and vw.get("commit")),
+               "a verified build names the tested extension version and commit, and it is this version", json.dumps(d["cubase"])[:300])
+    step("verified_status", verified_status)
+
     # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
     def history_gap():
         H = PREFIX + "Gap"

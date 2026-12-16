@@ -72,7 +72,7 @@ static bool parseCursor (const std::string& c, uint64_t& seq)
 	return seq <= gSeq;
 }
 
-void emit (const std::string& name, json data, const std::string& origin)
+void emit (const std::string& name, json data, const std::string& origin, const std::string& instance)
 {
 	{
 		std::lock_guard<std::mutex> l (gMutex);
@@ -82,6 +82,7 @@ void emit (const std::string& name, json data, const std::string& origin)
 		e.ms = nowMs ();
 		e.time = isoTime (e.ms);
 		e.origin = origin;
+		e.instance = instance.empty () ? origin : instance;
 		e.data = std::move (data);
 		gEvents.push_back (std::move (e));
 		while (gEvents.size () > kKeep)
@@ -263,7 +264,7 @@ bool matches (const Event& e, const std::string& name, const json& args, const s
 	if (!name.empty () && e.name != name)
 		return false;
 	bool own = args.is_object () ? args.value ("include_own", false) : false;
-	if (!own && !client.empty () && e.origin == client)
+	if (!own && !client.empty () && e.instance == client)
 		return false;
 	if (e.name == "project.edited" && args.is_object ())
 	{
@@ -302,6 +303,9 @@ static Batch readLocked (const std::string& cursor, const std::function<bool (co
 			b.truncated = true; // older than what the journal keeps
 	}
 	long long minMs = maxAgeMs > 0 && !cursor.empty () ? nowMs () - maxAgeMs : 0;
+	// where this batch starts: the client's position, or after a gap the oldest event still kept (so resuming there
+	// is not reported as truncated a second time)
+	b.start = cursorFor (b.truncated ? (gEvents.empty () ? gSeq : gEvents.front ().seq - 1) : after);
 	uint64_t last = after;
 	for (auto& e : gEvents)
 	{
@@ -374,7 +378,7 @@ std::vector<Event> unseenBy (const std::string& client, size_t max, size_t* tota
 		bool selection = false;
 		for (auto e = gEvents.rbegin (); e != gEvents.rend () && e->seq > it->second; ++e)
 		{
-			if (e->origin == client)
+			if (e->instance == client)
 				continue;
 			if (e->name == "selection.changed")
 			{

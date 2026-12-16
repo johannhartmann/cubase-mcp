@@ -34,10 +34,14 @@ struct CallContext
 /** ctx may be null. A cancelled call returns isError with "cancelled" (renders stop as soon as Cubase allows). */
 Result call (const std::string& name, const nlohmann::json& args, CallContext* ctx = nullptr);
 
-/** Names the client of the calls on this thread (for change sets and the activity history). */
-void setClient (const std::string& name);
-/** The client named for this thread. */
+/** Names the client of the calls on this thread (for change sets and the activity history). 'connection' tells two
+ *  running instances of the same client apart (two stdio bridges both calling themselves "AppC 1": each has its
+ *  own User-Agent with its process id); it owns open change sets, events and request ids (issue #33). */
+void setClient (const std::string& name, const std::string& connection = "");
+/** The client named for this thread (its display name). */
 std::string client ();
+/** The connection of this thread's client: the key for open change sets, own events and request ids. */
+std::string clientKey ();
 
 /** Held by every call that changes the project (the Cubase watcher takes it to tell the user's edits from the
  *  clients'). */
@@ -50,8 +54,8 @@ nlohmann::json mayConflict (const std::vector<std::string>& trackIds, const std:
 nlohmann::json selectionNow (int maxNotes);
 /** A render runs, or ended less than graceMs ago (it may switch solo buttons and run the engine). */
 bool rendering (int graceMs);
-/** The client whose transport call ended less than withinMs ago, or "". */
-std::string transportClient (int withinMs);
+/** The client whose transport call ended less than withinMs ago, or "" (key: its connection). */
+std::string transportClient (int withinMs, std::string* key = nullptr);
 /** Whether the user paused Cubase MCP (access.json). */
 bool paused ();
 /** Whether this client may do nothing (the user paused Cubase MCP, or set this client to "paused"). */

@@ -27,12 +27,16 @@ or error texts. Read it before you attach it to an issue.
 
 ## Checked builds
 
-| Cubase | Build UUID (arm64) | macOS | cubase-mcp | Date | Evidence |
-|---|---|---|---|---|---|
-| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | 2026-12-15 | `tests/live_test.py`: 229 checks, 0 failures (every editing tool checked by its sound, recovery of every kind of change, events: no tool edit, mixer change or playback taken for the user's; one earlier run had a single undo-of-automation render at the old level, not reproduced in four repeats); edits by hand, mute by hand, play and stop by hand, selection, project open and close checked as events, also a switch to a second project and back with the change notification removed and its reference released; revert of two changes to one channel, write_notes replace over two parts, a tempo ramp against Cubase’s own positions in seconds, exact mixer and EQ restores; a revert removing the automation lane its call created (undo brings it back), `remove_lane` with undo; a hand undo and redo in Cubase (by menu) made a revert delete the written notes instead of undoing; protocol and stdio tests against the extension; `companion-live-test`: 17 checks, 0 failures (with `events/stream`) |
+| Cubase | Build UUID (arm64) | macOS | cubase-mcp | Commit | Date | Evidence |
+|---|---|---|---|---|---|---|
+| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | `5b3656b` | 2026-12-15 | `tests/live_test.py`: 229 checks, 0 failures (every editing tool checked by its sound, recovery of every kind of change, events: no tool edit, mixer change or playback taken for the user's; one earlier run had a single undo-of-automation render at the old level, not reproduced in four repeats); edits by hand, mute by hand, play and stop by hand, selection, project open and close checked as events, also a switch to a second project and back with the change notification removed and its reference released; revert of two changes to one channel, write_notes replace over two parts, a tempo ramp against Cubase’s own positions in seconds, exact mixer and EQ restores; a revert removing the automation lane its call created (undo brings it back), `remove_lane` with undo; a hand undo and redo in Cubase (by menu) made a revert delete the written notes instead of undoing; protocol and stdio tests against the extension; `companion-live-test`: 17 checks, 0 failures (with `events/stream`) |
 
-To add a build: run the live suite in a new, empty scratch project (it refuses any other project), then add the
-row here and the entry in `kVerified` in `source/compat.cpp`. Reports from users go through the
+"Verified" holds for exactly the pair in a row: that Cubase build with that version of cubase-mcp. A newer
+cubase-mcp on the same Cubase build reports the features as untested (naming the version that was checked) until
+it is checked itself. To add a pair: build the candidate with its final version number, run the live suite with it
+in a new, empty scratch project (it refuses any other project), then add the entry to `kVerified` in
+`source/verified_builds.h` (the one source the extension reports from) and the row here;
+`scripts/check_compat_table.py` (run by `scripts/ci_tests.sh`) fails when they differ. Reports from users go through the
 [Cubase version report](https://github.com/johannhartmann/cubase-mcp/issues/new?template=compatibility.yml) form.
 
 ## Checks that change the project

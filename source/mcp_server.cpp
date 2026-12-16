@@ -82,7 +82,7 @@ static std::string clientLabel (const json& clientInfo)
 static std::mutex gCallsMutex;
 static std::map<std::string, Tools::CallContext*> gLegacyCalls; // client + JSON-RPC id -> running call (handshake revisions)
 /** ids are only unique per client: two clients both use id 3 */
-static std::string legacyKey (const json& id) { return Tools::client () + "\n" + id.dump (-1, ' ', false, json::error_handler_t::replace); }
+static std::string legacyKey (const json& id) { return Tools::clientKey () + "\n" + id.dump (-1, ' ', false, json::error_handler_t::replace); }
 
 static bool supportedVersion (const std::string& v)
 {
@@ -189,7 +189,7 @@ static json handleModern (const json& msg, int& status)
 		if (!eventsRequest (params, name, args, err))
 			return rpcErrorData (id, err);
 		Events::touch (); // the selection is watched while somebody polls
-		std::string client = Tools::client ();
+		std::string client = Tools::clientKey ();
 		std::string cursor = params.contains ("cursor") && params["cursor"].is_string () ? params["cursor"].get<std::string> () : "";
 		int maxEvents = std::clamp (params.value ("maxEvents", 50), 1, 200);
 		long long maxAge = params.contains ("maxAgeMs") && params["maxAgeMs"].is_number () ? params["maxAgeMs"].get<long long> () : 0;
@@ -255,7 +255,7 @@ static json handleMessage (const json& msg)
 		{
 			std::lock_guard<std::mutex> l (gClientsMutex);
 			gClientNames[tUserAgent] = clientLabel (client);
-			Tools::setClient (clientLabel (client));
+			Tools::setClient (clientLabel (client), tUserAgent);
 		}
 		return rpcResult (id, {{"protocolVersion", supportedVersion (asked) ? asked : kProtocolVersions[0]},
 		                       {"capabilities", {{"tools", {{"listChanged", false}}}}},
@@ -634,7 +634,7 @@ static void streamEvents (int fd, const json& msg, bool sseOk)
 		sendResponse (fd, 200, "application/json", rpcErrorData (id, err).dump (-1, ' ', false, json::error_handler_t::replace));
 		return;
 	}
-	const std::string client = Tools::client ();
+	const std::string client = Tools::clientKey ();
 	auto filter = [&] (const Events::Event& e) { return Events::matches (e, name, args, client); };
 	int heartbeatMs = std::clamp (params.value ("heartbeatMs", 15000), 5000, 60000);
 	long long maxAge = params.contains ("maxAgeMs") && params["maxAgeMs"].is_number () ? params["maxAgeMs"].get<long long> () : 0;
@@ -645,10 +645,12 @@ static void streamEvents (int fd, const json& msg, bool sseOk)
 		p["_meta"] = meta;
 		return send ({{"jsonrpc", "2.0"}, {"method", method}, {"params", p}});
 	};
-	// replay from the client's cursor (as far as the journal reaches), or from now
+	// replay from the client's cursor (as far as the journal reaches), or from now. 'active' announces where the
+	// replay starts, not where it ends: a client that stores it and is cut off before the events arrive resumes
+	// without losing them (issue #34); every event carries the cursor after it, the client stores that once handled
 	Events::Batch first;
 	if (cursor.empty ())
-		first.cursor = Events::cursorNow ();
+		first.cursor = first.start = Events::cursorNow ();
 	else
 		first = Events::read (cursor, filter, 200, maxAge);
 	if (!sendAll (fd, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
@@ -656,7 +658,7 @@ static void streamEvents (int fd, const json& msg, bool sseOk)
 		return;
 	log ("events/stream %s for %s", name.c_str (), client.c_str ());
 	Events::ListenScope listening;
-	if (!note ("notifications/events/active", {{"cursor", first.cursor}, {"truncated", first.truncated}, {"heartbeatMs", heartbeatMs}}))
+	if (!note ("notifications/events/active", {{"cursor", first.start}, {"truncated", first.truncated}, {"heartbeatMs", heartbeatMs}}))
 		return;
 	for (auto& e : first.events)
 	{
@@ -684,7 +686,7 @@ static void streamEvents (int fd, const json& msg, bool sseOk)
 			return; // a cancelled subscription gets no result
 		}
 		auto b = Events::read (cursor, filter, 50);
-		if (b.truncated && !note ("notifications/events/active", {{"cursor", b.cursor}, {"truncated", true}, {"heartbeatMs", heartbeatMs}}))
+		if (b.truncated && !note ("notifications/events/active", {{"cursor", b.start}, {"truncated", true}, {"heartbeatMs", heartbeatMs}}))
 			return;
 		for (auto& e : b.events)
 		{
@@ -751,7 +753,7 @@ static void serveConnection (int fd)
 				auto it = gClientNames.find (tUserAgent);
 				label = it != gClientNames.end () ? it->second : (tUserAgent.empty () ? "unknown client" : tUserAgent);
 			}
-			Tools::setClient (label);
+			Tools::setClient (label, tUserAgent);
 		}
 		std::string headerVersion = req.header ("mcp-protocol-version");
 		std::string metaVersion;

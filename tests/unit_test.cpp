@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "note_selection.h"
+#include "verified_builds.h"
 #include "window_choice.h"
 
 #include <cstdio>
@@ -101,8 +102,24 @@ static void trackRefs ()
 	check ("track: unknown", e.find ("unknown track") != std::string::npos, e);
 }
 
+static void verifiedBuilds ()
+{
+	const Compat::Verified& v = Compat::kVerified[0];
+	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.extension) == &v);
+	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, "99.0.0") == nullptr);
+	check ("verified: ... but says which version was", Compat::verifiedWithOtherVersion (true, v.uuid, "99.0.0") == &v);
+	check ("verified: another Cubase build", Compat::verifiedFor (true, "00000000-0000-0000-0000-000000000000", v.extension) == nullptr &&
+	                                         Compat::verifiedWithOtherVersion (true, "00000000-0000-0000-0000-000000000000", v.extension) == nullptr);
+	check ("verified: never outside Cubase", Compat::verifiedFor (false, v.uuid, v.extension) == nullptr);
+	bool complete = true;
+	for (auto& e : Compat::kVerified)
+		complete &= *e.version && *e.uuid && *e.extension && *e.commit && *e.date && *e.suite;
+	check ("verified: every entry names version, build, extension, commit, date and suite", complete);
+}
+
 int main ()
 {
+	verifiedBuilds ();
 	windowChoice ();
 	noteSelection ();
 	trackRefs ();

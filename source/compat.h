@@ -3,6 +3,7 @@
 // build runs, and a feature fails only when something it needs cannot be found unambiguously.
 #pragma once
 
+#include "verified_builds.h"
 #include "nlohmann/json.hpp"
 #include <string>
 
@@ -18,19 +19,11 @@ struct Build
 
 const Build& build ();
 
-/** A Cubase build on which a release of the extension passed the live suite (docs/compatibility.md). Informational:
- *  it turns "untested" into "verified" in the feature report and enables or disables nothing. */
-struct Verified
-{
-	const char* version;   // Cubase CFBundleVersion
-	const char* uuid;      // LC_UUID of its executable (arm64)
-	const char* extension; // cubase-mcp version that was checked
-	const char* date;
-	const char* evidence;  // what was run
-};
-
-/** The entry for the running build, or null when this build has not been checked. */
+/** The entry for the running Cubase build and this extension version (verified_builds.h), or null when that pair
+ *  has not been checked. */
 const Verified* verifiedBuild ();
+/** An entry for the running Cubase build with another extension version, or null. */
+const Verified* verifiedOtherVersion ();
 
 /** Build and the resolution state of every internal used so far (for cubase_status). */
 nlohmann::json report ();

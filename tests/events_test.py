@@ -302,6 +302,36 @@ try:
     os.remove(os.path.join(cfg_dir, "access.json"))
     time.sleep(1.1)
 
+    # --- issue #34: resuming from what a cut-off stream announced loses nothing ---
+    def seq_cursor():
+        return emit("debug.marker", {"summary": "marker"})["cursor"]
+    base = seq_cursor()
+    emit("project.opened", {"project": {"id": "prj_r", "name": "R1"}, "summary": "R1"})
+    emit("project.opened", {"project": {"id": "prj_r", "name": "R2"}, "summary": "R2"})
+
+    def names_from(cursor, stop_after=None):
+        st = Stream({"name": "project.opened", "cursor": cursor}, client="ev-r")
+        got, last = [], None
+        act = st.next()
+        last = act["params"]["cursor"] if act else None
+        while stop_after is None or len(got) < stop_after:
+            m = st.next(timeout=1.5)
+            if not m or m.get("method") != "notifications/events/event":
+                break
+            got.append(m["params"]["data"]["project"]["name"])
+            last = m["params"]["cursor"]
+        st.close()
+        return got, last, act
+    got, _, act = names_from(base, stop_after=0)  # cut off right after 'active'
+    again, _, _ = names_from(act["params"]["cursor"])
+    report(again == ["R1", "R2"], "cut off after 'active': resuming from its cursor replays both pending events", json.dumps(again))
+    got, cur, _ = names_from(base, stop_after=1)  # cut off after the first event
+    again, _, _ = names_from(cur)
+    report(got == ["R1"] and again == ["R2"], "cut off after the first event: resuming from its cursor gives only the second", json.dumps([got, again]))
+    got, cur, _ = names_from(base)  # the whole batch
+    again, _, _ = names_from(cur)
+    report(got == ["R1", "R2"] and again == [], "after the whole batch: nothing again", json.dumps([got, again]))
+
     # --- through the stdio bridge (2026-07-28 client) ---
     br = subprocess.Popen([BRIDGE], env=dict(env, CUBASE_MCP_PORT=str(PORT)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, bufsize=1)
@@ -326,6 +356,41 @@ try:
     report(m is None, "stdio: cancelled, nothing more", json.dumps(m)[:150] if m else "")
     br.stdin.close()
     br.wait(timeout=5)
+
+    # --- issue #33: two running instances of the same client (same name and version) through two bridges ---
+    def bridge():
+        b = subprocess.Popen([BRIDGE], env=dict(env, CUBASE_MCP_PORT=str(PORT)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        def call(i, name, args):
+            b.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                      "params": {"name": name, "arguments": args, "_meta": meta("AppC")}}) + "\n")
+            b.stdin.flush()
+            r, _, _ = select.select([b.stdout], [], [], 10)
+            m = json.loads(b.stdout.readline()) if r else {}
+            res = m.get("result", {})
+            return res.get("isError", False), res.get("structuredContent") or {}, res.get("content", [{}])[0].get("text", "")
+        return b, call
+    b1, c1 = bridge()
+    b2, c2 = bridge()
+    e1, s1, t1 = c1(7, "begin_changes", {"name": "Song one"})
+    e2, s2, t2 = c2(7, "begin_changes", {"name": "Song two"})  # the same request id as the other instance
+    report(not e1 and not e2 and s1.get("change_set") and s2.get("change_set") and s1["change_set"] != s2["change_set"]
+           and "finished_previous" not in s2, "two instances of AppC 1: each begins its own set, the second does not end the first",
+           json.dumps([s1, s2, t1[:80], t2[:80]])[:300])
+    _, f1, _ = c1(8, "end_changes", {})
+    _, f2, _ = c2(8, "end_changes", {})
+    report(f1.get("change_set") == s1.get("change_set") and f2.get("change_set") == s2.get("change_set"),
+           "each instance ends only its own set", json.dumps([f1, f2])[:300])
+    emit("project.edited", {"by": "client", "summary": "AppC 1: an edit by the first instance"}, origin="AppC 1")  # its connection: the last caller (b2)
+    _, g_b2, _ = c2(9, "get_events", {"types": ["project.edited"]})
+    _, g_b1, _ = c1(9, "get_events", {"types": ["project.edited"]})
+    report(not any("first instance" in x.get("summary", "") for x in g_b2.get("events", [])) and
+           any("first instance" in x.get("summary", "") for x in g_b1.get("events", [])),
+           "an instance is not told its own event, the other instance of the same client is",
+           json.dumps([g_b1.get("events", [])[-1:], g_b2.get("events", [])[-1:]])[:300])
+    for b in (b1, b2):
+        b.stdin.close()
+        b.wait(timeout=5)
 finally:
     host.terminate()
     host.wait()

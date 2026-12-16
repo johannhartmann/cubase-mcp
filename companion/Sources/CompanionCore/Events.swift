@@ -14,6 +14,8 @@ public final class EventStream: @unchecked Sendable {
     private let session: URLSession
     private var task: Task<Void, Never>?
     private var cursor: Any = NSNull() // null: from now
+    /** Events may have been missed (the journal no longer reached back to the stored position, or Cubase restarted). */
+    public private(set) var historyGap = false
 
     public init(port: Int = MCPClient.defaultPort, clientName: String = "Cubase MCP companion", name: String, arguments: JSON = [:]) {
         self.port = port
@@ -70,13 +72,17 @@ public final class EventStream: @unchecked Sendable {
                   let msg = try? JSONSerialization.jsonObject(with: d) as? JSON else { continue }
             if msg["result"] != nil || msg["error"] != nil { return } // the server closed the subscription
             let p = msg["params"] as? JSON ?? [:]
-            if let c = p["cursor"] as? String { cursor = c }
-            switch msg["method"] as? String {
-            case "notifications/events/active": onConnected?(true)
-            case "notifications/events/event": onEvent(p)
-            case "notifications/events/terminated": return
-            default: break
+            let step = EventCursor.step(current: cursor as? String, method: msg["method"] as? String ?? "", params: p)
+            switch step.action {
+            case .connected(let gap):
+                if gap { historyGap = true }
+                onConnected?(true)
+            case .event: onEvent(p)
+            case .terminated: return
+            case .none: break
             }
+            // stored only now, after the event was handled: cut off before that, the next stream replays it
+            if let c = step.cursor { cursor = c }
         }
     }
 }
@@ -124,5 +130,25 @@ public struct HandEdits: Equatable {
     /** The user's edits in one project, newest first. */
     public func recent(in project: String, limit: Int = 5) -> [Edit] {
         Array(edits.filter { project.isEmpty || $0.project == project }.reversed().prefix(limit))
+    }
+}
+
+/** Which position a stream message lets the client resume from (issue #34). 'active' names where the replay
+ *  starts, an event the position after itself, a heartbeat the position after everything sent: each is stored
+ *  only once its message was handled, so a cut-off connection resumes without losing pending events. */
+public enum EventCursor {
+    public enum Action: Equatable { case connected(gap: Bool), event, terminated, none }
+
+    public static func step(current: String?, method: String, params: JSON) -> (action: Action, cursor: String?) {
+        let c = params["cursor"] as? String
+        switch method {
+        case "notifications/events/active":
+            // the replay start: the stored position, or the oldest event still kept after a gap
+            return (.connected(gap: params["truncated"] as? Bool ?? false), c ?? current)
+        case "notifications/events/event": return (.event, c)
+        case "notifications/events/heartbeat": return (.none, c)
+        case "notifications/events/terminated": return (.terminated, nil)
+        default: return (.none, nil)
+        }
     }
 }
