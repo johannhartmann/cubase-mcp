@@ -381,6 +381,16 @@ In the default order slot 1 offers Noise Gate, 2 Standard/Tube/VintageCompressor
 slots can be reordered by the user, so cubase-mcp finds a module kind by the modules a slot offers, not by number.
 Loading/unloading is `IValue2::setInt(tag)` as for inserts. None of this is an undo step.
 
+Instrument parameters (issue #64): an instrument track's channel (`VstInstrumentChannel`) resolves only
+`effectType` (the instrument) and channel values such as `freeze`; it has no `param:<i>`. The parameters live on the
+plug-in's own controller, `VstCtrlInternalEffect`, whose `IController::lookup("param:<i>")` returns the same
+`VstParamValue`s an insert exposes (for an insert, `inserts:slot<n>:param:<i>` on the channel resolves to exactly
+these objects). It is reached from the instrument's `VstEffectTypeValue`: the value points to its `ASynthSlot`
+(inserts: `APluginSlot`), and the slot holds the `VstCtrlInternalEffect`. cubase-mcp follows that chain by RTTI class
+name (the first field of that class), not by offset (found at +40 and +600 in 16.0.5). Found live with the debug-only
+`_lookup`/`_scan`/`_on` arguments of `get_plugin_params`, and by the `VstCtrlInternalEffect` lookup function, which
+compares the name with "param" and "title" and resolves units by index.
+
 ### Automation playback — verified
 `IAutomation` slot 9/10 (setRead/isRead) is a node flag only (bit 0x800 at node+0x50); it neither lights the R button
 nor connects playback. The R button is the channel value `readEnable` (IController lookup); setting it with the edit

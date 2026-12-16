@@ -8,6 +8,7 @@
 #include <cxxabi.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <sys/ucontext.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -209,9 +210,13 @@ static std::string tiName (const TI* ti)
 	const char* n = nullptr;
 	if (!safeLoad (&ti->name, n) || !n)
 		return "?";
+	Dl_info info {};
+	if (!dladdr (n, &info)) // a real type_info names a string in a loaded image
+		return "?";
 	char buf[512] = {0};
-	safeRead (n, buf, 1); // probe
-	strncpy (buf, n, sizeof (buf) - 1);
+	for (size_t i = 0; i + 1 < sizeof (buf); ++i) // byte by byte: never past the end of a mapping
+		if (!safeRead (n + i, buf + i, 1) || !buf[i])
+			break;
 	return demangle (buf);
 }
 
@@ -299,10 +304,16 @@ static sigjmp_buf gJmp;
 static volatile sig_atomic_t gGuardActive = 0;
 static int gGuardDepth = 0; // nested guards (main thread only)
 static struct sigaction gOldSegv {}, gOldBus {};
+static void* gFaultAddr = nullptr; // the last recovered fault: the address read and the instruction (for the log)
+static void* gFaultPc = nullptr;
 static void guardHandler (int sig, siginfo_t* info, void* uc)
 {
 	if (gGuardActive && pthread_main_np ())
+	{
+		gFaultAddr = info ? info->si_addr : nullptr;
+		gFaultPc = uc ? (void*)((ucontext_t*)uc)->uc_mcontext->__ss.__pc : nullptr;
 		siglongjmp (gJmp, sig);
+	}
 	const struct sigaction& old = sig == SIGBUS ? gOldBus : gOldSegv;
 	if ((old.sa_flags & SA_SIGINFO) && old.sa_sigaction)
 	{
@@ -730,10 +741,10 @@ bool readSafe (const void* addr, void* out, size_t n) { return safeRead (addr, o
 std::string className (const void* iface)
 {
 	void** vptr = nullptr;
-	if (!iface || !safeLoad (iface, vptr) || !vptr)
+	Dl_info info {};
+	if (!iface || !safeLoad (iface, vptr) || !vptr || !dladdr (vptr, &info)) // a vtable lives in a loaded image
 		return {};
 	const TI* ti = nullptr;
-	Dl_info info {};
 	if (!safeLoad (vptr - 1, ti) || !ti || !dladdr (ti, &info))
 		return {};
 	return tiName (ti);
@@ -789,7 +800,11 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 		{
 			ok = false;
 			error = "Cubase raised signal " + std::to_string (sig) + " inside the operation (recovered)";
-			log ("project api: signal %d recovered", sig);
+			Dl_info di {};
+			const bool known = gFaultPc && dladdr (gFaultPc, &di) && di.dli_fname;
+			const char* img = known ? strrchr (di.dli_fname, '/') : nullptr;
+			log ("project api: signal %d recovered (address %p, at %s+0x%llx)", sig, gFaultAddr,
+			     known ? (img ? img + 1 : di.dli_fname) : "?", known ? (unsigned long long)((char*)gFaultPc - (char*)di.dli_fbase) : 0ULL);
 		}
 	});
 	return ok;

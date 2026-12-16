@@ -3345,7 +3345,7 @@ std::string slotValue (const char* group, int slot, const std::string& what)
 	return std::string (group) + ":slot" + std::to_string (slot) + ":" + what;
 }
 
-/** slot 0: the instrument of an instrument track (its values are not prefixed: "effectType", "param:3") */
+/** slot 0: the instrument of an instrument track ("effectType" on the channel; its parameters: instrumentParamController) */
 void* effectType (void* ctl, int slot, const char* group = "inserts")
 {
 	return lookupValue (ctl, slot == 0 ? std::string ("effectType") : slotValue (group, slot, "effectType"), "VstEffectTypeValue");
@@ -3536,9 +3536,44 @@ bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readO
 
 struct Param { int index; void* value; std::string title, units; bool readOnly = false; int64_t id = -1; int32 steps = 0; };
 
+/** the first pointer field (of the first 'count' words) whose object's RTTI class is 'cls' or ends with it */
+static void* fieldOfClass (const void* obj, const char* cls, int count)
+{
+	const size_t n = strlen (cls);
+	for (int i = 0; i < count; ++i)
+	{
+		void* q = nullptr;
+		void* vp = nullptr;
+		if (!Introspect::readSafe ((const char*)obj + i * 8, &q, sizeof q) || !q || !Introspect::readSafe (q, &vp, sizeof vp) || !vp)
+			continue;
+		std::string c = Introspect::className (q);
+		if (c.size () >= n && c.compare (c.size () - n, n, cls) == 0)
+			return q;
+	}
+	return nullptr;
+}
+
+/** The instrument's own parameter controller (issue #64). An instrument channel resolves only "effectType" for its
+ *  instrument; the parameters ("param:N", VstParamValue) live on the plug-in's VstCtrlInternalEffect, which the
+ *  synth slot holds (effectType -> its ASynthSlot -> VstCtrlInternalEffect). Found by RTTI class, not by offset; the
+ *  same chain from an insert's effectType reaches the object that "inserts:slotN:param:i" resolves to. */
+void* instrumentParamController (void* ctl)
+{
+	void* et = lookupValue (ctl, "effectType", "VstEffectTypeValue");
+	if (!et)
+		return nullptr;
+	void* slot = fieldOfClass (et, "SynthSlot", 64);
+	if (!slot)
+		return nullptr;
+	void* eff = fieldOfClass (slot, "VstCtrlInternalEffect", 256);
+	return eff ? Introspect::subobject (eff, "Steinberg::IController") : nullptr;
+}
+
 std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts")
 {
 	std::vector<Param> out;
+	if (slot == 0 && !(ctl = instrumentParamController (ctl)))
+		return out;
 	for (int i = 0; i < 4096; ++i)
 	{
 		void* v = lookupValue (ctl, slot == 0 ? "param:" + std::to_string (i) : slotValue (group, slot, "param:" + std::to_string (i)), nullptr);
@@ -4185,15 +4220,45 @@ json getPluginParams (const json& args)
 		Session s;
 		Node* t = nullptr;
 		void* ctl = insertController (s, args, &t);
-		if (args.contains ("_lookup") && std::getenv ("CUBASE_MCP_DEBUG"))
-		{ // reverse engineering (debug builds of the environment only): which value names the channel resolves
-			json found = json::object ();
-			for (auto& n : args["_lookup"])
+		if ((args.contains ("_lookup") || args.contains ("_scan")) && std::getenv ("CUBASE_MCP_DEBUG"))
+		{ // reverse engineering (debug environment only): which value names a controller resolves, and what an
+		  // object points to (each pointer field with its RTTI class)
+			auto hexp = [] (const void* p) { char b[32]; snprintf (b, sizeof b, "0x%llx", (unsigned long long)p); return std::string (b); };
+			void* on = ctl;
+			if (args.contains ("_on"))
 			{
-				void* v = lookupValue (ctl, n.get<std::string> (), nullptr);
-				found[n.get<std::string> ()] = v ? json (Introspect::className (v) + " = " + valueString (v)) : json (nullptr);
+				void* o = (void*)strtoull (args["_on"].get<std::string> ().c_str (), nullptr, 0);
+				on = Introspect::subobject (o, "Steinberg::IController");
+				if (!on)
+					return json {{"error", "no IController in " + Introspect::className (o)}};
 			}
-			return json {{"lookup", found}};
+			json out = {{"controller", hexp (on)}, {"controller_class", Introspect::className (on)}};
+			json found = json::object ();
+			for (auto& n : args.value ("_lookup", json::array ()))
+			{
+				void* v = lookupValue (on, n.get<std::string> (), nullptr);
+				found[n.get<std::string> ()] = v ? json (hexp (v) + " " + Introspect::className (v) + " = " + valueString (v)) : json (nullptr);
+			}
+			out["lookup"] = found;
+			if (args.contains ("_scan"))
+			{
+				auto base = (const char*)strtoull (args["_scan"].get<std::string> ().c_str (), nullptr, 0);
+				json fields = json::array ();
+				for (int i = 0; i < args.value ("_count", 96); ++i)
+				{
+					void* q = nullptr;
+					if (!Introspect::readSafe (base + i * 8, &q, sizeof q) || !q)
+						continue;
+					void* vp = nullptr;
+					if (!Introspect::readSafe (q, &vp, sizeof vp) || !vp)
+						continue;
+					std::string cls = Introspect::className (q);
+					if (!cls.empty ())
+						fields.push_back (std::to_string (i * 8) + ": " + hexp (q) + " " + cls);
+				}
+				out["scan"] = fields;
+			}
+			return out;
 		}
 		int slot = fxSlotArg (args);
 		void* et = loadedFx (ctl, t, slot);
