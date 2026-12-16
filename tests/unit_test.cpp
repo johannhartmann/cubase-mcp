@@ -4,6 +4,7 @@
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
 #include "note_selection.h"
+#include "variations.h"
 #include "verified_builds.h"
 #include "window_choice.h"
 
@@ -154,8 +155,153 @@ static void bandOverlap ()
 	check ("overlap: an unknown band", Audio::bandOverlap (a, same, "nope").seconds == 0);
 }
 
+/** issue #49: the demo chorus (companion Demo.swift, bars 9-17) as parts starting at the chorus */
+namespace V = Variations;
+static std::vector<V::Note> demoChorus (const std::string& which)
+{
+	static const int chords[4][3] = {{45, 48, 52}, {41, 45, 48}, {48, 52, 55}, {43, 47, 50}};
+	static const int roots[4] = {33, 29, 36, 31};
+	std::vector<V::Note> n;
+	int id = 0;
+	auto add = [&] (int p, double st, double len, int vel) { n.push_back ({which + std::to_string (++id), p, st, len, vel, 1}); };
+	for (int bar = 0; bar < 8; ++bar)
+	{
+		if (which == "keys")
+			for (int p : chords[bar % 4])
+				add (p + 12, bar * 4, 4, 85);
+		for (int e = 0; e < 8 && which != "keys"; ++e)
+		{
+			double at = bar * 4 + e * 0.5;
+			if (which == "drums")
+			{
+				add (42, at + (e % 2 ? 1.0 / 6 : 0), 0.25, e % 2 ? 70 : 90);
+				if (e == 0 || e == 4)
+					add (36, at, 0.25, 110);
+				if (e == 2 || e == 6)
+					add (38, at, 0.25, 100);
+			}
+			else
+				add (e == 7 ? roots[bar % 4] + 7 : roots[bar % 4], at, 0.45, e % 2 ? 80 : 100);
+		}
+	}
+	return n;
+}
+
+static void variations ()
+{
+	std::vector<V::Bar> bars;
+	for (int b = 0; b < 8; ++b)
+		bars.push_back ({b * 4.0, 4, 1});
+	V::Constraints c;
+	c.partLength = 32;
+	auto pos = [] (double b) { return std::to_string (b); };
+	auto drums = demoChorus ("drums"), keys = demoChorus ("keys"), bass = demoChorus ("bass");
+	V::Spec sparse {"sparse", 0.5, 7};
+	auto one = V::transform (sparse, drums, bars, c), two = V::transform (sparse, drums, bars, c);
+	check ("variations: the same seed gives the same candidate", V::canonical (one.notes) == V::canonical (two.notes) && one.notes.size () < drums.size ());
+	V::Spec other = sparse;
+	other.seed = 8;
+	check ("variations: another seed may choose other onsets, the same amount", V::transform (other, drums, bars, c).notes.size () == one.notes.size ());
+
+	V::Constraints down = c;
+	down.lockDownbeats = true;
+	V::Spec all {"sparse", 1.0, 1};
+	auto s1 = V::transform (all, drums, bars, down);
+	V::check (s1, drums, bars, down, pos);
+	int downbeats = 0;
+	for (auto& n : s1.notes)
+		downbeats += std::fmod (n.start, 4.0) == 0;
+	check ("variations: sparse 1.0 with downbeats locked keeps exactly the downbeat notes", s1.refused.empty () && downbeats == 16 && s1.notes.size () == 16,
+	       std::to_string (s1.notes.size ()));
+
+	V::Spec ant {"anticipate", 1.0, 1};
+	auto a1 = V::transform (ant, keys, bars, c);
+	V::check (a1, keys, bars, c, pos);
+	int moved = 0, keptEnd = 0, overlaps = 0;
+	for (size_t i = 0; i < keys.size (); ++i)
+	{
+		moved += a1.notes[i].start == keys[i].start - 0.5;
+		keptEnd += a1.notes[i].start + a1.notes[i].length == keys[i].start + keys[i].length;
+		for (size_t j = 0; j < keys.size (); ++j)
+			overlaps += i != j && a1.notes[i].pitch == a1.notes[j].pitch && a1.notes[i].start < a1.notes[j].start &&
+			            a1.notes[i].start + a1.notes[i].length > a1.notes[j].start + 1e-9;
+	}
+	check ("variations: anticipate moves every chord change an eighth earlier (not the first bar), keeping ends, no same-pitch overlap",
+	       a1.refused.empty () && moved == 21 && overlaps == 0 && keptEnd >= 16, std::to_string (moved) + " moved, " + std::to_string (keptEnd) + " ends kept");
+	auto d1 = V::diff (keys, a1.notes, 8, pos);
+	check ("variations: the diff counts 21 moved notes and 7 changed onsets", d1["notes"]["moved"] == 21 && d1["onsets"]["added_count"] == 7 &&
+	       d1["onsets"]["removed_count"] == 7 && d1["pitches"]["added"].empty (), d1.dump ().substr (0, 300));
+	V::Constraints first = c;
+	first.lockFirstOfBar = true;
+	auto a2 = V::transform (ant, keys, bars, first);
+	check ("variations: with the first notes of each bar locked, nothing is anticipated and it says so",
+	       V::canonical (a2.notes) == V::canonical (keys) && !a2.notes_.empty ());
+
+	// a meter change: bars of 4, 3 (3/4), 4: the 3/4 bar's start is a downbeat, its beats are beats
+	std::vector<V::Bar> mixed = {{0, 4, 1}, {4, 3, 1}, {7, 4, 1}};
+	check ("variations: a 3/4 bar after a 4/4 bar starts a bar", V::weight (mixed, 4) == 4 && V::weight (mixed, 6) == 3 && V::weight (mixed, 7) == 4 &&
+	       V::weight (mixed, 6.5) == 2 && V::weight (mixed, 8) == 3);
+	std::vector<V::Bar> eighths = {{0, 3, 0.5}}; // 6/8: the beat is an eighth
+	check ("variations: in 6/8 the eighths are beats", V::weight (eighths, 0.5) == 3 && V::weight (eighths, 0.25) == 2);
+	std::vector<V::Note> waltz = {{"w1", 60, 0, 4, 90, 1}, {"w2", 62, 4, 3, 90, 1}, {"w3", 64, 7, 4, 90, 1}};
+	V::Constraints wc;
+	wc.partLength = 11;
+	auto a3 = V::transform (ant, waltz, mixed, wc);
+	check ("variations: anticipating across a meter change lands an eighth before each bar", a3.notes[1].start == 3.5 && a3.notes[2].start == 6.5);
+
+	V::Constraints imp = c;
+	imp.low = 70;
+	imp.high = 60;
+	imp.lockIds = {"gone"};
+	auto why = V::impossible (keys, bars, imp, pos);
+	check ("variations: a register upside down and a stale lock are impossible", why.size () == 2, std::to_string (why.size ()));
+	V::Constraints reg = c;
+	reg.low = 60;
+	reg.lockIds = {bass[0].id};
+	check ("variations: a locked note outside the register is impossible", V::impossible (bass, bars, reg, pos).size () == 1);
+
+	V::Spec custom {"notes"};
+	custom.notes = {{"", 48, 0, 1, 90, 1}, {"", 48, 33, 1, 90, 1}, {"", 20, 1, 1, 90, 1}};
+	V::Constraints cr = c;
+	cr.low = 30;
+	auto cc = V::transform (custom, bass, bars, cr);
+	V::check (cc, bass, bars, cr, pos);
+	check ("variations: a client's notes outside the part or the register are refused", cc.refused.size () == 2, std::to_string (cc.refused.size ()));
+
+	V::Spec dyn {"dynamics", 0.8, 3};
+	auto dy = V::transform (dyn, drums, bars, c);
+	check ("variations: dynamics keeps the rhythm and changes velocities",
+	       V::rhythm (dy.notes) == V::rhythm (drums) && V::diff (drums, dy.notes, 8, pos)["notes"]["velocity_changed"].get<int> () > 0);
+	V::Spec cym {"notes"};
+	cym.notes = drums;
+	for (auto& n : cym.notes)
+		if (n.pitch == 42)
+			n.pitch = 46, n.velocity = 64;
+	check ("variations: open hi-hats for closed ones at other velocities are rhythmically identical",
+	       V::rhythm (V::transform (cym, drums, bars, c).notes) == V::rhythm (drums));
+
+	V::Spec space {"sparse", 1.0, 1};
+	space.focus = {38};
+	space.step = 0.5;
+	auto sp = V::transform (space, drums, bars, c);
+	int snares = 0, near = 0;
+	for (auto& n : sp.notes)
+	{
+		snares += n.pitch == 38;
+		near += n.pitch != 38 && std::fabs (std::fmod (n.start, 2.0) - 1.0) <= 0.5 && n.start != std::floor (n.start / 4) * 4;
+	}
+	V::Spec half = space;
+	half.amount = 0.25;
+	auto sh = V::transform (half, drums, bars, c);
+	int nearHalf = 0;
+	for (auto& n : sh.notes)
+		nearHalf += n.pitch == 42 && std::fabs (std::fmod (n.start, 2.0) - 1.0) <= 0.5 + 1e-9 && std::fabs (std::fmod (n.start, 2.0) - 1.0) > 1e-9;
+	check ("variations: sparse around the snare keeps every snare and clears around it first", snares == 16 && nearHalf < 16, std::to_string (nearHalf));
+}
+
 int main ()
 {
+	variations ();
 	bandOverlap ();
 	verifiedBuilds ();
 	windowChoice ();

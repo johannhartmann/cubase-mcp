@@ -1134,6 +1134,56 @@ def main():
         report(len(parts()) == 1, "undo removes the created part")
     step("arrangement", arrangement)
 
+    # --- create_variations (issue #49): proposals change nothing; apply is bound to the revision ----------------
+    VR = PREFIX + "Var"
+
+    def variations():
+        tool("add_track", {"type": "midi", "name": VR})
+        created.append(VR)
+        # the demo chorus keys (Am F C G, whole-bar chords at 85) over 4 bars from bar 21, and a modulation CC
+        chords = [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]]
+        tool("write_notes", {"track": VR, "start": 21, "notes": [{"pitch": p, "start": b * 4, "length": 4, "velocity": 85}
+                                                                for b in range(4) for p in chords[b]]})
+        tool("write_controllers", {"track": VR, "start": 21, "events": [{"type": "cc", "controller": 1, "start": 6, "value": 77}]})
+        notes_before = tool("get_notes", {"track": VR})
+        ctl_before = tool("get_controllers", {"track": VR})["events"]
+        ask = {"track": VR, "from": 21, "to": 25, "lock": {"downbeats": False},
+               "variations": [{"kind": "original"}, {"kind": "anticipate", "amount": 1, "seed": 4},
+                              {"kind": "sparse", "amount": 0.5, "seed": 4}, {"kind": "dynamics", "amount": 0.6, "seed": 4}]}
+        v1 = tool("create_variations", ask)
+        v2 = tool("create_variations", ask)
+        ids = [c["id"] for c in v1["candidates"]]
+        report(v1.get("edits") == 0 and tool("get_notes", {"track": VR}) == notes_before, "create_variations: a proposal changes nothing",
+               str(v1.get("edits")))
+        report(ids == [c["id"] for c in v2["candidates"]] and v1["revision"] == v2["revision"], "create_variations: repeatable ids", str(ids))
+        ant = v1["candidates"][1]
+        report(ant["diff"]["notes"]["moved"] == 9 and ant["diff"]["onsets"]["added_count"] == 3,
+               "create_variations: anticipate moves the three chord changes", json.dumps(ant["diff"])[:300])
+        dyn = v1["candidates"][3]
+        report(ids[0] in dyn.get("rhythm_identical_to", []) and dyn.get("intent", "").startswith("dynamics"),
+               "create_variations: dynamics is rhythmically identical to the original, as asked", json.dumps(dyn.get("rhythm_identical_to")))
+        locked = tool("create_variations", dict(ask, lock={"downbeats": True}))
+        report(locked["candidates"][1]["diff"]["notes"]["moved"] == 0 and len(locked["source"]["locked_notes"]) == 12,
+               "create_variations: downbeats locked, nothing anticipated", json.dumps(locked["candidates"][1].get("remarks")))
+        bad, why = tool_error("create_variations", dict(ask, register={"low": "C4", "high": "C2"}))
+        report(bad and "cannot be met" in why, "create_variations: impossible constraints refused", why[:120])
+        bad, why = tool_error("create_variations", dict(ask, variations=[{"kind": "notes", "notes": [{"pitch": 60, "start": 40}]}],
+                                                       apply="var_000000000000", revision=v1["revision"]))
+        report(bad and "does not produce" in why, "create_variations: an unknown candidate is refused", why[:120])
+        a = tool("create_variations", dict(ask, apply=ant["id"], revision=v1["revision"]))
+        after = tool("get_notes", {"track": VR})["parts"][0]["notes"]
+        report(a.get("applied") == ant["id"] and sorted(n["pos"] for n in after)[3:6] == ["21.4.3.0"] * 3,
+               "create_variations apply: the chord changes start an eighth earlier", str(sorted({n["pos"] for n in after})))
+        report(tool("get_controllers", {"track": VR})["events"] == ctl_before, "create_variations apply: controllers unchanged")
+        bad, why = tool_error("create_variations", dict(ask, apply=ant["id"], revision=v1["revision"]))
+        report(bad and "changed since" in why, "create_variations: a stale revision is refused", why[:120])
+        tool("undo", {"steps": a.get("undo_steps", 1)})
+        report(tool("get_notes", {"track": VR}) ["parts"][0]["notes"] == notes_before["parts"][0]["notes"], "create_variations apply: one undo step takes it back")
+        tool("write_notes", {"track": VR, "start": 30, "notes": [{"pitch": 60}]})
+        bad, why = tool_error("create_variations", {"track": VR})
+        report(bad and "2 MIDI parts" in why, "create_variations: two parts without a part id are ambiguous", why[:120])
+    step("create_variations", variations)
+
     # --- audio events: volume, fades, mute, split, copy --------------------------------------------
     def audio_events():  # bar 2 carries the automation step's -12 dB: levels are measured in bar 1
         def ev():

@@ -35,6 +35,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`analyze_harmony`](#analyze_harmony) | Chords and key from the notes | read-only, idempotent |
 | [`analyze_timing`](#analyze_timing) | Timing and velocity of a passage | read-only, idempotent |
 | [`transfer_groove`](#transfer_groove) | Make notes follow another track's groove |  |
+| [`create_variations`](#create_variations) | Propose variations of a MIDI part |  |
 | [`begin_changes`](#begin_changes) | Start a named change set | idempotent |
 | [`end_changes`](#end_changes) | Finish the change set | idempotent |
 | [`list_changes`](#list_changes) | What was changed | read-only, idempotent |
@@ -244,6 +245,40 @@ Move the notes of a MIDI track (or only the given note ids, or [from, to)) towar
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 | `velocity` | boolean |  | Also follow the source's accents (default false) |
+
+## create_variations
+
+**Propose variations of a MIDI part**
+
+Variations of one MIDI part, as proposals: the part's notes, controllers, tempo and meter are read and bound to a revision; nothing is changed. Kinds: original, sparse (leave out the weakest onsets first; focus: pitches to make space around, e.g. the snare, within 'step' beats), anticipate (move onsets on a beat, chord changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays) and notes (a candidate the client wrote). amount 0-1 and seed make each repeatable. lock keeps notes as they are (first_of_bar, downbeats, note ids, positions); register and min/max_length limit candidates, which are refused when they break a limit. Each candidate has a stable id and a musical diff (notes moved, added, removed, pitches, onsets, density per bar, velocity), and rhythm_identical_to names takes with the same onsets. apply: <id> with the revision writes that candidate into the part (one undo step; controllers stay); it is refused when the part changed since.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `apply` | string |  | A candidate id: write it into the part |
+| `from` | number or string |  | Position (format: see instructions) |
+| `lock` | object |  |  |
+| `max_length` | number |  | Beats: longest note a candidate may have |
+| `min_length` | number |  | Beats: shortest note a candidate may have |
+| `part` | string |  | Part id (from project_overview); or from/to around exactly one MIDI part |
+| `register` | object |  |  |
+| `revision` | string |  | With apply: the revision of the proposal |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer | yes | Track id, index or name |
+| `variations` | array of objects |  | Default: original, sparse 0.3, anticipate 0.5 |
+| `variations[].amount` | number |  | 0-1 (default 0.5): how much of the part changes |
+| `variations[].focus` | array of ['integer', 'string'] |  | sparse: make space around these pitches |
+| `variations[].kind` | `original` \| `sparse` \| `anticipate` \| `dynamics` \| `notes` | yes | What to make |
+| `variations[].label` | string |  | A name for it |
+| `variations[].notes` | array of objects |  | kind notes: start (beats from the part start) or pos, pitch, length, velocity, channel |
+| `variations[].notes[].channel` | integer |  | 1-16 (default 1) |
+| `variations[].notes[].length` | number |  | Beats (default 1) |
+| `variations[].notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `variations[].notes[].pos` | number or string |  | Position (format: see instructions) |
+| `variations[].notes[].start` | number |  | Beats from the part start |
+| `variations[].notes[].velocity` | integer |  | 1-127 (default 100) |
+| `variations[].seed` | integer |  | Default 1: the same seed gives the same result |
+| `variations[].step` | number |  | Beats (default 0.5): how much earlier (anticipate), the space around focus notes (sparse) |
 
 ## begin_changes
 

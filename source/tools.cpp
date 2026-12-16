@@ -7,6 +7,7 @@
 #include "audio_analysis.h"
 #include "music_analysis.h"
 #include "note_selection.h"
+#include "variations.h"
 #include "host_bridge.h"
 #include "introspect.h"
 #include "macui.h"
@@ -1226,6 +1227,237 @@ static json transferGroove (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Variations of one MIDI part (issue #49): proposals change nothing; apply writes one of them back
+//------------------------------------------------------------------------
+static json createVariations (const json& a)
+{
+	namespace V = Variations;
+	auto tm = timeMap ();
+	json t = findTrack (a.value ("track", json ()), tm);
+	std::string type = t.value ("type", "");
+	if (type != "midi" && type != "instrument")
+		throw std::runtime_error ("track '" + t.value ("name", "") + "' is a " + type + " track: variations need a MIDI part");
+	// the part: by id, or the one MIDI part in [from, to) (the same refusals as for notes: never a guess)
+	json parts = json::array ();
+	for (auto& p : t.value ("parts", json::array ()))
+		if (p.value ("type", "midi") == "midi")
+			parts.push_back (p);
+	json part;
+	if (a.contains ("part"))
+	{
+		for (auto& p : parts)
+			if (p.value ("id", "") == a["part"])
+				part = p;
+		if (part.is_null ())
+			throw std::runtime_error ("part " + a["part"].dump () + " is not a MIDI part of '" + t.value ("name", "") +
+			                          "' (stale id? part ids change when a part is recreated; re-read with project_overview)");
+	}
+	else
+	{
+		double from = a.contains ("from") ? tm.parsePosition (a["from"]) : -1e18, to = a.contains ("to") ? tm.parsePosition (a["to"]) : 1e18;
+		json hit = json::array ();
+		for (auto& p : parts)
+			if (p.value ("end_s", 0.0) > from + 1e-6 && p.value ("start_s", 0.0) < to - 1e-6)
+				hit.push_back (p);
+		if (hit.empty ())
+			throw std::runtime_error ("no MIDI part of '" + t.value ("name", "") + "' in that range");
+		if (hit.size () > 1)
+		{
+			std::string list;
+			for (auto& p : hit)
+				list += (list.empty () ? "" : ", ") + p.value ("id", "") + " (" + p.value ("start", "") + "-" + p.value ("end", "") + ")";
+			throw std::runtime_error (std::to_string (hit.size ()) + " MIDI parts of '" + t.value ("name", "") + "' are in that range: " + list +
+			                          ". Give 'part' (one id) or a narrower from/to");
+		}
+		part = hit[0];
+	}
+	const double ps = part["start_s"].get<double> (), pe = part["end_s"].get<double> ();
+	for (auto& p : parts)
+		if (p["id"] != part["id"] && p.value ("end_s", 0.0) > ps + 1e-6 && p.value ("start_s", 0.0) < pe - 1e-6)
+			throw std::runtime_error ("part " + p.value ("id", "") + " overlaps " + part.value ("id", "") +
+			                          ": a variation would also replace its notes. Move or shorten one of them first");
+	const double b0 = tm.secondsToBeats (ps), b1 = tm.secondsToBeats (pe);
+	auto pos = [&] (double rel) { return tm.format (tm.beatsToSeconds (b0 + rel)); };
+
+	// the source: notes, controllers, tempo and meter of the part, and a revision of all of it
+	json got = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}}, tm);
+	std::vector<V::Note> src;
+	for (auto& gp : got.value ("parts", json::array ()))
+		if (gp.value ("id", "") == part["id"])
+			for (auto& n : gp.value ("notes", json::array ()))
+				src.push_back ({n.value ("id", ""), n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0),
+				                n.value ("velocity", 100), n.value ("channel", 1)});
+	json ctl = P::getControllers ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}}, tm);
+	std::vector<V::Bar> bars;
+	for (double b = tm.barStartBeats (b0 + 1e-9); b < b1 - 1e-6;)
+	{
+		double len = tm.barLengthBeats (b + 1e-9);
+		std::string f = tm.format (tm.beatsToSeconds (b));
+		double bar = std::stod (f.substr (0, f.find ('.')));
+		double unit = tm.barToBeats (bar, 2) - tm.barToBeats (bar, 1);
+		bars.push_back ({b - b0, len, unit > 0 ? unit : 1});
+		if (len <= 0)
+			break;
+		b += len;
+	}
+	json meter = json::array ();
+	for (auto& br : bars)
+		if (meter.empty () || std::fabs (meter.back ()["bar_beats"].get<double> () - br.length) > 1e-6 || std::fabs (meter.back ()["beat"].get<double> () - br.beat) > 1e-6)
+			meter.push_back ({{"from", pos (br.start)}, {"bar_beats", br.length}, {"beat", br.beat}});
+	json ctlEvents = ctl.value ("events", json::array ());
+	std::string revSrc = t.value ("id", "") + "|" + part.value ("id", "") + "|" + std::to_string (std::lround (ps * 1000)) + "|" +
+	                     std::to_string (std::lround (pe * 1000)) + "|" + V::canonical (src) + "|" + ctlEvents.dump () + "|" + meter.dump () + "|" +
+	                     tm.format (ps) + "|" + std::to_string (std::lround (tm.secondsToBeats (pe) * 480));
+	const std::string revision = "rev_" + V::hex (V::fnv (revSrc));
+
+	// constraints
+	V::Constraints c;
+	c.partLength = b1 - b0;
+	json lock = a.value ("lock", json::object ());
+	c.lockFirstOfBar = lock.value ("first_of_bar", false);
+	c.lockDownbeats = lock.value ("downbeats", false);
+	for (auto& id : lock.value ("notes", json::array ()))
+		c.lockIds.insert (id.get<std::string> ());
+	for (auto& p : lock.value ("positions", json::array ()))
+		c.lockPositions.push_back (tm.secondsToBeats (tm.parsePosition (p)) - b0);
+	if (a.contains ("register"))
+	{
+		c.low = a["register"].contains ("low") ? P::parsePitch (a["register"]["low"]) : 0;
+		c.high = a["register"].contains ("high") ? P::parsePitch (a["register"]["high"]) : 127;
+	}
+	c.minLength = a.value ("min_length", 0.0);
+	c.maxLength = a.value ("max_length", 1e9);
+	auto bad = V::impossible (src, bars, c, pos);
+	if (!bad.empty ())
+	{
+		std::string why;
+		for (auto& b : bad)
+			why += (why.empty () ? "" : "; ") + b;
+		throw std::runtime_error ("these constraints cannot be met: " + why + ". Nothing was proposed or changed");
+	}
+
+	// candidates
+	json specs = a.value ("variations", json::array ({{{"kind", "original"}}, {{"kind", "sparse"}, {"amount", 0.3}}, {{"kind", "anticipate"}, {"amount", 0.5}}}));
+	if (!specs.is_array () || specs.empty () || specs.size () > 12)
+		throw std::runtime_error ("variations: 1 to 12 entries");
+	struct Made
+	{
+		std::string id, label;
+		json spec;
+		V::Candidate cand;
+	};
+	std::vector<Made> made;
+	for (auto& js : specs)
+	{
+		V::Spec sp;
+		sp.kind = js.value ("kind", "");
+		sp.amount = js.value ("amount", 0.5);
+		if (sp.amount < 0 || sp.amount > 1)
+			throw std::runtime_error ("variations: amount is 0-1 (" + sp.kind + ")");
+		sp.seed = js.value ("seed", (uint64_t)1);
+		sp.step = js.value ("step", 0.5);
+		for (auto& f : js.value ("focus", json::array ()))
+			sp.focus.insert (P::parsePitch (f));
+		if (sp.kind == "notes")
+		{
+			if (!js.contains ("notes") || !js["notes"].is_array ())
+				throw std::runtime_error ("variations: kind 'notes' needs 'notes' (start in beats from the part start, pitch, length, velocity, channel)");
+			for (auto& n : js["notes"])
+			{
+				double st = n.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (n["pos"])) - b0 : n.value ("start", 0.0);
+				sp.notes.push_back ({"", P::parsePitch (n.value ("pitch", json (60))), st, n.value ("length", 1.0), n.value ("velocity", 100), n.value ("channel", 1)});
+			}
+		}
+		Made m;
+		m.cand = V::transform (sp, src, bars, c);
+		if (m.cand.refused.empty ())
+			V::check (m.cand, src, bars, c, pos);
+		m.id = "var_" + V::hex (V::fnv (revision + "|" + V::canonical (m.cand.notes)));
+		m.label = js.value ("label", sp.kind);
+		m.spec = js;
+		made.push_back (std::move (m));
+	}
+
+	// apply: the same request again, bound to the revision it was proposed for
+	if (a.contains ("apply"))
+	{
+		std::string want = a["apply"].get<std::string> ();
+		if (a.value ("revision", "") != revision)
+			throw std::runtime_error ("the part changed since the proposal (revision " + a.value ("revision", std::string ("missing")) + ", now " + revision +
+			                          "): propose again and choose from the new candidates. Nothing was changed");
+		const Made* pick = nullptr;
+		for (auto& m : made)
+			if (m.id == want)
+				pick = &m;
+		if (!pick)
+			throw std::runtime_error ("this request does not produce " + want + ": send the same variations and constraints as the proposal. Nothing was changed");
+		if (!pick->cand.refused.empty ())
+			throw std::runtime_error (want + " breaks the constraints: " + pick->cand.refused.front () + ". Nothing was changed");
+		if (V::canonical (pick->cand.notes) == V::canonical (src))
+			return {{"applied", want}, {"changed", false}, {"why", "this candidate is the part as it is"}, {"recovery", {{"kind", "unchanged"}}}};
+		json notes = json::array ();
+		for (auto& n : pick->cand.notes)
+			notes.push_back ({{"pitch", n.pitch}, {"start", n.start}, {"length", n.length}, {"velocity", n.velocity}, {"channel", n.channel}});
+		json r = checked (P::writeNotes ({{"track", t["id"]}, {"start", part["start"]}, {"length", b1 - b0}, {"mode", "replace"}, {"notes", notes}}, tm));
+		json out = {{"applied", want}, {"label", pick->label}, {"part", part["id"]}, {"notes", notes.size ()},
+		            {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", true}};
+		if (r.contains ("note_ids"))
+			out["note_ids"] = r["note_ids"];
+		out["recovery"] = {{"kind", "undo"}};
+		return out;
+	}
+
+	json cands = json::array ();
+	std::map<std::vector<long>, std::vector<std::string>> byRhythm;
+	for (auto& m : made)
+		if (m.cand.refused.empty ())
+			byRhythm[V::rhythm (m.cand.notes)].push_back (m.id);
+	std::set<std::string> seen;
+	for (auto& m : made)
+	{
+		json n = json::array ();
+		for (auto& x : m.cand.notes)
+			n.push_back ({{"pitch", x.pitch}, {"start", std::round (x.start * 1000) / 1000}, {"length", std::round (x.length * 1000) / 1000},
+			              {"velocity", x.velocity}, {"channel", x.channel}});
+		json cj = {{"id", m.id}, {"label", m.label}, {"request", m.spec}, {"usable", m.cand.refused.empty ()}};
+		if (!m.cand.refused.empty ())
+			cj["refused"] = m.cand.refused;
+		if (!m.cand.notes_.empty ())
+			cj["remarks"] = m.cand.notes_;
+		if (seen.count (m.id))
+			cj["same_as_earlier"] = true; // another request gave exactly these notes
+		seen.insert (m.id);
+		cj["diff"] = V::diff (src, m.cand.notes, bars.size (), pos);
+		if (m.cand.refused.empty ())
+		{
+			json twins = json::array ();
+			for (auto& o : byRhythm[V::rhythm (m.cand.notes)])
+				if (o != m.id && !twins.contains (o))
+					twins.push_back (o);
+			if (!twins.empty ())
+			{ // the same onsets: only velocity or which pitch (a cymbal for another) differs
+				cj["rhythm_identical_to"] = twins;
+				if (m.spec.value ("kind", "") == "dynamics")
+					cj["intent"] = "dynamics only (asked for)";
+			}
+		}
+		cj["notes"] = n;
+		cands.push_back (cj);
+	}
+	json lockedOut = json::array ();
+	for (size_t i : V::lockedNotes (src, bars, c))
+		lockedOut.push_back (src[i].id);
+	return {{"source", {{"track", t.value ("name", "")}, {"track_id", t["id"]}, {"part", part["id"]}, {"from", part["start"]}, {"to", part["end"]},
+	                    {"bars", bars.size ()}, {"meter", meter}, {"notes", src.size ()}, {"controller_events", ctlEvents.size ()},
+	                    {"locked_notes", lockedOut}}},
+	        {"revision", revision},
+	        {"candidates", cands},
+	        {"edits", 0},
+	        {"next", "Nothing was changed. To use one: the same call with apply: <candidate id> and revision: " + revision +
+	                     " (one undo step; controllers stay). A candidate's notes start in beats from the part start."}};
+}
+
+//------------------------------------------------------------------------
 // Reference comparison (issue #18)
 //------------------------------------------------------------------------
 /** seconds in a file: 75, "75s", "1:15" or "1:15.5" */
@@ -1597,6 +1829,51 @@ static std::vector<Tool> makeTools ()
 	                   {"track", "source"}),
 	              {false, false, false},
 	              [] (const json& a) { return transferGroove (a); }});
+
+	t.push_back ({"create_variations",
+	              "Propose variations of a MIDI part",
+	              "Variations of one MIDI part, as proposals: the part's notes, controllers, tempo and meter are read and bound "
+	              "to a revision; nothing is changed. Kinds: original, sparse (leave out the weakest onsets first; focus: "
+	              "pitches to make space around, e.g. the snare, within 'step' beats), anticipate (move onsets on a beat, chord "
+	              "changes first, 'step' beats earlier, keeping their ends), dynamics (accents, the rhythm stays) and notes (a "
+	              "candidate the client wrote). amount 0-1 and seed make each repeatable. lock keeps notes as they are "
+	              "(first_of_bar, downbeats, note ids, positions); register and min/max_length limit candidates, which are "
+	              "refused when they break a limit. Each candidate has a stable id and a musical diff (notes moved, added, "
+	              "removed, pitches, onsets, density per bar, velocity), and rhythm_identical_to names takes with the same "
+	              "onsets. apply: <id> with the revision writes that candidate into the part (one undo step; controllers stay); "
+	              "it is refused when the part changed since.",
+	              obj ({{"track", kTrack},
+	                    {"part", str ("Part id (from project_overview); or from/to around exactly one MIDI part")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"variations",
+	                     {{"type", "array"},
+	                      {"description", "Default: original, sparse 0.3, anticipate 0.5"},
+	                      {"items", obj ({{"kind", oneOf ({"original", "sparse", "anticipate", "dynamics", "notes"}, "What to make")},
+	                                      {"label", str ("A name for it")},
+	                                      {"amount", number ("0-1 (default 0.5): how much of the part changes")},
+	                                      {"seed", integer ("Default 1: the same seed gives the same result")},
+	                                      {"step", number ("Beats (default 0.5): how much earlier (anticipate), the space around focus notes (sparse)")},
+	                                      {"focus", {{"type", "array"}, {"items", kPitch}, {"description", "sparse: make space around these pitches"}}},
+	                                      {"notes", {{"type", "array"}, {"description", "kind notes: start (beats from the part start) or pos, pitch, length, velocity, channel"},
+	                                                 {"items", obj ({{"pitch", kPitch}, {"start", number ("Beats from the part start")}, {"pos", kPos},
+	                                                                 {"length", number ("Beats (default 1)")}, {"velocity", integer ("1-127 (default 100)")},
+	                                                                 {"channel", integer ("1-16 (default 1)")}},
+	                                                                {"pitch"})}}}},
+	                                     {"kind"})}}},
+	                    {"lock",
+	                     obj ({{"first_of_bar", boolean ("Keep the first note(s) of every bar")},
+	                           {"downbeats", boolean ("Keep the notes on the first beat of a bar")},
+	                           {"notes", kNoteIds},
+	                           {"positions", {{"type", "array"}, {"items", kPos}, {"description", "Keep the notes starting there"}}}})},
+	                    {"register", obj ({{"low", kPitch}, {"high", kPitch}})},
+	                    {"min_length", number ("Beats: shortest note a candidate may have")},
+	                    {"max_length", number ("Beats: longest note a candidate may have")},
+	                    {"apply", str ("A candidate id: write it into the part")},
+	                    {"revision", str ("With apply: the revision of the proposal")}},
+	                   {"track"}),
+	              {false, false, false},
+	              [] (const json& a) { return createVariations (a); }});
 
 	t.push_back ({"begin_changes",
 	              "Start a named change set",
@@ -3059,7 +3336,7 @@ static const std::vector<Feature>& features ()
 	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys"},
 	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch"},
 	     [] { P::overview (timeMap ()); }},
-	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers"},
+	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations"},
 	     {"MContext::editTarget", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove", "IMidiEvent::setVelocity",
 	      "IMidiPart::initContent"},
 	     nullptr},
@@ -3580,6 +3857,8 @@ static bool changesProject (const Tool& t, const json& a)
 	if (flagArg (a, "dry_run") || flagArg (a, "check_only"))
 		return false;
 	if (t.name == "revert_changes" && !flagArg (a, "confirm"))
+		return false;
+	if (t.name == "create_variations" && !a.contains ("apply")) // a proposal only reads
 		return false;
 	return true;
 }

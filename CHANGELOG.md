@@ -231,6 +231,13 @@ A review of what the tools answer and do (not whether they hold up) found these,
   set the version before the live checks.
 - `render.finished` (issue #35) is announced only for calls that rendered; `compare_reference` of an existing
   `file` only reads it and announces nothing.
+- `create_variations` (issue #49): variations of one MIDI part as proposals that change nothing. Repeatable
+  transformations (sparse, with space around focus pitches such as the snare; anticipate, chord changes first;
+  dynamics) with amount and seed, and candidates the client writes itself; locks (first note of each bar,
+  downbeats, note ids, positions), register and note-length limits, impossible constraints refused. Each candidate
+  has a stable id bound to the part's revision (notes, controllers, tempo and meter), a musical diff and
+  `rhythm_identical_to`; `apply` writes one back in one undo step, leaves controllers alone and is refused when the
+  part changed since the proposal.
 - `compare_tracks` (issue #47) says when two tracks compete: per conflict the overlap in seconds and as a fraction
   of the time either sounds in that band, and the strongest ranges as project positions to loop (from the same
   renders, in about 93 ms frames). Tracks that are strong in the same band but take turns are listed under
