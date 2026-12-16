@@ -404,9 +404,15 @@ try:
     err, text, s = tool("audition_takes", {"action": "status", "audition": aid})
     report(not err and s["revealed"] is False and [t["votes"] for t in s["takes"]] == [0, 1, 0] and "label" not in json.dumps(s["takes"]),
            "after a restart: the audition, its order and votes are kept, still blind", text[:200])
+    err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aid})
+    report(err and "after the choice" in text, "a vote does not reveal: only the musician's pick in the companion does", text[:200])
+    os.makedirs(os.path.join(support, "audition-choices"), exist_ok=True)
+    with open(os.path.join(support, "audition-choices", aid + ".json"), "w") as f:
+        json.dump({"audition": aid, "take": 2, "revision": next(t["revision"] for t in heard if t["take"] == 2), "by": "companion",
+                   "at": "2026-12-16T12:00:00"}, f)
     err, text, rv = tool("audition_takes", {"action": "reveal", "audition": aid})
     mapping = {t["take"]: t["label"] for t in rv.get("takes", [])}
-    voted = next(v for v in rv.get("votes", []) if v["take"] == 2)
+    voted = next((v for v in rv.get("votes", []) if v["take"] == 2), {})
     report(not err and sorted(mapping.values()) == ["fifth up", "original", "quieter"] and voted["revision"] ==
            next(t["revision"] for t in rv["takes"] if t["take"] == 2) and [t["current"] for t in rv["takes"] if t["take"] == 3] == [False],
            "reveal: what each number was, the vote's exact revision, the replaced take marked", json.dumps(rv)[:300])

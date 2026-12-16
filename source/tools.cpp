@@ -2049,7 +2049,7 @@ static json auditionTakes (const json& a)
 		                    : "") +
 		             "The companion's Auditions page plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
 		             "status then shows the choice. vote records a choice against the exact audio heard; " +
-		             (blind ? std::string ("reveal shows what each take was, after a choice. ") : std::string ()) + "Nothing in the project changes.";
+		             (blind ? std::string ("reveal shows what each take was, after the musician's pick in the companion. ") : std::string ()) + "Nothing in the project changes.";
 		return out;
 	}
 	if (action == "vote")
@@ -2071,7 +2071,8 @@ static json auditionTakes (const json& a)
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"recorded", {{"take", k}, {"revision", t["revision"]}}}};
 		if (!rec.value ("revealed", false))
-			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until reveal.";
+			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until the musician picks in "
+			              "the companion (a vote does not reveal).";
 		return out;
 	}
 	if (action == "list")
@@ -2093,11 +2094,11 @@ static json auditionTakes (const json& a)
 	if (action == "reveal" || action == "status")
 	{
 		json& rec = find ();
-		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && rec["votes"].empty () && !rec.contains ("choice"))
+		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && !rec.contains ("choice"))
 			throw std::runtime_error ("audition " + rec["id"].get<std::string> () +
-			                          " is blind and nobody has chosen yet: the reveal comes after the choice, so it cannot sway it. "
-			                          "The musician picks in the companion (Auditions page), or tells you a take for vote; status shows "
-			                          "the state without revealing.");
+			                          " is blind and the musician has not picked yet: the reveal comes after the choice in the companion "
+			                          "(Auditions page), so it cannot sway it. Votes are recorded but do not reveal; status shows the state "
+			                          "without revealing.");
 		if (action == "reveal" && !rec.value ("revealed", false))
 		{
 			rec["revealed"] = true;
@@ -2142,8 +2143,8 @@ static json auditionTakes (const json& a)
 		else
 			out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
 			                     "Keeping the original needs nothing: auditioning changed nothing."
-			                   : "Waiting for a choice: the musician picks in the companion (Auditions page) or tells you a take for vote. "
-			                     "reveal shows what each take is, after a choice.";
+			                   : "Waiting for a choice: the musician picks in the companion (Auditions page); only that pick reveals what "
+			                     "each take is. A take the musician names to you can be recorded with vote (it does not reveal).";
 		return out;
 	}
 	throw std::runtime_error ("action is prepare, vote, reveal, status or list");
@@ -7068,8 +7069,9 @@ t.push_back ({"list_presets",
 	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C "
 	              "... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, "
 	              "level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a "
-	              "choice (and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: "
-	              "what each take was, with its votes; a blind audition is revealed only after a choice. status: the same "
+	              "preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; "
+	              "it does not reveal. reveal: what each take was, with its votes; a blind audition is revealed only after "
+	              "the musician's pick in the companion. status: the same "
 	              "without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in "
 	              "the project.",
 	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status", "list"}, "")},

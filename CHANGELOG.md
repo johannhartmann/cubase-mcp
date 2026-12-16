@@ -139,8 +139,7 @@ checkout: README, Quick start).
 - `audition_takes`: 2 to 8 existing renders of one passage bound to their revisions, level-matched by turning
   down (never up), blind by default (shuffled once, names and metrics hidden until `reveal`), votes with feedback
   against the exact take heard (refused once a take was re-rendered), kept across restarts (issue #51). Takes are
-  also named by letter (A, B, C ... as in the companion); a blind audition is revealed only after a choice (a vote
-  or the companion's pick); `status` shows the pick, its ranking and notes, what it was, that it was revealed only
+  also named by letter (A, B, C ... as in the companion); a blind audition is revealed only after the musician's pick in the companion (a vote does not reveal it); `status` shows the pick, its ranking and notes, what it was, that it was revealed only
   after the choice and how to keep it (`create_variations` `apply`); `list` shows the kept auditions (issue #51).
 
 ### Companion: listening and setup

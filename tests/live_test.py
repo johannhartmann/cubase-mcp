@@ -2103,9 +2103,8 @@ def main():
             report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -4,
                    "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au)[:300])
             tool("audition_takes", {"action": "vote", "audition": au["audition"], "take": 1, "feedback": "live test"})
-            rv = tool("audition_takes", {"action": "reveal", "audition": au["audition"]})
-            report(sorted(t["label"] for t in rv["takes"]) == sorted(f["label"] for f in files) and len(rv["votes"]) == 1,
-                   "reveal: the labels behind the numbers and the vote", json.dumps(rv)[:300])
+            report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au["audition"]})[1],
+                   "a vote does not reveal: only the musician's pick in the companion does")
             # the companion's pick (#51): a choice file in audition-choices/, read by the next call; reveal only after it
             au2 = tool("audition_takes", {"action": "prepare", "takes": files})
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au2["audition"]})[1],

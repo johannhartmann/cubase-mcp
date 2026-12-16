@@ -84,7 +84,7 @@ waits for your pick (older ones in the menu).
    re-rendered in between is refused, and the page says so), reveals the audition and answers what you chose and
    how to keep it: `create_variations` `apply` for a variation; the original needs nothing.
 
-A blind audition is revealed through MCP only after a choice (your pick or a vote), so the names cannot sway it.
+A blind audition is revealed only after your pick in the companion, so the names cannot sway it; a vote your assistant records does not reveal it.
 The companion never writes `auditions.json`; the extension never writes the choice files except to remove one it
 has read.
 
