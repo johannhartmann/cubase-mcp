@@ -1521,6 +1521,117 @@ def main():
                f"status {status}, final {str(final)[:80]}, solo {solo}")
     step("long renders", long_renders)
 
+    # --- issues #62, #54, #64, #51: previews, normal render variation, a watched tweak, blind auditions ----------
+    def raw_call(name, args):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        return json.load(urllib.request.urlopen(req, timeout=180))["result"]
+
+    def previews():
+        import base64
+        r = tool("export_mix", {"from": 1, "to": 3, "tracks": [A]})
+        report(str(r.get("revision", "")).startswith("rv_"), "export_mix names the render's revision", json.dumps(r)[:160])
+        cur = tool("get_events", {"limit": 1})["cursor"]
+        p = tool("preview_audio", {"file": r["file"], "kind": "audio", "from_bar": 2, "to_bar": 3})
+        report(p["scope"] == {"tracks": [A]} and isinstance(p["bars"], list) and p["bars"][:1] and p["bars"][0]["at_s"] == 0.0 and p["bars"][0]["bar"].startswith("2.")
+               and abs(p["excerpt"]["length_s"] - 2.0) < 0.01 and p["media"]["sent"] is False,
+               "preview_audio: bar 2 of the stem, scope and bar lines from the render, no media unless asked", json.dumps(p)[:300])
+        full = raw_call("preview_audio", {"file": r["file"], "kind": "audio", "from_bar": 2, "to_bar": 3, "media": True})
+        ok = not full.get("isError") and len(full["content"]) == 2 and full["content"][1]["type"] == "audio"
+        if ok:
+            path = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "excerpt.wav")
+            open(path, "wb").write(base64.b64decode(full["content"][1]["data"]))
+            hz = tone_hz(path)
+            ok = abs(hz - 1000) < 20
+        report(ok, "preview_audio media: true: the excerpt plays the 1 kHz sine", json.dumps(full)[:200] if not ok else f"{hz:.0f} Hz")
+        img = raw_call("preview_audio", {"file": r["file"], "kind": "spectrogram", "media": True, "width": 400, "height": 128})
+        report(not img.get("isError") and img["content"][1]["mimeType"] == "image/png", "preview_audio spectrogram as an image block")
+        ev = tool("get_events", {"cursor": cur, "types": ["render.finished"]})
+        report(ev["events"] == [], "previews of an existing render announce no render.finished", json.dumps(ev)[:200])
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
+        try:
+            other = tool("export_mix", {"from": 1, "to": 2, "tracks": [A]})
+            report(other["file"] != r["file"] and other["revision"] != r["revision"], "every render gets its own file and revision")
+        finally:
+            tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+    step("preview_audio", previews)
+
+    def render_variation():
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
+        try:
+            events, final = stream_call("measure_render_variation", {"from": 1, "to": 3, "tracks": [A], "renders": 3}, token="lt-var")
+            b = final.get("result", {}).get("structuredContent", {}) if isinstance(final, dict) else {}
+            prog = [e["progress"] for e in events]
+            report(b.get("valid") and b.get("passes") == 3 and len(b.get("renders", [])) == 3 and prog and all(y > x for x, y in zip(prog, prog[1:])),
+                   "measure_render_variation: 3 passes with increasing progress", json.dumps(b)[:300])
+            v = b.get("variation", {})
+            report(v.get("null_test", {}).get("identical") is True and v["metrics"]["integrated_lufs"]["spread"] <= 0.1,
+                   "an imported sine through DJ-Eq renders identically (null test passes)", json.dumps(v.get("null_test")))
+            base = b["baseline"]
+            same = tool("analyze_audio", {"from": 1, "to": 3, "tracks": [A], "baseline": base})["variation"]
+            report(same["valid"] and same["summary"]["larger_than_spread"] == [], "an unchanged render is within the spread", json.dumps(same["summary"]))
+            tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": -6}]})
+            cut = tool("analyze_audio", {"from": 1, "to": 3, "tracks": [A], "baseline": base})["variation"]
+            report(cut["valid"] and cut["metrics"]["integrated_lufs"]["verdict"] == "larger_than_spread",
+                   "MidGain -6 dB on the 1 kHz sine is larger than the spread", json.dumps(cut["metrics"]["integrated_lufs"]))
+            other = tool("analyze_audio", {"from": 1, "to": 2, "tracks": [A], "baseline": base})["variation"]
+            report(other["valid"] is False and "range" in other["why"], "another range: the baseline does not apply", other.get("why", ""))
+            tool("set_insert", {"track": A, "slot": 1, "bypass": True})
+            byp = tool("analyze_audio", {"from": 1, "to": 3, "tracks": [A], "baseline": base})["variation"]
+            report(byp["valid"] is False and "plug-ins" in byp["why"], "a bypassed insert: the baseline does not apply", byp.get("why", ""))
+        finally:
+            tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+    step("measure_render_variation", render_variation)
+
+    def watch_sound():
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
+        pin = None
+        try:
+            p = tool("watch_sound", {"action": "pin", "track": A, "slot": 1, "params": ["MidGain"], "from": 1, "to": 3})
+            pin = p["pin"]
+            report(p["plugin"]["params_watched"] >= 1 and "Not visible" in p["observable"],
+                   "watch_sound pin: before render, watched parameters, what the host can observe", json.dumps(p)[:300])
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            report(c["parameters"]["count"] == 0 and c["parameters"]["settled"] is True, "check right after pin: nothing changed", json.dumps(c)[:200])
+            unchanged = tool("watch_sound", {"action": "capture", "pin": pin})
+            report(unchanged["null_test"]["identical"] is True, "capture of an unchanged sound: sample-identical", json.dumps(unchanged["null_test"]))
+            tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": -6}]})  # stands in for a hand tweak
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            ch = c["parameters"]["changed"]
+            report(c["parameters"]["count"] == 1 and ch[0]["name"] == "MidGain" and c["parameters"]["settled"] is True,
+                   "check: MidGain changed, in the plug-in's units, settled", json.dumps(c["parameters"])[:300])
+            cap = tool("watch_sound", {"action": "capture", "pin": pin})
+            report(cap["loudness_change_lu"] is not None and cap["loudness_change_lu"] < -3 and cap["null_test"]["identical"] is False
+                   and cap["before"]["file"] == p["before"]["file"], "capture: quieter, compared with the pinned render (kept)", json.dumps(cap)[:300])
+            tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            report(c["parameters"].get("plugin_replaced") is True, "check after the plug-in was removed: said so", json.dumps(c["parameters"])[:200])
+        finally:
+            if pin:
+                s = tool("watch_sound", {"action": "stop", "pin": pin})
+                report("Nothing was reverted" in s["note"], "stop: observation ends, nothing reverted")
+            tool_error("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+    step("watch_sound", watch_sound)
+
+    def auditions():
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
+        try:
+            files = []
+            for g in (0, -3, -6):
+                tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": g}]})
+                files.append({"file": tool("export_mix", {"from": 1, "to": 3, "tracks": [A]})["file"], "label": f"MidGain {g}"})
+            au = tool("audition_takes", {"action": "prepare", "takes": files})
+            gains = sorted(t["gain_db"] for t in au["takes"])
+            report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -4,
+                   "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au)[:300])
+            tool("audition_takes", {"action": "vote", "audition": au["audition"], "take": 1, "feedback": "live test"})
+            rv = tool("audition_takes", {"action": "reveal", "audition": au["audition"]})
+            report(sorted(t["label"] for t in rv["takes"]) == sorted(f["label"] for f in files) and len(rv["votes"]) == 1,
+                   "reveal: the labels behind the numbers and the vote", json.dumps(rv)[:300])
+        finally:
+            tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+    step("audition_takes", auditions)
+
     # --- commands ---------------------------------------------------------------------------------
     def commands():
         r = tool("run_command", {"category": "Transport", "name": "Start", "check_only": True})

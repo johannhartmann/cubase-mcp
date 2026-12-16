@@ -5,6 +5,8 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -84,5 +86,73 @@ struct Overlap
 	std::vector<OverlapRange> ranges; // the strongest first, at most maxRanges
 };
 Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string& band, size_t maxRanges = 5);
+
+//------------------------------------------------------------------------
+// Previews for MCP clients (issue #62): an excerpt as 16-bit WAV, a waveform or a spectrogram as PNG. Pure
+// functions on a buffer; they encode only what they are given (the caller bounds range, size and resolution).
+//------------------------------------------------------------------------
+
+/** A bar line to draw: seconds from the buffer start. */
+struct Marker
+{
+	double at;
+	std::string label;
+};
+
+/** Returns true when the caller wants the work stopped (a cancelled request); checked between columns. */
+using CancelCheck = std::function<bool ()>;
+
+/** A 16-bit PCM WAV of the buffer (mono: the channels averaged). Samples beyond full scale are clipped. */
+std::string wav16 (const Buffer& b, bool mono = false);
+
+/** Waveform as a PNG: one lane per channel (at most 2; mono folds), min/max per pixel column with the RMS inside,
+ *  columns that reach full scale in red, bar lines in grey. width 16..4096, height 16..2048. Throws "cancelled". */
+std::string waveformPng (const Buffer& b, int width, int height, const std::vector<Marker>& bars = {}, const CancelCheck& cancelled = {});
+
+/** What a spectrogram shows. */
+struct SpectrogramInfo
+{
+	double fromHz = 0, toHz = 0;   // logarithmic frequency axis, bottom to top
+	double floorDb = 0, topDb = 0; // colour scale: floorDb (black) .. topDb (white); 0 dB = a full-scale sine
+	int fftSize = 0;
+	double columnSeconds = 0;      // time per pixel column
+};
+/** Spectrogram as a PNG (channels averaged): time left to right, 20 Hz .. min(20 kHz, Nyquist) bottom to top on a
+ *  logarithmic axis, level in a dark-to-bright palette from -100 dBFS to 0 dBFS, bar ticks along the top. */
+std::string spectrogramPng (const Buffer& b, int width, int height, const std::vector<Marker>& bars, SpectrogramInfo& info,
+                            const CancelCheck& cancelled = {});
+
+/** A PNG of palette indices (8 bit, colour type 3), compressed with fixed-Huffman deflate (runs only). */
+std::string png (int width, int height, const std::vector<uint8_t>& pixels, const std::vector<uint32_t>& paletteRgb);
+
+std::string base64 (const std::string& bytes);
+
+//------------------------------------------------------------------------
+// Normal render variation (issue #54): how much the measurements of unchanged renders of one passage scatter, and
+// whether a later measurement lies within that scatter. Pure: works on analyze () results.
+//------------------------------------------------------------------------
+
+/** The metrics taken from an analyze () result: name, JSON pointer, unit and the resolution analyze rounds to. */
+struct MetricDef
+{
+	std::string name, pointer, unit;
+	double resolution;
+};
+/** Loudness, levels, stereo and the band levels, as present in this result (bands come from its spectrum). */
+std::vector<MetricDef> variationMetrics (const nlohmann::json& analysis);
+
+/** Spread per metric over the passes: raw values (null where unavailable), min, max, spread (max - min), mean.
+ *  A metric missing or null in any pass is listed under "unavailable" with the passes that lacked it.
+ *  'null_test': whether the renders were sample-identical (pass these from compare () of pass 1 against each other
+ *  pass: identical flags and difference_db), so a failing null test is known to be normal for this sound. */
+nlohmann::json variation (const std::vector<nlohmann::json>& analyses, const std::vector<nlohmann::json>& nullTests = {});
+
+/** How a new measurement relates to a variation () baseline, per metric:
+ *   within_spread       inside [min, max] widened by the resolution: no evidence of a change;
+ *   larger_than_spread  outside by more than max(spread, resolution) (and at least 3 passes): very likely a real
+ *                       change (not necessarily a better one);
+ *   insufficient        fewer than 3 passes, or just outside the spread (between the two);
+ *   unavailable         the metric is missing in the baseline or in the new measurement. */
+nlohmann::json classify (const nlohmann::json& baseline, const nlohmann::json& analysis);
 
 } // namespace CubaseMcp::Audio

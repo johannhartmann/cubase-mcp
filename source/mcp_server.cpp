@@ -138,6 +138,20 @@ static bool eventsRequest (const json& params, std::string& name, json& args, js
 	return true;
 }
 
+/** A tools/call result: the text first (every client reads it), then media blocks (image, audio) a tool attached
+ *  because the client asked for them (preview_audio with media: true), then the structured content. */
+static json toolResult (const Tools::Result& r)
+{
+	json content = json::array ({{{"type", "text"}, {"text", r.text}}});
+	if (!r.isError)
+		for (auto& m : r.media)
+			content.push_back (m);
+	json result = {{"content", std::move (content)}, {"isError", r.isError}};
+	if (!r.isError)
+		result["structuredContent"] = r.structured;
+	return result;
+}
+
 /** A stateless (2026-07-28) request: its version is in params._meta. Answers with an HTTP status: 200, or 404
  *  for an unknown method. Returns null for notifications. */
 static json handleModern (const json& msg, int& status)
@@ -174,10 +188,7 @@ static json handleModern (const json& msg, int& status)
 		auto r = Tools::call (name, params.value ("arguments", json::object ()), tCallCtx);
 		if (!r.known)
 			return rpcError (id, -32602, "unknown tool: " + name);
-		json result = {{"content", json::array ({{{"type", "text"}, {"text", r.text}}})}, {"isError", r.isError}};
-		if (!r.isError)
-			result["structuredContent"] = r.structured;
-		return complete (std::move (result));
+		return complete (toolResult (r));
 	}
 	if (method == "events/list")
 		return complete ({{"events", Events::descriptors ()}});
@@ -274,10 +285,7 @@ static json handleMessage (const json& msg)
 		auto r = Tools::call (name, params.value ("arguments", json::object ()), tCallCtx);
 		if (!r.known)
 			return rpcError (id, -32602, "unknown tool: " + name);
-		json result = {{"content", json::array ({{{"type", "text"}, {"text", r.text}}})}, {"isError", r.isError}};
-		if (!r.isError)
-			result["structuredContent"] = r.structured;
-		return rpcResult (id, result);
+		return rpcResult (id, toolResult (r));
 	}
 	return rpcError (id, -32601, "method not found: " + method);
 }

@@ -14,6 +14,7 @@
 #include "project_api.h"
 #include "version.h"
 #include "watch.h"
+#include "listening.h"
 
 #include <fstream>
 #include <sys/stat.h>
@@ -35,6 +36,7 @@
 #include <set>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
@@ -347,6 +349,7 @@ static void hintIfLoading (json& out)
 static thread_local CallContext* tCall = nullptr;
 static thread_local int tStage = 0, tStages = 1; // renders of a call with several (compare_tracks)
 static thread_local std::vector<std::string> tRendered; // files this call rendered (render.finished reports only these)
+static thread_local std::vector<json> tMedia; // content blocks the call attaches on request (preview_audio media: true)
 
 /** a stopped call: by the client (cancelled), or by the user pausing Cubase MCP, which the client did not ask for */
 struct Cancelled : std::runtime_error
@@ -564,6 +567,7 @@ struct Render
 	std::string file, format;
 	double from = 0, to = 0; // project seconds
 	nlohmann::json tracks;   // the tracks heard, when not the whole mix
+	std::string revision;    // fileRevision of the file in the cache (issue #62)
 };
 
 /** Cubase always renders into the project's MixDown folder (a path in the request is ignored). Renders are
@@ -597,18 +601,36 @@ static std::string moveToRenderCache (const std::string& rendered)
 		fs::remove (src, ec);
 	}
 	// keep the newest renders only
+	// (the audio files: each one's sidecar "<file>.json" goes with it, issue #62)
 	std::vector<std::pair<fs::file_time_type, fs::path>> files;
+	std::vector<fs::path> sidecars;
 	for (auto& e : fs::directory_iterator (dir, ec))
 		if (e.is_regular_file () && e.path ().filename ().string ().rfind ("render-", 0) == 0)
-			files.push_back ({e.last_write_time (), e.path ()});
+		{
+			if (e.path ().extension () == ".json")
+				sidecars.push_back (e.path ());
+			else
+				files.push_back ({e.last_write_time (), e.path ()});
+		}
 	if (files.size () > kKeepRenders)
 	{
 		std::sort (files.begin (), files.end ());
 		for (size_t i = 0; i + kKeepRenders < files.size (); ++i)
+		{
 			fs::remove (files[i].second, ec);
+			fs::remove (fs::path (files[i].second.string () + ".json"), ec);
+		}
+	}
+	for (auto& sc : sidecars) // a sidecar whose render is gone
+	{
+		std::string audio = sc.string ().substr (0, sc.string ().size () - 5);
+		if (!fs::exists (audio, ec))
+			fs::remove (sc, ec);
 	}
 	return dst.string ();
 }
+
+static void writeRenderMeta (Render& r, const P::TimeMap& tm);
 
 /** Renders [from, to) of the mix, or the locator range when neither is given. */
 static Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format)
@@ -688,6 +710,14 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	tRendered.push_back (r.file);
 	try
 	{
+		writeRenderMeta (r, tm);
+	}
+	catch (const std::exception& e)
+	{
+		log ("render metadata not written: %s", e.what ());
+	}
+	try
+	{
 		P::releaseEqUsers (); // the render ran audio through every woken EQ
 	}
 	catch (const std::exception&)
@@ -716,6 +746,911 @@ static std::vector<Audio::Segment> barSegments (const P::TimeMap& tm, double fro
 		segs.push_back ({s0 - from, std::min (s1, to) - from, tm.format (s0)});
 	}
 	return segs;
+}
+
+//------------------------------------------------------------------------
+// Render identity (issue #62): every render in the cache has a sidecar "<file>.json" with its revision, project,
+// range, tracks and bar lines, so a later call can use it without rendering again
+//------------------------------------------------------------------------
+extern thread_local std::string tClient;
+static std::string nowIso ();
+
+static uint64_t fnv64 (const std::string& s)
+{
+	uint64_t h = 1469598103934665603ull;
+	for (unsigned char c : s)
+		h = (h ^ c) * 1099511628211ull;
+	return h;
+}
+
+static std::string hex64 (uint64_t v)
+{
+	char b[17];
+	snprintf (b, sizeof b, "%016llx", (unsigned long long)v);
+	return b;
+}
+
+/** A render's revision: its name, size and modification time. A file replaced at the same path gets another one.
+ *  "" if the file is missing. */
+static std::string fileRevision (const std::string& path)
+{
+	struct stat st {};
+	if (stat (path.c_str (), &st) != 0)
+		return "";
+	std::string k = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
+	                std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
+	return "rv_" + hex64 (fnv64 (k)).substr (0, 12);
+}
+
+static double round3 (double v) { return std::round (v * 1000.0) / 1000.0; }
+
+static void writeRenderMeta (Render& r, const P::TimeMap& tm)
+{
+	r.revision = fileRevision (r.file);
+	json bars = json::array ();
+	double b = tm.barStartBeats (std::round (tm.secondsToBeats (r.from) * 480.0) / 480.0);
+	for (int guard = 0; guard < 4000; ++guard)
+	{
+		double s = tm.beatsToSeconds (b);
+		if (s >= r.to - 1e-6)
+			break;
+		if (s >= r.from - 1e-6)
+			bars.push_back ({{"at_s", round3 (std::max (0.0, s - r.from))}, {"label", tm.format (s)}});
+		b += tm.barLengthBeats (b);
+	}
+	json project = nullptr;
+	try
+	{
+		json pb = P::projectBrief ();
+		if (pb.value ("open", json ()) == true)
+			project = {{"id", pb["id"]}, {"name", pb["name"]}};
+	}
+	catch (const std::exception&)
+	{
+	}
+	json meta = {{"revision", r.revision}, {"project", project}, {"from_s", r.from}, {"to_s", r.to}, {"from", tm.format (r.from)},
+	             {"to", tm.format (r.to)}, {"tracks", r.tracks}, {"rendered_at", nowIso ()}, {"bars", bars}};
+	std::ofstream (r.file + ".json") << meta.dump ();
+}
+
+/** The sidecar of a render, or null (none, unreadable) */
+static json renderMeta (const std::string& file)
+{
+	std::ifstream in (file + ".json");
+	if (!in)
+		return nullptr;
+	json m = json::parse (in, nullptr, false);
+	return m.is_object () ? m : json ();
+}
+
+/** A render this server made: canonical path inside the render cache, or an error that says what to do. */
+static std::string cachedRender (const json& v, const char* what)
+{
+	namespace fs = std::filesystem;
+	if (!v.is_string () || v.get<std::string> ().empty ())
+		throw std::runtime_error (std::string (what) + " is the path of a render (the 'file' of export_mix, analyze_audio or compare_tracks)");
+	std::error_code ec;
+	fs::path cache = fs::weakly_canonical (renderCache (), ec);
+	fs::path p = fs::weakly_canonical (fs::path (v.get<std::string> ()), ec);
+	if (ec || p.parent_path () != cache || p.filename ().string ().rfind ("render-", 0) != 0 || p.extension () == ".json")
+		throw std::runtime_error (std::string (what) + " '" + v.get<std::string> () + "' is not a render of Cubase MCP (" + cache.string () +
+		                          "): only those can be previewed or auditioned. analyze_audio measures other files.");
+	if (!fs::exists (p, ec))
+		throw std::runtime_error (std::string (what) + " '" + p.string () + "' is no longer in the render cache (the newest " +
+		                          std::to_string (kKeepRenders) + " renders are kept): render again with export_mix.");
+	return p.string ();
+}
+
+//------------------------------------------------------------------------
+// Previews for MCP clients (issue #62)
+//------------------------------------------------------------------------
+static constexpr double kPreviewAudioMaxS = 30, kPreviewImageMaxS = 600;
+static constexpr size_t kPreviewMaxBytes = 4u << 20; // encoded file, before base64 (about 5.6 MB as base64)
+
+static json previewAudio (const json& a)
+{
+	const std::string file = cachedRender (a.value ("file", json ()), "file");
+	const std::string kind = a.value ("kind", std::string ("waveform"));
+	if (kind != "audio" && kind != "waveform" && kind != "spectrogram")
+		throw std::runtime_error ("kind is audio, waveform or spectrogram");
+	const std::string rev = fileRevision (file);
+	if (a.contains ("revision") && a["revision"] != rev)
+		throw std::runtime_error ("the render at this path was replaced: revision " + a["revision"].dump () + " was asked for, the file is now " + rev +
+		                          ". Nothing was sent: preview the current revision or render again.");
+	json meta = renderMeta (file);
+	const bool metaOk = meta.is_object () && meta.value ("revision", "") == rev;
+	// project scope: a render of another project is not sent (nor one whose project cannot be confirmed)
+	if (metaOk && meta["project"].is_object ())
+	{
+		std::string open;
+		try
+		{
+			open = P::projectId ();
+		}
+		catch (const std::exception&)
+		{
+		}
+		if (open != meta["project"].value ("id", ""))
+			throw std::runtime_error ("this render belongs to the project '" + meta["project"].value ("name", std::string ("?")) + "', " +
+			                          (open.empty () ? std::string ("and the open project cannot be read") : "which is not the open project") +
+			                          ". Previews are limited to the open project; nothing was sent.");
+	}
+	Audio::Buffer buf = Audio::read (file);
+	const double total = buf.seconds ();
+	const bool image = kind != "audio";
+	const double maxLen = image ? kPreviewImageMaxS : kPreviewAudioMaxS;
+	// the range: seconds into the render, or bars (when the render's bar lines are known)
+	json bars = metaOk && meta["bars"].is_array () ? meta["bars"] : json::array ();
+	auto barAt = [&] (const json& n, bool end) -> double {
+		if (!n.is_number_integer ())
+			throw std::runtime_error ("from_bar and to_bar are bar numbers");
+		if (bars.empty ())
+			throw std::runtime_error ("the bar lines of this render are unknown (rendered before 1.0 or replaced): use offset_s and length_s");
+		int want = n.get<int> ();
+		for (auto& b : bars)
+			if (atoi (b.value ("label", std::string ("0")).c_str ()) == want)
+				return b.value ("at_s", 0.0);
+		int last = atoi (bars.back ().value ("label", std::string ("0")).c_str ());
+		if (end && want == last + 1)
+			return total;
+		throw std::runtime_error ("bar " + std::to_string (want) + " is not in this render (it covers bars " + bars[0].value ("label", std::string ("?")) +
+		                          " to " + bars.back ().value ("label", std::string ("?")) + ")");
+	};
+	double off = 0, len = 0;
+	if (a.contains ("from_bar") || a.contains ("to_bar"))
+	{
+		if (a.contains ("offset_s") || a.contains ("length_s"))
+			throw std::runtime_error ("give from_bar / to_bar or offset_s / length_s, not both");
+		off = a.contains ("from_bar") ? barAt (a["from_bar"], false) : 0.0;
+		double end = a.contains ("to_bar") ? barAt (a["to_bar"], true) : std::min (total, off + (image ? std::min (total, maxLen) : 10.0));
+		len = end - off;
+	}
+	else
+	{
+		off = num (a.value ("offset_s", json (0)), 0);
+		len = a.contains ("length_s") ? num (a["length_s"], 0) : std::min (total - off, image ? maxLen : 10.0);
+	}
+	char range[200];
+	snprintf (range, sizeof range, "the render is %.3f s long; the excerpt [%.3f, %.3f) s", total, off, off + len);
+	if (!(off >= 0) || off >= total)
+		throw std::runtime_error (std::string ("out of range: ") + range + " starts outside it. Nothing was sent.");
+	if (!(len > 0))
+		throw std::runtime_error (std::string ("out of range: ") + range + " is empty. Nothing was sent.");
+	if (len > maxLen + 1e-9)
+		throw std::runtime_error (std::string ("too long: ") + (image ? "an image covers" : "an audio excerpt is") + " at most " +
+		                          std::to_string ((int)maxLen) + " s; ask for a shorter range. Nothing was sent.");
+	if (off + len > total + 0.0005)
+		throw std::runtime_error (std::string ("out of range: ") + range + " ends after the render. Nothing was sent.");
+	len = std::min (len, total - off);
+	Audio::Buffer ex = Audio::slice (buf, off, off + len);
+	throwIfCancelled ();
+
+	json out = {{"file", file}, {"revision", rev}, {"kind", kind}};
+	out["scope"] = !metaOk ? json ("unknown (no metadata for this revision)") : meta["tracks"].is_null () ? json ("mix") : json ({{"tracks", meta["tracks"]}});
+	out["project"] = metaOk ? meta["project"] : json (nullptr);
+	json excerpt = {{"offset_s", round3 (off)}, {"length_s", round3 (len)}, {"sample_rate", buf.sampleRate}, {"channels", buf.channels.size ()}};
+	if (metaOk && meta["from_s"].is_number ())
+		excerpt["project_from_s"] = round3 (meta["from_s"].get<double> () + off), excerpt["project_to_s"] = round3 (meta["from_s"].get<double> () + off + len);
+	out["excerpt"] = excerpt;
+	std::vector<Audio::Marker> marks;
+	json inside = json::array ();
+	for (auto& b : bars)
+	{
+		double at = b.value ("at_s", -1.0) - off;
+		if (at >= -1e-6 && at < len)
+		{
+			marks.push_back ({std::max (0.0, at), b.value ("label", std::string ())});
+			if (inside.size () < 64)
+				inside.push_back ({{"at_s", round3 (std::max (0.0, at))}, {"bar", b.value ("label", std::string ())}});
+		}
+	}
+	out["bars"] = metaOk ? (json)inside : json ("unknown: the bar lines of this render were not recorded");
+	// the text fallback: what the excerpt holds, for clients that cannot show media (and as a check for those that can)
+	json an = Audio::analyze (ex);
+	json loudest = nullptr;
+	double top = -INFINITY;
+	for (auto& b : an["spectrum"]["bands"])
+		if (b["level_db"].is_number () && b["level_db"].get<double> () > top)
+			top = b["level_db"], loudest = b["band"];
+	json onsets = json::array ();
+	for (auto& o : Audio::onsets (ex))
+		if (onsets.size () < 24)
+			onsets.push_back (round3 (o.at));
+	out["summary"] = {{"silent", an["silent"]},
+	                  {"integrated_lufs", an["loudness"]["integrated_lufs"]},
+	                  {"peak_dbfs", an["level"]["peak_dbfs"]},
+	                  {"true_peak_dbtp", an["level"]["true_peak_dbtp"]},
+	                  {"loudest_band", loudest},
+	                  {"centroid_hz", an["spectrum"]["centroid_hz"]},
+	                  {"onsets_s", onsets}};
+	const bool send = a.value ("media", false);
+	const std::string type = image ? "image" : "audio", mime = image ? "image/png" : "audio/wav";
+	if (!send)
+	{
+		char why[300];
+		snprintf (why, sizeof why,
+		          "Not sent: media is opt-in. Call again with media: true to receive the %s as an MCP %s content block (%s); it then enters this "
+		          "client's chat context.",
+		          kind.c_str (), type.c_str (), image ? "a PNG, usually 10 to 300 kB" : (std::to_string ((44 + ex.frames () * (a.value ("mono", false) ? 1 : std::min<size_t> (2, ex.channels.size ())) * 2) / 1024) + " kB WAV").c_str ());
+		out["media"] = {{"sent", false}, {"why", why}};
+		return out;
+	}
+	auto cancelled = [] { return tCall && tCall->cancelled.load (); };
+	std::string bytes;
+	json m = {{"sent", true}, {"type", type}, {"mime_type", mime}};
+	if (kind == "audio")
+	{
+		bool mono = a.value ("mono", false);
+		bytes = Audio::wav16 (ex, mono);
+		m["format"] = "WAV, 16-bit PCM";
+		m["channels"] = mono || ex.channels.size () > 2 ? 1 : ex.channels.size ();
+		m["sample_rate"] = buf.sampleRate;
+	}
+	else
+	{
+		int w = std::clamp ((int)num (a.value ("width", json (1000)), 1000), 64, 2000);
+		int h = std::clamp ((int)num (a.value ("height", json (kind == "waveform" ? 240 : 256)), 240), 32, 800);
+		m["width"] = w, m["height"] = h;
+		if (kind == "waveform")
+		{
+			bytes = Audio::waveformPng (ex, w, h, marks, cancelled);
+			m["shows"] = "one lane per channel (left on top), min/max per column in light blue with the RMS in dark blue, full scale in red, bar lines in grey";
+		}
+		else
+		{
+			Audio::SpectrogramInfo info;
+			bytes = Audio::spectrogramPng (ex, w, h, marks, info, cancelled);
+			m["shows"] = "channels averaged; time left to right, frequency bottom to top (logarithmic), level dark to bright; bar lines as ticks at the top";
+			m["axes"] = {{"from_hz", info.fromHz}, {"to_hz", info.toHz}, {"floor_db", info.floorDb}, {"top_db", info.topDb}, {"fft_size", info.fftSize},
+			             {"column_s", round3 (info.columnSeconds * 1000) / 1000}};
+		}
+	}
+	throwIfCancelled ();
+	if (bytes.size () > kPreviewMaxBytes)
+		throw std::runtime_error ("the " + kind + " would be " + std::to_string (bytes.size () / 1024) + " kB, more than the " + std::to_string (kPreviewMaxBytes >> 10) +
+		                          " kB limit: ask for a shorter range" + (image ? ", a smaller width or height" : " or mono") + ". Nothing was sent.");
+	m["bytes"] = bytes.size ();
+	m["note"] = "The " + kind + " follows this text as an MCP " + type + " content block and enters this client's chat context. A client that cannot show it "
+	            "has the summary above.";
+	out["media"] = m;
+	tMedia.push_back ({{"type", type}, {"data", Audio::base64 (bytes)}, {"mimeType", mime}});
+	return out;
+}
+
+//------------------------------------------------------------------------
+// Normal render variation (issue #54): baselines in memory, the newest kKeepBaselines
+//------------------------------------------------------------------------
+struct Baseline
+{
+	std::string id, created, client;
+	bool bound = false; // tied to a project state (rendered), not only to files
+	Listening::BaselineKey key;
+	json variation, files;
+	std::string invalid; // set when the project changed during the passes
+};
+static std::mutex gBaselineMutex;
+static std::deque<Baseline> gBaselines;
+static constexpr size_t kKeepBaselines = 20;
+
+static std::string canonicalTracks (const json& t) { return t.is_null () ? std::string () : t.dump (); }
+
+/** project, routing, content and hand edits now (Cubase); range and tracks are the caller's */
+static Listening::BaselineKey stateKey (const P::TimeMap& tm, double from, double to, const json& tracks)
+{
+	Listening::BaselineKey k;
+	k.project = P::projectId ();
+	k.from = from, k.to = to;
+	k.tracks = canonicalTracks (tracks);
+	json cs = P::channelState ();
+	if (cs.is_object () && cs.contains ("error"))
+		throw std::runtime_error ("the mixer state cannot be read: " + cs["error"].get<std::string> ());
+	k.routing = hex64 (fnv64 (Listening::routingOf (cs).dump ()));
+	k.content = P::fingerprint (tm) + "/" + hex64 (fnv64 (cs.dump ()));
+	k.handEdits = Watch::handEdits (true);
+	return k;
+}
+
+static json measureVariation (const json& a)
+{
+	std::vector<json> passes, nullTests;
+	json files = json::array ();
+	Baseline base;
+	if (a.contains ("files"))
+	{
+		if (a.contains ("renders") || a.contains ("from") || a.contains ("to") || a.contains ("tracks"))
+			throw std::runtime_error ("give 'files' (existing renders) or 'renders' with a range, not both");
+		if (!a["files"].is_array () || a["files"].size () < 2 || a["files"].size () > 16)
+			throw std::runtime_error ("'files' lists 2 to 16 renders of the same unchanged passage");
+		Audio::Buffer first;
+		for (auto& f : a["files"])
+		{
+			std::string path = f.get<std::string> ();
+			Audio::Buffer b = Audio::read (path);
+			json an = Audio::analyze (b);
+			if (passes.empty ())
+				first = b;
+			else
+			{
+				json copy = an;
+				json c = Audio::compare (first, passes[0], b, copy);
+				nullTests.push_back ({{"identical", c.value ("identical", false)}, {"difference_db", c["difference_db"]}});
+			}
+			passes.push_back (an);
+			files.push_back (path);
+			throwIfCancelled ();
+		}
+	}
+	else
+	{
+		if (!a.contains ("renders"))
+			throw std::runtime_error ("'renders' is the render budget (2 to 8 renders of the same passage); nothing is rendered without it");
+		int n = (int)num (a["renders"], 0);
+		if (n < 2 || n > 8)
+			throw std::runtime_error ("'renders' is 2 to 8 (3 or more give a usable spread)");
+		auto tm = timeMap ();
+		// the range once, in seconds, so every pass renders exactly the same samples (a moved locator does not count)
+		json ra = a;
+		ra.erase ("renders");
+		auto secs = [] (double v) {
+			char b[40];
+			snprintf (b, sizeof b, "%.9fs", v);
+			return std::string (b);
+		};
+		double from, to;
+		if (!ra.contains ("from") && !ra.contains ("to"))
+		{
+			auto g = cubase ({{"command", "Locators"}, {"action", "Get"}});
+			from = g.value ("left_locator_time", 0.0), to = g.value ("right_locator_time", 0.0);
+		}
+		else if (!ra.contains ("from") || !ra.contains ("to"))
+			throw std::runtime_error ("give both 'from' and 'to', or neither (locators)");
+		else
+			from = tm.parsePosition (ra["from"]), to = tm.parsePosition (ra["to"]);
+		ra["from"] = secs (from), ra["to"] = secs (to);
+		Listening::BaselineKey start = stateKey (tm, from, to, json ());
+		Audio::Buffer first;
+		tStages = n;
+		for (tStage = 0; tStage < n; ++tStage)
+		{
+			auto r = renderMix (ra, tm, "wav");
+			if (tStage == 0)
+				start.tracks = canonicalTracks (r.tracks);
+			Audio::Buffer b = Audio::read (r.file);
+			json an = Audio::analyze (b);
+			if (passes.empty ())
+				first = b;
+			else
+			{
+				json copy = an;
+				json c = Audio::compare (first, passes[0], b, copy);
+				nullTests.push_back ({{"identical", c.value ("identical", false)}, {"difference_db", c["difference_db"]}});
+			}
+			passes.push_back (an);
+			files.push_back ({{"file", r.file}, {"revision", r.revision}});
+			if (tCall && tCall->progress)
+				tCall->progress ((tStage + 1) * 100.0 / n, 100, "pass " + std::to_string (tStage + 1) + " of " + std::to_string (n) + " measured");
+		}
+		base.key = start;
+		Listening::BaselineKey end = stateKey (tm, from, to, json ());
+		end.tracks = start.tracks;
+		base.invalid = Listening::changedDuring (start, end);
+		base.bound = true;
+	}
+	base.variation = Audio::variation (passes, nullTests);
+	base.files = files;
+	base.created = nowIso ();
+	base.client = tClient;
+	{
+		static std::atomic<unsigned> counter {0};
+		base.id = "base_" + hex64 (fnv64 (base.created + files.dump () + std::to_string (counter++))).substr (0, 10);
+	}
+	json out = {{"baseline", base.id}, {"passes", passes.size ()}, {"valid", base.invalid.empty ()}};
+	if (!base.invalid.empty ())
+		out["invalid_because"] = base.invalid + ": the passes did not hear the same project. Measure again without editing.";
+	if (base.bound)
+	{
+		auto tm = timeMap ();
+		out["range"] = {{"from", tm.format (base.key.from)}, {"to", tm.format (base.key.to)}};
+		out["tracks"] = base.key.tracks.empty () ? json ("whole mix") : json::parse (base.key.tracks);
+	}
+	else
+		out["bound"] = "files only: not tied to a project state; make sure later renders cover the same passage";
+	out["renders"] = files;
+	out["variation"] = base.variation;
+	out["next"] = "analyze_audio with baseline: \"" + base.id +
+	              "\" on a later render of the same range and tracks tells, per metric, whether it is within this spread, larger, or "
+	              "insufficient evidence. The baseline lives until Cubase quits (the newest " +
+	              std::to_string (kKeepBaselines) + ").";
+	if (base.invalid.empty ())
+	{
+		std::lock_guard<std::mutex> l (gBaselineMutex);
+		gBaselines.push_back (base);
+		while (gBaselines.size () > kKeepBaselines)
+			gBaselines.pop_front ();
+	}
+	return out;
+}
+
+/** The variation section of analyze_audio (or watch_sound) for a render of [from, to) with these tracks; 'when'
+ *  null = not rendered now (a file: its sidecar tells the range, if any). */
+static json judgeAgainst (const std::string& id, const json& analysis, std::optional<Listening::BaselineKey> now)
+{
+	Baseline b;
+	{
+		std::lock_guard<std::mutex> l (gBaselineMutex);
+		auto it = std::find_if (gBaselines.begin (), gBaselines.end (), [&] (const Baseline& x) { return x.id == id; });
+		if (it == gBaselines.end ())
+			throw std::runtime_error ("unknown baseline '" + id + "': baselines live in memory until Cubase quits (the newest " +
+			                          std::to_string (kKeepBaselines) + "); measure one with measure_render_variation");
+		b = *it;
+	}
+	json out = {{"baseline", id}};
+	if (b.bound)
+	{
+		std::string why = now ? Listening::staleReason (b.key, *now) : "the range and tracks of this file are unknown (no render metadata)";
+		if (!why.empty ())
+		{
+			out["valid"] = false;
+			out["why"] = "The baseline does not apply: " + why + ". Measure a new baseline for this passage.";
+			return out;
+		}
+	}
+	out["valid"] = true;
+	if (!b.bound)
+		out["note"] = "The baseline was built from files: it is not checked against the project, range or tracks.";
+	out.update (Audio::classify (b.variation, analysis));
+	return out;
+}
+
+/** a render's key from its sidecar (for files given by path): project, range, tracks; routing unknown */
+static std::optional<Listening::BaselineKey> keyOfFile (const std::string& path)
+{
+	json m = renderMeta (path);
+	if (!m.is_object () || m.value ("revision", "") != fileRevision (path) || !m["from_s"].is_number ())
+		return std::nullopt;
+	Listening::BaselineKey k;
+	k.project = m["project"].is_object () ? m["project"].value ("id", "") : "";
+	k.from = m["from_s"], k.to = m["to_s"];
+	k.tracks = canonicalTracks (m["tracks"]);
+	return k;
+}
+
+//------------------------------------------------------------------------
+// A watched sound (issue #64): one track's sound over a fixed range, pinned before the user tweaks a plug-in by
+// hand, then compared after. Parameters are read back only on check and capture (no polling, no render per knob).
+//------------------------------------------------------------------------
+struct SoundPin
+{
+	std::string id, project, created, client;
+	json track;            // as the client gave it
+	std::string trackName; // as rendered
+	int slot = 0;          // insert slot of the watched plug-in, 0 = none (audio only)
+	std::string plugin;
+	std::vector<std::string> filter; // parameter name substrings (lower case), empty = all
+	std::vector<Listening::Param> params;
+	double from = 0, to = 0;
+	std::string fileA, revA, baseline;
+	json captures = json::array ();
+};
+static std::mutex gPinMutex;
+static std::map<std::string, SoundPin> gPins;
+static constexpr size_t kMaxPins = 8;
+
+static std::vector<Listening::Param> readParams (const SoundPin& p, std::string* plugin = nullptr)
+{
+	json r = checked (P::getPluginParams ({{"track", p.track}, {"slot", p.slot}}));
+	if (plugin)
+		*plugin = r.value ("plugin", "");
+	auto all = Listening::paramsOf (r);
+	if (p.filter.empty ())
+		return all;
+	std::vector<Listening::Param> out;
+	for (auto& x : all)
+	{
+		std::string n = x.name;
+		std::transform (n.begin (), n.end (), n.begin (), ::tolower);
+		for (auto& f : p.filter)
+			if (n.find (f) != std::string::npos)
+			{
+				out.push_back (x);
+				break;
+			}
+	}
+	return out;
+}
+
+static SoundPin pinOf (const json& a)
+{
+	std::lock_guard<std::mutex> l (gPinMutex);
+	auto it = gPins.find (a.value ("pin", ""));
+	if (it == gPins.end ())
+		throw std::runtime_error ("unknown pin '" + a.value ("pin", std::string ()) + "': pins live until Cubase quits or watch_sound stop");
+	return it->second;
+}
+
+static const char* kObservable =
+    "Read through the host: the values of the watched plug-in's parameters (as the plug-in shows them), read on check and capture "
+    "only. Not visible: sample or wavetable loads, preset browsers, modulation inside the plug-in, any state that is not a host "
+    "parameter, and the instrument of an instrument track (its parameters cannot be read yet). capture compares the audio "
+    "in every case.";
+
+static json watchSound (const json& a)
+{
+	const std::string action = a.value ("action", "");
+	auto secs = [] (double v) {
+		char b[40];
+		snprintf (b, sizeof b, "%.9fs", v);
+		return std::string (b);
+	};
+	if (action == "pin")
+	{
+		if (!a.contains ("track"))
+			throw std::runtime_error ("pin needs the track whose sound to keep");
+		SoundPin p;
+		p.track = a["track"];
+		p.slot = a.contains ("slot") ? (int)num (a["slot"], 0) : 0;
+		if (a.contains ("params") && a["params"].is_array ())
+			for (auto& f : a["params"])
+				if (f.is_string ())
+				{
+					std::string s = f.get<std::string> ();
+					std::transform (s.begin (), s.end (), s.begin (), ::tolower);
+					p.filter.push_back (s);
+				}
+		if (!p.filter.empty () && !p.slot)
+			throw std::runtime_error ("'params' needs 'slot', the insert slot of the plug-in whose parameters to watch");
+		p.baseline = a.value ("baseline", "");
+		auto tm = timeMap ();
+		p.project = P::projectId ();
+		if (p.slot)
+			p.params = readParams (p, &p.plugin);
+		json ra = {{"tracks", json::array ({p.track})}};
+		if (a.contains ("from") || a.contains ("to"))
+			ra["from"] = a.value ("from", json ()), ra["to"] = a.value ("to", json ());
+		auto r = renderMix (ra, tm, "wav");
+		p.from = r.from, p.to = r.to;
+		p.trackName = r.tracks.is_array () && !r.tracks.empty () ? r.tracks[0].get<std::string> () : "";
+		p.fileA = r.file, p.revA = r.revision;
+		p.created = nowIso (), p.client = tClient;
+		p.id = "snd_" + hex64 (fnv64 (p.fileA + p.created)).substr (0, 10);
+		{
+			std::lock_guard<std::mutex> l (gPinMutex);
+			if (gPins.size () >= kMaxPins)
+				throw std::runtime_error ("at most " + std::to_string (kMaxPins) + " sounds are watched at once: stop one with watch_sound stop");
+			gPins[p.id] = p;
+		}
+		json watched = json::array ();
+		for (auto& x : p.params)
+			if (watched.size () < 40)
+				watched.push_back ({{"name", x.name}, {"value", x.value}});
+		json out = {{"pin", p.id},
+		            {"track", p.trackName},
+		            {"range", {{"from", tm.format (p.from)}, {"to", tm.format (p.to)}}},
+		            {"before", {{"file", p.fileA}, {"revision", p.revA}}},
+		            {"observable", kObservable}};
+		if (p.slot)
+			out["plugin"] = {{"slot", p.slot}, {"name", p.plugin}, {"params_watched", p.params.size ()}, {"values", watched}};
+		else
+			out["plugin"] = "none watched: only the audio is compared (give 'slot' to watch an insert plug-in's parameters)";
+		out["next"] = "Tweak the sound in Cubase. watch_sound check (cheap, no render) says what changed and whether it has settled; "
+		              "watch_sound capture renders the same range again and compares at matched level. Nothing is ever reverted.";
+		return out;
+	}
+	if (action == "list")
+	{
+		std::lock_guard<std::mutex> l (gPinMutex);
+		json list = json::array ();
+		for (auto& [id, p] : gPins)
+			list.push_back ({{"pin", id}, {"track", p.trackName}, {"plugin", p.plugin}, {"slot", p.slot}, {"captures", p.captures.size ()}, {"client", p.client}});
+		return json {{"pins", list}};
+	}
+	if (action == "stop")
+	{
+		SoundPin p = pinOf (a);
+		{
+			std::lock_guard<std::mutex> l (gPinMutex);
+			gPins.erase (p.id);
+		}
+		return json {{"stopped", p.id}, {"note", "Observation stopped. Nothing was reverted; the renders stay in the render cache."}};
+	}
+	if (action != "check" && action != "capture")
+		throw std::runtime_error ("action is pin, check, capture, stop or list");
+	SoundPin p = pinOf (a);
+	std::string now;
+	try
+	{
+		now = P::projectId ();
+	}
+	catch (const std::exception&)
+	{
+	}
+	if (now != p.project)
+	{
+		std::lock_guard<std::mutex> l (gPinMutex);
+		gPins.erase (p.id);
+		throw std::runtime_error ("another project is open (or none): the pin " + p.id + " is stopped. The earlier render stays at " + p.fileA + ".");
+	}
+	json out = {{"pin", p.id}, {"track", p.trackName}};
+	json paramsOut = nullptr;
+	bool replaced = false, playing = P::transportRunning () == 1;
+	if (p.slot)
+	{
+		std::string plugin, gone;
+		std::vector<Listening::Param> first;
+		try
+		{
+			first = readParams (p, &plugin);
+		}
+		catch (const std::exception& e)
+		{ // removed (the slot is empty) or the track is gone
+			gone = e.what ();
+		}
+		replaced = !gone.empty () || plugin != p.plugin || !Listening::samePlugin (p.params, first);
+		if (replaced)
+			paramsOut = {{"plugin_replaced", true}, {"was", p.plugin}, {"now", gone.empty () ? json (plugin) : json (nullptr)},
+			             {"note", (gone.empty () ? "Another plug-in is in slot " + std::to_string (p.slot) : "The plug-in cannot be read (" + gone + ")") +
+			                          ": its parameters cannot be compared with the pinned ones; the audio still can (capture)."}};
+		else
+		{
+			std::this_thread::sleep_for (std::chrono::milliseconds (400)); // a second read: still moving?
+			auto second = readParams (p);
+			paramsOut = Listening::paramChanges (p.params, second);
+			paramsOut["settled"] = !playing && Listening::motion (first, second) == Listening::Motion::Settled;
+			if (playing)
+				paramsOut["note"] = "Cubase is playing: automated parameters move by themselves, so these changes are not attributed to you; "
+				                    "stop playback for a reliable check.";
+			else if (!paramsOut["settled"].get<bool> ())
+				paramsOut["note"] = "The values are still moving (a knob is being turned): check again when you stop.";
+		}
+	}
+	else
+		paramsOut = "no plug-in is watched for this pin: parameter changes are unknown, the audio is compared by capture";
+	out["parameters"] = paramsOut;
+	if (action == "check")
+	{
+		bool settled = paramsOut.is_object () && paramsOut.value ("settled", false) && paramsOut.value ("count", 0) > 0;
+		out["next"] = settled ? "The change has settled: watch_sound capture compares the sound with the pinned one."
+		                      : "watch_sound capture renders the same range and compares (also when no parameter change is visible).";
+		return out;
+	}
+	// capture: the same range and track again
+	auto tm = timeMap ();
+	auto r = renderMix ({{"tracks", json::array ({p.track})}, {"from", secs (p.from)}, {"to", secs (p.to)}}, tm, "wav");
+	Audio::Buffer before = Audio::read (p.fileA), after = Audio::read (r.file);
+	json anA = Audio::analyze (before), anB = Audio::analyze (after);
+	json level = Audio::compareReference (after, anB, before, anA); // B against A at matched loudness
+	json anB2 = anB;
+	json raw = Audio::compare (before, anA, after, anB2);
+	out["before"] = {{"file", p.fileA}, {"revision", p.revA}};
+	out["after"] = {{"file", r.file}, {"revision", r.revision}};
+	out["range"] = {{"from", tm.format (p.from)}, {"to", tm.format (p.to)}};
+	out["loudness_change_lu"] = raw["loudness_lu"];
+	out["level_matched"] = level.contains ("level_matched") ? level["level_matched"] : json (nullptr);
+	out["null_test"] = {{"identical", raw.value ("identical", false)}, {"difference_db", raw["difference_db"]}};
+	if (!p.baseline.empty ())
+	{
+		Listening::BaselineKey k = stateKey (tm, r.from, r.to, r.tracks);
+		out["variation"] = judgeAgainst (p.baseline, anB, k);
+	}
+	json notes = json::array ();
+	if (raw.value ("identical", false))
+		notes.push_back ("The render is sample-identical to the pinned one: the sound did not change in this range.");
+	else if (p.baseline.empty ())
+		notes.push_back ("Small differences may be normal render variation: measure_render_variation on the pinned sound tells how much "
+		                 "unchanged renders differ (pass its baseline to pin).");
+	notes.push_back ("Compared at matched loudness: the louder render is not favoured. The pinned render stays available as before; "
+	                 "nothing was reverted.");
+	out["notes"] = notes;
+	{
+		std::lock_guard<std::mutex> l (gPinMutex);
+		if (auto it = gPins.find (p.id); it != gPins.end ())
+			it->second.captures.push_back ({{"file", r.file}, {"revision", r.revision}, {"at", nowIso ()}});
+	}
+	return out;
+}
+
+//------------------------------------------------------------------------
+// Auditions of several takes (issue #51): level-matched, optionally blind, votes bound to the exact audio. Kept in
+// ~/Library/Application Support/cubase-mcp/auditions.json (the newest kKeepAuditions), so a restart keeps them.
+//------------------------------------------------------------------------
+static constexpr size_t kKeepAuditions = 20;
+static std::mutex gAuditionMutex;
+
+static std::string auditionsPath ()
+{
+	const char* home = getenv ("HOME");
+	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/auditions.json";
+}
+
+static json loadAuditions ()
+{
+	std::ifstream in (auditionsPath ());
+	json j = in ? json::parse (in, nullptr, false) : json ();
+	return j.is_array () ? j : json::array ();
+}
+
+static void saveAuditions (const json& list)
+{
+	std::error_code ec;
+	std::filesystem::create_directories (std::filesystem::path (auditionsPath ()).parent_path (), ec);
+	std::string tmp = auditionsPath () + ".tmp";
+	{
+		std::ofstream out (tmp);
+		out << list.dump (1);
+		if (!out)
+			throw std::runtime_error ("cannot write " + auditionsPath ());
+	}
+	std::filesystem::rename (tmp, auditionsPath (), ec);
+	if (ec)
+		throw std::runtime_error ("cannot write " + auditionsPath () + ": " + ec.message ());
+}
+
+static json auditionTakes (const json& a)
+{
+	const std::string action = a.value ("action", "");
+	std::lock_guard<std::mutex> l (gAuditionMutex);
+	json all = loadAuditions ();
+	auto find = [&] () -> json& {
+		std::string id = a.value ("audition", "");
+		for (auto& x : all)
+			if (x.value ("id", "") == id)
+				return x;
+		throw std::runtime_error ("unknown audition '" + id + "' (the newest " + std::to_string (kKeepAuditions) + " are kept)");
+	};
+	if (action == "prepare")
+	{
+		if (!a.contains ("takes") || !a["takes"].is_array () || a["takes"].size () < 2 || a["takes"].size () > 8)
+			throw std::runtime_error ("'takes' lists 2 to 8 renders (3 or more for an audition beyond A/B)");
+		const bool blind = a.value ("blind", true), match = a.value ("level_match", true);
+		json takes = json::array ();
+		std::vector<Listening::Take> lt;
+		std::set<std::string> seen;
+		json ranges = json::array ();
+		for (size_t i = 0; i < a["takes"].size (); ++i)
+		{
+			const json& t = a["takes"][i];
+			json f = t.is_object () ? t.value ("file", json ()) : t;
+			std::string file = cachedRender (f, "take");
+			if (!seen.insert (file).second)
+				throw std::runtime_error ("take '" + file + "' is listed twice");
+			std::string rev = fileRevision (file);
+			if (t.is_object () && t.contains ("revision") && t["revision"] != rev)
+				throw std::runtime_error ("take '" + file + "' was replaced: revision " + t["revision"].dump () + " was asked for, it is now " + rev);
+			Audio::Buffer b = Audio::read (file);
+			json an = Audio::analyze (b);
+			std::string label = t.is_object () && t.contains ("label") && t["label"].is_string () ? t["label"].get<std::string> ()
+			                                                                                        : std::filesystem::path (file).filename ().string ();
+			Listening::Take x;
+			x.label = blind ? "take " + std::to_string (i + 1) : label; // renamed below to the number heard
+			if (an["loudness"]["integrated_lufs"].is_number () && !an.value ("silent", false))
+				x.lufs = an["loudness"]["integrated_lufs"].get<double> ();
+			if (an["level"]["true_peak_dbtp"].is_number ())
+				x.truePeak = an["level"]["true_peak_dbtp"].get<double> ();
+			x.seconds = b.seconds (), x.sampleRate = b.sampleRate, x.channels = (int)b.channels.size ();
+			lt.push_back (x);
+			json m = renderMeta (file);
+			bool metaOk = m.is_object () && m.value ("revision", "") == rev;
+			ranges.push_back (metaOk ? json ({m["project"].is_object () ? m["project"].value ("id", "") : "", m["from_s"], m["to_s"], m["tracks"]}) : json ());
+			takes.push_back ({{"label", label},
+			                  {"candidate", t.is_object () && t.contains ("candidate") ? t["candidate"] : json (nullptr)},
+			                  {"file", file},
+			                  {"revision", rev},
+			                  {"metrics", {{"integrated_lufs", an["loudness"]["integrated_lufs"]},
+			                               {"true_peak_dbtp", an["level"]["true_peak_dbtp"]},
+			                               {"length_s", an["length_s"]},
+			                               {"silent", an["silent"]}}}});
+		}
+		std::random_device rd;
+		uint64_t seed = ((uint64_t)rd () << 32) ^ rd ();
+		std::vector<int> order = blind ? Listening::shuffle (takes.size (), seed) : Listening::shuffle (0, 0);
+		if (!blind)
+			for (size_t i = 0; i < takes.size (); ++i)
+				order.push_back ((int)i);
+		// level matching and compatibility in the order heard (blind: the notes name numbers, not takes)
+		std::vector<Listening::Take> heard;
+		for (size_t k = 0; k < order.size (); ++k)
+		{
+			heard.push_back (lt[(size_t)order[k]]);
+			if (blind)
+				heard.back ().label = "take " + std::to_string (k + 1);
+		}
+		auto matching = Listening::matchLevels (heard, match);
+		auto notes = Listening::compatibility (heard);
+		bool sameRange = true;
+		for (auto& r : ranges)
+			sameRange = sameRange && !r.is_null () && r == ranges[0];
+		if (!sameRange)
+			notes.push_back ("The takes are not known to be renders of the same project, range and tracks: they are compared as given.");
+		json heardList = json::array ();
+		for (size_t k = 0; k < order.size (); ++k)
+		{
+			json& t = takes[(size_t)order[k]];
+			json h = {{"take", k + 1}, {"file", t["file"]}, {"revision", t["revision"]}, {"gain_db", matching.gainDb[k]}};
+			if (!blind)
+				h["label"] = t["label"], h["candidate"] = t["candidate"], h["metrics"] = t["metrics"];
+			heardList.push_back (h);
+		}
+		json rec = {{"id", "aud_" + hex64 (fnv64 (std::to_string (seed) + nowIso ())).substr (0, 10)},
+		            {"created", nowIso ()},
+		            {"client", tClient},
+		            {"blind", blind},
+		            {"revealed", !blind},
+		            {"takes", takes},
+		            {"order", order},
+		            {"gain_db", matching.gainDb},
+		            {"level_note", matching.note},
+		            {"notes", notes},
+		            {"votes", json::array ()}};
+		all.push_back (rec);
+		while (all.size () > kKeepAuditions)
+			all.erase (all.begin ());
+		saveAuditions (all);
+		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
+		out["how"] = std::string ("Play the takes looped over the same passage on one clock, each at its gain_db (never above 0 dB, so nothing clips that "
+		                          "did not), and switch at the current position. ") +
+		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
+		                      "shows only the numbers). "
+		                    : "") +
+		             "vote records a choice against the exact audio heard; reveal shows what each take was. Nothing in the project changes.";
+		return out;
+	}
+	if (action == "vote")
+	{
+		json& rec = find ();
+		int k = a.contains ("take") && a["take"].is_number_integer () ? a["take"].get<int> () : 0;
+		if (k < 1 || k > (int)rec["order"].size ())
+			throw std::runtime_error ("'take' is the number heard, 1 to " + std::to_string (rec["order"].size ()));
+		json& t = rec["takes"][(size_t)rec["order"][(size_t)(k - 1)].get<int> ()];
+		std::string now = fileRevision (t["file"].get<std::string> ());
+		if (now != t["revision"])
+			throw std::runtime_error ("take " + std::to_string (k) + " was re-rendered or removed since this audition was prepared (revision " +
+			                          t["revision"].get<std::string> () + ", now " + (now.empty () ? std::string ("missing") : now) +
+			                          "): a vote would not match what was heard. Prepare a new audition.");
+		std::string fb = a.value ("feedback", std::string ());
+		if (fb.size () > 2000)
+			fb = utf8Prefix (fb, 2000);
+		rec["votes"].push_back ({{"take", k}, {"file", t["file"]}, {"revision", t["revision"]}, {"feedback", fb}, {"client", tClient}, {"at", nowIso ()}});
+		saveAuditions (all);
+		json out = {{"audition", rec["id"]}, {"recorded", {{"take", k}, {"revision", t["revision"]}}}};
+		if (!rec.value ("revealed", false))
+			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until reveal.";
+		return out;
+	}
+	if (action == "reveal" || action == "status")
+	{
+		json& rec = find ();
+		if (action == "reveal" && !rec.value ("revealed", false))
+		{
+			rec["revealed"] = true;
+			saveAuditions (all);
+		}
+		const bool open = rec.value ("revealed", false);
+		json list = json::array ();
+		for (size_t k = 0; k < rec["order"].size (); ++k)
+		{
+			const json& t = rec["takes"][(size_t)rec["order"][k].get<int> ()];
+			std::string now = fileRevision (t["file"].get<std::string> ());
+			json h = {{"take", k + 1}, {"gain_db", rec["gain_db"][k]}, {"current", now == t["revision"]}};
+			if (open)
+				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"];
+			int votes = 0, outdated = 0;
+			for (auto& v : rec["votes"])
+				if (v["take"] == (int)k + 1)
+					++votes, outdated += v["revision"] != json (now);
+			h["votes"] = votes;
+			if (outdated)
+				h["outdated_votes"] = outdated;
+			list.push_back (h);
+		}
+		json out = {{"audition", rec["id"]}, {"blind", rec["blind"]}, {"revealed", open}, {"takes", list}, {"level_match", rec["level_note"]}, {"notes", rec["notes"]}};
+		if (open)
+			out["votes"] = rec["votes"];
+		out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
+		                     "Keeping the original needs nothing: auditioning changed nothing."
+		                   : "reveal shows what each take is.";
+		return out;
+	}
+	throw std::runtime_error ("action is prepare, vote, reveal or status");
 }
 
 //------------------------------------------------------------------------
@@ -2563,7 +3498,7 @@ t.push_back ({"list_presets",
 	              {false, false, false},
 	              [] (const json& a) {
 		              auto r = renderMix (a, timeMap (), a.value ("format", "wav"));
-		              json out = {{"file", r.file}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
+		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
 		              if (!r.tracks.is_null ())
 			              out["tracks"] = r.tracks;
 		              return out;
@@ -2578,12 +3513,15 @@ t.push_back ({"list_presets",
 	              "renders [from, to) of the mix (default: between the locators), like export_mix; with 'tracks' only those tracks. With 'compare_to' (an "
 	              "earlier render of the same range) it adds the changes: loudness, peaks, bands, stereo, per-bar change_lu, "
 	              "and difference_db, the level of what changed relative to the earlier render (identical: true if nothing "
-	              "did). Typical loop: analyze_audio -> edit -> analyze_audio with compare_to = the previous file.",
+	              "did). Typical loop: analyze_audio -> edit -> analyze_audio with compare_to = the previous file. With 'baseline' (from "
+	              "measure_render_variation) each metric is judged against the normal variation of unchanged renders.",
 	              obj ({{"file", str ("Audio file to measure (WAV or AIFF). Default: render the mix of [from, to) now")},
 	                    {"from", kPos},
 	                    {"to", kPos},
 	                    {"tracks", kTracks},
 	                    {"compare_to", str ("Earlier render (file path) to compare with, e.g. the 'file' of a previous analyze_audio")},
+	                    {"baseline", str ("A measure_render_variation baseline of the same range and tracks: classifies each metric as within the normal "
+	                                      "render variation, larger, or insufficient evidence")},
 	                    {"timeline", oneOf ({"bars", "even", "none"}, "Loudness timeline per bar (default when the project range is known), in even pieces, or none")}}),
 	              {false, false, false},
 	              [] (const json& a) {
@@ -2591,12 +3529,15 @@ t.push_back ({"list_presets",
 		              std::vector<Audio::Segment> segs;
 		              std::string mode = a.value ("timeline", "");
 		              std::optional<double> projectFrom; // project position of the file start, when known
+		              std::optional<Listening::BaselineKey> key; // what the render heard, for 'baseline'
 		              Audio::Buffer buf;
 		              if (a.contains ("file"))
 		              {
 			              std::string path = a["file"].get<std::string> ();
 			              buf = Audio::read (path);
 			              out["file"] = path;
+			              if (a.contains ("baseline"))
+				              key = keyOfFile (path);
 			              if (a.contains ("from") && mode != "none")
 			              { // 'from' = project position of the file start, for bar labels
 				              auto tm = timeMap ();
@@ -2612,8 +3553,11 @@ t.push_back ({"list_presets",
 			              auto r = renderMix (a, tm, "wav");
 			              buf = Audio::read (r.file);
 			              out["file"] = r.file;
+			              out["revision"] = r.revision;
 			              if (!r.tracks.is_null ())
 				              out["tracks"] = r.tracks;
+			              if (a.contains ("baseline"))
+				              key = stateKey (tm, r.from, r.to, r.tracks);
 			              out["from"] = tm.format (r.from);
 			              out["to"] = tm.format (r.to);
 			              projectFrom = r.from;
@@ -2640,11 +3584,101 @@ t.push_back ({"list_presets",
 			              cmp["compared_to"] = base;
 			              res["compare"] = cmp;
 		              }
+		              if (a.contains ("baseline"))
+			              res["variation"] = judgeAgainst (a["baseline"].get<std::string> (), res, key);
 		              out.update (res);
 		              if (res.value ("silent", false))
 			              hintIfLoading (out);
 		              return out;
 	              }});
+
+	t.push_back ({"preview_audio",
+	              "Show or play part of a render",
+	              "An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; nothing is rendered) as a short "
+	              "audio excerpt (WAV, at most 30 s), a waveform or a spectrogram (PNG, at most 600 s) for clients that can "
+	              "show images or play audio. The range is offset_s / length_s in seconds of the render, or from_bar / to_bar "
+	              "when the render's bar lines are known. media: true attaches it as an MCP image or audio content block, which "
+	              "then enters the chat context; without it only the text answer comes back: scope (mix or tracks), range, bar "
+	              "lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. "
+	              "revision pins the exact render (a replaced file is refused). Only renders of the open project.",
+	              obj ({{"file", str ("A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders)")},
+	                    {"revision", str ("The render's revision (from export_mix): refuse if the file was replaced since")},
+	                    {"kind", oneOf ({"audio", "waveform", "spectrogram"}, "default waveform")},
+	                    {"offset_s", number ("Start in seconds from the start of the render (default 0)")},
+	                    {"length_s", number ("Length in seconds (default: 10 s of audio, the whole render up to 600 s for images)")},
+	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
+	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
+	                    {"media", boolean ("Attach the media as an MCP content block (opt-in: it enters the chat context). Default false: text only")},
+	                    {"mono", boolean ("Audio: fold the channels to mono (half the size)")},
+	                    {"width", integer ("Image width in pixels, 64 to 2000 (default 1000)")},
+	                    {"height", integer ("Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram)")}},
+	                   {"file"}),
+	              {true, false, true},
+	              [] (const json& a) { return previewAudio (a); }});
+
+	t.push_back ({"measure_render_variation",
+	              "Measure normal render variation",
+	              "How much unchanged renders of one passage differ, before a small difference is taken for an edit's effect. "
+	              "Renders [from, to) (default between the locators; 'tracks' for stems) 'renders' times (the budget, 2 to 8, "
+	              "nothing extra by default; progress per pass, cancellable) and reports, per metric (loudness, true peak, RMS, "
+	              "crest, loudness range, stereo, every band, centroid), the raw values of each pass, min, max and spread, the "
+	              "metrics that could not be measured, and whether the passes were sample-identical (a failing null test is "
+	              "normal for sounds with random modulation). Or 'files': 2 to 16 existing renders of the same passage, nothing "
+	              "rendered. Returns a baseline for analyze_audio and watch_sound. A hand edit during the passes invalidates it; "
+	              "later another project, range, tracks or plug-in routing make it inapplicable. Changes nothing.",
+	              obj ({{"from", kPos},
+	                    {"to", kPos},
+	                    {"tracks", kTracks},
+	                    {"renders", integer ("Number of renders, 2 to 8 (3 or more give a usable spread). Required unless 'files'")},
+	                    {"files", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "2 to 16 existing renders of the same unchanged passage"}}}}),
+	              {false, false, false},
+	              [] (const json& a) { return measureVariation (a); }});
+
+	t.push_back ({"watch_sound",
+	              "Compare a sound before and after a tweak",
+	              "Keep a track's sound available while the user tweaks a plug-in by hand, then compare it with the result on the "
+	              "same range. pin: renders the track over [from, to) (default between the locators) as 'before' and, with "
+	              "'slot', reads the parameters of that insert plug-in ('params': name filters); says what the host can observe. "
+	              "check: reads the parameters twice (no render): what changed in the plug-in's units and whether it has settled "
+	              "(changes while Cubase plays may be automation and are not attributed to the user). capture: renders the same "
+	              "range again and compares at matched loudness (bands, dynamics, stereo, null test; with a baseline, against "
+	              "normal render variation); opaque plug-in state is compared by its sound. stop: ends the watch. Never reverts "
+	              "anything; another open project stops the pin.",
+	              obj ({{"action", oneOf ({"pin", "check", "capture", "stop", "list"}, "")},
+	                    {"pin", str ("check, capture, stop: the pin id")},
+	                    {"track", kTrack},
+	                    {"slot", integer ("pin: insert slot 1-16 of the plug-in whose parameters to watch (optional: without it only the audio is compared)")},
+	                    {"params", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "pin: parameter name filters (substrings); default all"}}},
+	                    {"baseline", str ("pin: a measure_render_variation baseline of this track and range, to qualify small differences")},
+	                    {"from", kPos},
+	                    {"to", kPos}},
+	                   {"action"}),
+	              {false, false, false},
+	              [] (const json& a) { return watchSound (a); }});
+
+	t.push_back ({"audition_takes",
+	              "Audition takes blind",
+	              "Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take "
+	              "to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, "
+	              "never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) "
+	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers. vote: a choice "
+	              "(and feedback) against the exact take heard; refused once that take's file was re-rendered. reveal: what "
+	              "each take was, with its votes. status: the same without revealing. Kept across restarts. Plays nothing and "
+	              "changes nothing in the project: the companion or the client plays the files at the given gains.",
+	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status"}, "")},
+	                    {"takes", {{"type", "array"},
+	                               {"items", {{"type", {"object", "string"}},
+	                                          {"description", "a render path, or {file, revision, label, candidate}: label names it (e.g. \"original\"), "
+	                                                          "candidate is a create_variations candidate id"}}},
+	                               {"description", "prepare: 2 to 8 renders of the same passage"}}},
+	                    {"blind", boolean ("prepare: hide names and metrics until reveal (default true)")},
+	                    {"level_match", boolean ("prepare: match loudness by playback gain (default true)")},
+	                    {"audition", str ("vote, reveal, status: the audition id")},
+	                    {"take", integer ("vote: the number of the take heard")},
+	                    {"feedback", str ("vote: optional words about the choice")}},
+	                   {"action"}),
+	              {false, false, false},
+	              [] (const json& a) { return auditionTakes (a); }});
 
 	t.push_back ({"compare_reference",
 	              "Compare with a reference track",
@@ -3363,7 +4397,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -3846,6 +4880,7 @@ static std::string stringArg (const json& a, const char* key);
 static bool changesProject (const Tool& t, const json& a)
 {
 	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
+	                                         "measure_render_variation", "watch_sound", "audition_takes",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;
@@ -5140,8 +6175,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	Result r;
 	struct Scope
 	{
-		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); }
-		~Scope () { tCall = nullptr; }
+		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); tMedia.clear (); }
+		~Scope () { tCall = nullptr; tMedia.clear (); }
 	} scope (ctx);
 	auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
 	if (it == tools ().end () || (it->debug && !debugEnabled ()))
@@ -5195,6 +6230,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		}
 		json out = it->run (a);
 		r.structured = out.is_object () ? out : json {{"result", out}};
+		r.media = std::move (tMedia); // only a successful call attaches media (preview_audio with media: true)
+		tMedia.clear ();
 		if (changes && rec && rec->before)
 		{
 			try

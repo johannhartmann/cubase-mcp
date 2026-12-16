@@ -7,6 +7,9 @@
 #include <complex>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <optional>
+#include <set>
 #include <stdexcept>
 
 using json = nlohmann::json;
@@ -1075,6 +1078,563 @@ Overlap bandOverlap (const BandFrames& a, const BandFrames& b, const std::string
 		ranges.resize (maxRanges);
 	o.ranges = ranges;
 	return o;
+}
+
+//------------------------------------------------------------------------
+// Previews (issue #62)
+//------------------------------------------------------------------------
+namespace {
+
+void cancelPoint (const CancelCheck& cancelled)
+{
+	if (cancelled && cancelled ())
+		throw std::runtime_error ("cancelled");
+}
+
+void put16 (std::string& s, uint16_t v) { s.push_back ((char)(v & 0xFF)), s.push_back ((char)(v >> 8)); }
+void put32 (std::string& s, uint32_t v) { for (int i = 0; i < 4; ++i) s.push_back ((char)((v >> (8 * i)) & 0xFF)); }
+void put32be (std::string& s, uint32_t v) { for (int i = 3; i >= 0; --i) s.push_back ((char)((v >> (8 * i)) & 0xFF)); }
+
+uint32_t crc32 (const std::string& s, size_t from = 0)
+{
+	static uint32_t table[256];
+	static bool made = false;
+	if (!made)
+	{
+		for (uint32_t n = 0; n < 256; ++n)
+		{
+			uint32_t c = n;
+			for (int k = 0; k < 8; ++k)
+				c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+			table[n] = c;
+		}
+		made = true;
+	}
+	uint32_t c = 0xFFFFFFFFu;
+	for (size_t i = from; i < s.size (); ++i)
+		c = table[(c ^ (unsigned char)s[i]) & 0xFF] ^ (c >> 8);
+	return c ^ 0xFFFFFFFFu;
+}
+
+/** deflate with the fixed Huffman code: literals and runs (distance 1), which is what filtered palette images are */
+struct Bits
+{
+	std::string out;
+	uint32_t acc = 0;
+	int n = 0;
+	void put (uint32_t v, int bits)
+	{
+		for (int i = 0; i < bits; ++i)
+		{
+			acc |= ((v >> i) & 1u) << n;
+			if (++n == 8)
+				out.push_back ((char)acc), acc = 0, n = 0;
+		}
+	}
+	void huff (uint32_t code, int len) // Huffman codes go most significant bit first
+	{
+		for (int i = len - 1; i >= 0; --i)
+			put ((code >> i) & 1u, 1);
+	}
+	void literal (int v)
+	{
+		if (v < 144)
+			huff (0x30 + v, 8);
+		else if (v < 256)
+			huff (0x190 + v - 144, 9);
+		else if (v < 280)
+			huff (v - 256, 7);
+		else
+			huff (0xC0 + v - 280, 8);
+	}
+	void run (int len) // 3..258, distance 1
+	{
+		static const int base[] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+		static const int extra[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+		int i = 28;
+		while (base[i] > len)
+			--i;
+		literal (257 + i);
+		put ((uint32_t)(len - base[i]), extra[i]);
+		huff (0, 5); // distance code 0: distance 1
+	}
+	void flush ()
+	{
+		if (n)
+			out.push_back ((char)acc), acc = 0, n = 0;
+	}
+};
+
+std::string zlibCompress (const std::string& data)
+{
+	Bits b;
+	b.out = "\x78\x01";
+	b.put (1, 1); // last block
+	b.put (1, 2); // fixed Huffman
+	for (size_t i = 0; i < data.size ();)
+	{
+		size_t r = 0;
+		if (i > 0)
+			while (r < 258 && i + r < data.size () && data[i + r] == data[i - 1])
+				++r;
+		if (r >= 3)
+			b.run ((int)r), i += r;
+		else
+			b.literal ((unsigned char)data[i]), ++i;
+	}
+	b.literal (256);
+	b.flush ();
+	uint32_t a = 1, c = 0;
+	for (unsigned char ch : data)
+		a = (a + ch) % 65521, c = (c + a) % 65521;
+	put32be (b.out, (c << 16) | a);
+	return b.out;
+}
+
+void chunk (std::string& png, const char* type, const std::string& data)
+{
+	put32be (png, (uint32_t)data.size ());
+	size_t at = png.size ();
+	png += type;
+	png += data;
+	put32be (png, crc32 (png, at));
+}
+
+/** one channel per lane: mono folds every channel, more than two channels fold too */
+std::vector<std::vector<float>> lanes (const Buffer& b, bool mono)
+{
+	if (b.channels.empty ())
+		return {};
+	if (!mono && b.channels.size () <= 2)
+		return b.channels;
+	std::vector<float> m (b.frames (), 0.0f);
+	for (auto& ch : b.channels)
+		for (size_t i = 0; i < m.size (); ++i)
+			m[i] += ch[i] / (float)b.channels.size ();
+	return {m};
+}
+
+} // namespace
+
+std::string base64 (const std::string& in)
+{
+	static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	std::string out;
+	out.reserve ((in.size () + 2) / 3 * 4);
+	size_t i = 0;
+	for (; i + 2 < in.size (); i += 3)
+	{
+		uint32_t n = ((unsigned char)in[i] << 16) | ((unsigned char)in[i + 1] << 8) | (unsigned char)in[i + 2];
+		for (int k = 3; k >= 0; --k)
+			out.push_back (t[(n >> (6 * k)) & 63]);
+	}
+	if (i < in.size ())
+	{
+		uint32_t n = (unsigned char)in[i] << 16;
+		if (i + 1 < in.size ())
+			n |= (unsigned char)in[i + 1] << 8;
+		out.push_back (t[(n >> 18) & 63]);
+		out.push_back (t[(n >> 12) & 63]);
+		out.push_back (i + 1 < in.size () ? t[(n >> 6) & 63] : '=');
+		out.push_back ('=');
+	}
+	return out;
+}
+
+std::string wav16 (const Buffer& b, bool mono)
+{
+	auto ch = lanes (b, mono);
+	const uint16_t nch = (uint16_t)ch.size ();
+	const size_t n = b.frames ();
+	const uint32_t rate = (uint32_t)std::lround (b.sampleRate);
+	std::string s;
+	s.reserve (44 + n * nch * 2);
+	s += "RIFF";
+	put32 (s, (uint32_t)(36 + n * nch * 2));
+	s += "WAVEfmt ";
+	put32 (s, 16);
+	put16 (s, 1);
+	put16 (s, nch);
+	put32 (s, rate);
+	put32 (s, rate * nch * 2);
+	put16 (s, (uint16_t)(nch * 2));
+	put16 (s, 16);
+	s += "data";
+	put32 (s, (uint32_t)(n * nch * 2));
+	for (size_t i = 0; i < n; ++i)
+		for (auto& c : ch)
+		{
+			long v = std::lround (std::clamp ((double)c[i], -1.0, 1.0) * 32767.0);
+			put16 (s, (uint16_t)(int16_t)v);
+		}
+	return s;
+}
+
+std::string png (int w, int h, const std::vector<uint8_t>& px, const std::vector<uint32_t>& pal)
+{
+	if (w <= 0 || h <= 0 || px.size () != (size_t)w * h || pal.empty () || pal.size () > 256)
+		throw std::runtime_error ("png: bad image");
+	std::string raw;
+	raw.reserve ((size_t)(w + 1) * h);
+	for (int y = 0; y < h; ++y)
+	{ // filter None or Up, whichever leaves fewer changes from byte to byte (long runs compress)
+		const uint8_t* row = &px[(size_t)y * w];
+		const uint8_t* up = y ? &px[(size_t)(y - 1) * w] : nullptr;
+		size_t breaksNone = 0, breaksUp = 0;
+		for (int x = 1; x < w; ++x)
+		{
+			breaksNone += row[x] != row[x - 1];
+			if (up)
+				breaksUp += (uint8_t)(row[x] - up[x]) != (uint8_t)(row[x - 1] - up[x - 1]);
+		}
+		bool useUp = up && breaksUp < breaksNone;
+		raw.push_back (useUp ? 2 : 0);
+		for (int x = 0; x < w; ++x)
+			raw.push_back ((char)(useUp ? (uint8_t)(row[x] - up[x]) : row[x]));
+	}
+	std::string out = "\x89PNG\r\n\x1a\n";
+	std::string ihdr;
+	put32be (ihdr, (uint32_t)w);
+	put32be (ihdr, (uint32_t)h);
+	ihdr += std::string ("\x08\x03\x00\x00\x00", 5);
+	chunk (out, "IHDR", ihdr);
+	std::string plte;
+	for (uint32_t c : pal)
+		plte.push_back ((char)((c >> 16) & 0xFF)), plte.push_back ((char)((c >> 8) & 0xFF)), plte.push_back ((char)(c & 0xFF));
+	chunk (out, "PLTE", plte);
+	chunk (out, "IDAT", zlibCompress (raw));
+	chunk (out, "IEND", "");
+	return out;
+}
+
+std::string waveformPng (const Buffer& b, int w, int h, const std::vector<Marker>& bars, const CancelCheck& cancelled)
+{
+	w = std::clamp (w, 16, 4096);
+	h = std::clamp (h, 16, 2048);
+	enum : uint8_t { Bg, Axis, Bar, Peak, Rms, Clip, Separator };
+	const std::vector<uint32_t> pal = {0xFFFFFF, 0xD4D4D4, 0xA6A6BA, 0x7C9CD6, 0x1F4A8C, 0xD03030, 0x808080};
+	std::vector<uint8_t> px ((size_t)w * h, Bg);
+	auto lane = lanes (b, false);
+	const size_t n = b.frames ();
+	const int nl = std::max<int> (1, (int)lane.size ());
+	const double secs = b.seconds ();
+	auto vline = [&] (int x, int y0, int y1, uint8_t c) {
+		for (int y = std::max (0, y0); y <= std::min (h - 1, y1); ++y)
+			px[(size_t)y * w + x] = c;
+	};
+	for (auto& m : bars)
+		if (secs > 0 && m.at >= 0 && m.at < secs)
+			vline (std::clamp ((int)(m.at / secs * w), 0, w - 1), 0, h - 1, Bar);
+	for (int l = 0; l < nl; ++l)
+	{
+		const int top = l * h / nl, bottom = (l + 1) * h / nl - 1, lh = bottom - top + 1;
+		auto yOf = [&] (double v) { return top + (int)std::lround ((1.0 - std::clamp (v, -1.0, 1.0)) / 2.0 * (lh - 1)); };
+		for (int x = 0; x < w; ++x)
+			if (px[(size_t)yOf (0) * w + x] == Bg)
+				px[(size_t)yOf (0) * w + x] = Axis;
+		if (l > 0)
+			for (int x = 0; x < w; ++x)
+				px[(size_t)top * w + x] = Separator;
+		if (lane.empty () || n == 0)
+			continue;
+		const auto& ch = lane[(size_t)l];
+		for (int x = 0; x < w; ++x)
+		{
+			if ((x & 63) == 0)
+				cancelPoint (cancelled);
+			size_t a = (size_t)((double)x * n / w), e = std::max (a + 1, (size_t)((double)(x + 1) * n / w));
+			e = std::min (e, n);
+			if (a >= n)
+				break;
+			float lo = ch[a], hi = ch[a];
+			double sq = 0;
+			for (size_t i = a; i < e; ++i)
+				lo = std::min (lo, ch[i]), hi = std::max (hi, ch[i]), sq += (double)ch[i] * ch[i];
+			double rms = std::sqrt (sq / (double)(e - a));
+			if (std::max (std::fabs (lo), std::fabs (hi)) < 1e-5)
+				continue; // below -100 dBFS: the axis shows it
+			bool clip = std::max (std::fabs (lo), std::fabs (hi)) >= b.clipLevel;
+			vline (x, yOf (hi), yOf (lo), clip ? Clip : Peak);
+			vline (x, yOf (std::min<double> (rms, hi)), yOf (std::max<double> (-rms, lo)), clip ? Clip : Rms);
+		}
+	}
+	return png (w, h, px, pal);
+}
+
+std::string spectrogramPng (const Buffer& b, int w, int h, const std::vector<Marker>& bars, SpectrogramInfo& info, const CancelCheck& cancelled)
+{
+	w = std::clamp (w, 16, 4096);
+	h = std::clamp (h, 16, 2048);
+	const size_t n = b.frames ();
+	if (n == 0 || b.sampleRate <= 0)
+		throw std::runtime_error ("the excerpt contains no samples");
+	auto mono = lanes (b, true)[0];
+	size_t N = 2048;
+	while (N < 16384 && N < 2048.0 * b.sampleRate / 48000.0 * 0.75)
+		N <<= 1;
+	while (N > 512 && N > 2048.0 * b.sampleRate / 48000.0 * 1.5)
+		N >>= 1;
+	info.fftSize = (int)N;
+	info.fromHz = 20;
+	info.toHz = std::min (20000.0, b.sampleRate / 2);
+	info.floorDb = -100;
+	info.topDb = 0;
+	info.columnSeconds = b.seconds () / w;
+	const double binHz = b.sampleRate / N, ratio = info.toHz / info.fromHz;
+	// palette: 0..253 dark to bright (black, violet, red, orange, yellow, white), 254 bar ticks
+	std::vector<uint32_t> pal;
+	const double stops[][4] = {{0, 0, 0, 0}, {0.25, 60, 15, 110}, {0.5, 180, 40, 90}, {0.7, 240, 110, 30}, {0.88, 250, 210, 60}, {1, 255, 255, 235}};
+	for (int i = 0; i < 254; ++i)
+	{
+		double t = i / 253.0;
+		int s = 0;
+		while (s < 4 && t > stops[s + 1][0])
+			++s;
+		double f = (t - stops[s][0]) / (stops[s + 1][0] - stops[s][0]);
+		uint32_t rgb = 0;
+		for (int c = 1; c <= 3; ++c)
+			rgb = (rgb << 8) | (uint32_t)std::lround (stops[s][c] + f * (stops[s + 1][c] - stops[s][c]));
+		pal.push_back (rgb);
+	}
+	pal.push_back (0x40E0FF);
+	std::vector<double> win (N);
+	for (size_t i = 0; i < N; ++i)
+		win[i] = 0.5 - 0.5 * std::cos (2 * M_PI * i / N);
+	// row r (0 = top): the band [lo, hi) of the logarithmic axis; the loudest bin in it (the nearest bin if narrower)
+	std::vector<std::pair<size_t, size_t>> rows ((size_t)h);
+	for (int r = 0; r < h; ++r)
+	{
+		int i = h - 1 - r;
+		double lo = info.fromHz * std::pow (ratio, (double)i / h), hi = info.fromHz * std::pow (ratio, (double)(i + 1) / h);
+		size_t k0 = (size_t)std::ceil (lo / binHz), k1 = (size_t)std::floor (hi / binHz);
+		if (k1 < k0)
+			k0 = k1 = (size_t)std::lround (std::sqrt (lo * hi) / binHz);
+		rows[(size_t)r] = {std::min (k0, N / 2), std::min (k1, N / 2)};
+	}
+	std::vector<uint8_t> px ((size_t)w * h, 0);
+	std::vector<std::complex<double>> a (N);
+	std::vector<double> mag (N / 2 + 1);
+	for (int x = 0; x < w; ++x)
+	{
+		if ((x & 31) == 0)
+			cancelPoint (cancelled);
+		long centre = (long)(((double)x + 0.5) * n / w), start = centre - (long)N / 2;
+		for (size_t i = 0; i < N; ++i)
+		{
+			long s = start + (long)i;
+			a[i] = (s >= 0 && s < (long)n ? mono[(size_t)s] : 0.0f) * win[i];
+		}
+		fft (a);
+		for (size_t k = 0; k <= N / 2; ++k)
+			mag[k] = std::norm (a[k]);
+		for (int r = 0; r < h; ++r)
+		{
+			double p = 0;
+			for (size_t k = rows[(size_t)r].first; k <= rows[(size_t)r].second; ++k)
+				p = std::max (p, mag[k]);
+			// a full-scale sine peaks at (N/4)^2 with a Hann window: that is 0 dB
+			double d = 10.0 * std::log10 (std::max (p, kTiny) / ((double)N * N / 16.0));
+			double t = std::clamp ((d - info.floorDb) / (info.topDb - info.floorDb), 0.0, 1.0);
+			px[(size_t)r * w + x] = (uint8_t)std::lround (t * 253);
+		}
+	}
+	const double secs = b.seconds ();
+	for (auto& m : bars)
+		if (secs > 0 && m.at >= 0 && m.at < secs)
+		{
+			int x = std::clamp ((int)(m.at / secs * w), 0, w - 1);
+			for (int y = 0; y < std::min (h, 6); ++y)
+				px[(size_t)y * w + x] = 254;
+		}
+	return png (w, h, px, pal);
+}
+
+//------------------------------------------------------------------------
+// Normal render variation (issue #54)
+//------------------------------------------------------------------------
+namespace {
+
+/** a metric's value in an analysis: a number, or nothing (missing, null = silent or not measurable) */
+std::optional<double> metricValue (const json& an, const MetricDef& d)
+{
+	if (d.pointer.rfind ("band:", 0) == 0)
+	{
+		std::string name = d.pointer.substr (5);
+		if (an.contains ("spectrum") && an["spectrum"].contains ("bands"))
+			for (auto& b : an["spectrum"]["bands"])
+				if (b.value ("band", "") == name && b.contains ("level_db") && b["level_db"].is_number ())
+					return b["level_db"].get<double> ();
+		return std::nullopt;
+	}
+	json::json_pointer p (d.pointer);
+	if (!an.contains (p) || !an[p].is_number ())
+		return std::nullopt;
+	return an[p].get<double> ();
+}
+
+double roundTo (double v, double step)
+{ // by the inverse, so 0.3 prints as 0.3 (30 * 0.01 does not)
+	if (step >= 1)
+		return std::round (v / step) * step;
+	double inv = std::round (1.0 / step);
+	return std::round (v * inv) / inv;
+}
+
+} // namespace
+
+std::vector<MetricDef> variationMetrics (const json& an)
+{
+	std::vector<MetricDef> m = {
+	    {"integrated_lufs", "/loudness/integrated_lufs", "LUFS", 0.1},
+	    {"short_term_max_lufs", "/loudness/short_term_max_lufs", "LUFS", 0.1},
+	    {"momentary_max_lufs", "/loudness/momentary_max_lufs", "LUFS", 0.1},
+	    {"loudness_range_lu", "/loudness/range_lu", "LU", 0.1},
+	    {"peak_dbfs", "/level/peak_dbfs", "dBFS", 0.1},
+	    {"true_peak_dbtp", "/level/true_peak_dbtp", "dBTP", 0.1},
+	    {"rms_dbfs", "/level/rms_dbfs", "dBFS", 0.1},
+	    {"crest_db", "/level/crest_db", "dB", 0.1},
+	    {"stereo_correlation", "/stereo/correlation", "", 0.01},
+	    {"side_to_mid_db", "/stereo/side_to_mid_db", "dB", 0.1},
+	    {"balance_db", "/stereo/balance_db", "dB", 0.1},
+	    {"centroid_hz", "/spectrum/centroid_hz", "Hz", 1},
+	};
+	if (an.contains ("spectrum") && an["spectrum"].contains ("bands"))
+		for (auto& b : an["spectrum"]["bands"])
+			m.push_back ({"band_" + b.value ("band", std::string ("?")) + "_db", "band:" + b.value ("band", std::string ("?")), "dB", 0.1});
+	return m;
+}
+
+json variation (const std::vector<json>& passes, const std::vector<json>& nullTests)
+{
+	json out = {{"passes", passes.size ()}, {"metrics", json::object ()}, {"unavailable", json::object ()}};
+	if (passes.empty ())
+		return out;
+	std::vector<MetricDef> defs;
+	std::set<std::string> seen;
+	for (auto& p : passes)
+		for (auto& d : variationMetrics (p))
+			if (seen.insert (d.name).second)
+				defs.push_back (d);
+	for (auto& d : defs)
+	{
+		json values = json::array ();
+		std::vector<int> missing;
+		double lo = INFINITY, hi = -INFINITY, sum = 0;
+		for (size_t i = 0; i < passes.size (); ++i)
+		{
+			auto v = metricValue (passes[i], d);
+			if (!v)
+			{
+				values.push_back (nullptr);
+				missing.push_back ((int)i + 1);
+				continue;
+			}
+			values.push_back (*v);
+			lo = std::min (lo, *v), hi = std::max (hi, *v), sum += *v;
+		}
+		if (!missing.empty ())
+		{
+			std::string which;
+			for (int k : missing)
+				which += (which.empty () ? "" : ", ") + std::to_string (k);
+			bool none = missing.size () == passes.size ();
+			std::string why = d.name.rfind ("stereo", 0) == 0 || d.name == "side_to_mid_db" || d.name == "balance_db"
+			                      ? "not stereo, or a silent channel"
+			                      : "silent, too short or not measurable";
+			out["unavailable"][d.name] = {{"values", values},
+			                              {"reason", (none ? std::string ("in no pass") : "in pass " + which) + ": " + why}};
+			continue;
+		}
+		size_t k = passes.size ();
+		out["metrics"][d.name] = {{"unit", d.unit},
+		                          {"values", values},
+		                          {"min", lo},
+		                          {"max", hi},
+		                          {"spread", roundTo (hi - lo, d.resolution * 0.1)},
+		                          {"mean", roundTo (sum / k, d.resolution * 0.1)},
+		                          {"resolution", d.resolution}};
+	}
+	if (!nullTests.empty ())
+	{
+		bool identical = true;
+		json diffs = json::array ();
+		for (auto& t : nullTests)
+		{
+			identical = identical && t.value ("identical", false);
+			diffs.push_back (t.contains ("difference_db") ? t["difference_db"] : json (nullptr));
+		}
+		out["null_test"] = {{"identical", identical},
+		                    {"difference_db", diffs},
+		                    {"note", identical ? "Every pass was sample-identical to the first: this passage renders deterministically, so "
+		                                         "a waveform difference after an edit comes from the edit."
+		                                       : "The passes are not sample-identical: this sound varies from render to render (random "
+		                                         "modulation, free-running LFOs, round robin, analogue modelling), so a failing null test "
+		                                         "after an edit is no evidence of the edit."}};
+	}
+	json notes = json::array ();
+	if (passes.size () < 3)
+		notes.push_back ("Fewer than 3 passes: the spread is a lower bound; differences outside it count as insufficient evidence.");
+	notes.push_back ("The spread is what unchanged renders of exactly this range, these tracks and this routing do; another sound, "
+	                 "range or metric needs its own baseline.");
+	out["notes"] = notes;
+	out["enough_passes"] = passes.size () >= 3;
+	return out;
+}
+
+json classify (const json& base, const json& an)
+{
+	const int passes = base.value ("passes", 0);
+	json out = {{"passes", passes}, {"metrics", json::object ()}};
+	json summary = {{"within_spread", json::array ()}, {"larger_than_spread", json::array ()}, {"insufficient", json::array ()}, {"unavailable", json::array ()}};
+	std::map<std::string, MetricDef> defs;
+	for (auto& d : variationMetrics (an))
+		defs[d.name] = d;
+	if (base.contains ("unavailable"))
+		for (auto& [name, v] : base["unavailable"].items ())
+			out["metrics"][name] = {{"verdict", "unavailable"}, {"why", "not measured in the baseline: " + v.value ("reason", std::string ())}},
+			summary["unavailable"].push_back (name);
+	if (base.contains ("metrics"))
+		for (auto& [name, m] : base["metrics"].items ())
+		{
+			auto d = defs.find (name);
+			std::optional<double> v;
+			if (d != defs.end ())
+				v = metricValue (an, d->second);
+			if (!v)
+			{
+				out["metrics"][name] = {{"verdict", "unavailable"}, {"why", "not measured in the new render (silent, too short, mono or other bands)"}};
+				summary["unavailable"].push_back (name);
+				continue;
+			}
+			const double lo = m["min"], hi = m["max"], spread = m["spread"], res = m.value ("resolution", 0.1);
+			double outside = *v < lo - res ? lo - *v : (*v > hi + res ? *v - hi : 0.0);
+			std::string verdict;
+			if (outside == 0.0)
+				verdict = "within_spread";
+			else if (passes >= 3 && outside > std::max (spread, res) + 1e-9)
+				verdict = "larger_than_spread";
+			else
+				verdict = "insufficient";
+			const double mean = m.value ("mean", (lo + hi) / 2);
+			out["metrics"][name] = {{"value", *v},
+			                        {"change_from_mean", roundTo (*v - mean, res * 0.1)},
+			                        {"baseline_min", lo},
+			                        {"baseline_max", hi},
+			                        {"spread", spread},
+			                        {"verdict", verdict}};
+			summary[verdict].push_back (name);
+		}
+	out["summary"] = summary;
+	json notes = json::array ();
+	if (passes < 3)
+		notes.push_back ("The baseline has fewer than 3 passes: a value outside it is insufficient evidence, not a measured change.");
+	notes.push_back ("larger_than_spread means the measurement very likely changed beyond normal render variation; it does not say "
+	                 "whether the result sounds better.");
+	if (base.contains ("null_test") && !base["null_test"].value ("identical", true))
+		notes.push_back ("This sound is not sample-identical from render to render: a failing null test (difference_db) says nothing "
+		                 "about the edit.");
+	out["notes"] = notes;
+	return out;
 }
 
 } // namespace CubaseMcp::Audio

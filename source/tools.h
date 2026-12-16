@@ -21,6 +21,9 @@ struct Result
 	bool isError = false;       // tool ran but failed (result with isError: true)
 	nlohmann::json structured;  // structuredContent (object) on success
 	std::string text;           // text content
+	/** further content blocks: {"type": "image"|"audio", "data": base64, "mimeType"}; only on explicit request
+	 *  (preview_audio media: true), never in events, history or diagnostics */
+	std::vector<nlohmann::json> media;
 };
 
 /** What the transport offers a running tool call: progress reports and a cancel flag. */
