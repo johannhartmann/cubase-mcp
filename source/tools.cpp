@@ -1445,7 +1445,7 @@ static json measureVariation (const json& a)
 			throwIfCancelled ();
 		}
 		// renders of this server carry their passage: when every file agrees, the baseline is bound to it
-		bool all = std::all_of (keys.begin (), keys.end (), [] (auto& k) { return k.has_value (); });
+		bool all = std::all_of (keys.begin (), keys.end (), [] (auto& k) { return k.has_value () && (!k->project.empty () || !k->projectName.empty ()); });
 		if (all)
 		{
 			bound = true;
@@ -1458,7 +1458,7 @@ static json measureVariation (const json& a)
 				invalid = "the files are renders of different projects, ranges or tracks";
 		}
 		else
-			fileNote = "files only: not every file has render metadata (project, range, tracks), so the baseline is not tied to a passage; "
+			fileNote = "files only: not every file has render metadata naming its project, range and tracks, so the baseline is not tied to a passage; "
 			           "make sure later renders cover the same passage";
 	}
 	else
@@ -1872,6 +1872,18 @@ static std::string takeLetter (int k)
 static bool mergeAuditionChoices (json& all)
 {
 	bool changed = false;
+	{ // choices for auditions no longer kept: nothing can take them, so they go
+		std::set<std::string> kept;
+		for (auto& rec : all)
+			kept.insert (rec.value ("id", std::string ()) + ".json");
+		std::error_code ec;
+		for (auto& e : std::filesystem::directory_iterator (auditionChoicesDir (), ec))
+			if (e.path ().extension () == ".json" && !kept.count (e.path ().filename ().string ()))
+			{
+				std::error_code ignore;
+				std::filesystem::remove (e.path (), ignore);
+			}
+	}
 	for (auto& rec : all)
 	{
 		const std::string id = rec.value ("id", "");
@@ -7244,7 +7256,7 @@ t.push_back ({"list_presets",
 	              "kind dip (default): lower one track by 'amount' dB (default -2, -0.5 to -12) only in the passage with "
 	              "volume automation (one undo step; the lane is kept outside the range). kind eq_cut: a cut of 'amount' "
 	              "(default -3) at freq_hz (or the centre of 'band') on a channel EQ band, Parametric II, Q 1.4: a band "
-	              "that is off; when all are on, the one doing least (smallest gain), or eq_band. A band in use is taken "
+	              "that is off; when all are on, the one doing least (smallest gain, bands 2 and 3 first, never a pass, cut or notch filter), or eq_band. A band in use is taken "
 	              "over for the experiment: the preview says so and shows its setting, which revert_changes puts back "
 	              "exactly. It changes the WHOLE track, so without confirm_whole_track: true it only "
 	              "returns a preview and changes nothing. The answer has a loop to listen to and how to decide: keep it "
@@ -8284,9 +8296,18 @@ static json channelEqExact (const json& track)
 	return checked (P::getChannelStrip ({{"track", track}, {"params", false}, {"_exact", true}})).value ("eq", json::object ());
 }
 
+/** a band type that removes a range (high or low pass, cut, notch): taking it over would lose far more than a
+ *  bell, and its gain says nothing about what it does */
+static bool eqFilterBand (const json& b)
+{
+	std::string t = lower (b.value ("type", std::string ()));
+	return t.find ("pass") != std::string::npos || t.find ("cut") != std::string::npos || t.find ("notch") != std::string::npos;
+}
+
 /** the band an eq_cut experiment takes: one that is off first (2 and 3, the parametric middle, then 1 and 4); when
- *  all four are on, the one that does least now (smallest |gain|, the middle bands first on a tie). Its old setting is
- *  put back exactly by the recovery. 0 = no band (a malformed EQ read). */
+ *  all four are on, the one that does least now (smallest |gain|) among the middle bands, then among 1 and 4 (which
+ *  may not offer Parametric II); never a pass, cut or notch filter. Its old setting is put back exactly by the
+ *  recovery. 0 = none can be taken. */
 static int eqCutBand (const json& eq, bool* occupied)
 {
 	const json bands = eq.value ("bands", json::array ());
@@ -8294,17 +8315,24 @@ static int eqCutBand (const json& eq, bool* occupied)
 	for (int n : {2, 3, 1, 4})
 		if (auto b = findIn (bands, "band", n); b && !b->value ("on", true))
 			return n;
-	int best = 0;
-	double least = 1e9;
-	for (int n : {2, 3, 1, 4})
-		if (auto b = findIn (bands, "band", n))
+	for (auto group : {std::vector<int> {2, 3}, std::vector<int> {1, 4}})
+	{
+		int best = 0;
+		double least = 1e9;
+		for (int n : group)
+			if (auto b = findIn (bands, "band", n); b && !eqFilterBand (*b))
+			{
+				double g = std::fabs (b->value ("gain_db", 0.0));
+				if (g < least - 1e-9)
+					least = g, best = n;
+			}
+		if (best)
 		{
-			double g = std::fabs (b->value ("gain_db", 0.0));
-			if (g < least - 1e-9)
-				least = g, best = n;
+			*occupied = true;
+			return best;
 		}
-	*occupied = best != 0;
-	return best;
+	}
+	return 0;
 }
 
 constexpr double kExperimentQ = 1.4; // about one octave: wide enough to be heard as tone, narrow enough to stay in the band
@@ -8354,11 +8382,15 @@ static json tryMixExperiment (const json& a)
 			if (eqBand < 1 || eqBand > 4 || !findIn (eqBefore.value ("bands", json::array ()), "band", eqBand))
 				throw std::runtime_error ("eq_band: 1 to 4, a band of the channel EQ. Nothing was changed");
 			occupied = findIn (eqBefore["bands"], "band", eqBand)->value ("on", false);
+			if (occupied && eqFilterBand (*findIn (eqBefore["bands"], "band", eqBand)))
+				throw std::runtime_error ("eq_band " + std::to_string (eqBand) + " is a " + findIn (eqBefore["bands"], "band", eqBand)->value ("type", std::string ("filter")) +
+				                          " in use: the experiment does not take over a pass, cut or notch filter. Nothing was changed");
 		}
 		else
 			eqBand = eqCutBand (eqBefore, &occupied);
 		if (!eqBand)
-			throw std::runtime_error ("the channel EQ of this track could not be read. Nothing was changed");
+			throw std::runtime_error ("no band of this track's channel EQ can be used: every band is on and is a pass, cut or notch filter "
+			                          "(or the EQ could not be read). Nothing was changed; try kind dip");
 		oldBand = *findIn (eqBefore["bands"], "band", eqBand);
 		change = {{"band", eqBand}, {"on", true}, {"type", "Parametric II"}, {"freq_hz", freq}, {"gain_db", amount}, {"q", kExperimentQ}};
 		json shownOld = oldBand;
@@ -8473,7 +8505,7 @@ static json tryMixExperiment (const json& a)
 	            {"listen", listenLoop (tm, a["from"], a["to"], 1, 1)},
 	            {"decide", {{"keep", kind == "dip" ? "nothing to do: the dip stays" : "nothing to do: the EQ band stays on"},
 	                        {"discard", kind == "dip" ? "revert_changes with this answer's change_set: the volume lane goes back as it was (inside begin_changes that is the whole named set)"
-	                                                  : "revert_changes with this answer's change_set: the EQ band goes back to how it was (off, with its old values); "
+	                                                  : "revert_changes with this answer's change_set: the EQ band goes back exactly as it was before the experiment; "
 	                                                    "if the band was changed by hand since, the revert reports a conflict and keeps it"}}},
 	            {"limits", limits}};
 	if (kind == "dip")
