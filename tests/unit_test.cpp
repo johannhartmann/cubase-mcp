@@ -796,6 +796,15 @@ static void listening ()
 	check ("watch: still moving between two reads", L::motion (pb, ps) == L::Motion::Moving && L::motion (ps, ps) == L::Motion::Settled);
 	json other = {{"params", {{{"index", 0}, {"name", "Drive"}, {"value", "0"}, {"normalized", 0}}}}};
 	check ("watch: a replaced plug-in is not the same plug-in", !L::samePlugin (pb, L::paramsOf (other)) && L::samePlugin (pb, ps));
+	json metered = before;
+	metered["params"].push_back ({{"index", 2}, {"name", "OutVu Max"}, {"value", "-18.9"}, {"normalized", 0.11}, {"read_only", true}});
+	json playing = metered;
+	playing["params"][2]["value"] = "-6.0", playing["params"][2]["normalized"] = 0.5;
+	check ("watch: a meter (read-only parameter) is not watched, so playback is no change",
+	       L::paramsOf (metered).size () == 2 && L::paramChanges (L::paramsOf (metered), L::paramsOf (playing))["count"] == 0);
+	json shown = before;
+	shown["params"].push_back ({{"index", 2}, {"name", "Show Spectrum"}, {"value", "Off"}, {"normalized", 0}, {"display_only", true}});
+	check ("watch: a display switch (Show Spectrum) is not watched", L::paramsOf (shown).size () == 2);
 	// issue #51: auditions
 	std::vector<L::Take> t = {{"a", -14.0, -1.0, 8, 48000, 2}, {"b", -11.0, 0.5, 8, 48000, 2}, {"c", -16.5, -3.0, 8, 48000, 2}};
 	auto m = L::matchLevels (t);

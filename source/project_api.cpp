@@ -3536,6 +3536,16 @@ bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readO
 
 struct Param { int index; void* value; std::string title, units; bool readOnly = false; int64_t id = -1; int32 steps = 0; };
 
+/** A parameter that only changes what the plug-in's window shows, not the sound (the channel EQ's "Show Spectrum"):
+ *  writable, so not read-only, but no change of the mix either. Plug-ins mark such parameters only by name. */
+static bool displayOnly (const std::string& title)
+{
+	std::string t = title;
+	for (auto& c : t)
+		c = (char)tolower ((unsigned char)c);
+	return t.rfind ("show ", 0) == 0 || t.find ("spectrum") != std::string::npos || t.rfind ("display", 0) == 0;
+}
+
 /** the first pointer field (of the first 'count' words) whose object's RTTI class is 'cls' or ends with it */
 static void* fieldOfClass (const void* obj, const char* cls, int count)
 {
@@ -3607,6 +3617,8 @@ json paramJson (const Param& p)
 		j["units"] = p.units;
 	if (p.readOnly)
 		j["read_only"] = true; // a meter or display: the plug-in sets it, a write has no effect
+	else if (displayOnly (p.title))
+		j["display_only"] = true; // changes the plug-in window, not the sound
 	if (p.id >= 0)
 		j["param_id"] = p.id;
 	return j;
@@ -4751,12 +4763,14 @@ json channelState ()
 				void* et = effectType (ctl, n, "strips");
 				if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
 					continue;
+				if (menuEntries (et).empty ())
+					continue; // the fixed EQ position: the channel EQ, reported once under "eq" (its "Show Spectrum" is display only)
 				json m = {{"slot", n}, {"module", valueString (et)}};
 				if (void* b = lookupValue (ctl, slotValue ("strips", n, "bypass"), nullptr))
 					m["bypass"] = switchedOn (b);
 				json ps = json::object ();
 				for (auto& p : paramsOf (ctl, n, "strips"))
-					if (!p.readOnly && !p.title.empty ())
+					if (!p.readOnly && !p.title.empty () && !displayOnly (p.title)) // a display switch is no mix change
 						ps[p.title] = valueString (p.value);
 				m["params"] = ps;
 				strip.push_back (m);

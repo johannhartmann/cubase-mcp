@@ -134,7 +134,8 @@ checkout: README, Quick start).
   one insert plug-in; `check` reads them twice without rendering (changed values in the plug-in's units, settled or
   still moving, changes during playback not attributed to the user, a replaced plug-in), `capture` renders the same
   range again and compares at matched loudness with an optional baseline. Never reverts; another project stops it
-  (issue #64).
+  (issue #64). Meters and other read-only parameters (DJ-Eq's OutVu) and display switches are not watched: they
+  move with playback or change only the plug-in window.
 - `get_plugin_params`, `set_plugin_params` and `watch_sound` take `slot: "instrument"`: the parameters of the instrument of an instrument track, read, written (with a restore) and watched like an insert plug-in's (issue #64).
 - `audition_takes`: 2 to 8 existing renders of one passage bound to their revisions, level-matched by turning
   down (never up), blind by default (shuffled once, names and metrics hidden until `reveal`), votes with feedback
@@ -173,7 +174,9 @@ checkout: README, Quick start).
 - What happened in Cubase between two calls ([docs/events.md](docs/events.md)): `project.edited` (by the user in
   Cubase's window, with the tracks touched and the change sets that may conflict, or by another MCP client),
   `project.opened`, `project.closed`, `selection.changed`, `render.finished`. Edits by the user are detected from
-  Cubase's own change notification; a client's edits are never taken for the user's.
+  Cubase's own change notification; a client's edits are never taken for the user's. A change of the channel EQ is
+  reported once, as an EQ band, not again as a parameter of the channel strip's EQ position, and its "Show Spectrum"
+  display switch is no mixer change.
 - `mixer.changed` (faders, pan, mute, solo, inserts, sends, the channel EQ and the channel strip modules with their
   parameters changed by hand), `transport.started` / `transport.stopped` (by the user
   or a client), and the feature `events` in `diagnostics`.

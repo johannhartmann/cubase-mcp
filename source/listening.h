@@ -277,6 +277,8 @@ inline std::vector<Param> paramsOf (const nlohmann::json& r)
 		return out;
 	for (auto& p : r["params"])
 	{
+		if (p.value ("read_only", false) || p.value ("display_only", false))
+			continue; // a meter (DJ-Eq's OutVu) moves with the audio; a display switch does not change the sound
 		Param x;
 		x.index = p.value ("index", 0);
 		x.name = p.value ("name", std::string ());
