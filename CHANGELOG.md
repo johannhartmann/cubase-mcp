@@ -173,6 +173,24 @@ A review of what the tools answer and do (not whether they hold up) found these,
   the set's changes (A1, B, A2) made the undo take B back and leave A1 while reporting complete. Such a set is now
   taken back by deleting what it wrote. A revert preview (no `confirm`) changes nothing: an open set stays open and
   the client's next call still joins it (`set_open` in the preview); only a confirmed revert closes it.
+- Selective revert (issue #23): a note the set wrote is deleted only if it is still exactly as written, also when
+  Cubase kept its id through a later velocity or position edit; ambiguous matches (the same note twice) stay. A
+  part or a track the set created is removed only when nothing is left in it after the cleanup (no later notes,
+  controller events or parts). What was left in place is reported as a `conflict` with the reason, and such a
+  revert is not `complete`.
+- Revert and the history limit (issue #25): when a set's oldest changes have left the history (it keeps the last
+  500), `list_changes` marks the set (`missing_from_history`, `recovery_incomplete`), the plan names the gap, no
+  native undo runs across it, and the revert is never reported complete.
+- MIDI selections in `analyze_timing` and `transfer_groove` (issue #26): an explicit `notes` list is exactly that
+  selection in the analysis, the dry run and the edit (`analyze_timing` ignored it); `notes: []` is refused instead
+  of meaning the whole track; one stale id refuses the call; a track name two tracks share is refused (naming
+  both ids) instead of taking the first.
+- `run_command` with `in: "project"` (issue #29): runs nothing when Cubase's main thread does not answer or the
+  project window is not unique; the window must end with " - <project name>" ("Song" no longer matches "Song
+  Alt"), and the key window is checked again in the same main-thread turn as the dispatch, so a focus change in
+  between cannot redirect the command.
+- `render.finished` (issue #35) is announced only for calls that rendered; `compare_reference` of an existing
+  `file` only reads it and announces nothing.
 - Documentation (issue #42): the tool reference no longer claims that every destructive tool is undoable in Cubase;
   it points to the result's `recovery` field and gives an example of each kind. README and server instructions say
   when a revert uses Cubase's undo and when it is selective, partial, or deletes edited notes (issue #23). The
@@ -215,6 +233,9 @@ A review of what the tools answer and do (not whether they hold up) found these,
 ### Contributing
 - [CONTRIBUTING.md](CONTRIBUTING.md), issue forms for regressions, Cubase version reports and musical feature
   requests, [SECURITY.md](SECURITY.md).
+- Portable tests (issue #46): `tests/portable` builds the musical analysis test and a unit test of the
+  host-independent logic (note selection, track references, project window choice) with any C++17 compiler, without
+  the VST3 SDK, Apple frameworks or Cubase; CI runs them on Linux.
 
 ### Tested with
 - Cubase Pro 16.0.5, macOS 27 on Apple silicon.

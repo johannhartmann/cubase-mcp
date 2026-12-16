@@ -15,6 +15,17 @@ defaults:
     shell: bash
 
 jobs:
+  portable:
+    # host-independent logic with any C++17 compiler: no VST3 SDK, no Apple frameworks, no Cubase (tests/portable)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5 # no submodules: the SDK is not needed
+      - name: Build and run the portable tests
+        run: |
+          cmake -S tests/portable -B build-portable -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-portable -j 4
+          ctest --test-dir build-portable --output-on-failure
+
   build-and-test:
     runs-on: macos-15 # Apple silicon
     steps:

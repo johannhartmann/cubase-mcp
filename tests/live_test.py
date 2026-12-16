@@ -563,6 +563,11 @@ def main():
                 report(False, f"selection: {what} is refused")
             except ToolError as e:
                 report("Nothing was changed" in str(e), f"selection: {what} is refused, the edit is not widened", str(e)[:100])
+        # issue #29: in: project acts in exactly that project's project window, checked at the moment of dispatch
+        pname = tool("cubase_status").get("project", {}).get("name") or tool("project_overview").get("project", {}).get("name", "")
+        r = tool("run_command", {"category": "Edit", "name": "Select None", "in": "project"})
+        report(pname and r.get("window", "").endswith(" - " + pname) and "Pool" not in r.get("window", ""),
+               "run_command in: project acts in the project window (verified at dispatch)", f"{r.get('window')} / {pname}")
     step("selection", selection)
 
     def summary():
@@ -647,6 +652,26 @@ def main():
         tool("undo", {"steps": 1})
         offs = sorted(round(n["start"] % 0.5, 3) for p in tool("get_notes", {"track": B})["parts"] for n in p["notes"])
         report(offs.count(0.25) == 8, "groove: undo puts the bass back", json.dumps(offs))
+        # issue #26: an explicit selection is exactly that selection, in the analysis, the dry run and the edit
+        bnotes = sorted((n for p in tool("get_notes", {"track": B})["parts"] for n in p["notes"]), key=lambda n: n["start"])
+        late = [n["id"] for n in bnotes if round(n["start"] % 0.5, 3) == 0.25]
+        err, text = tool_error("analyze_timing", {"track": B, "notes": []})
+        report(err and "selects no notes" in text, "timing: notes [] is refused, not the whole track", text[:120])
+        err, text = tool_error("transfer_groove", {"track": B, "source": D, "source_pitches": [42], "notes": [], "dry_run": True})
+        report(err and "selects no notes" in text, "groove: notes [] is refused, not the whole track", text[:120])
+        t4 = tool("analyze_timing", {"track": B, "notes": late[:4]})
+        report(t4.get("hits") == 4, "timing: four selected notes are four hits", json.dumps(t4)[:200])
+        d4 = tool("transfer_groove", {"track": B, "source": D, "source_pitches": [42], "notes": late[:4], "dry_run": True})
+        report(d4["changed"] == 4, "groove: dry run of four selected notes moves four", f"{d4['changed']}")
+        before4 = {n["id"]: (n["start"], n["velocity"]) for n in bnotes}
+        a4 = tool("transfer_groove", {"track": B, "source": D, "source_pitches": [42], "notes": late[:4]})
+        after4 = {n["id"]: (n["start"], n["velocity"]) for p in tool("get_notes", {"track": B})["parts"] for n in p["notes"]}
+        moved = {i for i in before4 if before4[i] != after4.get(i)}
+        report(a4["changed"] == 4 and moved == set(late[:4]), "groove: exactly the four selected notes moved, all others identical",
+               json.dumps(sorted(moved)))
+        tool("undo", {"steps": 1})
+        err, text = tool_error("transfer_groove", {"track": B, "source": D, "source_pitches": [42], "notes": late[:2] + ["note_stale"], "dry_run": True})
+        report(err and "1 of the 3" in text, "groove: a stale id among valid ones refuses the call", text[:150])
         for name in (K, D, B):
             tid = next(x["id"] for x in tool("project_overview")["tracks"] if x["name"] == name)
             tool("update_track", {"track": tid, "delete": True})
@@ -765,6 +790,54 @@ def main():
             ids = [n["id"] for n in q["notes"] if n["pitch"] == 72]
             if ids:
                 tool("edit_notes", {"delete": ids})
+        # issue #23: a selective revert deletes only what is still exactly as the set wrote it, and a track it added
+        # only when nothing is left on it; each case alone, all together, and the positive case
+        def sel_case(label, velocity=False, extra_note=False, cc=False):
+            name = PREFIX + "Sel" + label
+            cs = tool("begin_changes", {"name": "LiveTest selective " + label})["change_set"]
+            tr = tool("add_track", {"type": "midi", "name": name})["id"]
+            created.append(tr)
+            w = tool("write_notes", {"track": tr, "start": 1, "notes": [{"pitch": 60, "length": 1, "velocity": 90}]})
+            tool("end_changes")
+            nid = w["note_ids"][0]
+            if velocity:
+                tool("edit_notes", {"changes": [{"id": nid, "velocity": 75}]}, client=other)
+            if extra_note:
+                tool("write_notes", {"track": tr, "start": 1, "mode": "add", "notes": [{"pitch": 64, "start": 1, "length": 1}]}, client=other)
+            if cc:
+                tool("write_controllers", {"track": tr, "start": 1, "events": [{"type": "cc", "controller": 1, "start": 0.5, "value": 90}]}, client=other)
+            if not (velocity or extra_note or cc):  # another client's undo step on top, so the revert is selective
+                tool("write_notes", {"track": Y, "start": 6, "notes": [{"pitch": 73, "length": 1}]}, client=other)
+            r = tool("revert_changes", {"change_set": cs, "confirm": True})
+            left = [t for t in tool("project_overview")["tracks"] if t["id"] == tr]
+            notes = [n for p in tool("get_notes", {"track": tr})["parts"] for n in p["notes"]] if left else []
+            return r, left, notes, tr
+        for label, kw in (("Vel", {"velocity": True}), ("Note", {"extra_note": True}), ("CC", {"cc": True}),
+                          ("All", {"velocity": True, "extra_note": True, "cc": True})):
+            r, left, notes, tr = sel_case(label, **kw)
+            conflicts = [p for p in r["plan"] if p["status"] == "conflict"]
+            ok = not r["complete"] and left and conflicts
+            if kw.get("velocity"):
+                ok = ok and any(n["pitch"] == 60 and n["velocity"] == 75 for n in notes)
+            if kw.get("extra_note"):
+                ok = ok and any(n["pitch"] == 64 for n in notes)
+            if kw.get("cc"):
+                ok = ok and tool("get_controllers", {"track": tr}).get("count", len(tool("get_controllers", {"track": tr}).get("events", []))) >= 1
+            report(ok, f"selective revert ({label}): later edits survive with their track, reported as a conflict, not complete",
+                   json.dumps({"complete": r["complete"], "conflicts": [c.get("why", "")[:120] for c in conflicts], "notes": [(n["pitch"], n["velocity"]) for n in notes]})[:400])
+            if left:
+                tool("update_track", {"track": tr, "delete": True})
+            created.remove(tr)
+        r, left, notes, tr = sel_case("Clean")
+        report(r["complete"] and not left, "selective revert of unchanged material removes the note, its part and the track",
+               json.dumps({"complete": r["complete"], "plan": r["plan"]})[:300])
+        if left:
+            tool("update_track", {"track": tr, "delete": True})
+        created.remove(tr)
+        for q in tool("get_notes", {"track": Y})["parts"]:
+            ids = [n["id"] for n in q["notes"] if n["pitch"] == 73]
+            if ids:
+                tool("edit_notes", {"delete": ids})
         # an automation lane a call creates has no undo step of its own: the revert removes it once it is empty,
         # as its own undo step (undo brings the lane back); remove_lane takes a lane with its points
         Z = PREFIX + "Lane"
@@ -830,6 +903,15 @@ def main():
         report(any(t == "project.edited" and not u for t, u in kinds) and not any(u for t, u in kinds if t == "project.edited"),
                "another client's edits reach the next result, none of them as the user's", json.dumps([x["summary"] for x in since])[:400])
         report(any(t == "render.finished" for t, _ in kinds), "a render by another client is announced", json.dumps(kinds))
+        # issue #35: a compare_reference that renders the project is announced, one that reads an existing file is not
+        mixfile = tool("export_mix", {"from": 1, "to": 2}, client=watcher)["file"]
+        tool("cubase_status")
+        tool("compare_reference", {"from": 1, "to": 2, "reference": mixfile})
+        tool("compare_reference", {"file": mixfile, "reference": mixfile})
+        time.sleep(1)
+        seen = [x for x in tool("cubase_status", client=watcher).get("since_your_last_call", {}).get("events", []) if x["type"] == "render.finished"]
+        report([x.get("tool") for x in seen] == ["compare_reference"] and seen[0].get("file") != mixfile,
+               "compare_reference: a render is announced, reading an existing file is not", json.dumps(seen)[:300])
         mine = tool("cubase_status").get("since_your_last_call", {}).get("events", [])
         report(not any(x["type"] == "project.edited" and x["by"] != "user" and "Events" in x["summary"] for x in mine),
                "a client is not told about its own edits", json.dumps([x["summary"] for x in mine])[:200])
@@ -1340,6 +1422,49 @@ def main():
         c = tool("list_commands", {"filter": "Start"})
         report(len(c.get("commands", [])) > 0, "list_commands", f"{len(c.get('commands', []))} matches")
     step("commands", commands)
+
+    # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
+    def history_gap():
+        H = PREFIX + "Gap"
+        h = tool("add_track", {"type": "audio", "name": H})["id"]
+        created.append(h)
+        v0 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+
+        def edits(name, n):
+            cs = tool("begin_changes", {"name": name})["change_set"]
+            for i in range(n):
+                tool("set_mixer", {"track": h, "volume_db": round(-20 + (i % 40) * 0.25, 2)})
+            tool("end_changes")
+            return cs
+        old = edits("LiveTest gap: old", 1)
+        big = edits("LiveTest gap: 501", 501)
+        lc = {c["change_set"]: c for c in tool("list_changes", {"limit": 50})["change_sets"]}
+        report(lc.get(old, {}).get("missing_from_history") == 1 and lc.get(big, {}).get("missing_from_history") == 1,
+               "list_changes marks sets whose oldest changes left the history", json.dumps({k: lc.get(k, {}).get("missing_from_history") for k in (old, big)}))
+        p_old = tool("revert_changes", {"change_set": old})
+        report([x["status"] for x in p_old["plan"]] == ["unsupported"] and "history" in p_old["plan"][0].get("why", ""),
+               "a set whose every change expired: the preview says so, nothing to do", json.dumps(p_old["plan"])[:200])
+        p_big = tool("revert_changes", {"change_set": big})
+        report(any(x["status"] == "unsupported" and "500" in x.get("why", "") for x in p_big["plan"]),
+               "501 changes: the preview names the missing one", json.dumps(p_big["plan"][-1])[:200])
+        r_big = tool("revert_changes", {"change_set": big, "confirm": True}, timeout=600)
+        v1 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+        report(r_big["complete"] is False and abs(v1 - (-20)) < 0.05,
+               "501 changes: reverted as far as the history reaches (the first edit stays), not reported complete",
+               json.dumps({"complete": r_big["complete"], "volume_db": v1}))
+        r_old = tool("revert_changes", {"change_set": old, "confirm": True})
+        report(r_old["complete"] is False, "a set whose every change expired is never reported reverted", json.dumps(r_old)[:200])
+        tool("set_mixer", {"track": h, "volume_db": v0})
+        full = edits("LiveTest gap: 500", 500)
+        report("missing_from_history" not in {c["change_set"]: c for c in tool("list_changes", {"limit": 5})["change_sets"]}.get(full, {}),
+               "500 changes all stay in the history")
+        r_full = tool("revert_changes", {"change_set": full, "confirm": True}, timeout=600)
+        v2 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+        report(r_full["complete"] is True and abs(v2 - v0) < 0.05, "500 changes: reverted completely, the volume is back",
+               json.dumps({"complete": r_full["complete"], "volume_db": v2, "v0": v0}))
+        tool("update_track", {"track": h, "delete": True})
+        created.remove(h)
+    step("history_gap", history_gap)
 
     report(isinstance(tool("project_overview").get("tracks"), list), "project_overview")
 

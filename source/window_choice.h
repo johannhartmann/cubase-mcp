@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Johann-Peter Hartmann
+// Which window is a project's project window: pure logic, no Cocoa (tested in tests/unit_test.cpp).
+#pragma once
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace CubaseMcp::WindowChoice {
+
+struct Candidate
+{
+	long number = 0;
+	std::string title, cls;
+	bool visible = false;
+};
+
+/** Of the visible document windows whose title is the project name or ends with " - <name>" ("Song" does not match
+ *  "Song Alt"), the one created first (the project window opens before the Pool, editors and the mixer; window
+ *  numbers grow). Language independent: only the name and the " - " separator are compared. 0 if none, or if two
+ *  windows look alike (same text before the name: two open projects of that name); 'why' then says so. */
+inline long projectWindow (const std::vector<Candidate>& windows, const std::string& projectName, std::string* why = nullptr)
+{
+	auto say = [&] (const std::string& s) {
+		if (why)
+			*why = s;
+		return 0L;
+	};
+	if (projectName.empty ())
+		return say ("no project is open");
+	const std::string suffix = " - " + projectName;
+	struct Match { long number; std::string prefix; };
+	std::vector<Match> m;
+	for (auto& w : windows)
+	{
+		if (!w.visible || w.cls.find ("DocumentWindow") == std::string::npos)
+			continue;
+		if (w.title == projectName)
+			m.push_back ({w.number, ""});
+		else if (w.title.size () > suffix.size () && w.title.compare (w.title.size () - suffix.size (), suffix.size (), suffix) == 0)
+			m.push_back ({w.number, w.title.substr (0, w.title.size () - suffix.size ())});
+	}
+	if (m.empty ())
+		return say ("the project window of '" + projectName + "' was not found");
+	auto first = std::min_element (m.begin (), m.end (), [] (const Match& a, const Match& b) { return a.number < b.number; });
+	for (auto& x : m)
+		if (x.number != first->number && x.prefix == first->prefix)
+			return say ("two open windows look like the project window of '" + projectName +
+			            "' (two projects of that name are open?): bring the right one to the front and use in: 'focused'");
+	return first->number;
+}
+
+} // namespace CubaseMcp::WindowChoice

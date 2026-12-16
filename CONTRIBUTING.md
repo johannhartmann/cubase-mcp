@@ -20,8 +20,25 @@ git clone --recurse-submodules https://github.com/johannhartmann/cubase-mcp.git
 cd cubase-mcp && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
 ```
 
-This builds the extension (`build/VST3/Release/CubaseMCP.vst3`), the stdio bridge, the test host, the ABI test and
-the music analysis test (`build/bin/Release/`).
+This builds the extension (`build/VST3/Release/CubaseMCP.vst3`), the stdio bridge, the test host, the ABI test,
+the music analysis test and the unit test (`build/bin/Release/`).
+
+## Without a Mac: the portable tests
+
+The musical analysis and the host-independent logic of the server (which notes a call selects, track references,
+window choice) build with any C++17 compiler and CMake, on Linux or Windows too, without the VST3 SDK submodule,
+Apple frameworks or Cubase:
+
+```bash
+git clone https://github.com/johannhartmann/cubase-mcp.git && cd cubase-mcp
+```
+
+```bash
+cmake -S tests/portable -B build-portable && cmake --build build-portable && ctest --test-dir build-portable --output-on-failure
+```
+
+CI runs them on Linux. New regressions of logic that does not need Cubase belong there: put the logic in a header or
+source file without Cubase or Apple dependencies (like `source/note_selection.h`) and test it in `tests/unit_test.cpp`.
 
 ## Tests that need no Cubase
 
@@ -38,6 +55,7 @@ It runs, against a test host on port 7799 (third argument to change it), and wri
 | `tests/audio_test.py` | `analyze_audio` against reference signals it generates itself (EBU Tech 3341/3342 loudness, true peak, file formats, spectrum, comparison); there are no binary fixtures |
 | `tests/scratch_guard_test.py` | the check that refuses to run the live tests on anything but a disposable scratch project |
 | `cubase-mcp-music-test` | chord, key, percussion and groove analysis on constructed note lists (inversions, relative keys, modulation, swing, missing beats) |
+| `cubase-mcp-unit-test` | host-independent logic of the server: which notes a call selects (an empty list never means all, stale ids refuse the call), track references (shared names refused), which window is a project's project window |
 | `tests/stdio_test.py` | the stdio bridge in both protocol eras and with no server running |
 | `tests/access_test.py` | access modes from `access.json` (own test host with a temporary HOME, port + 1): every mode, consent in assist, per-client prefixes, pause, a broken file or values of the wrong type, HTTP and stdio |
 | `tests/events_test.py` | events (own test host with a temporary HOME, port + 2): `since_your_last_call`, `get_events`, `wait_for_event`, the Events extension (`events/list`, `events/poll`, `events/stream` with replay, heartbeat, pause), cursors, filters, the stdio bridge |

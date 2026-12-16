@@ -44,7 +44,10 @@ nlohmann::json watch (const std::string& handle, bool on);
 nlohmann::json events (int limit);
 
 /** Execute (or only check) a Cubase key command, e.g. ("Edit", "Split At Cursor"). */
-nlohmann::json command (const std::string& category, const std::string& name, bool checkOnly);
+/** 'precondition' runs on the main thread right before the dispatch, in the same main-thread turn; a non-empty
+ *  answer stops the command (result {"error": answer}) so nothing can change the target in between. */
+nlohmann::json command (const std::string& category, const std::string& name, bool checkOnly,
+                        const std::function<std::string ()>& precondition = {});
 /** Key command names from the user's Key Commands.xml (filter: substring, case-insensitive). */
 nlohmann::json listCommands (const std::string& filter, int limit);
 

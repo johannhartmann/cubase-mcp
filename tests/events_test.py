@@ -157,6 +157,26 @@ try:
     emit("render.finished", {"tool": "export_mix", "file": "/tmp/x.wav", "summary": "ev-d rendered 9-17 (export_mix)"}, origin="ev-d 1")
     _, _, g3 = tool("get_events", {"cursor": cur, "types": ["render.finished"]}, client="ev-c")
     report([e["type"] for e in g3["events"]] == ["render.finished"] and g3["events"][0]["file"] == "/tmp/x.wav", "get_events: by type after a cursor")
+    # issue #35: compare_reference with 'file' only reads two existing files: no render.finished
+    import math, struct, wave
+    wavs = []
+    for i, f in enumerate((440.0, 660.0)):
+        path = os.path.join(tempfile.gettempdir(), f"cubase-mcp-events-{os.getpid()}-{i}.wav")
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(b"".join(struct.pack("<hh", v, v) for v in
+                                   (int(8000 * math.sin(2 * math.pi * f * n / 44100)) for n in range(44100))))
+        wavs.append(path)
+    _, _, before = tool("get_events", {"cursor": g3["cursor"], "types": ["render.finished"]}, client="ev-c")
+    err, text, cr = tool("compare_reference", {"file": wavs[0], "reference": wavs[1]}, client="ev-c")
+    _, _, after = tool("get_events", {"cursor": before["cursor"], "types": ["render.finished"]}, client="ev-c")
+    report(not err and "mix" in cr and after["events"] == [], "compare_reference of two existing files: no render.finished",
+           (text if err else json.dumps(after))[:200])
+    err, text, _ = tool("compare_reference", {"file": wavs[0], "reference": "/nonexistent/ref.wav"}, client="ev-c")
+    _, _, after2 = tool("get_events", {"cursor": after["cursor"], "types": ["render.finished"]}, client="ev-c")
+    report(err and after2["events"] == [], "a failed compare_reference: no render.finished", json.dumps(after2)[:200])
+    for w_ in wavs:
+        os.remove(w_)
     ch = [{"id": "trk_1", "track": "Bass", "changes": {"eq": [{"band": 2, "what": "gain_db", "from": 0, "to": 3}]}}]
     emit("mixer.changed", {"channels": ch, "may_conflict_with": ["cs_1"], "summary": "The user changed the mixer in Cubase: Bass EQ band 2 gain_db 3"})
     _, _, g5 = tool("get_events", {"cursor": g3["cursor"], "types": ["mixer.changed"]}, client="ev-c")

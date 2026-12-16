@@ -60,7 +60,7 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 	}
 }
 static nlohmann::json notConnected () { return {{"error", "not connected to Cubase (test host)"}}; }
-nlohmann::json command (const std::string&, const std::string&, bool) { return notConnected (); }
+nlohmann::json command (const std::string&, const std::string&, bool, const std::function<std::string ()>&) { return notConnected (); }
 nlohmann::json listCommands (const std::string&, int) { return notConnected (); }
 nlohmann::json describe (const std::string&) { return notConnected (); }
 nlohmann::json queryInterfaces (const std::string&, const nlohmann::json&) { return notConnected (); }

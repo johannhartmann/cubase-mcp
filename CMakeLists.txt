@@ -99,4 +99,8 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     # Chords, keys and groove on notes with known answers
     add_executable(cubase-mcp-music-test tests/music_test.cpp source/music_analysis.cpp)
     target_include_directories(cubase-mcp-music-test PRIVATE source)
+
+    # Host-independent logic (also built alone by tests/portable/CMakeLists.txt, without the SDK)
+    add_executable(cubase-mcp-unit-test tests/unit_test.cpp)
+    target_include_directories(cubase-mcp-unit-test PRIVATE source)
 endif()

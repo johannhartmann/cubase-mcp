@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "macui.h"
+#include "window_choice.h"
 #include "host_bridge.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
@@ -178,16 +179,20 @@ bool makeKey (long number)
 	return false;
 }
 
-long projectWindow (const std::string& projectName)
+long projectWindow (const std::string& projectName, std::string* why)
 {
-	long best = 0;
-	if (projectName.empty ())
-		return 0;
+	std::vector<WindowChoice::Candidate> c;
 	for (auto& w : windows ())
-		if (w.visible && w.cls.find ("DocumentWindow") != std::string::npos && w.title.find (projectName) != std::string::npos &&
-		    (best == 0 || w.number < best))
-			best = w.number;
-	return best;
+		c.push_back ({w.number, w.title, w.cls, w.visible});
+	return WindowChoice::projectWindow (c, projectName, why);
+}
+
+long keyWindowNumber ()
+{
+	for (auto& w : windows ())
+		if (w.key)
+			return w.number;
+	return 0;
 }
 
 std::string keyWindowTitle ()

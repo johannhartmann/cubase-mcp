@@ -6,6 +6,7 @@
 #include "abi_resolver.h"
 #include "audio_analysis.h"
 #include "music_analysis.h"
+#include "note_selection.h"
 #include "host_bridge.h"
 #include "introspect.h"
 #include "macui.h"
@@ -342,6 +343,7 @@ static void hintIfLoading (json& out)
 //------------------------------------------------------------------------
 static thread_local CallContext* tCall = nullptr;
 static thread_local int tStage = 0, tStages = 1; // renders of a call with several (compare_tracks)
+static thread_local std::vector<std::string> tRendered; // files this call rendered (render.finished reports only these)
 
 /** a stopped call: by the client (cancelled), or by the user pausing Cubase MCP, which the client did not ask for */
 struct Cancelled : std::runtime_error
@@ -680,6 +682,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	if (!std::filesystem::exists (r.file, ec))
 		throw std::runtime_error ("the render was cancelled in Cubase (no file)");
 	r.file = moveToRenderCache (r.file);
+	tRendered.push_back (r.file);
 	try
 	{
 		P::releaseEqUsers (); // the render ran audio through every woken EQ
@@ -935,10 +938,17 @@ static json analyzeHarmony (const json& a)
 static json findTrack (const json& ref, const P::TimeMap& tm)
 {
 	json tracks = P::overview (tm)["tracks"];
+	std::vector<std::string> ids, names;
+	std::vector<long> indexes;
 	for (auto& t : tracks)
-		if (t["id"] == ref || (ref.is_string () && t["name"] == ref) || (ref.is_number_integer () && t["index"] == ref))
-			return t;
-	throw std::runtime_error ("unknown track " + ref.dump ());
+	{
+		ids.push_back (t.value ("id", ""));
+		names.push_back (t.value ("name", ""));
+		indexes.push_back (t.value ("index", 0L));
+	}
+	size_t i = NoteSelection::track (ids, names, indexes, ref.is_string () ? ref.get<std::string> () : "", ref.is_string (),
+	                                 ref.is_number_integer () ? ref.get<long> () : 0, ref.is_number_integer (), ref.dump ());
+	return tracks[i];
 }
 
 /** hits of a track in [from, to): MIDI note starts with velocity, or the attacks found in an audio track's sound */
@@ -952,6 +962,8 @@ static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, c
 	std::string type = t.value ("type", "");
 	if (type == "audio")
 	{
+		if (a.contains ("notes") && !a["notes"].is_null ())
+			throw std::runtime_error ("notes selects MIDI notes; '" + t.value ("name", "") + "' is an audio track (leave 'notes' out)");
 		*kind = "audio attacks";
 		json sa = {{"track", t["id"]}};
 		if (a.contains (fromKey))
@@ -975,26 +987,34 @@ static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, c
 	std::set<int> pitches;
 	for (auto& p : a.value ("pitches", json::array ()))
 		pitches.insert (P::parsePitch (p));
-	std::set<std::string> only;
-	if (noteIds && a.contains ("notes"))
+	NoteSelection::Filter only; // given (even empty) = exactly these notes; an empty list never means the whole track
+	if (a.contains ("notes") && !a["notes"].is_null ())
+	{
+		if (!a["notes"].is_array ())
+			throw std::runtime_error ("notes: a list of note ids (from get_selection or get_notes)");
+		only.given = true;
 		for (auto& n : a["notes"])
-			only.insert (n.is_string () ? n.get<std::string> () : n.dump ());
+		{
+			if (!n.is_string () || n.get<std::string> ().empty ())
+				throw std::runtime_error ("notes: every entry is a note id string, got " + n.dump ());
+			only.ids.insert (n.get<std::string> ());
+		}
+	}
 	json r = P::getNotes ({{"track", t["id"]}, {"_exact", true}}, tm);
+	std::vector<NoteSelection::Note> all;
+	std::vector<int> velocities;
 	for (auto& p : r.value ("parts", json::array ()))
 		for (auto& n : p.value ("notes", json::array ()))
 		{
-			double st = n.value ("beat_exact", n.value ("start", 0.0)); // not rounded to 0.001 beat
-			if (st < fromB - 1e-9 || st >= toB - 1e-9 || (!pitches.empty () && !pitches.count (n.value ("pitch", -1))))
-				continue;
-			if (!only.empty () && !only.count (n.value ("id", "")))
-				continue;
-			hits.push_back ({st, n.value ("velocity", 0)});
-			if (noteIds)
-				noteIds->push_back (n.value ("id", ""));
+			all.push_back ({n.value ("id", ""), n.value ("beat_exact", n.value ("start", 0.0)), n.value ("pitch", -1)}); // not rounded to 0.001 beat
+			velocities.push_back (n.value ("velocity", 0));
 		}
-	if (!only.empty () && noteIds && noteIds->size () != only.size ())
-		throw std::runtime_error (std::to_string (only.size () - noteIds->size ()) + " of the given notes are not on this track (or not in the range) "
-		                          "any more. Nothing was changed; read get_selection or get_notes again.");
+	for (size_t i : NoteSelection::select (all, only, fromB, toB, pitches).selected)
+	{
+		hits.push_back ({all[i].start, velocities[i]});
+		if (noteIds)
+			noteIds->push_back (all[i].id);
+	}
 	return hits;
 }
 
@@ -2556,17 +2576,28 @@ t.push_back ({"list_presets",
 		              if (in != "focused" && in != "project")
 			              throw std::runtime_error ("in: 'focused' or 'project'");
 		              std::string project = in == "project" ? P::projectBrief ().value ("name", "") : std::string ();
-		              bool found = true;
+		              if (in == "project" && project.empty ())
+			              throw std::runtime_error ("no project is open; nothing was run");
+		              long target = 0;
+		              std::string why;
+		              if (in == "project")
+		              { // focus first (Cubase follows the key window on the next turn of the run loop), checked again at dispatch
+			              bool answered = MacUI::runOnMainAnyMode ([&] {
+				              if ((target = MacUI::projectWindow (project, &why)) && !MacUI::makeKey (target))
+					              why = "the project window of '" + project + "' could not be brought to the front";
+			              }, 2000);
+			              if (!answered)
+				              throw std::runtime_error ("Cubase's main thread did not answer within 2 s (a dialog open?); nothing was run");
+			              if (!why.empty ())
+				              throw std::runtime_error (why + "; nothing was run");
+		              }
 		              std::string window;
-		              MacUI::runOnMainAnyMode ([&] {
-			              if (in == "project")
-				              if (long w = MacUI::projectWindow (project); !(found = w && MacUI::makeKey (w)))
-					              return;
+		              auto r = Introspect::command (a.value ("category", ""), a.value ("name", ""), a.value ("check_only", false), [&] () -> std::string {
 			              window = MacUI::keyWindowTitle ();
-		              }, 2000);
-		              if (!found)
-			              throw std::runtime_error ("the project window of '" + project + "' was not found (is a project open?)");
-		              auto r = Introspect::command (a.value ("category", ""), a.value ("name", ""), a.value ("check_only", false));
+			              if (target && MacUI::keyWindowNumber () != target)
+				              return "the focus moved away from the project window of '" + project + "' (now: '" + window + "') before the command ran; nothing was run";
+			              return {};
+		              });
 		              if (r.contains ("error"))
 			              throw std::runtime_error (r["error"].get<std::string> ());
 		              if (r.contains ("executed") && !r["executed"].get<bool> ())
@@ -3569,6 +3600,11 @@ static json setJson (const ChangeSet& c, bool details)
 		}
 	json j = {{"change_set", c.id}, {"name", c.name}, {"status", c.status}, {"client", c.client}, {"project", c.project}, {"started", c.started}, {"changes", recs.size ()},
 	          {"undo_steps", undo}, {"recovery_kinds", kinds}};
+	if (recs.size () < c.records.size ())
+	{ // issue #25: the history keeps the last 500 changes; older ones of this set are gone and cannot be taken back here
+		j["missing_from_history"] = c.records.size () - recs.size ();
+		j["recovery_incomplete"] = true;
+	}
 	if (!c.finished.empty ())
 		j["finished"] = c.finished;
 	j["records"] = recs;
@@ -3619,7 +3655,8 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			for (auto& p : got.value ("parts", json::array ()))
 				for (auto& n : p.value ("notes", json::array ()))
 					if (ids.count (n.value ("id", "")))
-						content.push_back ({{"pitch", n["pitch"]}, {"pos", n["pos"]}, {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
+						content.push_back ({{"id", n["id"]}, {"part", p.value ("id", "")}, {"pitch", n["pitch"]}, {"pos", n["pos"]},
+						                    {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
 			r.result["notes"] = content;
 			r.result["track"] = got.value ("track_id", "");
 		}
@@ -3819,6 +3856,7 @@ static json revertChanges (const json& a)
 	std::string laterSet;
 	int firstUndo = std::numeric_limits<int>::max ();
 	bool setOpen = false;
+	size_t missing = 0, recorded = 0; // records of the set the history no longer holds (issue #25)
 	{
 		std::lock_guard<std::mutex> lock (gHistMutex);
 		ChangeSet* c = findSet (id);
@@ -3837,9 +3875,12 @@ static json revertChanges (const json& a)
 			c->finished = nowIso ();
 			gOpenSet.erase (c->client);
 		}
+		recorded = c->records.size ();
 		for (int seq : c->records)
 			if (auto r = findRecord (seq))
 				recs.push_back (*r);
+			else
+				++missing;
 		// Cubase undoes the newest steps of its history: undoing this set's steps is only right if every undo step
 		// from its first undo-kind change on is this set's own. A step of another call in between (A1, B, A2)
 		// would be undone instead of A1 (issue #22), so the whole segment is checked, not just what came after.
@@ -3885,8 +3926,11 @@ static json revertChanges (const json& a)
 					restoreNewer = true;
 			}
 	}
-	const bool historyClean = !laterUndo && !handEdited && !fpEnd.empty () && (fpEnd == fpNow || restoreNewer);
-	std::string whyNotUndo = laterUndo ? (laterSet == id ? std::string ("a change of this set was already taken back by deleting what it wrote, so "
+	// a gap (records evicted from the history) hides what those changes did to the undo history: never undo across it
+	const bool historyClean = !missing && !laterUndo && !handEdited && !fpEnd.empty () && (fpEnd == fpNow || restoreNewer);
+	std::string whyNotUndo = missing ? std::to_string (missing) + " of this set's changes are no longer in cubase-mcp's history, so what is "
+	                                   "in Cubase's undo history cannot be checked"
+	                         : laterUndo ? (laterSet == id ? std::string ("a change of this set was already taken back by deleting what it wrote, so "
 	                                                                    "its undo steps are no longer the newest")
 	                                                     : "other changes by cubase-mcp (" + laterSet + ") put undo steps among or on top of this set's")
 	                                   : "the project changed since this change set (a hand edit or another program): Cubase's "
@@ -3997,6 +4041,11 @@ static json revertChanges (const json& a)
 		                                                                          : "cubase-mcp cannot tell what this changed (" + kind + ")", {}});
 	}
 
+	if (missing)
+		plan.push_back ({0, std::to_string (missing) + " of the set's " + std::to_string (recorded) + " changes (the oldest)", "", "unsupported",
+		                 "no longer in cubase-mcp's history (it keeps the last 500 changes): they cannot be taken back here and the set "
+		                 "cannot be reverted completely; Cubase's Edit > History still lists them",
+		                 {}});
 	json items = json::array ();
 	int doable = 0;
 	for (auto& i : plan)
@@ -4027,52 +4076,69 @@ static json revertChanges (const json& a)
 	std::vector<int> revertedSeqs, undoneSeqs;
 	std::vector<std::pair<size_t, json>> afterRevert; // plan index, call: once every undo batch has run
 	const int stepsAtStart = P::undoStepsRecorded ();
+	// runs an item's calls; returns what it deliberately left in place (changed since, ambiguous, not empty)
 	auto runCalls = [&] (Item& i) {
+		std::vector<std::string> kept;
 		for (auto& c : i.calls)
 		{
 			std::string tool = c["tool"];
 			json args = c["arguments"];
 			if (tool == "edit_notes" && c.value ("optional", false))
-			{ // only notes that are still there and unchanged (an edited note has a new id)
-				// the notes it wrote: by id, or (after undo/redo gave them new ids) by identical content on the
-				// same track, each written note matching at most one note there
-				json have = json::array ();
+			{ // only notes that are still exactly as written (issue #23): a note found by its id is compared with what
+			  // was written too (a velocity edit keeps the id); after undo/redo gave them new ids, by identical content
+			  // on the same track, and only where that is unambiguous
 				std::string track = c.value ("track", "");
 				json content = c.value ("content", json::array ());
-				std::vector<json> now;
+				if (content.empty ())
+				{
+					kept.push_back ("what it wrote could not be recorded, so nothing is deleted by guessing");
+					continue;
+				}
+				struct Now { json note; std::string part; };
+				std::vector<Now> now;
 				if (!track.empty ())
 					for (auto& p : P::getNotes ({{"track", track}}, tm).value ("parts", json::array ()))
 						for (auto& n : p.value ("notes", json::array ()))
-							now.push_back (n);
-				std::set<std::string> ids, used;
-				for (auto& nid : args["delete"])
-					ids.insert (nid.get<std::string> ());
-				for (auto& n : now)
-					if (ids.count (n.value ("id", "")))
+							now.push_back ({n, p.value ("id", "")});
+				auto same = [] (const json& n, const json& w) {
+					return n["pitch"] == w["pitch"] && n["pos"] == w["pos"] && n["length"] == w["length"] && n["velocity"] == w["velocity"] &&
+					       n["channel"] == w["channel"];
+				};
+				auto describe = [] (const json& w) { return "the note " + w["pitch"].dump () + " at " + w.value ("pos", std::string ()); };
+				json del = json::array ();
+				std::set<std::string> used;
+				std::vector<const json*> byContent;
+				for (auto& w : content)
+				{
+					auto it = std::find_if (now.begin (), now.end (), [&] (const Now& n) { return n.note.value ("id", "") == w.value ("id", "~"); });
+					if (it == now.end ())
 					{
-						have.push_back (n["id"]);
-						used.insert (n["id"]);
+						byContent.push_back (&w);
+						continue;
 					}
-				if ((int)have.size () < (int)ids.size ())
-					for (auto& w : content)
+					used.insert (it->note["id"]);
+					if (same (it->note, w) && (w.value ("part", "").empty () || it->part == w.value ("part", "")))
+						del.push_back (it->note["id"]);
+					else
+						kept.push_back (describe (w) + " was changed since (" + it->note["pitch"].dump () + " at " + it->note.value ("pos", std::string ()) +
+						                ", velocity " + it->note["velocity"].dump () + ")");
+				}
+				for (const json* w : byContent)
+				{
+					std::vector<const Now*> cand;
+					for (auto& n : now)
+						if (!used.count (n.note.value ("id", "")) && same (n.note, *w))
+							cand.push_back (&n);
+					if (cand.size () == 1)
 					{
-						bool byId = false;
-						for (auto& n : now)
-							if (used.count (n.value ("id", "")) && n["pitch"] == w["pitch"] && n["pos"] == w["pos"])
-								byId = true;
-						if (byId)
-							continue;
-						for (auto& n : now)
-							if (!used.count (n.value ("id", "")) && n["pitch"] == w["pitch"] && n["pos"] == w["pos"] &&
-							    n["length"] == w["length"] && n["velocity"] == w["velocity"] && n["channel"] == w["channel"])
-							{
-								have.push_back (n["id"]);
-								used.insert (n["id"]);
-								break;
-							}
+						used.insert (cand[0]->note["id"]);
+						del.push_back (cand[0]->note["id"]);
 					}
-				if (!have.empty ())
-					runDirect ("edit_notes", {{"delete", have}});
+					else if (cand.size () > 1)
+						kept.push_back (describe (*w) + " is there " + std::to_string (cand.size ()) + " times: which one it wrote is ambiguous");
+				}
+				if (!del.empty ())
+					runDirect ("edit_notes", {{"delete", del}});
 				continue;
 			}
 			if (tool == "#delete_part_if_empty")
@@ -4080,21 +4146,35 @@ static json revertChanges (const json& a)
 				std::string part = args["part"];
 				for (auto& t : json (P::overview (tm)["tracks"])) // a copy: the overview is a temporary
 					for (auto& p : t.value ("parts", json::array ()))
-						if (p["id"] == part && p.value ("notes", 0) == 0 && p.value ("controller_events", 0) == 0)
-							checked (P::deleteEvents (json::array ({part})));
+						if (p["id"] == part)
+						{
+							if (p.value ("notes", 0) == 0 && p.value ("controller_events", 0) == 0)
+								checked (P::deleteEvents (json::array ({part})));
+							else
+								kept.push_back ("the part it created still holds " + std::to_string (p.value ("notes", 0)) + " notes and " +
+								                std::to_string (p.value ("controller_events", 0)) + " controller events");
+						}
 				continue;
 			}
 			if (tool == "#delete_track_if_ours")
-			{
+			{ // read again now, after the newer items deleted what they could: anything left on it is kept with it
 				json t = findTrack (args["track"], tm);
-				for (auto& p : t.value ("parts", json::array ()))
-					if (!createdParts.count (p["id"].get<std::string> ()))
-						throw std::runtime_error ("the track has parts this change set did not make; it stays");
+				auto parts = t.value ("parts", json::array ());
+				if (!parts.empty ())
+				{
+					int theirs = 0;
+					for (auto& p : parts)
+						theirs += !createdParts.count (p.value ("id", ""));
+					kept.push_back ("the track it added stays: " + std::to_string (parts.size ()) + " part" + (parts.size () == 1 ? "" : "s") +
+					                " still on it" + (theirs ? " (" + std::to_string (theirs) + " not made by this change set)" : std::string (" with material in them")));
+					continue;
+				}
 				runDirect ("update_track", {{"track", args["track"]}, {"delete", true}});
 				continue;
 			}
 			runDirect (tool, args);
 		}
+		return kept;
 	};
 	auto isUndo = [] (const Item& i) { return i.status == "will do" && i.calls.empty () && i.action.rfind ("undo", 0) == 0; };
 	for (size_t k = 0; k < plan.size (); ++k)
@@ -4182,9 +4262,20 @@ static json revertChanges (const json& a)
 				i.why = "changed again since (by hand or by another call): the current value is kept";
 				continue;
 			}
-			runCalls (i);
-			i.status = "done";
-			++done;
+			auto kept = runCalls (i);
+			if (kept.empty ())
+			{
+				i.status = "done";
+				++done;
+			}
+			else
+			{ // an explicit conflict: what was left in place and why; the set is not reported as fully reverted
+				i.status = "conflict";
+				std::string why;
+				for (auto& k : kept)
+					why += (why.empty () ? "" : "; ") + k;
+				i.why = why + (i.why.empty () ? "" : " (" + i.why + ")");
+			}
 			revertedSeqs.push_back (i.seq);
 		}
 		catch (const std::exception& e)
@@ -4614,7 +4705,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	Result r;
 	struct Scope
 	{
-		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; }
+		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); }
 		~Scope () { tCall = nullptr; }
 	} scope (ctx);
 	auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
@@ -4727,9 +4818,9 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		gTransportClient = tClient;
 		gTransportCallMs = steadyNowMs ();
 	}
-	if (!r.isError && (name == "export_mix" || name == "compare_tracks" || name == "compare_reference" || name == "analyze_timing" ||
-	                   name == "quantize_audio" || name == "transfer_groove" || (name == "analyze_audio" && !args.contains ("file"))))
-	{ // the rendered file: at the top (export_mix, analyze_audio), under 'mix' (compare_reference) or per track
+	if (!r.isError && !tRendered.empty ())
+	{ // only a call that rendered (renderMix records it), never one that only read files (compare_reference with 'file');
+	  // the paths as the result gives them: at the top (export_mix, analyze_audio), under 'mix' (compare_reference) or per track
 		json files = json::array ();
 		if (r.structured.contains ("file") && r.structured["file"].is_string ())
 			files.push_back (r.structured["file"]);
@@ -4739,6 +4830,9 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			for (auto& t : r.structured["tracks"])
 				if (t.is_object () && t.contains ("file") && t["file"].is_string ())
 					files.push_back (t["file"]);
+		if (files.empty ())
+			for (auto& f : tRendered)
+				files.push_back (f);
 		if (!files.empty ())
 		{
 			json ev = {{"client", tClient}, {"tool", name}, {"file", files[0]}};

@@ -1088,10 +1088,16 @@ struct IHostClassesRaw : FUnknown
 	virtual tresult PLUGIN_API createInstance (const TUID cid, FUnknown** obj) = 0;
 };
 
-json command (const std::string& category, const std::string& name, bool checkOnly)
+json command (const std::string& category, const std::string& name, bool checkOnly, const std::function<std::string ()>& precondition)
 {
 	json r;
 	mainSync ([&] {
+		if (precondition)
+			if (std::string why = precondition (); !why.empty ())
+			{
+				r = json {{"error", why}, {"not_run", true}};
+				return;
+			}
 		auto ctx = lookup ("context");
 		if (!ctx)
 		{

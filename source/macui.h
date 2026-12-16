@@ -35,12 +35,16 @@ std::vector<Window> windows ();
 /** Makes a window of the application key and brings it to the front of the application's windows. Main thread. */
 bool makeKey (long number);
 
-/** The project window of the project with this name: of Cubase's visible document windows whose title names the
- *  project, the one created first (the project window opens before the Pool, editors and the mixer of the project;
- *  window numbers grow). No language-dependent titles are compared. 0 if none. Main thread. */
-long projectWindow (const std::string& projectName);
+/** The project window of the project with this name: of Cubase's visible document windows whose title ends with
+ *  " - <name>" (so "Song" does not match "Song Alt"), the one created first (the project window opens before the
+ *  Pool, editors and the mixer of the project; window numbers grow). No language-dependent words are compared.
+ *  0 if none, or if it is ambiguous (two open projects of that name): then 'why' says so. Main thread. */
+long projectWindow (const std::string& projectName, std::string* why = nullptr);
 
 /** Title of the key window, or "" (main thread). */
 std::string keyWindowTitle ();
+
+/** Number of the key window, or 0 (main thread). */
+long keyWindowNumber ();
 
 } // namespace CubaseMcp::MacUI

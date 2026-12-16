@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Host-independent tests of cubase-mcp: any C++17 compiler, no VST3 SDK, no Apple frameworks, no Cubase.
+#   cmake -S tests/portable -B build-portable && cmake --build build-portable && ctest --test-dir build-portable --output-on-failure
+cmake_minimum_required(VERSION 3.16)
+project(CubaseMCPPortableTests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+enable_testing()
+
+# Chords, keys and groove on notes with known answers
+add_executable(cubase-mcp-music-test ${ROOT}/tests/music_test.cpp ${ROOT}/source/music_analysis.cpp)
+target_include_directories(cubase-mcp-music-test PRIVATE ${ROOT}/source)
+add_test(NAME music COMMAND cubase-mcp-music-test)
+
+# Selection resolution, track references, project window choice
+add_executable(cubase-mcp-unit-test ${ROOT}/tests/unit_test.cpp)
+target_include_directories(cubase-mcp-unit-test PRIVATE ${ROOT}/source)
+add_test(NAME unit COMMAND cubase-mcp-unit-test)
