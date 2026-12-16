@@ -1984,6 +1984,43 @@ def main():
             tool_error("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("watch_sound", watch_sound)
 
+    def instrument_params():  # issue #64: the instrument of an instrument track as a parameter source
+        IP = PREFIX + "InstrParams"
+        tid = tool("add_track", {"type": "instrument", "name": IP})["id"]
+        created.append(tid)
+        pin = None
+        try:
+            tool("set_instrument", {"track": tid, "plugin": "Retrologue"})
+            tool("write_notes", {"track": tid, "start": 1, "length": 2, "notes": [{"pitch": "C3", "start": 0, "length": 6, "velocity": 100}]})
+            g = tool("get_plugin_params", {"track": tid, "slot": "instrument", "filter": "cutoff"})
+            report(g["slot"] == "instrument" and g["plugin"].startswith("Retrologue") and len(g["params"]) >= 1,
+                   "get_plugin_params slot instrument: Retrologue's cutoff is readable", json.dumps(g)[:300])
+            name = g["params"][0]["name"]
+            bad, e = tool_error("get_plugin_params", {"track": A, "slot": "instrument"})
+            report(bad and "instrument track" in e, "slot instrument on a non-instrument track is refused", e[:150])
+            p = tool("watch_sound", {"action": "pin", "track": tid, "slot": "instrument", "params": [name], "from": 1, "to": 3})
+            pin = p["pin"]
+            report(p["plugin"]["slot"] == "instrument" and p["plugin"]["params_watched"] >= 1, "watch_sound pins the instrument's parameters",
+                   json.dumps(p["plugin"])[:300])
+            r = tool("set_plugin_params", {"track": tid, "slot": "instrument", "params": [{"name": name, "normalized": 0.15}]})  # a hand tweak stand-in
+            report(r["recovery"]["kind"] == "restore", "set_plugin_params on the instrument has a restore", json.dumps(r["recovery"])[:200])
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            report(c["parameters"].get("count") == 1 and c["parameters"]["changed"][0]["name"] == name,
+                   "check: the instrument's cutoff change is seen", json.dumps(c["parameters"])[:300])
+            cap = tool("watch_sound", {"action": "capture", "pin": pin})
+            report(cap["null_test"]["identical"] is False, "capture: a closed filter sounds different", json.dumps(cap["null_test"]))
+            for rc in r["recovery"]["restore"]:
+                tool(rc["tool"], rc["arguments"])
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            report(c["parameters"].get("count") == 0, "after the restore: no change against the pin", json.dumps(c["parameters"])[:200])
+        finally:
+            if pin:
+                tool("watch_sound", {"action": "stop", "pin": pin})
+            tool_error("update_track", {"track": tid, "delete": True})
+            if tid in created:
+                created.remove(tid)
+    step("instrument params", instrument_params)
+
     def auditions():
         tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
         try:

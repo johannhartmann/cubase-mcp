@@ -10,6 +10,7 @@ The first version prepared for release; no public release has been published yet
 checkout: README, Quick start).
 
 ### Installation
+- `get_plugin_params`, `set_plugin_params` and `watch_sound` take `slot: "instrument"`: the parameters of the instrument of an instrument track, read, written (with a restore) and watched like an insert plug-in's (issue #64).
 - Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
   VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;
   `verify_release.sh` fails on a missing or empty text (issue #45).

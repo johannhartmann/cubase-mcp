@@ -286,6 +286,8 @@ static const json kPos = {
     {"description", "Position (format: see instructions)"}};
 static const json kTrack = {{"type", {"string", "integer"}},
                             {"description", "Track id, index or name"}};
+static const json kFxSlot = {{"type", {"integer", "string"}},
+                             {"description", "Insert slot 1-16, or \"instrument\" for the instrument of an instrument track"}};
 static const json kTracks = {
     {"type", "array"},
     {"items", kTrack},
@@ -1439,7 +1441,7 @@ struct SoundPin
 	std::string id, project, created, client;
 	json track;            // as the client gave it
 	std::string trackName; // as rendered
-	int slot = 0;          // insert slot of the watched plug-in, 0 = none (audio only)
+	int slot = 0;          // insert slot of the watched plug-in, -1 = the instrument of an instrument track, 0 = none (audio only)
 	std::string plugin;
 	std::vector<std::string> filter; // parameter name substrings (lower case), empty = all
 	std::vector<Listening::Param> params;
@@ -1451,9 +1453,14 @@ static std::mutex gPinMutex;
 static std::map<std::string, SoundPin> gPins;
 static constexpr size_t kMaxPins = 8;
 
+static json pinSlot (int slot)
+{
+	return slot < 0 ? json ("instrument") : json (slot);
+}
+
 static std::vector<Listening::Param> readParams (const SoundPin& p, std::string* plugin = nullptr)
 {
-	json r = checked (P::getPluginParams ({{"track", p.track}, {"slot", p.slot}}));
+	json r = checked (P::getPluginParams ({{"track", p.track}, {"slot", pinSlot (p.slot)}}));
 	if (plugin)
 		*plugin = r.value ("plugin", "");
 	auto all = Listening::paramsOf (r);
@@ -1484,10 +1491,9 @@ static SoundPin pinOf (const json& a)
 }
 
 static const char* kObservable =
-    "Read through the host: the values of the watched plug-in's parameters (as the plug-in shows them), read on check and capture "
-    "only. Not visible: sample or wavetable loads, preset browsers, modulation inside the plug-in, any state that is not a host "
-    "parameter, and the instrument of an instrument track (its parameters cannot be read yet). capture compares the audio "
-    "in every case.";
+    "Read through the host: the values of the watched plug-in's or instrument's parameters (as the plug-in shows them), read "
+    "on check and capture only. Not visible: sample or wavetable loads, preset browsers, modulation inside the plug-in and any "
+    "state that is not a host parameter. capture compares the audio in every case.";
 
 static json watchSound (const json& a)
 {
@@ -1503,7 +1509,9 @@ static json watchSound (const json& a)
 			throw std::runtime_error ("pin needs the track whose sound to keep");
 		SoundPin p;
 		p.track = a["track"];
-		p.slot = a.contains ("slot") ? (int)num (a["slot"], 0) : 0;
+		p.slot = !a.contains ("slot") ? 0 : a["slot"] == "instrument" ? -1 : (int)num (a["slot"], 0);
+		if (a.contains ("slot") && p.slot == 0)
+			throw std::runtime_error ("slot: an insert slot 1-16, or \"instrument\" for the instrument of an instrument track");
 		if (a.contains ("params") && a["params"].is_array ())
 			for (auto& f : a["params"])
 				if (f.is_string ())
@@ -1513,7 +1521,7 @@ static json watchSound (const json& a)
 					p.filter.push_back (s);
 				}
 		if (!p.filter.empty () && !p.slot)
-			throw std::runtime_error ("'params' needs 'slot', the insert slot of the plug-in whose parameters to watch");
+			throw std::runtime_error ("'params' needs 'slot': the insert slot of the plug-in, or \"instrument\", whose parameters to watch");
 		p.baseline = a.value ("baseline", "");
 		auto tm = timeMap ();
 		p.project = P::projectId ();
@@ -1544,9 +1552,9 @@ static json watchSound (const json& a)
 		            {"before", {{"file", p.fileA}, {"revision", p.revA}}},
 		            {"observable", kObservable}};
 		if (p.slot)
-			out["plugin"] = {{"slot", p.slot}, {"name", p.plugin}, {"params_watched", p.params.size ()}, {"values", watched}};
+			out["plugin"] = {{"slot", pinSlot (p.slot)}, {"name", p.plugin}, {"params_watched", p.params.size ()}, {"values", watched}};
 		else
-			out["plugin"] = "none watched: only the audio is compared (give 'slot' to watch an insert plug-in's parameters)";
+			out["plugin"] = "none watched: only the audio is compared (give 'slot': an insert slot or \"instrument\", to watch parameters)";
 		out["next"] = "Tweak the sound in Cubase. watch_sound check (cheap, no render) says what changed and whether it has settled; "
 		              "watch_sound capture renders the same range again and compares at matched level. Nothing is ever reverted.";
 		return out;
@@ -1556,7 +1564,7 @@ static json watchSound (const json& a)
 		std::lock_guard<std::mutex> l (gPinMutex);
 		json list = json::array ();
 		for (auto& [id, p] : gPins)
-			list.push_back ({{"pin", id}, {"track", p.trackName}, {"plugin", p.plugin}, {"slot", p.slot}, {"captures", p.captures.size ()}, {"client", p.client}});
+			list.push_back ({{"pin", id}, {"track", p.trackName}, {"plugin", p.plugin}, {"slot", pinSlot (p.slot)}, {"captures", p.captures.size ()}, {"client", p.client}});
 		return json {{"pins", list}};
 	}
 	if (action == "stop")
@@ -1603,7 +1611,8 @@ static json watchSound (const json& a)
 		replaced = !gone.empty () || plugin != p.plugin || !Listening::samePlugin (p.params, first);
 		if (replaced)
 			paramsOut = {{"plugin_replaced", true}, {"was", p.plugin}, {"now", gone.empty () ? json (plugin) : json (nullptr)},
-			             {"note", (gone.empty () ? "Another plug-in is in slot " + std::to_string (p.slot) : "The plug-in cannot be read (" + gone + ")") +
+			             {"note", (gone.empty () ? (p.slot < 0 ? std::string ("Another instrument is loaded") : "Another plug-in is in slot " + std::to_string (p.slot))
+			                                     : "The plug-in cannot be read (" + gone + ")") +
 			                          ": its parameters cannot be compared with the pinned ones; the audio still can (capture)."}};
 		else
 		{
@@ -6038,9 +6047,9 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"get_plugin_params",
 	              "Read effect parameters",
-	              "Parameters of the effect in an insert slot: index, name, value as Cubase shows it (with unit, e.g. "
+	              "Parameters of the effect in an insert slot, or of the instrument of an instrument track (slot \"instrument\"): index, name, value as Cubase shows it (with unit, e.g. "
 	              "\"150.0 ms\", \"On\", \"-6.0 dB\") and normalized 0..1. Optional name filter.",
-	              obj ({{"track", kTrack}, {"slot", integer ("Insert slot 1-16")}, {"filter", str ("Substring of the parameter name")}},
+	              obj ({{"track", kTrack}, {"slot", kFxSlot}, {"filter", str ("Substring of the parameter name")}},
 	                   {"track", "slot"}),
 	              {true, false, true},
 	              [] (const json& a) { return checked (P::getPluginParams (a)); }});
@@ -6052,10 +6061,10 @@ t.push_back ({"list_presets",
 		                    {"normalized", number ("0..1")}});
 		t.push_back ({"set_plugin_params",
 		              "Set effect parameters",
-		              "Set parameters of the effect in an insert slot, by name or index, either as a value in the plug-in's "
+		              "Set parameters of the effect in an insert slot or of an instrument (slot \"instrument\"), by name or index, either as a value in the plug-in's "
 		              "own units (text, parsed by the plug-in) or normalized 0..1. Returns the resulting values. Not an undo "
 		              "step in Cubase: the result's recovery holds the call that puts the old values back.",
-		              obj ({{"track", kTrack}, {"slot", integer ("Insert slot 1-16")}, {"params", {{"type", "array"}, {"items", change}}}},
+		              obj ({{"track", kTrack}, {"slot", kFxSlot}, {"params", {{"type", "array"}, {"items", change}}}},
 		                   {"track", "slot", "params"}),
 		              {false, true, true},
 		              [] (const json& a) { return checked (P::setPluginParams (a)); }});
@@ -6638,7 +6647,7 @@ t.push_back ({"list_presets",
 	              obj ({{"action", oneOf ({"pin", "check", "capture", "stop", "list"}, "")},
 	                    {"pin", str ("check, capture, stop: the pin id")},
 	                    {"track", kTrack},
-	                    {"slot", integer ("pin: insert slot 1-16 of the plug-in whose parameters to watch (optional: without it only the audio is compared)")},
+	                    {"slot", {{"type", {"integer", "string"}}, {"description", "pin: insert slot 1-16 of the plug-in, or \"instrument\" for the instrument of an instrument track, whose parameters to watch (optional: without it only the audio is compared)"}}},
 	                    {"params", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "pin: parameter name filters (substrings); default all"}}},
 	                    {"baseline", str ("pin: a measure_render_variation baseline of this track and range, to qualify small differences")},
 	                    {"from", kPos},

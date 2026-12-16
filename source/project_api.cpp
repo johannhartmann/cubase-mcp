@@ -3345,9 +3345,10 @@ std::string slotValue (const char* group, int slot, const std::string& what)
 	return std::string (group) + ":slot" + std::to_string (slot) + ":" + what;
 }
 
+/** slot 0: the instrument of an instrument track (its values are not prefixed: "effectType", "param:3") */
 void* effectType (void* ctl, int slot, const char* group = "inserts")
 {
-	return lookupValue (ctl, slotValue (group, slot, "effectType"), "VstEffectTypeValue");
+	return lookupValue (ctl, slot == 0 ? std::string ("effectType") : slotValue (group, slot, "effectType"), "VstEffectTypeValue");
 }
 
 struct MenuEntry { std::string path, name; int tag; };
@@ -3402,6 +3403,36 @@ void* insertController (Session& s, const json& args, Node** trackOut = nullptr)
 	if (trackOut)
 		*trackOut = &t;
 	return ctl;
+}
+
+int slotArg (const json& args);
+
+/** get/set_plugin_params: an insert slot 1-16, or "instrument" = 0, the instrument of an instrument track (issue #64) */
+int fxSlotArg (const json& args)
+{
+	if (args.contains ("slot") && args["slot"].is_string () && args["slot"].get<std::string> () == "instrument")
+		return 0;
+	if (args.contains ("slot") && args["slot"].is_string ())
+		throw std::runtime_error ("slot: an insert slot 1-16, or \"instrument\" for the instrument of an instrument track");
+	return slotArg (args);
+}
+
+/** the effect (or instrument) whose parameters a call reads or writes, checked: loaded, and an instrument only on an
+ *  instrument track. Throws when the instrument exposes no host parameters this build can find. */
+void* loadedFx (void* ctl, const Node* t, int slot)
+{
+	void* et = effectType (ctl, slot);
+	if (slot == 0)
+	{
+		if (!t || t->type != "instrument")
+			throw std::runtime_error ("slot \"instrument\" is for instrument tracks; '" + (t ? Session::name (t->po) : std::string ("?")) + "' is not one");
+		if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
+			throw std::runtime_error ("no instrument is loaded on '" + Session::name (t->po) + "'");
+		return et;
+	}
+	if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
+		throw std::runtime_error ("insert slot " + std::to_string (slot) + " is empty");
+	return et;
 }
 
 int slotArg (const json& args)
@@ -3510,7 +3541,7 @@ std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts")
 	std::vector<Param> out;
 	for (int i = 0; i < 4096; ++i)
 	{
-		void* v = lookupValue (ctl, slotValue (group, slot, "param:" + std::to_string (i)), nullptr);
+		void* v = lookupValue (ctl, slot == 0 ? "param:" + std::to_string (i) : slotValue (group, slot, "param:" + std::to_string (i)), nullptr);
 		if (!v)
 			break;
 		if (Introspect::className (v) != "Steinberg::VstParamValue")
@@ -4152,17 +4183,19 @@ json getPluginParams (const json& args)
 	return run ([&] {
 		ExactScope exact (args);
 		Session s;
-		void* ctl = insertController (s, args);
-		int slot = slotArg (args);
-		void* et = effectType (ctl, slot);
-		if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
-			throw std::runtime_error ("insert slot " + std::to_string (slot) + " is empty");
+		Node* t = nullptr;
+		void* ctl = insertController (s, args, &t);
+		int slot = fxSlotArg (args);
+		void* et = loadedFx (ctl, t, slot);
 		std::string filter = lower (args.value ("filter", ""));
 		json list = json::array ();
-		for (auto& p : paramsOf (ctl, slot))
+		auto all = paramsOf (ctl, slot);
+		if (slot == 0 && all.empty ())
+			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters cubase-mcp can read on this Cubase build");
+		for (auto& p : all)
 			if (filter.empty () || lower (p.title).find (filter) != std::string::npos)
 				list.push_back (paramJson (p));
-		return json {{"plugin", valueString (et)}, {"slot", slot}, {"params", list}};
+		return json {{"plugin", valueString (et)}, {"slot", slot == 0 ? json ("instrument") : json (slot)}, {"params", list}};
 	});
 }
 
@@ -4170,13 +4203,15 @@ json setPluginParams (const json& args)
 {
 	return run ([&] {
 		Session s;
-		void* ctl = insertController (s, args);
-		int slot = slotArg (args);
-		void* et = effectType (ctl, slot);
-		if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
-			throw std::runtime_error ("insert slot " + std::to_string (slot) + " is empty");
-		json changed = applyParams (paramsOf (ctl, slot), args.value ("params", json::array ()));
-		return json {{"plugin", valueString (et)}, {"slot", slot}, {"changed", changed}};
+		Node* t = nullptr;
+		void* ctl = insertController (s, args, &t);
+		int slot = fxSlotArg (args);
+		void* et = loadedFx (ctl, t, slot);
+		auto all = paramsOf (ctl, slot);
+		if (slot == 0 && all.empty ())
+			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters cubase-mcp can write on this Cubase build");
+		json changed = applyParams (all, args.value ("params", json::array ()));
+		return json {{"plugin", valueString (et)}, {"slot", slot == 0 ? json ("instrument") : json (slot)}, {"changed", changed}};
 	});
 }
 

@@ -642,19 +642,19 @@ Load a VST instrument (name or "Category/Name" from list_plugins kind instrument
 
 **Read effect parameters**
 
-Parameters of the effect in an insert slot: index, name, value as Cubase shows it (with unit, e.g. "150.0 ms", "On", "-6.0 dB") and normalized 0..1. Optional name filter.
+Parameters of the effect in an insert slot, or of the instrument of an instrument track (slot "instrument"): index, name, value as Cubase shows it (with unit, e.g. "150.0 ms", "On", "-6.0 dB") and normalized 0..1. Optional name filter.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `filter` | string |  | Substring of the parameter name |
-| `slot` | integer | yes | Insert slot 1-16 |
+| `slot` | integer or string | yes | Insert slot 1-16, or "instrument" for the instrument of an instrument track |
 | `track` | string or integer | yes | Track id, index or name |
 
 ## set_plugin_params
 
 **Set effect parameters**
 
-Set parameters of the effect in an insert slot, by name or index, either as a value in the plug-in's own units (text, parsed by the plug-in) or normalized 0..1. Returns the resulting values. Not an undo step in Cubase: the result's recovery holds the call that puts the old values back.
+Set parameters of the effect in an insert slot or of an instrument (slot "instrument"), by name or index, either as a value in the plug-in's own units (text, parsed by the plug-in) or normalized 0..1. Returns the resulting values. Not an undo step in Cubase: the result's recovery holds the call that puts the old values back.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -663,7 +663,7 @@ Set parameters of the effect in an insert slot, by name or index, either as a va
 | `params[].name` | string |  | Parameter name from get_plugin_params |
 | `params[].normalized` | number |  | 0..1 |
 | `params[].value` | string or number |  | Value as text in the plug-in's units, e.g. "300 ms", 300, "On", "-3 dB" |
-| `slot` | integer | yes | Insert slot 1-16 |
+| `slot` | integer or string | yes | Insert slot 1-16, or "instrument" for the instrument of an instrument track |
 | `track` | string or integer | yes | Track id, index or name |
 
 ## capture_mix_setup
@@ -1079,7 +1079,7 @@ Keep a track's sound available while the user tweaks a plug-in by hand, then com
 | `params` | array of string |  | pin: parameter name filters (substrings); default all |
 | `pin` | string |  | check, capture, stop: the pin id |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
-| `slot` | integer |  | pin: insert slot 1-16 of the plug-in whose parameters to watch (optional: without it only the audio is compared) |
+| `slot` | integer or string |  | pin: insert slot 1-16 of the plug-in, or "instrument" for the instrument of an instrument track, whose parameters to watch (optional: without it only the audio is compared) |
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer |  | Track id, index or name |
 
