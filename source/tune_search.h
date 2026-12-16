@@ -194,4 +194,75 @@ inline Next next (const Spec& s, const std::vector<Trial>& trials)
 	return n;
 }
 
+/** How the render spread of the measurement is known (issue #54 baselines), decided before the first render so the
+ *  budget is honest. mode: "auto" (a stored baseline that matches, else one repeat render when the budget still
+ *  leaves kMinTrials trials), "stored" (only a stored one, never an extra render), "measure" (always one repeat
+ *  render, even with a stored one), "off". 'fixed': the renders already planned besides the trials (the baseline,
+ *  the mix before and after). */
+constexpr int kMinTrials = 3;
+struct SpreadPlan
+{
+	bool useStored = false; // take the spread from the stored baseline
+	int renders = 0;        // repeat renders of the baseline (0 or 1)
+	std::string why;        // when neither: in words
+	std::string error;      // the plan cannot be kept (mode "measure" without room): nothing may be changed
+};
+inline SpreadPlan planSpread (const std::string& mode, bool storedMatches, int budget, int fixed)
+{
+	SpreadPlan p;
+	if (mode == "off")
+	{
+		p.why = "not measured (render_spread: off)";
+		return p;
+	}
+	if (storedMatches && mode != "measure")
+	{
+		p.useStored = true;
+		return p;
+	}
+	if (mode == "stored")
+	{
+		p.why = "no stored baseline of this passage matches the project now (render_spread: stored renders nothing extra)";
+		return p;
+	}
+	if (mode == "measure")
+	{
+		if (budget < fixed + 2)
+			p.error = "max_renders " + std::to_string (budget) + " leaves no trial after the baseline, its repeat for the render spread" +
+			          (fixed > 1 ? " and the mix before and after" : "") + " (" + std::to_string (fixed + 1) + " renders). Nothing was changed.";
+		else
+			p.renders = 1;
+		return p;
+	}
+	// auto
+	if (budget - fixed - 1 >= kMinTrials)
+		p.renders = 1;
+	else
+		p.why = "not measured: no stored baseline matches, and a repeat render would leave fewer than " + std::to_string (kMinTrials) +
+		        " trials of max_renders " + std::to_string (budget) + " (measure_render_variation on this passage first, or raise max_renders to " +
+		        std::to_string (fixed + 1 + kMinTrials) + ")";
+	return p;
+}
+
+/** What the spread means for this tolerance: "" when the tolerance is well above it. 'below' is set when the
+ *  tolerance is smaller than the spread: a single render inside the tolerance cannot verify the target then. */
+inline std::string spreadNote (double spread, double tolerance, bool* below = nullptr)
+{
+	auto fmt2 = [] (double v) {
+		char b[32];
+		snprintf (b, sizeof b, "%.2f", v);
+		return std::string (b);
+	};
+	if (below)
+		*below = spread > tolerance;
+	if (spread > tolerance)
+		return "the tolerance (" + fmt2 (tolerance) + ") is smaller than the normal render variation (" + fmt2 (spread) +
+		       "): unchanged renders already differ by more, so a render inside the tolerance can be chance and the target is not "
+		       "verified to that precision. Use a tolerance of at least the spread, or a steadier passage.";
+	if (spread > tolerance / 2)
+		return "unchanged renders differ by more than half the tolerance: the output varies (random modulation, a sampler's round "
+		       "robin); a measured change this small is weak evidence";
+	return "";
+}
+
 } // namespace CubaseMcp::Tune

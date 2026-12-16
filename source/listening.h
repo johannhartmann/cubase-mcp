@@ -11,9 +11,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 namespace CubaseMcp::Listening {
 
@@ -29,20 +34,40 @@ struct BaselineKey
 	std::string routing;   // inserts (plug-ins, bypass), sends, strip modules of every channel, without parameter values
 	std::string content;   // notes, parts, tempo (ProjectApi::fingerprint) and every parameter value: changes during a run
 	unsigned long long handEdits = 0; // Watch::handEdits: edits by hand in Cubase
+	// kept across restarts (the ids above are per session):
+	std::string projectName; // the project's name: the same project after Cubase restarted
+	std::string state;       // notes, parts, markers, tempo without session ids (ProjectApi::fingerprint, stable): "" = unknown
 };
 
 /** Why a baseline does not apply to a render of 'now' (empty: it applies). Content edits are what a comparison
  *  judges, so they do not invalidate it; another project, range, set of tracks or routing does. */
-inline std::string staleReason (const BaselineKey& b, const BaselineKey& now)
+inline std::string staleReason (const BaselineKey& b, const BaselineKey& now, bool strict = false)
 {
 	if (!b.project.empty () && !now.project.empty () && b.project != now.project)
-		return "another project is open";
+	{ // another session id: another project, or the same one reopened (a restart of Cubase gives new ids)
+		if (b.projectName.empty () || now.projectName.empty ())
+			return "another project is open";
+		if (b.projectName != now.projectName)
+			return "another project is open (the baseline is of '" + b.projectName + "', now '" + now.projectName + "' is open)";
+		if (b.routing.empty () || now.routing.empty ())
+			return "'" + now.projectName + "' was reopened (or another project of that name is open) and the baseline does not record the "
+			       "plug-in routing that would confirm the same sound";
+	}
 	if (std::fabs (b.from - now.from) > 0.001 || std::fabs (b.to - now.to) > 0.001)
 		return "another range (the baseline covers other positions)";
 	if (b.tracks != now.tracks)
 		return b.tracks.empty () ? "the baseline is of the whole mix, this render of single tracks" : "other tracks than the baseline";
 	if (!b.routing.empty () && !now.routing.empty () && b.routing != now.routing)
 		return "plug-ins, bypass or sends changed since the baseline (another sound needs its own baseline)";
+	if (strict)
+	{ // reused without being asked for: the exact project state must match, not only the passage
+		if (b.routing.empty ())
+			return "the baseline does not record the plug-in routing (it was built from files)";
+		if (b.state.empty ())
+			return "the baseline does not record the project state (it was built from files)";
+		if (!now.state.empty () && b.state != now.state)
+			return "notes, parts, markers or tempo changed since the baseline";
+	}
 	return "";
 }
 
@@ -70,7 +95,7 @@ inline nlohmann::json routingOf (const nlohmann::json& v)
 		nlohmann::json o = nlohmann::json::object ();
 		for (auto& [k, x] : v.items ())
 		{
-			if (k == "params" || k == "eq" || (x.is_number () && k != "slot"))
+			if (k == "params" || k == "eq" || k == "volume_db" || (x.is_number () && k != "slot"))
 				continue;
 			o[k] = routingOf (x);
 		}
@@ -84,6 +109,154 @@ inline nlohmann::json routingOf (const nlohmann::json& v)
 		return a;
 	}
 	return v;
+}
+
+/** The routing of a channel-state snapshot that survives a restart: the channels' routingOf without their session ids
+ *  (the keys), in an order that does not depend on them. Hash it for BaselineKey::routing. */
+inline std::string routingKey (const nlohmann::json& channelState)
+{
+	std::vector<std::string> ch;
+	if (channelState.is_object ())
+		for (auto& [k, v] : channelState.items ())
+			ch.push_back (routingOf (v).dump ());
+	else
+		ch.push_back (routingOf (channelState).dump ());
+	std::sort (ch.begin (), ch.end ());
+	std::string out;
+	for (auto& c : ch)
+		out += c + "\n";
+	return out;
+}
+
+inline nlohmann::json keyJson (const BaselineKey& k)
+{
+	return {{"project", k.project}, {"project_name", k.projectName}, {"from_s", k.from}, {"to_s", k.to}, {"tracks", k.tracks},
+	        {"routing", k.routing}, {"state", k.state}};
+}
+
+/** a stored key (session-only fields, content and hand edits, are not stored: they only matter during the passes) */
+inline BaselineKey keyFromJson (const nlohmann::json& j)
+{
+	BaselineKey k;
+	if (!j.is_object ())
+		return k;
+	k.project = j.value ("project", std::string ());
+	k.projectName = j.value ("project_name", std::string ());
+	k.from = j.value ("from_s", 0.0), k.to = j.value ("to_s", 0.0);
+	k.tracks = j.value ("tracks", std::string ());
+	k.routing = j.value ("routing", std::string ());
+	k.state = j.value ("state", std::string ());
+	return k;
+}
+
+/** Stored baselines: ~/Library/Application Support/cubase-mcp/render_baselines.json, {"version": 1, "baselines": [...]},
+ *  oldest first, at most kKeepStored entries and kMaxStoreBytes. */
+constexpr size_t kKeepStored = 20;
+constexpr size_t kMaxStoreBytes = 1 << 20;
+
+inline std::string storePath ()
+{
+	const char* home = getenv ("HOME");
+	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/render_baselines.json";
+}
+
+/** The newest entries that fit: at most 'keep', and at most 'maxBytes' as JSON (the oldest go first). */
+inline nlohmann::json trimStore (nlohmann::json list, size_t keep = kKeepStored, size_t maxBytes = kMaxStoreBytes)
+{
+	if (!list.is_array ())
+		return nlohmann::json::array ();
+	while (list.size () > keep)
+		list.erase (list.begin ());
+	while (!list.empty () && list.dump ().size () > maxBytes)
+		list.erase (list.begin ());
+	return list;
+}
+
+/** The stored list (oldest first); a missing file is empty. An unreadable file is moved aside (…json.corrupt) and
+ *  reported in 'problem', so one bad write never blocks new baselines. */
+inline nlohmann::json loadStore (const std::string& path, std::string* problem = nullptr)
+{
+	std::ifstream in (path);
+	if (!in)
+		return nlohmann::json::array ();
+	nlohmann::json j = nlohmann::json::parse (in, nullptr, false);
+	in.close ();
+	if (j.is_object () && j["baselines"].is_array ())
+		return j["baselines"];
+	std::error_code ec;
+	std::filesystem::rename (path, path + ".corrupt", ec);
+	if (problem)
+		*problem = "the stored baselines could not be read (" + path + (ec ? "" : ", moved to " + path + ".corrupt") + "): starting empty";
+	return nlohmann::json::array ();
+}
+
+/** Writes the list atomically (a temporary file in the same folder, then renamed over the old one), trimmed. */
+inline void saveStore (const std::string& path, const nlohmann::json& list)
+{
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	fs::create_directories (fs::path (path).parent_path (), ec);
+	std::string tmp = path + ".tmp." + std::to_string ((long)getpid ());
+	{
+		std::ofstream out (tmp, std::ios::trunc);
+		out << nlohmann::json ({{"version", 1}, {"baselines", trimStore (list)}}).dump (1);
+		out.flush ();
+		if (!out)
+		{
+			out.close ();
+			fs::remove (tmp, ec);
+			throw std::runtime_error ("cannot write " + path);
+		}
+	}
+	fs::rename (tmp, path, ec);
+	if (ec)
+	{
+		std::error_code ignore;
+		fs::remove (tmp, ignore);
+		throw std::runtime_error ("cannot write " + path + ": " + ec.message ());
+	}
+}
+
+/** The newest stored baseline that applies to 'now' (index into 'list', -1: none) and the newer ones of the same
+ *  passage (same range and tracks, the project of the same id or name) that were passed over, with why. */
+struct Pick
+{
+	int index = -1;
+	nlohmann::json ignored = nlohmann::json::array (); // [{baseline, created, why}]
+};
+inline Pick pickStored (const nlohmann::json& list, const BaselineKey& now, bool strict, size_t maxIgnored = 3)
+{
+	Pick p;
+	if (!list.is_array ())
+		return p;
+	for (int i = (int)list.size () - 1; i >= 0; --i)
+	{
+		const nlohmann::json& e = list[(size_t)i];
+		if (!e.is_object () || !e.value ("bound", false))
+			continue;
+		BaselineKey k = keyFromJson (e.value ("key", nlohmann::json ()));
+		bool sameProject = (!k.project.empty () && k.project == now.project) || (!k.projectName.empty () && k.projectName == now.projectName);
+		if (!sameProject || std::fabs (k.from - now.from) > 0.001 || std::fabs (k.to - now.to) > 0.001 || k.tracks != now.tracks)
+			continue; // another passage: not a candidate at all
+		std::string why = staleReason (k, now, strict);
+		if (why.empty ())
+		{
+			p.index = i;
+			break;
+		}
+		if (p.ignored.size () < maxIgnored)
+			p.ignored.push_back ({{"baseline", e.value ("id", std::string ())}, {"created", e.value ("created", std::string ())}, {"why", why}});
+	}
+	return p;
+}
+
+/** The spread of one metric of a stored baseline's variation (nullopt: not measured or unavailable) */
+inline std::optional<double> metricSpread (const nlohmann::json& variation, const std::string& metric)
+{
+	if (!variation.is_object () || !variation.contains ("metrics") || !variation["metrics"].contains (metric))
+		return std::nullopt;
+	const nlohmann::json& s = variation["metrics"][metric]["spread"];
+	return s.is_number () ? std::optional<double> (s.get<double> ()) : std::nullopt;
 }
 
 //------------------------------------------------------------------------

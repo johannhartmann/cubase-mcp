@@ -132,7 +132,8 @@ bool findMarker (const std::string& name, double& startSeconds, double& endSecon
 std::string noteName (int pitch);
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one
 std::string projectId ();                 // the open project (changes when another project is active)
-std::string fingerprint (const TimeMap& tm); // content hash: tracks, parts, notes, markers, tempo, signatures
+std::string fingerprint (const TimeMap& tm, bool stable = false); // content hash: tracks, parts, notes, markers, tempo, signatures
+                                                                 // stable: without session ids (the same after a restart)
 nlohmann::json digest (const TimeMap& tm);   // per-track hashes, markers, tempo: what changed between two digests
 /** The active project's object identity (the key Cubase's update handler uses), or nullptr without a project. */
 /** the active project's root object (nullptr: none) and its id; with retain the caller gets a reference (release

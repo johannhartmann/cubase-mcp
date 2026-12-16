@@ -1186,6 +1186,27 @@ def main():
         now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
         report(far["stop"]["reason"] == "unreachable" and far["final"]["changed"] is False and abs(now - fin["value"]) < 0.05,
                "tune_to_target: an out-of-range target stops at the limit and puts the fader back", json.dumps(far["stop"]))
+        # issue #54 in #60: the repeat of the first run was stored as a baseline; the second run reuses it without a render
+        first = r.get("render_spread", {})
+        sp = far.get("render_spread", {})
+        report(first.get("baseline") and sp.get("baseline") == first["baseline"] and "stored" in sp.get("source", "") and
+               far["renders"]["planned"]["render_spread"] == 0 and not any(t.get("repeat") for t in far["trace"]),
+               "tune_to_target reuses the baseline its first run stored (no extra render)", json.dumps(sp)[:300])
+        mine = next((e for e in tool("measure_render_variation", {"list": True})["stored"] if e["baseline"] == first.get("baseline")), {})
+        report(mine.get("applies") is True and mine.get("source") == "tune_to_target" and mine.get("tracks") == [T],
+               "the stored baseline is listed and applies to the open project", json.dumps(mine)[:200])
+        tool("set_insert", {"track": T, "slot": 1, "plugin": "DJ-Eq"})
+        try:
+            cs2 = tool("begin_changes", {"name": "LiveTest tune stored"})["change_set"]
+            st = tool("tune_to_target", {"track": T, "change": -1, "from": 1, "to": 3, "max_renders": 3, "render_spread": "stored"})
+            tool("end_changes")
+            sp = st.get("render_spread", {})
+            report(sp.get("value") is None and any("plug-ins" in i["why"] for i in sp.get("ignored", [])) and st["renders"]["used"] <= 3 and
+                   st["renders"]["planned"]["render_spread"] == 0,
+                   "after an insert change the stored baseline is ignored, with why, and nothing extra is rendered", json.dumps(sp)[:300])
+            tool("revert_changes", {"change_set": cs2, "confirm": True})
+        finally:
+            tool("set_insert", {"track": T, "slot": 1, "plugin": None, "discard": True})
         rv = tool("revert_changes", {"change_set": cs, "confirm": True})
         now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
         report(rv.get("complete") and abs(now) < 0.05, "tune_to_target rejected: revert puts the fader back to 0 dB", json.dumps(rv["plan"])[:200])
@@ -1950,6 +1971,11 @@ def main():
             tool("set_insert", {"track": A, "slot": 1, "bypass": True})
             byp = tool("analyze_audio", {"from": 1, "to": 3, "tracks": [A], "baseline": base})["variation"]
             report(byp["valid"] is False and "plug-ins" in byp["why"], "a bypassed insert: the baseline does not apply", byp.get("why", ""))
+            listed = next((e for e in tool("measure_render_variation", {"list": True})["stored"] if e["baseline"] == base), {})
+            report(listed.get("applies") is False and "plug-ins" in listed.get("why", "") and listed.get("passes") == 3,
+                   "list: the stored baseline no longer applies after the bypass, and says why", json.dumps(listed)[:200])
+            report(os.path.exists(os.path.expanduser("~/Library/Application Support/cubase-mcp/render_baselines.json")),
+                   "the baseline is stored on disk (kept across a Cubase restart)")
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("measure_render_variation", render_variation)

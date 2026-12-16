@@ -1235,43 +1235,175 @@ static json previewAudio (const json& a)
 }
 
 //------------------------------------------------------------------------
-// Normal render variation (issue #54): baselines in memory, the newest kKeepBaselines
+// Normal render variation (issue #54): baselines kept across restarts in
+// ~/Library/Application Support/cubase-mcp/render_baselines.json (the newest Listening::kKeepStored, written
+// atomically). Each is keyed to its project (id and name), range, tracks, plug-in routing and project state.
 //------------------------------------------------------------------------
-struct Baseline
-{
-	std::string id, created, client;
-	bool bound = false; // tied to a project state (rendered), not only to files
-	Listening::BaselineKey key;
-	json variation, files;
-	std::string invalid; // set when the project changed during the passes
-};
 static std::mutex gBaselineMutex;
-static std::deque<Baseline> gBaselines;
-static constexpr size_t kKeepBaselines = 20;
 
 static std::string canonicalTracks (const json& t) { return t.is_null () ? std::string () : t.dump (); }
 
-/** project, routing, content and hand edits now (Cubase); range and tracks are the caller's */
-static Listening::BaselineKey stateKey (const P::TimeMap& tm, double from, double to, const json& tracks)
+/** the project now (Cubase): id, name, routing, content and hand edits; range and tracks are the caller's */
+static Listening::BaselineKey projectStateKey (const P::TimeMap& tm)
 {
 	Listening::BaselineKey k;
 	k.project = P::projectId ();
-	k.from = from, k.to = to;
-	k.tracks = canonicalTracks (tracks);
+	json pb = P::projectBrief ();
+	k.projectName = pb.value ("name", std::string ());
 	json cs = P::channelState ();
 	if (cs.is_object () && cs.contains ("error"))
 		throw std::runtime_error ("the mixer state cannot be read: " + cs["error"].get<std::string> ());
-	k.routing = hex64 (fnv64 (Listening::routingOf (cs).dump ()));
-	k.content = P::fingerprint (tm) + "/" + hex64 (fnv64 (cs.dump ()));
+	k.routing = hex64 (fnv64 (Listening::routingKey (cs)));
+	std::string fp = P::fingerprint (tm);
+	k.content = fp + "/" + hex64 (fnv64 (cs.dump ()));
+	k.state = P::fingerprint (tm, true);
 	k.handEdits = Watch::handEdits (true);
 	return k;
 }
 
+static Listening::BaselineKey stateKey (const P::TimeMap& tm, double from, double to, const json& tracks)
+{
+	Listening::BaselineKey k = projectStateKey (tm);
+	k.from = from, k.to = to;
+	k.tracks = canonicalTracks (tracks);
+	return k;
+}
+
+static std::string storeProblem; // guarded by gBaselineMutex: the last unreadable store, reported once
+
+static json loadBaselines ()
+{
+	std::string problem;
+	json l = Listening::loadStore (Listening::storePath (), &problem);
+	if (!problem.empty ())
+	{
+		log ("render baselines: %s", problem.c_str ());
+		storeProblem = problem;
+	}
+	return l;
+}
+
+/** Stores a baseline record (the newest last) and returns the store's note, if any */
+static void storeBaseline (const json& record)
+{
+	std::lock_guard<std::mutex> l (gBaselineMutex);
+	json list = loadBaselines ();
+	list.push_back (record);
+	Listening::saveStore (Listening::storePath (), list);
+}
+
+static std::optional<json> findBaseline (const std::string& id)
+{
+	std::lock_guard<std::mutex> l (gBaselineMutex);
+	for (auto& e : loadBaselines ())
+		if (e.value ("id", "") == id)
+			return e;
+	return std::nullopt;
+}
+
+static std::string newBaselineId (const std::string& salt)
+{
+	static std::atomic<unsigned> counter {0};
+	return "base_" + hex64 (fnv64 (nowIso () + salt + std::to_string (counter++) + std::to_string ((long)getpid ()))).substr (0, 10);
+}
+
+/** a render's key from its sidecar (for files given by path): project, range, tracks; routing unknown */
+static std::optional<Listening::BaselineKey> keyOfFile (const std::string& path)
+{
+	json m = renderMeta (path);
+	if (!m.is_object () || m.value ("revision", "") != fileRevision (path) || !m["from_s"].is_number ())
+		return std::nullopt;
+	Listening::BaselineKey k;
+	k.project = m["project"].is_object () ? m["project"].value ("id", "") : "";
+	k.projectName = m["project"].is_object () && m["project"]["name"].is_string () ? m["project"]["name"].get<std::string> () : "";
+	k.from = m["from_s"], k.to = m["to_s"];
+	k.tracks = canonicalTracks (m["tracks"]);
+	return k;
+}
+
+static json describeKey (const Listening::BaselineKey& k, const json& rangeLabel)
+{
+	json o = {{"project", k.projectName.empty () ? json (nullptr) : json (k.projectName)},
+	          {"range", rangeLabel.is_object () ? rangeLabel : json ({{"from_s", round3 (k.from)}, {"to_s", round3 (k.to)}})},
+	          {"tracks", k.tracks.empty () ? json ("whole mix") : json::parse (k.tracks, nullptr, false)}};
+	return o;
+}
+
+/** A finished baseline: stored when valid; the answer common to measure_render_variation and tune_to_target */
+static json baselineRecord (const std::string& source, bool bound, const Listening::BaselineKey& key, const json& rangeLabel,
+                            const json& variation, const json& files)
+{
+	json rec = {{"id", newBaselineId (files.dump ())},
+	            {"created", nowIso ()},
+	            {"client", tClient},
+	            {"source", source},
+	            {"bound", bound},
+	            {"key", Listening::keyJson (key)},
+	            {"range", rangeLabel},
+	            {"passes", variation.value ("passes", 0)},
+	            {"variation", variation},
+	            {"files", files}};
+	return rec;
+}
+
 static json measureVariation (const json& a)
 {
+	if (a.value ("list", false))
+	{ // the stored baselines and whether each applies to the open project now (no render)
+		json list;
+		std::string problem;
+		{
+			std::lock_guard<std::mutex> l (gBaselineMutex);
+			list = loadBaselines ();
+			problem.swap (storeProblem);
+		}
+		std::optional<Listening::BaselineKey> now;
+		std::string nowError;
+		try
+		{
+			now = projectStateKey (timeMap ());
+		}
+		catch (const std::exception& e)
+		{
+			nowError = e.what ();
+		}
+		json out = json::array ();
+		for (int i = (int)list.size () - 1; i >= 0; --i)
+		{
+			const json& e = list[(size_t)i];
+			Listening::BaselineKey k = Listening::keyFromJson (e.value ("key", json ()));
+			json o = {{"baseline", e.value ("id", "")}, {"created", e.value ("created", "")}, {"source", e.value ("source", "")},
+			          {"passes", e.value ("passes", 0)}};
+			o.update (describeKey (k, e.value ("range", json ())));
+			if (!e.value ("bound", false))
+				o["applies"] = "files only: not tied to a project state";
+			else if (!now)
+				o["applies"] = nullptr, o["why"] = "the open project cannot be read now (" + nowError + ")";
+			else
+			{
+				Listening::BaselineKey n = *now;
+				n.from = k.from, n.to = k.to, n.tracks = k.tracks;
+				std::string why = Listening::staleReason (k, n);
+				o["applies"] = why.empty ();
+				if (!why.empty ())
+					o["why"] = why;
+				else if (!Listening::staleReason (k, n, true).empty ())
+					o["note"] = Listening::staleReason (k, n, true) + ": analyze_audio may still use it, tune_to_target does not reuse it on its own";
+			}
+			out.push_back (o);
+		}
+		json r = {{"stored", out},
+		          {"kept", "the newest " + std::to_string (Listening::kKeepStored) + ", across restarts, in " + Listening::storePath ()}};
+		if (!problem.empty ())
+			r["problem"] = problem;
+		return r;
+	}
 	std::vector<json> passes, nullTests;
 	json files = json::array ();
-	Baseline base;
+	bool bound = false;
+	Listening::BaselineKey key;
+	json rangeLabel = nullptr;
+	std::string invalid, fileNote;
 	if (a.contains ("files"))
 	{
 		if (a.contains ("renders") || a.contains ("from") || a.contains ("to") || a.contains ("tracks"))
@@ -1279,8 +1411,11 @@ static json measureVariation (const json& a)
 		if (!a["files"].is_array () || a["files"].size () < 2 || a["files"].size () > 16)
 			throw std::runtime_error ("'files' lists 2 to 16 renders of the same unchanged passage");
 		Audio::Buffer first;
+		std::vector<std::optional<Listening::BaselineKey>> keys;
 		for (auto& f : a["files"])
 		{
+			if (!f.is_string ())
+				throw std::runtime_error ("'files' lists file paths");
 			std::string path = f.get<std::string> ();
 			Audio::Buffer b = Audio::read (path);
 			json an = Audio::analyze (b);
@@ -1293,9 +1428,26 @@ static json measureVariation (const json& a)
 				nullTests.push_back ({{"identical", c.value ("identical", false)}, {"difference_db", c["difference_db"]}});
 			}
 			passes.push_back (an);
-			files.push_back (path);
+			files.push_back ({{"file", path}, {"revision", fileRevision (path)}});
+			keys.push_back (keyOfFile (path));
 			throwIfCancelled ();
 		}
+		// renders of this server carry their passage: when every file agrees, the baseline is bound to it
+		bool all = std::all_of (keys.begin (), keys.end (), [] (auto& k) { return k.has_value (); });
+		if (all)
+		{
+			bound = true;
+			for (auto& k : keys)
+				if (k->project != keys[0]->project || k->projectName != keys[0]->projectName || !Listening::staleReason (*keys[0], *k).empty ())
+					bound = false;
+			if (bound)
+				key = *keys[0];
+			else
+				invalid = "the files are renders of different projects, ranges or tracks";
+		}
+		else
+			fileNote = "files only: not every file has render metadata (project, range, tracks), so the baseline is not tied to a passage; "
+			           "make sure later renders cover the same passage";
 	}
 	else
 	{
@@ -1347,64 +1499,55 @@ static json measureVariation (const json& a)
 			if (tCall && tCall->progress)
 				tCall->progress ((tStage + 1) * 100.0 / n, 100, "pass " + std::to_string (tStage + 1) + " of " + std::to_string (n) + " measured");
 		}
-		base.key = start;
+		key = start;
 		Listening::BaselineKey end = stateKey (tm, from, to, json ());
 		end.tracks = start.tracks;
-		base.invalid = Listening::changedDuring (start, end);
-		base.bound = true;
+		invalid = Listening::changedDuring (start, end);
+		if (!invalid.empty ())
+			invalid += ": the passes did not hear the same project. Measure again without editing";
+		bound = true;
+		rangeLabel = {{"from", tm.format (from)}, {"to", tm.format (to)}};
 	}
-	base.variation = Audio::variation (passes, nullTests);
-	base.files = files;
-	base.created = nowIso ();
-	base.client = tClient;
-	{
-		static std::atomic<unsigned> counter {0};
-		base.id = "base_" + hex64 (fnv64 (base.created + files.dump () + std::to_string (counter++))).substr (0, 10);
-	}
-	json out = {{"baseline", base.id}, {"passes", passes.size ()}, {"valid", base.invalid.empty ()}};
-	if (!base.invalid.empty ())
-		out["invalid_because"] = base.invalid + ": the passes did not hear the same project. Measure again without editing.";
-	if (base.bound)
-	{
-		auto tm = timeMap ();
-		out["range"] = {{"from", tm.format (base.key.from)}, {"to", tm.format (base.key.to)}};
-		out["tracks"] = base.key.tracks.empty () ? json ("whole mix") : json::parse (base.key.tracks);
-	}
-	else
-		out["bound"] = "files only: not tied to a project state; make sure later renders cover the same passage";
+	json variation = Audio::variation (passes, nullTests);
+	json rec = baselineRecord (a.contains ("files") ? "files" : "renders", bound, key, rangeLabel, variation, files);
+	const std::string id = rec["id"];
+	json out = {{"baseline", invalid.empty () ? json (id) : json (nullptr)}, {"passes", passes.size ()}, {"valid", invalid.empty ()}};
+	if (!invalid.empty ())
+		out["invalid_because"] = invalid + ". Nothing was stored.";
+	if (bound)
+		out.update (describeKey (key, rangeLabel));
+	if (!fileNote.empty ())
+		out["bound"] = fileNote;
+	else if (bound && a.contains ("files"))
+		out["bound"] = "to the passage in the files' render metadata (project, range, tracks); the plug-in routing they heard is unknown";
 	out["renders"] = files;
-	out["variation"] = base.variation;
-	out["next"] = "analyze_audio with baseline: \"" + base.id +
-	              "\" on a later render of the same range and tracks tells, per metric, whether it is within this spread, larger, or "
-	              "insufficient evidence. The baseline lives until Cubase quits (the newest " +
-	              std::to_string (kKeepBaselines) + ").";
-	if (base.invalid.empty ())
+	out["variation"] = variation;
+	if (invalid.empty ())
 	{
-		std::lock_guard<std::mutex> l (gBaselineMutex);
-		gBaselines.push_back (base);
-		while (gBaselines.size () > kKeepBaselines)
-			gBaselines.pop_front ();
+		storeBaseline (rec);
+		out["stored"] = "kept across restarts (the newest " + std::to_string (Listening::kKeepStored) +
+		                "); measure_render_variation with list: true shows the stored ones and whether they apply";
+		out["next"] = "analyze_audio with baseline: \"" + id +
+		              "\" on a later render of the same range and tracks tells, per metric, whether it is within this spread, larger, or "
+		              "insufficient evidence; tune_to_target on this passage reuses it while the project state matches.";
 	}
 	return out;
 }
 
-/** The variation section of analyze_audio (or watch_sound) for a render of [from, to) with these tracks; 'when'
- *  null = not rendered now (a file: its sidecar tells the range, if any). */
+/** The variation section of analyze_audio (or watch_sound) for a render of [from, to) with these tracks; 'now'
+ *  nullopt = a file without render metadata. */
 static json judgeAgainst (const std::string& id, const json& analysis, std::optional<Listening::BaselineKey> now)
 {
-	Baseline b;
-	{
-		std::lock_guard<std::mutex> l (gBaselineMutex);
-		auto it = std::find_if (gBaselines.begin (), gBaselines.end (), [&] (const Baseline& x) { return x.id == id; });
-		if (it == gBaselines.end ())
-			throw std::runtime_error ("unknown baseline '" + id + "': baselines live in memory until Cubase quits (the newest " +
-			                          std::to_string (kKeepBaselines) + "); measure one with measure_render_variation");
-		b = *it;
-	}
+	auto rec = findBaseline (id);
+	if (!rec)
+		throw std::runtime_error ("unknown baseline '" + id + "': the newest " + std::to_string (Listening::kKeepStored) +
+		                          " are kept (measure_render_variation with list: true shows them); measure one with measure_render_variation");
 	json out = {{"baseline", id}};
-	if (b.bound)
+	const bool bound = rec->value ("bound", false);
+	Listening::BaselineKey k = Listening::keyFromJson (rec->value ("key", json ()));
+	if (bound)
 	{
-		std::string why = now ? Listening::staleReason (b.key, *now) : "the range and tracks of this file are unknown (no render metadata)";
+		std::string why = now ? Listening::staleReason (k, *now) : "the range and tracks of this file are unknown (no render metadata)";
 		if (!why.empty ())
 		{
 			out["valid"] = false;
@@ -1413,23 +1556,12 @@ static json judgeAgainst (const std::string& id, const json& analysis, std::opti
 		}
 	}
 	out["valid"] = true;
-	if (!b.bound)
+	if (!bound)
 		out["note"] = "The baseline was built from files: it is not checked against the project, range or tracks.";
-	out.update (Audio::classify (b.variation, analysis));
+	else if (k.routing.empty () || !now || now->routing.empty ())
+		out["note"] = "Checked against project, range and tracks; the plug-in routing is not known on both sides and was not compared.";
+	out.update (Audio::classify (rec->value ("variation", json ()), analysis));
 	return out;
-}
-
-/** a render's key from its sidecar (for files given by path): project, range, tracks; routing unknown */
-static std::optional<Listening::BaselineKey> keyOfFile (const std::string& path)
-{
-	json m = renderMeta (path);
-	if (!m.is_object () || m.value ("revision", "") != fileRevision (path) || !m["from_s"].is_number ())
-		return std::nullopt;
-	Listening::BaselineKey k;
-	k.project = m["project"].is_object () ? m["project"].value ("id", "") : "";
-	k.from = m["from_s"], k.to = m["to_s"];
-	k.tracks = canonicalTracks (m["tracks"]);
-	return k;
 }
 
 //------------------------------------------------------------------------
@@ -3799,6 +3931,7 @@ struct TuneControl
 	int slot = 0;
 	json param;                  // plugin: {index} after resolution
 	std::string label, unit;
+	std::string name;            // the track's name (what a render of its stem lists)
 
 	/** the value now, exact (dB; normalized for a plug-in parameter); -inf for a silent fader or send */
 	double read () const
@@ -3855,6 +3988,7 @@ static TuneControl tuneControl (const json& a)
 	json brief = checked (P::getMixer ({{"track", c.track}}));
 	std::string name = brief["channels"].at (0).value ("track", std::string ());
 	c.track = brief["channels"].at (0).value ("id", c.track); // the id: a rename during the trial does not move it
+	c.name = name;
 	if (c.kind == "volume")
 	{
 		json lane = checked (P::getAutomation ({{"track", c.track}, {"param", "volume"}}, timeMap ()));
@@ -3922,11 +4056,16 @@ static json tuneToTarget (const json& a)
 	if (!(tolerance > 0))
 		throw std::runtime_error ("tolerance must be > 0");
 	const int budget = std::clamp (a.value ("max_renders", 6), 1, 16);
-	const bool repeat = a.value ("repeat_baseline", false), mixCompare = a.value ("compare_mix", false);
-	const int fixed = 1 + (repeat ? 1 : 0) + (mixCompare ? 2 : 0); // baseline, its repeat, mix before and after
-	if (budget < fixed + 1)
-		throw std::runtime_error ("max_renders " + std::to_string (budget) + " leaves no trial: the baseline" + (repeat ? ", its repeat" : "") +
-		                          (mixCompare ? ", the mix before and after" : "") + " take " + std::to_string (fixed) + ". Nothing was changed.");
+	const bool mixCompare = a.value ("compare_mix", false);
+	std::string spreadMode = a.value ("render_spread", std::string ("auto"));
+	if (!a.contains ("render_spread") && a.contains ("repeat_baseline")) // the older form
+		spreadMode = a["repeat_baseline"].is_boolean () && a["repeat_baseline"].get<bool> () ? "measure" : "off";
+	if (spreadMode != "auto" && spreadMode != "stored" && spreadMode != "measure" && spreadMode != "off")
+		throw std::runtime_error ("render_spread: auto, stored, measure or off");
+	const int fixedBase = 1 + (mixCompare ? 2 : 0); // baseline, mix before and after
+	if (budget < fixedBase + 1)
+		throw std::runtime_error ("max_renders " + std::to_string (budget) + " leaves no trial: the baseline" +
+		                          (mixCompare ? ", the mix before and after" : "") + " take " + std::to_string (fixedBase) + ". Nothing was changed.");
 	double lo, hi;
 	if (a.contains ("range"))
 	{
@@ -3944,12 +4083,63 @@ static json tuneToTarget (const json& a)
 		lo = std::max (lo, 0.0), hi = std::min (hi, 1.0);
 	if (!(hi > lo))
 		throw std::runtime_error ("the permitted range is empty");
-	json renderArgs = json::object ();
-	for (const char* k : {"from", "to"})
-		if (a.contains (k))
-			renderArgs[k] = a[k];
+	// the range once, in seconds: every render of the trial hears the same samples (a moved locator does not count),
+	// and a stored baseline (issue #54) of exactly this passage can be found
+	double rFrom, rTo;
+	if (a.contains ("from") != a.contains ("to"))
+		throw std::runtime_error ("give both 'from' and 'to', or neither (locators)");
+	if (a.contains ("from"))
+		rFrom = tm.parsePosition (a["from"]), rTo = tm.parsePosition (a["to"]);
+	else
+	{
+		auto g = cubase ({{"command", "Locators"}, {"action", "Get"}});
+		rFrom = g.value ("left_locator_time", 0.0), rTo = g.value ("right_locator_time", 0.0);
+	}
+	if (!(rTo > rFrom))
+		throw std::runtime_error ("'to' must be after 'from'. Nothing was changed.");
+	auto secs = [] (double v) {
+		char b[40];
+		snprintf (b, sizeof b, "%.9fs", v);
+		return std::string (b);
+	};
+	json renderArgs = {{"from", secs (rFrom)}, {"to", secs (rTo)}};
 	if (measure == "track")
 		renderArgs["tracks"] = json::array ({c.track});
+	const json rangeLabel = {{"from", tm.format (rFrom)}, {"to", tm.format (rTo)}};
+	// --- the render spread: a stored baseline of this passage and project state, else (budget permitting) one repeat ---
+	const std::string spreadMetric = metric == "loudness" ? "integrated_lufs" : "band_" + metric + "_db";
+	Listening::BaselineKey spreadKey;
+	std::string keyError;
+	Listening::Pick pick;
+	json stored;
+	std::optional<double> storedSpread;
+	if (spreadMode != "off")
+	{
+		try
+		{
+			spreadKey = stateKey (tm, rFrom, rTo, measure == "track" ? json::array ({c.name}) : json ());
+			std::lock_guard<std::mutex> l (gBaselineMutex);
+			json list = loadBaselines ();
+			pick = Listening::pickStored (list, spreadKey, true);
+			if (pick.index >= 0)
+			{
+				stored = list[(size_t)pick.index];
+				storedSpread = Listening::metricSpread (stored.value ("variation", json ()), spreadMetric);
+				if (!storedSpread)
+					pick.ignored.push_back ({{"baseline", stored.value ("id", "")},
+					                         {"created", stored.value ("created", "")},
+					                         {"why", "it has no spread for " + spreadMetric + " (unavailable in its passes)"}});
+			}
+		}
+		catch (const std::exception& e)
+		{
+			keyError = e.what ();
+		}
+	}
+	const Tune::SpreadPlan plan = Tune::planSpread (spreadMode, storedSpread.has_value (), budget, fixedBase);
+	if (!plan.error.empty ())
+		throw std::runtime_error (plan.error);
+	const int fixed = fixedBase + plan.renders;
 	auto measureOf = [&] (const Audio::Buffer& buf, json* full = nullptr) -> std::optional<double> {
 		json r = Audio::analyze (buf);
 		if (full)
@@ -4004,6 +4194,7 @@ static json tuneToTarget (const json& a)
 	Tune::Next stop;
 	json result;
 	double baseline = 0, spread = -1;
+	json spreadInfo = json::object ();
 	try
 	{
 		if (mixCompare)
@@ -4016,7 +4207,9 @@ static json tuneToTarget (const json& a)
 			mixBefore = {{"file", r.file}, {"integrated_lufs", mixBeforeRes["loudness"]["integrated_lufs"]}};
 		}
 		auto r0 = render (renderArgs);
-		auto m0 = measureOf (Audio::read (r0.file));
+		Audio::Buffer buf0 = Audio::read (r0.file);
+		json an0;
+		auto m0 = measureOf (buf0, &an0);
 		trace.push_back ({{"value", v0}, {"measured", m0 ? json (std::round (*m0 * 100) / 100) : json (nullptr)}, {"file", r0.file}, {"baseline", true}});
 		if (!m0)
 		{
@@ -4025,12 +4218,56 @@ static json tuneToTarget (const json& a)
 			throw std::runtime_error (result["why"].get<std::string> ());
 		}
 		baseline = *m0;
-		if (repeat)
-		{
-			auto m1 = measureOf (Audio::read (render (renderArgs).file));
+		if (plan.renders > 0)
+		{ // the baseline once more, unchanged: the spread of two passes, stored as a baseline of this passage (issue #54)
+			auto r1 = render (renderArgs);
+			Audio::Buffer buf1 = Audio::read (r1.file);
+			json an1;
+			auto m1 = measureOf (buf1, &an1);
+			trace.push_back ({{"value", v0}, {"measured", m1 ? json (std::round (*m1 * 100) / 100) : json (nullptr)}, {"file", r1.file}, {"repeat", true}});
 			spread = m1 ? std::fabs (*m1 - *m0) : -1;
-			spec.noise = std::max (spread, 0.0);
+			json copy = an1;
+			json nt = Audio::compare (buf0, an0, buf1, copy);
+			json variation = Audio::variation ({an0, an1}, {{{"identical", nt.value ("identical", false)}, {"difference_db", nt["difference_db"]}}});
+			spreadInfo = {{"source", "measured now: the baseline rendered twice (1 of the renders)"}, {"passes", 2}};
+			if (!keyError.empty ())
+				spreadInfo["not_stored"] = "the project state could not be read (" + keyError + ")";
+			else
+			{
+				Listening::BaselineKey end = stateKey (tm, rFrom, rTo, r0.tracks);
+				Listening::BaselineKey k = spreadKey;
+				k.tracks = canonicalTracks (r0.tracks); // as the render lists them
+				std::string changed = Listening::changedDuring (spreadKey, end);
+				if (!changed.empty ())
+					spreadInfo["not_stored"] = changed + ": not kept as a baseline";
+				else
+				{
+					json rec = baselineRecord ("tune_to_target", true, k, rangeLabel, variation,
+					                           json::array ({{{"file", r0.file}, {"revision", r0.revision}}, {{"file", r1.file}, {"revision", r1.revision}}}));
+					try
+					{
+						storeBaseline (rec);
+						spreadInfo["baseline"] = rec["id"];
+						spreadInfo["stored"] = "kept as a render-variation baseline of this passage: a later tune_to_target or analyze_audio reuses it "
+						                       "while the project state matches";
+					}
+					catch (const std::exception& e)
+					{
+						spreadInfo["not_stored"] = e.what ();
+					}
+				}
+			}
 		}
+		else if (plan.useStored)
+		{
+			spread = *storedSpread;
+			spreadInfo = {{"source", "stored baseline (no render): the same project, range, tracks, plug-in routing and notes"},
+			              {"baseline", stored.value ("id", "")},
+			              {"created", stored.value ("created", "")},
+			              {"passes", stored.value ("passes", 0)}};
+		}
+		if (spread >= 0)
+			spec.noise = spread;
 		spec.target = a.contains ("change") ? baseline + a["change"].get<double> () : a["target"].get<double> ();
 		spec.maxTrials = budget - fixed;
 		trials.push_back ({v0, baseline});
@@ -4082,6 +4319,8 @@ static json tuneToTarget (const json& a)
 	// --- the outcome --------------------------------------------------------------------------------------
 	const Tune::Trial& best = Tune::best (trials, spec.target);
 	const bool converged = std::fabs (best.measured - spec.target) <= tolerance;
+	bool belowSpread = false;
+	const std::string spreadText = spread >= 0 ? Tune::spreadNote (spread, tolerance, &belowSpread) : std::string ();
 	const bool keep = conflict.empty () && (converged || a.value ("keep_best", false));
 	json out = {{"control", {{"label", c.label}, {"kind", c.kind}, {"unit", c.unit}, {"before", v0}, {"range", {lo, hi}}}},
 	            {"metric", metric},
@@ -4091,16 +4330,34 @@ static json tuneToTarget (const json& a)
 	            {"tolerance", tolerance},
 	            {"unit", unitM},
 	            {"trace", trace},
-	            {"renders", {{"used", renders}, {"budget", budget}}},
+	            {"renders", {{"used", renders},
+	                         {"budget", budget},
+	                         {"planned", {{"baseline", 1}, {"render_spread", plan.renders}, {"mix", mixCompare ? 2 : 0}, {"trials", budget - fixed}}}}},
 	            {"best", {{"value", std::round (best.value * 1000) / 1000}, {"measured", std::round (best.measured * 100) / 100}}}};
 	out["stop"] = conflict.empty () ? json ({{"reason", Tune::stopName (stop.stop)}, {"why", stop.why}}) : json ({{"reason", "conflict"}, {"why", conflict}});
-	if (spread >= 0)
-		out["render_spread"] = {{"value", std::round (spread * 100) / 100},
-		                        {"note", spread > tolerance / 2 ? "two renders of the same state differ by more than half the tolerance: the output varies "
-		                                                          "(random modulation, a sampler's round robin); a measured change this small is not proof"
-		                                                        : "two renders of the same state agree; a change bigger than this spread is real"}};
-	else
-		out["render_spread"] = "not measured (repeat_baseline: true measures it with one more render; issue #54 would give it without one)";
+	{
+		json rs = spreadInfo;
+		if (spread >= 0)
+		{
+			rs["value"] = std::round (spread * 100) / 100;
+			rs["tolerance_below_spread"] = belowSpread;
+			rs["note"] = spreadText.empty () ? "unchanged renders agree well within the tolerance: a change bigger than this spread is real" : spreadText;
+			if (rs.value ("passes", 0) < 3)
+				rs["caveat"] = "from 2 passes: a rough estimate (measure_render_variation with 3 or more renders of this passage gives a firmer one)";
+		}
+		else
+		{
+			rs["value"] = nullptr;
+			rs["why"] = !plan.why.empty () ? plan.why
+			          : plan.renders > 0 ? "the repeat render was silent"
+			                             : "the project state could not be read (" + keyError + ")";
+		}
+		if (!pick.ignored.empty ())
+			rs["ignored"] = pick.ignored; // stored baselines of this passage passed over, with why
+		if (!keyError.empty () && spreadMode != "off")
+			rs["stored_baselines"] = "not consulted: the project state could not be read (" + keyError + ")";
+		out["render_spread"] = rs;
+	}
 	if (!conflict.empty ())
 	{ // a hand move or another project: the trial owns nothing any more, nothing is written or put back
 		out["final"] = {{"value", nullptr}, {"verified", false}, {"note", "left as it is: " + conflict}};
@@ -4116,8 +4373,11 @@ static json tuneToTarget (const json& a)
 		double fin = c.read ();
 		out["final"] = {{"value", std::round (fin * 1000) / 1000},
 		                {"changed", std::fabs (fin - v0) > c.eps ()},
-		                {"verified", converged && std::fabs (fin - best.value) <= c.eps ()},
-		                {"note", converged ? "the value that measured within the tolerance, read back" : "keep_best: the closest value, not within the tolerance"}};
+		                {"verified", converged && !belowSpread && std::fabs (fin - best.value) <= c.eps ()},
+		                {"note", !converged      ? "keep_best: the closest value, not within the tolerance"
+		                         : belowSpread ? "the value that measured within the tolerance, read back; not verified: the tolerance is below the "
+		                                           "normal render variation, so that render may have landed inside by chance"
+		                                       : "the value that measured within the tolerance, read back"}};
 	}
 	else
 	{
@@ -6624,13 +6884,17 @@ t.push_back ({"list_presets",
 	              "crest, loudness range, stereo, every band, centroid), the raw values of each pass, min, max and spread, the "
 	              "metrics that could not be measured, and whether the passes were sample-identical (a failing null test is "
 	              "normal for sounds with random modulation). Or 'files': 2 to 16 existing renders of the same passage, nothing "
-	              "rendered. Returns a baseline for analyze_audio and watch_sound. A hand edit during the passes invalidates it; "
-	              "later another project, range, tracks or plug-in routing make it inapplicable. Changes nothing.",
+	              "rendered. Returns a baseline for analyze_audio, watch_sound and tune_to_target, kept across restarts (the "
+	              "newest 20) with its project, range, tracks, plug-in routing and project state. A hand edit during the passes "
+	              "invalidates it; later another project, range, tracks or plug-in routing make it inapplicable, and every "
+	              "result that ignores a stored baseline says why. list: true shows the stored baselines and whether each "
+	              "applies now. Changes nothing.",
 	              obj ({{"from", kPos},
 	                    {"to", kPos},
 	                    {"tracks", kTracks},
 	                    {"renders", integer ("Number of renders, 2 to 8 (3 or more give a usable spread). Required unless 'files'")},
-	                    {"files", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "2 to 16 existing renders of the same unchanged passage"}}}}),
+	                    {"files", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "2 to 16 existing renders of the same unchanged passage"}}},
+	                    {"list", boolean ("List the stored baselines (newest first) and whether each applies to the open project; renders nothing")}}),
 	              {false, false, false},
 	              [] (const json& a) { return measureVariation (a); }});
 
@@ -6853,9 +7117,12 @@ t.push_back ({"list_presets",
 	              "Then: a baseline render, bounded steps (each written, read back and measured with a new render), stop "
 	              "on convergence, silence, budget, an unreachable target (range limit, saturation such as a limiter), "
 	              "a response that is not monotone, cancellation, a hand move of the control or another project. Every "
-	              "render counts against max_renders (default 6): the baseline, repeat_baseline (measures the "
-	              "render-to-render spread) and compare_mix (the full mix before and after). The answer has the trace, "
-	              "the best result, the final value read back and whether the target was verified. Not reached: the "
+	              "render counts against max_renders (default 6): the baseline, a repeat of it for the render spread and "
+	              "compare_mix (the full mix before and after). render_spread: a stored measure_render_variation baseline "
+	              "of the same passage and project state is reused for free; otherwise (auto) the baseline is rendered "
+	              "twice when the budget still leaves 3 trials, and kept as a baseline. A tolerance below the spread is "
+	              "reported and the result is then not called verified. The answer has the trace, the planned and used "
+	              "renders, the best result, the final value read back and whether the target was verified. Not reached: the "
 	              "control goes back (keep_best keeps the closest); cancelled or failed: it goes back if it still holds "
 	              "what the trial wrote; a hand move is never overwritten. Not an undo step: the recovery puts the old "
 	              "value back (revert_changes rejects the result).",
@@ -6872,7 +7139,11 @@ t.push_back ({"list_presets",
 	                    {"tolerance", number ("Default 0.5")},
 	                    {"range", {{"type", "array"}, {"items", {{"type", "number"}}}, {"description", "[lowest, highest] the control may take (its unit)"}}},
 	                    {"max_renders", integer ("Every render counts (default 6, at most 16)")},
-	                    {"repeat_baseline", boolean ("Render the baseline twice to measure the render spread (one more render)")},
+	                    {"render_spread", oneOf ({"auto", "stored", "measure", "off"},
+	                                             "How the normal render variation is known. auto (default): a matching stored baseline, else one "
+	                                             "repeat render if the budget leaves 3 trials; stored: never an extra render; measure: always one "
+	                                             "repeat render; off")},
+	                    {"repeat_baseline", boolean ("Older form: true = render_spread measure, false = off")},
 	                    {"compare_mix", boolean ("Render the full mix before and after (two more renders)")},
 	                    {"keep_best", boolean ("Keep the closest value when the target is not reached (default: put the control back)")},
 	                    {"from", kPos},
