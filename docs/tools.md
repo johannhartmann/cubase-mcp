@@ -1196,7 +1196,7 @@ Render each of the given tracks on its own over [from, to) (default: between the
 
 **Find places in the mix worth listening to**
 
-Turn measurements into a short list of findings, each with a range to loop: clipping and stereo cancellation risk per bar of the mix (one render), and with 'tracks' (2 to 12, one render each, like compare_tracks) competition in a frequency band where two tracks sound at the same time. Each finding keeps what was measured, how sure it is and why it may be wrong ('possible masking', not proof) apart from the suggestion; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1); where one track can be changed it offers try_mix_experiment arguments (a section-local dip; the track turned down is the one that is not 'focus', else the louder one in the band) and names a whole-track EQ alternative. 'checked' and 'not_checked' say what was looked at. Changes nothing.
+Turn measurements into a short, ranked list of findings (at most 3 of a kind), each with a range to loop. From the mix per bar (one render): clipping, stereo cancellation risk (with the level a mono fold loses), level spikes and jumps between bars, a build-up of low end, 2-6 kHz (harshness) or 6-20 kHz (sibilance), a low end that drops out, the image collapsing towards mono, and peak-to-RMS squashed; all but clipping and cancellation compare a bar with the median of the reviewed range, not with a norm. With 'tracks' (2 to 12, one render each, like compare_tracks): competition in a band where two tracks sound at the same time, and the track behind a finding of the mix. Each finding keeps what was measured (with units), how sure it is and why it may be wrong ('possible masking', not proof) apart from the suggestion and says what to listen for; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1). Where one track can be changed, 'experiment' is a try_mix_experiment call limited to the passage (a dip; for competition the track turned down is the one that is not 'focus', else the louder one), with a preview of the track, parameters and time scope; 'alternatives' may change the whole track (an EQ cut) and say so. 'checked' and 'not_checked' say what was looked at. Changes nothing; ignoring a finding changes nothing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1213,13 +1213,16 @@ Turn measurements into a short list of findings, each with a range to loop: clip
 
 **Try a change on a passage, measured and reversible**
 
-An A/B experiment from a review_mix finding: lower one track by 'amount' dB (default -2, -0.5 to -12) only in [from, to) with volume automation (one undo step; the lane is kept outside the range), rendering the mix of that passage before and after: loudness change, difference_db and, with 'band', that band's level before and after. The answer has a loop to listen to and how to decide: keep it (nothing to do) or revert_changes with the answer's change_set (the lane goes back as it was; inside begin_changes that is the whole named set). A cancelled or failed after-render writes the lane back. The numbers say what changed, not whether it is better.
+An A/B experiment from a review_mix finding, measured on the mix of [from, to) before and after (loudness change, difference_db, peak, crest, stereo correlation and, with 'band', that band's level). kind dip (default): lower one track by 'amount' dB (default -2, -0.5 to -12) only in the passage with volume automation (one undo step; the lane is kept outside the range). kind eq_cut: a cut of 'amount' (default -3) at freq_hz (or the centre of 'band') on a channel EQ band that is off, Parametric II, Q 1.4; never a band that is on. It changes the WHOLE track, so without confirm_whole_track: true it only returns a preview and changes nothing. The answer has a loop to listen to and how to decide: keep it (nothing to do) or revert_changes with the answer's change_set (the lane or EQ band goes back as it was; a band changed by hand since is reported as a conflict and kept; inside begin_changes that is the whole named set). A cancelled or failed after-render takes the change back. The numbers say what changed, not whether it is better.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `amount` | number |  | Dip in dB, -0.5 to -12 (default -2) |
-| `band` | `sub` \| `bass` \| `low_mid` \| `mid` \| `high_mid` \| `presence` \| `brilliance` |  | Band to report before and after |
+| `amount` | number |  | Change in dB, -0.5 to -12 (default -2 for dip, -3 for eq_cut) |
+| `band` | `sub` \| `bass` \| `low_mid` \| `mid` \| `high_mid` \| `presence` \| `brilliance` |  | Band to report before and after (eq_cut: where to cut without freq_hz) |
+| `confirm_whole_track` | boolean |  | eq_cut: apply it although it changes the whole track (else a preview only) |
+| `freq_hz` | number |  | eq_cut: centre of the cut, 20 to 20000 Hz |
 | `from` | number or string |  | Position (format: see instructions) |
+| `kind` | `dip` \| `eq_cut` |  | dip: level in the passage only (default); eq_cut: channel EQ, whole track |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |

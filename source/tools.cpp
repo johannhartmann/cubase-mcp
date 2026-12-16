@@ -319,6 +319,7 @@ static json captureMixSetup (const json& a);
 static json reviewMix (const json& a);
 static json runDirect (const std::string& name, const json& args);
 static json tryMixExperiment (const json& a);
+static bool flagArg (const json& a, const char* key);
 static json applyMixSetup (const json& a);
 static json captureChannel (const json& track);
 static json beginChanges (const json& a);
@@ -778,8 +779,17 @@ static std::vector<Audio::Segment> barSegments (const P::TimeMap& tm, double fro
 	return segs;
 }
 
-/** compare_tracks: each track rendered on its own, bands, leaders, conflicts with when they overlap (issue #47) */
-static json compareTracks (const json& a)
+/** per track, per segment of the mix range: what review_mix needs to name the track behind a finding (issue #59) */
+struct TrackSegments
+{
+	std::vector<Audio::SegmentStats> stats;
+	std::vector<std::vector<double>> bands; // [segment][band] in the order of 'bandNames'
+	std::vector<std::string> bandNames;
+};
+
+/** compare_tracks: each track rendered on its own, bands, leaders, conflicts with when they overlap (issue #47).
+ *  With 'segs' and 'perTrackSegs', each render is also measured per segment (seconds from the render start). */
+static json compareTracks (const json& a, const std::vector<Audio::Segment>* segs = nullptr, std::vector<TrackSegments>* perTrackSegs = nullptr)
 {
 	auto tm = timeMap ();
 	json perTrack = json::array ();
@@ -802,6 +812,8 @@ static json compareTracks (const json& a)
 			              fromS = r.from;
 			              Audio::Buffer buf = Audio::read (r.file);
 			              frames.push_back (Audio::bandFrames (buf));
+			              if (segs && perTrackSegs)
+				              perTrackSegs->push_back ({Audio::segmentStats (buf, *segs), Audio::segmentBands (frames.back (), *segs), frames.back ().bands});
 			              json res = Audio::analyze (buf);
 			              json bands = json::object ();
 			              for (auto& b : res["spectrum"]["bands"])
@@ -7199,14 +7211,20 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"review_mix",
 	              "Find places in the mix worth listening to",
-	              "Turn measurements into a short list of findings, each with a range to loop: clipping and stereo "
-	              "cancellation risk per bar of the mix (one render), and with 'tracks' (2 to 12, one render each, like "
-	              "compare_tracks) competition in a frequency band where two tracks sound at the same time. Each finding "
-	              "keeps what was measured, how sure it is and why it may be wrong ('possible masking', not proof) apart "
-	              "from the suggestion; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1); "
-	              "where one track can be changed it offers try_mix_experiment arguments (a section-local dip; the "
-	              "track turned down is the one that is not 'focus', else the louder one in the band) and names a "
-	              "whole-track EQ alternative. 'checked' and 'not_checked' say what was looked at. Changes nothing.",
+	              "Turn measurements into a short, ranked list of findings (at most 3 of a kind), each with a range to loop. "
+	              "From the mix per bar (one render): clipping, stereo cancellation risk (with the level a mono fold "
+	              "loses), level spikes and jumps between bars, a build-up of low end, 2-6 kHz (harshness) or 6-20 kHz "
+	              "(sibilance), a low end that drops out, the image collapsing towards mono, and peak-to-RMS squashed; "
+	              "all but clipping and cancellation compare a bar with the median of the reviewed range, not with a "
+	              "norm. With 'tracks' (2 to 12, one render each, like compare_tracks): competition in a band where two "
+	              "tracks sound at the same time, and the track behind a finding of the mix. Each finding keeps what was "
+	              "measured (with units), how sure it is and why it may be wrong ('possible masking', not proof) apart "
+	              "from the suggestion and says what to listen for; listen.call sets the locators around it "
+	              "(pre_roll_bars, tail_bars: default 1). Where one track can be changed, 'experiment' is a "
+	              "try_mix_experiment call limited to the passage (a dip; for competition the track turned down is the one "
+	              "that is not 'focus', else the louder one), with a preview of the track, parameters and time scope; "
+	              "'alternatives' may change the whole track (an EQ cut) and say so. 'checked' and 'not_checked' say what "
+	              "was looked at. Changes nothing; ignoring a finding changes nothing.",
 	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 2}, {"maxItems", 12}, {"description", "Tracks to compare with each other (optional)"}}},
 	                    {"from", kPos},
 	                    {"to", kPos},
@@ -7219,19 +7237,25 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"try_mix_experiment",
 	              "Try a change on a passage, measured and reversible",
-	              "An A/B experiment from a review_mix finding: lower one track by 'amount' dB (default -2, -0.5 to -12) "
-	              "only in [from, to) with volume automation (one undo step; the lane is kept outside the range), "
-	              "rendering the mix of that passage before and after: loudness change, difference_db and, with 'band', "
-	              "that band's level before and after. The answer has a loop to listen to and how to decide: keep it "
-	              "(nothing to do) or revert_changes with the answer's change_set (the lane goes back as it was; inside "
-	              "begin_changes that is the whole named set). A "
-	              "cancelled or failed after-render writes the lane back. The numbers say what changed, not whether it "
-	              "is better.",
+	              "An A/B experiment from a review_mix finding, measured on the mix of [from, to) before and after "
+	              "(loudness change, difference_db, peak, crest, stereo correlation and, with 'band', that band's level). "
+	              "kind dip (default): lower one track by 'amount' dB (default -2, -0.5 to -12) only in the passage with "
+	              "volume automation (one undo step; the lane is kept outside the range). kind eq_cut: a cut of 'amount' "
+	              "(default -3) at freq_hz (or the centre of 'band') on a channel EQ band that is off, Parametric II, Q "
+	              "1.4; never a band that is on. It changes the WHOLE track, so without confirm_whole_track: true it only "
+	              "returns a preview and changes nothing. The answer has a loop to listen to and how to decide: keep it "
+	              "(nothing to do) or revert_changes with the answer's change_set (the lane or EQ band goes back as it "
+	              "was; a band changed by hand since is reported as a conflict and kept; inside begin_changes that is the "
+	              "whole named set). A cancelled or failed after-render takes the change back. The numbers say what "
+	              "changed, not whether it is better.",
 	              obj ({{"track", kTrack},
 	                    {"from", kPos},
 	                    {"to", kPos},
-	                    {"amount", number ("Dip in dB, -0.5 to -12 (default -2)")},
-	                    {"band", oneOf ({"sub", "bass", "low_mid", "mid", "high_mid", "presence", "brilliance"}, "Band to report before and after")}},
+	                    {"kind", oneOf ({"dip", "eq_cut"}, "dip: level in the passage only (default); eq_cut: channel EQ, whole track")},
+	                    {"amount", number ("Change in dB, -0.5 to -12 (default -2 for dip, -3 for eq_cut)")},
+	                    {"band", oneOf ({"sub", "bass", "low_mid", "mid", "high_mid", "presence", "brilliance"}, "Band to report before and after (eq_cut: where to cut without freq_hz)")},
+	                    {"freq_hz", number ("eq_cut: centre of the cut, 20 to 20000 Hz")},
+	                    {"confirm_whole_track", boolean ("eq_cut: apply it although it changes the whole track (else a preview only)")}},
 	                   {"track", "from", "to"}),
 	              {false, false, false},
 	              [] (const json& a) { return tryMixExperiment (a); }});
@@ -8134,6 +8158,18 @@ static json listenLoop (const P::TimeMap& tm, const json& from, const json& to, 
 	return {{"left", left}, {"right", right}, {"call", restoreCall ("locators", {{"left", left}, {"right", right}})}};
 }
 
+/** a try_mix_experiment call from an experiment of mix_review.h, with its preview */
+static json experimentCall (const json& e)
+{
+	json args = {{"track", e["track"]}, {"from", e["from"]}, {"to", e["to"]}, {"amount", e["amount"]}};
+	if (e.value ("kind", "dip") != "dip")
+		args["kind"] = e["kind"];
+	for (const char* k : {"band", "freq_hz"})
+		if (e.contains (k))
+			args[k] = e[k];
+	return {{"tool", "try_mix_experiment"}, {"arguments", args}, {"why", e["why"]}, {"preview", e.value ("preview", json ())}};
+}
+
 static json reviewMix (const json& a)
 {
 	auto tm = timeMap ();
@@ -8145,21 +8181,30 @@ static json reviewMix (const json& a)
 	const bool withTracks = a.contains ("tracks") && a["tracks"].is_array () && a["tracks"].size () >= 2;
 	if (a.contains ("tracks") && !withTracks)
 		throw std::runtime_error ("tracks: 2 to 12 tracks to look for competition between (each one is a render), or leave it out");
-	// the mix, per bar: clipping and stereo
+	// the mix, per bar: clipping, stereo, level, band balance, crest
 	auto r = renderMix (range, tm, "wav");
 	Audio::Buffer buf = Audio::read (r.file);
 	auto segs = barSegments (tm, r.from, r.from + buf.seconds ());
 	if (segs.empty ())
 		segs = Audio::evenSegments (buf.seconds ());
 	auto stats = Audio::segmentStats (buf, segs);
+	Audio::BandFrames mixFrames = Audio::bandFrames (buf);
+	auto mixBands = Audio::segmentBands (mixFrames, segs);
+	auto bandMap = [] (const std::vector<std::string>& names, const std::vector<double>& v) {
+		std::map<std::string, double> m;
+		for (size_t j = 0; j < names.size () && j < v.size (); ++j)
+			m[names[j]] = v[j];
+		return m;
+	};
 	std::vector<MixReview::Bar> bars;
 	for (size_t i = 0; i < segs.size (); ++i)
-		bars.push_back ({tm.format (r.from + segs[i].from), tm.format (r.from + segs[i].to), stats[i]});
+		bars.push_back ({tm.format (r.from + segs[i].from), tm.format (r.from + segs[i].to), stats[i], bandMap (mixFrames.bands, mixBands[i])});
 	json mixRes = Audio::analyze (buf);
 	throwIfCancelled ();
-	// the tracks against each other (one render each)
+	// the tracks against each other (one render each), measured over the same bars
 	json cmp;
 	std::map<std::string, std::string> ids;
+	std::vector<MixReview::TrackBars> trackBars;
 	if (withTracks)
 	{
 		json c = a;
@@ -8167,60 +8212,144 @@ static json reviewMix (const json& a)
 		c["to"] = tm.format (r.to);
 		for (const char* k : {"focus", "max_findings", "pre_roll_bars", "tail_bars"})
 			c.erase (k);
-		cmp = compareTracks (c);
+		std::vector<TrackSegments> per;
+		cmp = compareTracks (c, &segs, &per);
 		const json& tracks = cmp["tracks"];
 		for (size_t k = 0; k < tracks.size () && k < a["tracks"].size (); ++k)
-			ids[tracks[k]["track"].get<std::string> ()] = a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ();
+		{
+			std::string name = tracks[k]["track"].get<std::string> ();
+			std::string id = a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ();
+			ids[name] = id;
+			if (k < per.size ())
+			{
+				MixReview::TrackBars tb {name, id, per[k].stats, {}};
+				for (auto& v : per[k].bands)
+					tb.bands.push_back (bandMap (per[k].bandNames, v));
+				trackBars.push_back (std::move (tb));
+			}
+		}
 	}
 	MixReview::Options o;
 	o.maxFindings = (size_t)std::clamp (a.value ("max_findings", 6), 1, 20);
 	if (a.contains ("focus"))
 		o.focus = a["focus"].is_string () ? a["focus"].get<std::string> () : a["focus"].dump ();
-	json res = MixReview::findings (bars, cmp, ids, o);
+	json res = MixReview::findings (bars, cmp, ids, o, trackBars);
 	for (auto& f : res["findings"])
 	{
 		f["listen"] = listenLoop (tm, f["range"]["from"], f["range"]["to"], pre, tail);
 		if (f.value ("experiment", json ()).is_object ())
-		{
-			json e = f["experiment"];
-			f["experiment"] = {{"tool", "try_mix_experiment"},
-			                   {"arguments", {{"track", e["track"]}, {"from", e["from"]}, {"to", e["to"]}, {"amount", e["amount"]}}},
-			                   {"why", e["why"]}};
-			if (f.contains ("band"))
-				f["experiment"]["arguments"]["band"] = f["band"];
-		}
+			f["experiment"] = experimentCall (f["experiment"]);
+		if (f.contains ("alternatives"))
+			for (auto& e : f["alternatives"])
+				e = experimentCall (e);
 	}
-	json checked = json::array ({"clipping per bar of the mix", "stereo correlation per bar of the mix"});
+	json checked = json::array ({"clipping per bar of the mix", "stereo correlation and width per bar of the mix",
+	                             "level spikes and jumps between bars (RMS)", "low end, 2-6 kHz and 6-20 kHz share per bar against the range's median",
+	                             "peak-to-RMS per bar against the range's median"});
 	if (withTracks)
-		checked.push_back ("competition in a frequency band where the given tracks sound at the same time");
+		checked.push_back ("competition in a frequency band where the given tracks sound at the same time, and which of them carries a finding");
 	json out = {{"from", tm.format (r.from)}, {"to", tm.format (r.to)},
 	            {"mix", {{"file", r.file}, {"integrated_lufs", mixRes["loudness"]["integrated_lufs"]}, {"peak_dbfs", mixRes["level"]["peak_dbfs"]}}},
 	            {"findings", res["findings"]},
 	            {"checked", checked},
 	            {"not_checked", json::array ({"tonal balance against a reference (compare_reference)", "arrangement, timing, tuning",
-	                                          "masking inside a single track"})}};
+	                                          "masking inside a single track", "true peaks between samples"})}};
 	if (!withTracks)
-		out["hint"] = "tracks: [two or more tracks] also looks for band competition between them (one render each)";
+		out["hint"] = "tracks: [two or more tracks] also looks for band competition between them and names the track behind a finding "
+		              "(one render each), so more findings get an experiment";
+	if (bars.size () < MixReview::kMinBarsForBaseline)
+		out["baseline"] = "fewer than " + std::to_string (MixReview::kMinBarsForBaseline) +
+		                  " bars: the comparisons with the rest of the range (tonal build-up, width, dynamics) need a longer range";
 	if (res["more"].get<int> () > 0)
 		out["more"] = res["more"];
 	out["note"] = res["findings"].empty () ? "Nothing to report in what was checked; that is not a verdict on the mix."
 	                                       : "Findings are ordered by how much they stand out; each has a loop to listen to "
-	                                         "(listen.call sets the locators) and, where one track can be changed, a reversible "
-	                                         "experiment. Measured facts and suggestions are kept apart; the suggestions are judgment calls.";
+	                                         "(listen.call sets the locators), what to listen for and, where one track can be "
+	                                         "changed, a reversible experiment with a preview of what it touches (experiment: only "
+	                                         "the passage; alternatives may change the whole track and say so). Measured facts and "
+	                                         "suggestions are kept apart; the suggestions are judgment calls. Ignoring a finding "
+	                                         "changes nothing.";
 	return out;
 }
 
-/** one reversible experiment: a section-local level dip on one track, measured on the mix before and after */
+/** the channel EQ of a track, exact (for the eq_cut experiment and its recovery) */
+static json channelEqExact (const json& track)
+{
+	return checked (P::getChannelStrip ({{"track", track}, {"params", false}, {"_exact", true}})).value ("eq", json::object ());
+}
+
+/** an eq_cut experiment takes a band of the channel EQ that is off (never one the user set): 2 and 3 first (the
+ *  parametric middle), then 1 and 4. 0 = none free. */
+static int freeEqBand (const json& eq)
+{
+	for (int n : {2, 3, 1, 4})
+		if (auto b = findIn (eq.value ("bands", json::array ()), "band", n); b && !b->value ("on", true))
+			return n;
+	return 0;
+}
+
+constexpr double kExperimentQ = 1.4; // about one octave: wide enough to be heard as tone, narrow enough to stay in the band
+
+/** One reversible experiment, measured on the mix of [from, to) before and after: a section-local level dip
+ *  (volume automation) or a cut on a free band of the channel EQ (whole track: previewed until confirmed). */
 static json tryMixExperiment (const json& a)
 {
-	auto tm = timeMap ();
+	const std::string kind = a.value ("kind", std::string ("dip"));
+	if (kind != "dip" && kind != "eq_cut")
+		throw std::runtime_error ("kind: dip (a level dip in the passage) or eq_cut (a cut on a free channel EQ band, whole track)");
 	if (!a.contains ("track") || !a.contains ("from") || !a.contains ("to"))
 		throw std::runtime_error ("track, from and to (or section): the passage to try it in");
-	double amount = a.value ("amount", -2.0);
+	double amount = a.value ("amount", kind == "dip" ? -2.0 : -3.0);
 	if (!(amount >= -12 && amount <= -0.5))
 		throw std::runtime_error ("amount: a dip of -0.5 to -12 dB (a boost is not offered as an experiment)");
-	json range = {{"from", a["from"]}, {"to", a["to"]}};
 	std::string band = a.value ("band", std::string ());
+	double freq = 0;
+	if (kind == "eq_cut")
+	{
+		if (a.contains ("freq_hz"))
+			freq = a["freq_hz"].get<double> ();
+		else if (!band.empty ())
+			freq = MixReview::cutHz (band);
+		else
+			throw std::runtime_error ("eq_cut needs 'band' or 'freq_hz': where to cut");
+		if (!(freq >= 20 && freq <= 20000))
+			throw std::runtime_error ("freq_hz: 20 to 20000");
+	}
+	const bool confirmed = flagArg (a, "confirm_whole_track");
+	auto tm = timeMap ();
+	json range = {{"from", a["from"]}, {"to", a["to"]}};
+	const std::string fromS = tm.format (tm.parsePosition (a["from"])), toS = tm.format (tm.parsePosition (a["to"]));
+
+	// eq_cut: the band it would take, and a preview that changes nothing until confirmed
+	json eqBefore, change, oldBand;
+	int eqBand = 0;
+	if (kind == "eq_cut")
+	{
+		eqBefore = channelEqExact (a["track"]);
+		if (eqBefore.value ("bypass", false))
+			throw std::runtime_error ("the channel EQ of this track is bypassed: a cut there would not be heard. Nothing was changed");
+		eqBand = freeEqBand (eqBefore);
+		if (!eqBand)
+			throw std::runtime_error ("all bands of this track's channel EQ are on: the experiment does not take over a band you set. "
+			                          "Nothing was changed; use set_channel_eq yourself, or try kind dip");
+		oldBand = *findIn (eqBefore["bands"], "band", eqBand);
+		change = {{"band", eqBand}, {"on", true}, {"type", "Parametric II"}, {"freq_hz", freq}, {"gain_db", amount}, {"q", kExperimentQ}};
+		json shownOld = oldBand;
+		shownOld.erase ("_normalized");
+		json preview = {{"kind", "eq_cut"},
+		                {"track", a["track"]},
+		                {"would_set", change},
+		                {"band_now", shownOld},
+		                {"scope", "WHOLE TRACK: the channel EQ acts on every bar, not only " + fromS + " to " + toS + " (only that range is measured)"},
+		                {"measured_range", {{"from", fromS}, {"to", toS}}}};
+		if (!confirmed)
+			return {{"applied", false},
+			        {"preview", preview},
+			        {"note", "Nothing was changed. This experiment changes the whole track, not only the passage: call again with "
+			                 "confirm_whole_track: true to try it (renders before and after; revert_changes takes it back), or use "
+			                 "kind dip for a change limited to the passage."}};
+	}
+
 	tStages = 3;
 	tStage = 0;
 	auto measure = [&] (json& res) {
@@ -8234,10 +8363,15 @@ static json tryMixExperiment (const json& a)
 	json resB, resA;
 	Audio::Buffer before = measure (resB);
 	throwIfCancelled ();
-	json lane = gestureLane ({{"track", a["track"]}, {"gesture", "dip"}});
-	json laneBefore = autoLaneBefore (lane);
-	json g = runDirect ("automation_gesture", {{"track", a["track"]}, {"gesture", "dip"}, {"from", a["from"]}, {"to", a["to"]}, {"amount", amount}, {"apply", true}});
-	json after;
+	json g, lane, laneBefore;
+	if (kind == "dip")
+	{
+		lane = gestureLane ({{"track", a["track"]}, {"gesture", "dip"}});
+		laneBefore = autoLaneBefore (lane);
+		g = runDirect ("automation_gesture", {{"track", a["track"]}, {"gesture", "dip"}, {"from", a["from"]}, {"to", a["to"]}, {"amount", amount}, {"apply", true}});
+	}
+	else
+		g = runDirect ("set_channel_eq", {{"track", a["track"]}, {"bands", json::array ({change})}});
 	Audio::Buffer afterBuf;
 	try
 	{
@@ -8245,10 +8379,18 @@ static json tryMixExperiment (const json& a)
 		afterBuf = measure (resA);
 	}
 	catch (...)
-	{ // not measured: the dip is written back out, so a cancelled or failed experiment leaves nothing behind
-		json rec = json::object ();
-		autoLaneAfter (lane, laneBefore, g.value ("written", json::object ()), rec);
-		for (auto& c : rec.value ("selective", json::array ()))
+	{ // not measured: the change is taken back, so a cancelled or failed experiment leaves nothing behind
+		std::vector<json> calls;
+		if (kind == "dip")
+		{
+			json rec = json::object ();
+			autoLaneAfter (lane, laneBefore, g.value ("written", json::object ()), rec);
+			for (auto& c : rec.value ("selective", json::array ()))
+				calls.push_back (c);
+		}
+		else
+			calls.push_back (restoreCall ("set_channel_eq", {{"track", a["track"]}, {"bands", json::array ({oldBand})}}));
+		for (auto& c : calls)
 			try
 			{
 				runDirect (c["tool"], c["arguments"]);
@@ -8265,24 +8407,47 @@ static json tryMixExperiment (const json& a)
 				return b["level_db"];
 		return nullptr;
 	};
+	auto at = [] (const json& res, const char* group, const char* key) { return res.value (group, json::object ()).value (key, json ()); };
 	json measured = {{"loudness_change_lu", cmp.value ("loudness_lu", json ())},
 	                 {"mix_before", {{"file", resB["file"]}, {"integrated_lufs", resB["loudness"]["integrated_lufs"]}}},
 	                 {"mix_after", {{"file", resA["file"]}, {"integrated_lufs", resA["loudness"]["integrated_lufs"]}}},
-	                 {"difference_db", cmp.value ("difference_db", json ())}};
+	                 {"difference_db", cmp.value ("difference_db", json ())},
+	                 {"peak_dbfs", {{"before", at (resB, "level", "peak_dbfs")}, {"after", at (resA, "level", "peak_dbfs")}}},
+	                 {"crest_db", {{"before", at (resB, "level", "crest_db")}, {"after", at (resA, "level", "crest_db")}}}};
+	if (resB.contains ("stereo") && resA.contains ("stereo"))
+		measured["stereo_correlation"] = {{"before", at (resB, "stereo", "correlation")}, {"after", at (resA, "stereo", "correlation")}};
 	if (!band.empty ())
 		measured["band"] = {{"band", band}, {"before_db", bandLevel (resB)}, {"after_db", bandLevel (resA)}};
-	json out = {{"experiment", {{"kind", "dip"}, {"track", a["track"]}, {"from", tm.format (tm.parsePosition (a["from"]))}, {"to", tm.format (tm.parsePosition (a["to"]))},
-	                            {"amount_db", amount}}},
-	            {"written", g.value ("written", json ())},
+	json exp = {{"kind", kind}, {"track", a["track"]}, {"from", fromS}, {"to", toS}, {"amount_db", amount}};
+	json written;
+	json limits = json::array ();
+	if (kind == "dip")
+	{
+		written = g.value ("written", json ());
+		exp["scope"] = "only the passage (volume automation; the lane is kept outside it)";
+		limits.push_back ("a dip lowers the whole track in this passage, in every band, not only where it competed");
+	}
+	else
+	{
+		written = {{"eq_band", eqBand}, {"set", change}, {"eq", g.value ("eq", json ())}};
+		exp["freq_hz"] = freq;
+		exp["scope"] = "WHOLE TRACK: the channel EQ acts on every bar; only the passage was measured";
+		limits.push_back ("the cut acts on the whole track: listen to other passages too before keeping it");
+	}
+	limits.push_back ("the numbers say what changed in the mix, not whether it sounds better: listen to the loop");
+	json out = {{"experiment", exp},
+	            {"written", written},
 	            {"measured", measured},
 	            {"listen", listenLoop (tm, a["from"], a["to"], 1, 1)},
-	            {"decide", {{"keep", "nothing to do: the dip stays"},
-	                        {"discard", "revert_changes with this answer's change_set: the volume lane goes back as it was (inside begin_changes that is the whole named set)"}}},
-	            {"limits", json::array ({"a dip lowers the whole track in this passage, in every band, not only where it competed",
-	                                     "the numbers say what changed in the mix, not whether it sounds better: listen to the loop"})}};
-	for (const char* k : {"lane_created", "read", "verified"})
-		if (g.contains (k))
-			out[k] = g[k];
+	            {"decide", {{"keep", kind == "dip" ? "nothing to do: the dip stays" : "nothing to do: the EQ band stays on"},
+	                        {"discard", kind == "dip" ? "revert_changes with this answer's change_set: the volume lane goes back as it was (inside begin_changes that is the whole named set)"
+	                                                  : "revert_changes with this answer's change_set: the EQ band goes back to how it was (off, with its old values); "
+	                                                    "if the band was changed by hand since, the revert reports a conflict and keeps it"}}},
+	            {"limits", limits}};
+	if (kind == "dip")
+		for (const char* k : {"lane_created", "read", "verified"})
+			if (g.contains (k))
+				out[k] = g[k];
 	return out;
 }
 
@@ -8483,9 +8648,28 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      autoLaneAfter (gestureLane (a), b, out["written"], rec);
 	      }}},
-	    {"try_mix_experiment", // a dip on the volume lane, like an applied automation_gesture
-	     {[] (const json& a) { return autoLaneBefore (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}})); },
+	    {"try_mix_experiment", // a dip on the volume lane, like an applied automation_gesture; or a channel EQ band,
+	                           // like set_channel_eq (not an undo step: the old band is put back with its setter)
+	     {[] (const json& a) {
+		      if (a.value ("kind", std::string ("dip")) == "eq_cut")
+			      return flagArg (a, "confirm_whole_track") ? json {{"eq", channelEqExact (a.value ("track", json ()))}} : json ();
+		      return autoLaneBefore (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}}));
+	      },
 	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      if (a.value ("kind", std::string ("dip")) == "eq_cut")
+		      {
+			      if (!out.contains ("written"))
+			      {
+				      rec = nullptr; // a preview changes nothing
+				      return;
+			      }
+			      auto old = findIn (b.value ("eq", json::object ()).value ("bands", json::array ()), "band", out["written"].value ("eq_band", json ()));
+			      if (old)
+				      addRestore (rec, restoreCall ("set_channel_eq", {{"track", a["track"]}, {"bands", json::array ({*old})}}));
+			      else
+				      addLost (rec, "the EQ band's values before the experiment (not read)");
+			      return;
+		      }
 		      autoLaneAfter (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}}), b, out.value ("written", json::object ()), rec);
 	      }}},
 	    {"tune_to_target", // mixer and plug-in values are not undo steps: the old value is put back with its setter
@@ -8601,6 +8785,8 @@ static bool changesProject (const Tool& t, const json& a)
 	if (t.name == "create_variations" && !a.contains ("apply") && !a.contains ("preview")) // a proposal only reads; a preview writes and undoes
 		return false;
 	if ((t.name == "automation_gesture" || t.name == "apply_mix_setup") && !flagArg (a, "apply")) // a preview or plan only reads
+		return false;
+	if (t.name == "try_mix_experiment" && stringArg (a, "kind") == "eq_cut" && !flagArg (a, "confirm_whole_track")) // whole track: a preview first
 		return false;
 	return true;
 }

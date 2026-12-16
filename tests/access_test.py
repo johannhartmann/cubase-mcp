@@ -85,6 +85,13 @@ try:
            and not refused("compare_structure", {"reference": "/nonexistent.wav"})[0]
            and not refused("export_delivery", {"versions": [{"name": "Full"}]})[0],
            "observe: reviews, structure comparison and delivery checks and previews are allowed (they change nothing)")
+    # mix findings (issue #59): reviewing and previewing a whole-track experiment read; trying one is a change
+    report(not refused("review_mix", {"tracks": [1, 2], "from": 1, "to": 5})[0], "observe: review_mix is allowed (it changes nothing)")
+    report(not refused("try_mix_experiment", {"track": 1, "from": 1, "to": 2, "kind": "eq_cut", "band": "bass"})[0],
+           "observe: the preview of a whole-track eq_cut experiment is allowed (nothing changes without confirm_whole_track)")
+    report(refused("try_mix_experiment", {"track": 1, "from": 1, "to": 2})[0], "observe: a dip experiment is a change")
+    report(refused("try_mix_experiment", {"track": 1, "from": 1, "to": 2, "kind": "eq_cut", "band": "bass", "confirm_whole_track": True})[0],
+           "observe: a confirmed eq_cut experiment is a change")
 
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")
