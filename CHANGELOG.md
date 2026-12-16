@@ -408,6 +408,17 @@ A review of what the tools answer and do (not whether they hold up) found these,
   `try_mix_experiment` call. `try_mix_experiment` dips one track in a passage with volume automation, renders the
   passage before and after and returns the measured change plus the change set to keep or revert; a cancelled or
   failed after-render writes the lane back.
+- More mix findings, each with evidence and a way to try it (issue #59): `review_mix` now also reports level spikes
+  and jumps between bars, a build-up of low end, 2-6 kHz (harshness) or 6-20 kHz (sibilance), a low end that drops
+  out, the stereo image collapsing towards mono and peak-to-RMS squashed, each against the reviewed range's own median
+  (thresholds are named constants in `mix_review.h`), and the level a mono fold loses where cancellation is likely.
+  With `tracks`, the per-track renders also name the track behind a finding of the mix (the one with the highest
+  peak, the one out of phase on its own, the one that rises or carries the band), so more findings get an
+  experiment. Every finding says what to listen for; every experiment carries a preview of the tracks, parameters
+  and time scope; at most three findings of a kind. `try_mix_experiment` gains `kind: eq_cut`: a cut on a channel
+  EQ band that is off (never one in use); it changes the whole track, so without `confirm_whole_track` it only
+  returns a preview and changes nothing; revert_changes puts the band back, or reports a conflict and keeps a
+  later hand edit. Both kinds now also report peak, crest and stereo correlation before and after.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

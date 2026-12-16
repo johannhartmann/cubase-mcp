@@ -2888,4 +2888,48 @@ std::vector<SegmentStats> segmentStats (const Buffer& b, const std::vector<Segme
 	return out;
 }
 
+std::vector<std::vector<double>> segmentBands (const BandFrames& f, const std::vector<Segment>& segments)
+{
+	std::vector<std::vector<double>> out;
+	for (auto& sg : segments)
+	{
+		std::vector<double> sum (f.bands.size (), 0.0);
+		size_t n = 0;
+		// frames that lie inside the segment (a frame is two hops long), so a bar does not hear the next one; a segment
+		// shorter than a frame takes the frames that start in it
+		auto add = [&] (bool whole) {
+			if (f.hopSeconds <= 0)
+				return;
+			for (size_t k = (size_t)std::max (0.0, std::ceil (sg.from / f.hopSeconds - 1e-9)); k < f.level.size () && k * f.hopSeconds < sg.to - 1e-9; ++k)
+			{
+				if (whole && (k + 2) * f.hopSeconds > sg.to + 1e-9)
+					break;
+				++n;
+				for (size_t j = 0; j < sum.size () && j < f.level[k].size (); ++j)
+					if (std::isfinite (f.level[k][j]))
+						sum[j] += std::pow (10.0, f.level[k][j] / 10.0);
+			}
+		};
+		add (true);
+		if (!n)
+			add (false);
+		std::vector<double> db;
+		for (double p : sum)
+			db.push_back (n && p > 0 ? 10.0 * std::log10 (p / n) : -INFINITY);
+		out.push_back (db);
+	}
+	return out;
+}
+
+bool bandRange (const std::string& band, double& lo, double& hi)
+{
+	for (auto& b : kBands)
+		if (band == b.name)
+		{
+			lo = b.lo, hi = b.hi;
+			return true;
+		}
+	return false;
+}
+
 } // namespace CubaseMcp::Audio

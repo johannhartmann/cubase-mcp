@@ -1227,6 +1227,261 @@ static void mixReview ()
 	check ("review: nothing found in a clean mix", R::findings ({bars[0]}, json (), {}, R::Options ())["findings"].empty ());
 }
 
+// synthetic bars for review_mix (issue #59): 'f' gives the left and right sample of bar 'bar' at time t (seconds)
+static Audio::Buffer barsBuffer (int nbars, const std::function<void (int bar, double t, double& l, double& r)>& f, double barS = 0.5)
+{
+	Audio::Buffer b;
+	b.sampleRate = 48000;
+	size_t n = (size_t)(nbars * barS * b.sampleRate);
+	b.channels.assign (2, std::vector<float> (n));
+	for (size_t i = 0; i < n; ++i)
+	{
+		double t = i / b.sampleRate, l = 0, r = 0;
+		f ((int)(t / barS), t, l, r);
+		b.channels[0][i] = (float)l, b.channels[1][i] = (float)r;
+	}
+	return b;
+}
+static std::vector<Audio::Segment> barSegs (int nbars, double barS = 0.5)
+{
+	std::vector<Audio::Segment> s;
+	for (int i = 0; i < nbars; ++i)
+		s.push_back ({i * barS, (i + 1) * barS, std::to_string (i + 1)});
+	return s;
+}
+static std::map<std::string, double> bandMapOf (const Audio::BandFrames& f, const std::vector<double>& v)
+{
+	std::map<std::string, double> m;
+	for (size_t j = 0; j < f.bands.size () && j < v.size (); ++j)
+		m[f.bands[j]] = v[j];
+	return m;
+}
+static std::vector<MixReview::Bar> reviewBars (const Audio::Buffer& b, int nbars)
+{
+	auto segs = barSegs (nbars);
+	auto st = Audio::segmentStats (b, segs);
+	auto fr = Audio::bandFrames (b);
+	auto bands = Audio::segmentBands (fr, segs);
+	std::vector<MixReview::Bar> out;
+	for (int i = 0; i < nbars; ++i)
+		out.push_back ({std::to_string (i + 1) + ".1.1.0", std::to_string (i + 2) + ".1.1.0", st[i], bandMapOf (fr, bands[i])});
+	return out;
+}
+static MixReview::TrackBars reviewTrack (const std::string& name, const std::string& id, const Audio::Buffer& b, int nbars)
+{
+	auto segs = barSegs (nbars);
+	auto fr = Audio::bandFrames (b);
+	MixReview::TrackBars t {name, id, Audio::segmentStats (b, segs), {}};
+	for (auto& v : Audio::segmentBands (fr, segs))
+		t.bands.push_back (bandMapOf (fr, v));
+	return t;
+}
+static Audio::Buffer addBuffers (const Audio::Buffer& x, const Audio::Buffer& y)
+{
+	Audio::Buffer s = x;
+	for (size_t c = 0; c < s.channels.size (); ++c)
+		for (size_t i = 0; i < s.channels[c].size (); ++i)
+			s.channels[c][i] += y.channels[c][i];
+	return s;
+}
+static const json* findingOf (const json& r, const std::string& kind)
+{
+	for (auto& f : r["findings"])
+		if (f["kind"] == kind)
+			return &f;
+	return nullptr;
+}
+static int countOf (const json& r, const std::string& kind)
+{
+	int n = 0;
+	for (auto& f : r["findings"])
+		n += f["kind"] == kind;
+	return n;
+}
+
+static void mixReviewKinds ()
+{
+	namespace R = MixReview;
+	const double tau = 2 * M_PI;
+	const int N = 8;
+	unsigned seed = 7;
+	auto noise = [&] () { seed = seed * 1103515245u + 12345u; return ((seed >> 8) & 0xffff) / 32768.0 - 1.0; };
+
+	// segment bands: a 100 Hz bar, then a 3 kHz bar
+	{
+		auto b = barsBuffer (2, [&] (int bar, double t, double& l, double& r) { l = r = 0.3 * std::sin (tau * (bar ? 3000 : 100) * t); });
+		auto fr = Audio::bandFrames (b);
+		auto m0 = bandMapOf (fr, Audio::segmentBands (fr, barSegs (2))[0]), m1 = bandMapOf (fr, Audio::segmentBands (fr, barSegs (2))[1]);
+		check ("segment bands: each bar's tone in its band", m0["bass"] > m0["high_mid"] + 30 && m1["high_mid"] > m1["bass"] + 30,
+		       std::to_string (m0["bass"]) + " " + std::to_string (m1["high_mid"]));
+	}
+
+	// low-end build-up in bars 5-6, carried by the bass track; the keys play throughout
+	{
+		auto keys = barsBuffer (N, [&] (int, double t, double& l, double& r) { l = r = 0.2 * std::sin (tau * 1000 * t); });
+		auto bass = barsBuffer (N, [&] (int bar, double t, double& l, double& r) { l = r = (bar == 4 || bar == 5 ? 0.25 : 0.03) * std::sin (tau * 100 * t); });
+		auto mix = addBuffers (keys, bass);
+		auto bars = reviewBars (mix, N);
+		json r = R::findings (bars, json (), {}, R::Options ());
+		const json* f = findingOf (r, "low_end_buildup");
+		check ("review: low-end build-up where the bass swells", f && (*f)["range"]["from"] == "5.1.1.0" && (*f)["range"]["to"] == "7.1.1.0" &&
+		                                                             (*f)["measured"]["above_median_db"].get<double> () >= R::kBuildupDb,
+		       r.dump ().substr (0, 300));
+		check ("review: without tracks a build-up names no experiment and says why", f && (*f)["experiment"].is_null () && (*f).contains ("why_no_experiment"));
+		check ("review: a swell of the bass is no level spike (2 bars, under 6 dB)", !findingOf (r, "level_spike"));
+		std::vector<R::TrackBars> tracks = {reviewTrack ("Keys", "trk_keys", keys, N), reviewTrack ("Bass", "trk_bass", bass, N)};
+		r = R::findings (bars, json (), {{"Keys", "trk_keys"}, {"Bass", "trk_bass"}}, R::Options (), tracks);
+		f = findingOf (r, "low_end_buildup");
+		check ("review: with tracks the carrier gets a passage-only dip", f && (*f)["experiment"]["track"] == "trk_bass" && (*f)["experiment"]["band"] == "bass" &&
+		                                                                     (*f)["experiment"]["from"] == "5.1.1.0" && (*f)["experiment"]["preview"]["whole_track"] == false &&
+		                                                                     (*f)["measured"]["carrier_share"].get<double> () > 0.9,
+		       f ? f->dump ().substr (0, 300) : "");
+		check ("review: the EQ alternative says it changes the whole track", f && (*f)["alternatives"][0]["kind"] == "eq_cut" &&
+		                                                                       (*f)["alternatives"][0]["preview"]["whole_track"] == true &&
+		                                                                       (*f)["alternatives"][0]["freq_hz"] == 122.0);
+	}
+
+	// harshness: a 3.5 kHz tone enters in bar 3 only; sibilance: 8 kHz in bar 7
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			l = r = 0.2 * std::sin (tau * 300 * t) + (bar == 2 ? 0.15 * std::sin (tau * 3500 * t) : 0.0) + (bar == 6 ? 0.15 * std::sin (tau * 8000 * t) : 0.0);
+		});
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options ());
+		const json *h = findingOf (r, "harshness_buildup"), *s = findingOf (r, "sibilance_buildup");
+		check ("review: harshness build-up in 2-6 kHz where it is", h && (*h)["range"]["from"] == "3.1.1.0" && (*h)["measured"]["band_hz"] == "2-6 kHz", r.dump ().substr (0, 300));
+		check ("review: sibilance build-up in 6-20 kHz where it is", s && (*s)["range"]["from"] == "7.1.1.0");
+		check ("review: no low-end finding in a mix without a change of low end", !findingOf (r, "low_end_buildup") && !findingOf (r, "thin_low_end"));
+	}
+
+	// a wide mix that collapses to mono in bars 4-5
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double, double& l, double& r) {
+			double c = noise () * 0.2, d = noise () * 0.2;
+			l = c + (bar == 3 || bar == 4 ? 0 : d);
+			r = c - (bar == 3 || bar == 4 ? 0 : d) * 0.0 + (bar == 3 || bar == 4 ? 0 : noise () * 0.2);
+		});
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options ());
+		const json* w = findingOf (r, "width_collapse");
+		check ("review: width collapse where the wide mix turns mono", w && (*w)["range"]["from"] == "4.1.1.0" && (*w)["range"]["to"] == "6.1.1.0", r.dump ().substr (0, 300));
+		check ("review: a wide but in-phase mix is no cancellation risk", !findingOf (r, "stereo_cancellation_risk"));
+	}
+
+	// an intentional wide passage in a narrow mix: no cancellation, no collapse
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			double c = 0.2 * std::sin (tau * 440 * t);
+			bool wide = bar == 5 || bar == 6;
+			double d = wide ? noise () * 0.15 : 0.0;
+			l = c + d, r = c - 0.3 * d;
+		});
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options ());
+		json w = json::array ();
+		for (auto& f : r["findings"])
+			if (f["kind"] == "stereo_cancellation_risk" || f["kind"] == "width_collapse")
+				w.push_back (f);
+		check ("review: an intentional wide passage is no finding of stereo or width", w.empty (), w.dump ().substr (0, 300));
+	}
+
+	// a cancellation with a culprit: one track is out of phase on its own
+	{
+		auto pad = barsBuffer (N, [&] (int, double t, double& l, double& r) { l = 0.05 * std::sin (tau * 220 * t), r = l; });
+		auto fx = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			l = bar >= 2 && bar <= 3 ? 0.3 * std::sin (tau * 600 * t) : 0.0;
+			r = -l;
+		});
+		auto mix = addBuffers (pad, fx);
+		std::vector<R::TrackBars> tracks = {reviewTrack ("Pad", "trk_pad", pad, N), reviewTrack ("FX", "trk_fx", fx, N)};
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options (), tracks);
+		const json* c = findingOf (r, "stereo_cancellation_risk");
+		check ("review: cancellation names the track that is out of phase on its own, with the mono loss in dB",
+		       c && (*c)["experiment"]["track"] == "trk_fx" && (*c)["measured"]["track_correlation"].get<double> () < -0.9 &&
+		           (*c)["measured"]["mono_level_change_db"].get<double> () < -3,
+		       c ? c->dump ().substr (0, 300) : r.dump ().substr (0, 300));
+	}
+
+	// a level spike in bar 4 (a hit), a jump between bars 6 and 7 (a new section)
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			double g = bar == 3 ? 0.5 : bar >= 6 ? 0.3 : 0.08;
+			l = r = g * std::sin (tau * 500 * t);
+		});
+		auto snare = barsBuffer (N, [&] (int bar, double t, double& l, double& r) { l = r = bar == 3 ? 0.42 * std::sin (tau * 500 * t) : 0.0; });
+		auto rest = barsBuffer (N, [&] (int bar, double t, double& l, double& r) { l = r = (bar == 3 ? 0.08 : bar >= 6 ? 0.3 : 0.08) * std::sin (tau * 500 * t); });
+		std::vector<R::TrackBars> tracks = {reviewTrack ("Rest", "trk_rest", rest, N), reviewTrack ("Snare", "trk_snare", snare, N)};
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options (), tracks);
+		const json *s = findingOf (r, "level_spike"), *j = findingOf (r, "level_jump");
+		check ("review: a level spike in the bar that is much louder than both neighbours", s && (*s)["range"]["from"] == "4.1.1.0" && (*s)["range"]["to"] == "5.1.1.0" &&
+		                                                                                     (*s)["measured"]["above_neighbours_db"].get<double> () >= R::kSpikeDb,
+		       r.dump ().substr (0, 400));
+		check ("review: the spike's dip goes to the track that rises there", s && (*s)["experiment"]["track"] == "trk_snare");
+		check ("review: the step into a louder section is a level jump with no experiment", j && (*j)["range"]["from"] == "6.1.1.0" && (*j)["experiment"].is_null () &&
+		                                                                                       (*j)["uncertainty"].get<std::string> ().find ("on purpose") != std::string::npos);
+		check ("review: a spike is not also reported as two jumps", countOf (r, "level_jump") == 1);
+	}
+
+	// dynamics squashed: sparse clicks over a quiet tone (high crest), then a square wave of the same RMS (crest 0 dB)
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			if (bar >= 6)
+				l = r = 0.1 * (std::sin (tau * 200 * t) >= 0 ? 1 : -1);
+			else
+			{
+				double ph = std::fmod (t, 0.125);
+				l = r = (ph < 0.0005 ? 0.9 : 0.0) + 0.09 * std::sin (tau * 200 * t);
+			}
+		});
+		auto bars = reviewBars (mix, N);
+		json r = R::findings (bars, json (), {}, R::Options ());
+		const json* d = findingOf (r, "dynamics_squashed");
+		check ("review: squashed dynamics where peak-to-RMS falls against the rest", d && (*d)["range"]["from"] == "7.1.1.0" &&
+		                                                                               (*d)["measured"]["crest_db"].get<double> () < (*d)["measured"]["median_crest_db"].get<double> () - R::kCrestDropDb,
+		       r.dump ().substr (0, 300));
+		check ("review: a short range has no baseline (no comparisons with the rest)",
+		       R::findings (std::vector<R::Bar> (bars.begin (), bars.begin () + 3), json (), {}, R::Options ())["findings"].empty ());
+	}
+
+	// two instruments that take turns: compare_tracks lists them as alternating, so no competition finding
+	{
+		json cmp = json::parse (R"({"tracks": [{"track": "A", "integrated_lufs": -14}, {"track": "B", "integrated_lufs": -15}], "conflicts": [],
+		  "alternating": [{"band": "mid", "hz": [500, 2000], "levels_db": {"A": -18, "B": -19}, "overlap": [{"tracks": ["A", "B"], "overlap_s": 0.0, "overlap_fraction": 0.0, "strongest_ranges": []}]}]})");
+		auto quiet = barsBuffer (N, [&] (int, double t, double& l, double& r) { l = r = 0.1 * std::sin (tau * 700 * t); });
+		json r = R::findings (reviewBars (quiet, N), cmp, {{"A", "trk_a"}, {"B", "trk_b"}}, R::Options ());
+		check ("review: instruments that take turns are no band competition", !findingOf (r, "band_competition") && r["findings"].empty (), r.dump ().substr (0, 300));
+	}
+
+	// many clipping passages: at most kMaxPerKind of a kind, the rest counted in 'more'
+	{
+		std::vector<R::Bar> bars;
+		for (int i = 0; i < 12; ++i)
+		{
+			Audio::SegmentStats st;
+			st.rmsDb = -12, st.peakDb = i % 2 ? 0 : -3, st.clipped = i % 2 ? 10 + i : 0, st.correlation = 0.8, st.sideToMidDb = -12;
+			bars.push_back ({std::to_string (i + 1) + ".1.1.0", std::to_string (i + 2) + ".1.1.0", st, {}});
+		}
+		R::Options o;
+		o.maxFindings = 20;
+		json r = R::findings (bars, json (), {}, o);
+		check ("review: at most three of a kind, the rest counted", countOf (r, "clipping") == (int)R::kMaxPerKind && r["more"] == 6 - (int)R::kMaxPerKind,
+		       r["more"].dump ());
+		check ("review: the worst clipping first", r["findings"][0]["measured"]["clipped_samples"] == 21);
+	}
+
+	// every finding: a range, measured values, certainty, uncertainty, what to listen for, and an experiment or why not
+	{
+		auto mix = barsBuffer (N, [&] (int bar, double t, double& l, double& r) {
+			l = r = (bar == 3 ? 0.99 : 0.1) * std::sin (tau * 500 * t) + (bar == 6 ? 0.3 * std::sin (tau * 80 * t) : 0.0);
+			if (bar == 3)
+				l = std::clamp (l * 1.5, -1.0, 1.0), r = l;
+		});
+		json r = R::findings (reviewBars (mix, N), json (), {}, R::Options ());
+		bool ok = !r["findings"].empty ();
+		for (auto& f : r["findings"])
+			ok = ok && f.contains ("range") && f["measured"].is_object () && f.contains ("certainty") && f.contains ("uncertainty") && f.contains ("listen_for") &&
+			     f.contains ("suggestion") && (f["experiment"].is_object () || f.contains ("why_no_experiment"));
+		check ("review: every finding is complete (evidence, honesty, listening, experiment or why not)", ok, r.dump ().substr (0, 300));
+	}
+}
+
 int main ()
 {
 	soundDescriptors ();
@@ -1236,6 +1491,7 @@ int main ()
 	review ();
 	delivery ();
 	mixReview ();
+	mixReviewKinds ();
 	mixSetup ();
 	tuneSearch ();
 	automationShapes ();

@@ -250,4 +250,11 @@ struct SegmentStats
 };
 std::vector<SegmentStats> segmentStats (const Buffer& b, const std::vector<Segment>& segments);
 
+/** Per segment, the mean power of each band (dBFS, -inf for none) over the bandFrames frames that lie inside it (two hops long)
+ *  (issue #59: where a band builds up). [segment][band], in the order of f.bands. */
+std::vector<std::vector<double>> segmentBands (const BandFrames& f, const std::vector<Segment>& segments);
+
+/** The [lo, hi) Hz of one of analyze's spectrum bands; false for an unknown name. */
+bool bandRange (const std::string& band, double& lo, double& hi);
+
 } // namespace CubaseMcp::Audio

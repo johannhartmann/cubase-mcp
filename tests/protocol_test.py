@@ -93,6 +93,18 @@ check("tool failure -> isError result (not a protocol error)", res.get("isError"
 st, r = rpc("tools/call", {"name": "write_notes", "arguments": {"track": 1, "start": "x.y", "notes": []}})
 check("bad arguments -> isError result", r.get("result", {}).get("isError") is True, r)
 
+# try_mix_experiment (issue #59): a bad experiment is refused before anything is read or changed, and records nothing
+def changes_total():
+    return rpc("tools/call", {"name": "list_changes", "arguments": {}})[1].get("result", {}).get("structuredContent", {}).get("total")
+before_total = changes_total()
+for args, want in [({"track": 1, "from": 1, "to": 2, "amount": 3}, "boost is not offered"),
+                   ({"track": 1, "from": 1, "to": 2, "kind": "eq_cut"}, "needs 'band' or 'freq_hz'"),
+                   ({"track": 1, "from": 1, "to": 2, "kind": "eq_cut", "freq_hz": 5}, "20 to 20000")]:
+    st, r = rpc("tools/call", {"name": "try_mix_experiment", "arguments": args})
+    res = r.get("result", {})
+    check(f"try_mix_experiment refuses {json.dumps(args)}", res.get("isError") is True and want in res.get("content", [{}])[0].get("text", ""), r)
+check("refused experiments record no change", changes_total() == before_total, (before_total, changes_total()))
+
 st, r = rpc("tools/call", {"name": "cubase_status", "arguments": "nope"})
 check("non-object arguments -> isError", r.get("result", {}).get("isError") is True, r)
 

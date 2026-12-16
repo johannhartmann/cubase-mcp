@@ -1279,6 +1279,50 @@ def main():
         rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
         report(rb.get("complete") and not tool("get_automation", {"track": Y, "param": "volume"}).get("points"),
                "try_mix_experiment discarded: the lane is as before", json.dumps(rb["plan"])[:200])
+        # every finding: evidence, honesty, what to listen for, an experiment with a preview or why there is none
+        full = tool("review_mix", {"tracks": [X, Y], "from": 1, "to": 9, "max_findings": 20})
+        ok = all("listen_for" in f and "uncertainty" in f and isinstance(f.get("measured"), dict) and
+                 ((f.get("experiment") and f["experiment"].get("preview", {}).get("scope")) or f.get("why_no_experiment"))
+                 for f in full["findings"])
+        report(ok and len(full["checked"]) >= 6, "review_mix: each finding has evidence, uncertainty, listen_for and an experiment preview or why not",
+               json.dumps([f["kind"] for f in full["findings"]]) + " more=" + str(full.get("more")))
+        alt = (comp[0].get("alternatives") or [{}])[0]
+        report(alt.get("arguments", {}).get("kind") == "eq_cut" and alt.get("preview", {}).get("whole_track") is True,
+               "review_mix: the EQ alternative is a try_mix_experiment call that says it changes the whole track", json.dumps(alt)[:300])
+        # eq_cut: a preview changes nothing and records no change
+        eq0 = tool("get_channel_strip", {"track": Y, "params": False})["eq"]
+        n0 = tool("list_changes", {"limit": 1}).get("total")
+        pv = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6, "band": "mid"})
+        report(pv.get("applied") is False and "WHOLE TRACK" in pv["preview"]["scope"] and
+               tool("get_channel_strip", {"track": Y, "params": False})["eq"] == eq0 and tool("list_changes", {"limit": 1}).get("total") == n0,
+               "try_mix_experiment eq_cut without confirm: a preview, nothing changed, no change set", json.dumps(pv)[:300])
+        # confirmed: a free band is used, the passage is remeasured, revert puts the band back
+        ex = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6, "band": "mid",
+                                         "confirm_whole_track": True})
+        b = ex["measured"]["band"]
+        used = ex["written"]["eq_band"]
+        report(b["after_db"] is not None and b["before_db"] is not None and b["after_db"] < b["before_db"] - 1 and
+               not [x for x in eq0["bands"] if x["band"] == used][0]["on"],
+               "try_mix_experiment eq_cut: a band that was off, the mid band measured lower in the mix", json.dumps(ex["measured"])[:300])
+        rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
+        report(rb.get("complete") and tool("get_channel_strip", {"track": Y, "params": False})["eq"] == eq0,
+               "try_mix_experiment eq_cut reverted: the channel EQ is as before", json.dumps(rb["plan"])[:200])
+        # a manual edit after the experiment survives the revert, and the conflict is reported
+        ex = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6,
+                                         "confirm_whole_track": True})
+        used = ex["written"]["eq_band"]
+        tool("set_channel_eq", {"track": Y, "bands": [{"band": used, "gain_db": -2}]}, client="live-test-by-hand")
+        rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
+        kept = [x for x in tool("get_channel_strip", {"track": Y, "params": False})["eq"]["bands"] if x["band"] == used][0]
+        report(any(i.get("status") == "conflict" for i in rb["plan"]) and kept["gain_db"] == -2,
+               "try_mix_experiment: a later edit of the band is a conflict, the edit is kept", json.dumps(rb["plan"])[:300])
+        tool("set_channel_eq", {"track": Y, "bands": [{k: v for k, v in x.items() if k in ("band", "on", "type", "freq_hz", "gain_db", "q")}
+                                                       for x in eq0["bands"] if x["band"] == used]})
+        # dismissing: a review and an unused suggestion leave the project as it was
+        n1 = tool("list_changes", {"limit": 1}).get("total")
+        tool("review_mix", {"tracks": [X, Y], "from": 1, "to": 5})
+        report(tool("list_changes", {"limit": 1}).get("total") == n1 and not tool("get_automation", {"track": Y, "param": "volume"}).get("points"),
+               "review_mix: dismissing every suggestion changes nothing (no change set, no automation)")
         tool("set_mixer", {"track": A, "mute": False})
         for t in (X, Y):
             tool("update_track", {"track": t, "delete": True})
