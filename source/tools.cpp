@@ -12,6 +12,10 @@
 #include "revoice.h"
 #include "takes.h"
 #include "variations.h"
+#include "tune_search.h"
+#include "mix_setup.h"
+#include "mix_review.h"
+#include "automation_shapes.h"
 #include "host_bridge.h"
 #include "introspect.h"
 #include "macui.h"
@@ -309,6 +313,12 @@ struct Tool
 };
 
 // change sets (defined near call ())
+static json captureMixSetup (const json& a);
+static json reviewMix (const json& a);
+static json runDirect (const std::string& name, const json& args);
+static json tryMixExperiment (const json& a);
+static json applyMixSetup (const json& a);
+static json captureChannel (const json& track);
 static json beginChanges (const json& a);
 static json endChanges (const json& a);
 static json listChanges (const json& a);
@@ -756,6 +766,187 @@ static std::vector<Audio::Segment> barSegments (const P::TimeMap& tm, double fro
 		segs.push_back ({s0 - from, std::min (s1, to) - from, tm.format (s0)});
 	}
 	return segs;
+}
+
+/** compare_tracks: each track rendered on its own, bands, leaders, conflicts with when they overlap (issue #47) */
+static json compareTracks (const json& a)
+{
+	auto tm = timeMap ();
+	json perTrack = json::array ();
+	json hz = json::object ();
+	std::vector<std::string> bandOrder;
+	std::string from, to;
+	if (!a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 12)
+			              throw std::runtime_error ("'tracks' is a list of 1 to 12 tracks (each one is a render)");
+	tStages = (int)a["tracks"].size ();
+	tStage = 0;
+	std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
+	double fromS = 0;
+	for (auto& id : a["tracks"])
+	{
+			              json one = a;
+			              one["tracks"] = json::array ({id});
+			              auto r = renderMix (one, tm, "wav");
+			              from = tm.format (r.from);
+			              to = tm.format (r.to);
+			              fromS = r.from;
+			              Audio::Buffer buf = Audio::read (r.file);
+			              frames.push_back (Audio::bandFrames (buf));
+			              json res = Audio::analyze (buf);
+			              json bands = json::object ();
+			              for (auto& b : res["spectrum"]["bands"])
+			              {
+				              std::string n = b["band"];
+				              bands[n] = b["level_db"];
+				              if (!hz.contains (n))
+				              {
+					              hz[n] = b["hz"];
+					              bandOrder.push_back (n);
+				              }
+			              }
+			              perTrack.push_back ({{"track", r.tracks.empty () ? id : r.tracks[0]},
+			                                   {"file", r.file},
+			                                   {"integrated_lufs", res["loudness"]["integrated_lufs"]},
+			                                   {"peak_dbfs", res["level"]["peak_dbfs"]},
+			                                   {"silent", res.value ("silent", false)},
+			                                   {"bands", bands}});
+			              ++tStage;
+	}
+	// two tracks with the same name stay apart: the name is the key below
+	{
+			              std::map<std::string, int> seen;
+			              for (auto& tr : perTrack)
+				              seen[tr["track"].get<std::string> ()]++;
+			              for (size_t k = 0; k < perTrack.size (); ++k)
+				              if (seen[perTrack[k]["track"].get<std::string> ()] > 1)
+					              perTrack[k]["track"] = perTrack[k]["track"].get<std::string> () + " (" +
+					                                     (a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ()) + ")";
+	}
+	// a band is one of a track's main bands when it is within 10 dB of the track's strongest band, per
+	// octave: the bands are 0.6 to 2 octaves wide, and a wide band holds more energy for the same sound
+	constexpr double kMain = 10.0, kClose = 6.0;
+	auto level = [] (const json& v) { return v.is_number () ? v.get<double> () : -INFINITY; };
+	auto octaves = [&] (const std::string& n) {
+			              const json& h = hz.value (n, json ());
+			              if (h.is_array () && h.size () == 2 && h[0].is_number () && h[1].is_number () && h[0].get<double> () > 0 && h[1] > h[0])
+				              return std::log2 (h[1].get<double> () / h[0].get<double> ());
+			              return 1.0;
+	};
+	auto density = [&] (const json& tr, const std::string& n) { return level (tr["bands"][n]) - 10.0 * std::log10 (octaves (n)); };
+	json leaders = json::object ();
+	json conflicts = json::array (), alternating = json::array ();
+	for (auto& tr : perTrack)
+	{
+			              double top = -INFINITY;
+			              for (auto& n : bandOrder)
+				              top = std::max (top, density (tr, n));
+			              json main = json::array ();
+			              for (auto& n : bandOrder)
+				              if (std::isfinite (top) && density (tr, n) >= top - kMain)
+					              main.push_back (n);
+			              tr["main_bands"] = main;
+	}
+	double loudest = -INFINITY; // bands far below the loudest band of all tracks are left out
+	for (auto& tr : perTrack)
+			              for (auto& [n, v] : tr["bands"].items ())
+				              loudest = std::max (loudest, level (v));
+	constexpr double kAudible = 40.0;
+	for (auto& n : bandOrder)
+	{
+			              std::vector<std::pair<double, std::string>> lv;
+			              for (auto& tr : perTrack)
+				              if (std::isfinite (level (tr["bands"][n])))
+					              lv.push_back ({level (tr["bands"][n]), tr["track"].get<std::string> ()});
+			              std::sort (lv.rbegin (), lv.rend ());
+			              if (lv.empty () || lv[0].first < loudest - kAudible)
+				              continue;
+			              json lead = {{"track", lv[0].second}, {"level_db", std::round (lv[0].first * 10) / 10}};
+			              if (lv.size () > 1)
+				              lead["ahead_db"] = std::round ((lv[0].first - lv[1].first) * 10) / 10;
+			              leaders[n] = lead;
+			              // competing: tracks for which the band is a main band, within kClose dB of the loudest of them
+			              json comp = json::object ();
+			              double best = -INFINITY;
+			              for (auto& tr : perTrack)
+			              {
+				              bool isMain = false;
+				              for (auto& m : tr["main_bands"])
+					              isMain = isMain || m == n;
+				              if (isMain)
+					              best = std::max (best, level (tr["bands"][n]));
+			              }
+			              for (auto& tr : perTrack)
+			              {
+				              bool isMain = false;
+				              for (auto& m : tr["main_bands"])
+					              isMain = isMain || m == n;
+				              double l = level (tr["bands"][n]);
+				              if (isMain && l >= best - kClose)
+					              comp[tr["track"].get<std::string> ()] = std::round (l * 10) / 10;
+			              }
+			              if (comp.size () >= 2)
+			              {
+				              std::string names;
+				              for (auto& [k, v] : comp.items ())
+					              names += (names.empty () ? "" : ", ") + k;
+				              // when: pairs of the competing tracks that sound in this band at the same time (issue #47)
+				              json pairs = json::array ();
+				              double overlapS = 0;
+				              std::vector<size_t> members;
+				              for (size_t k = 0; k < perTrack.size (); ++k)
+					              if (comp.contains (perTrack[k]["track"].get<std::string> ()))
+						              members.push_back (k);
+				              for (size_t x = 0; x < members.size (); ++x)
+					              for (size_t y = x + 1; y < members.size (); ++y)
+					              {
+						              auto o = Audio::bandOverlap (frames[members[x]], frames[members[y]], n);
+						              overlapS = std::max (overlapS, o.seconds);
+						              json ranges = json::array ();
+						              for (auto& rg : o.ranges)
+							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
+							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
+						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
+						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
+						                                {"overlap_s", o.seconds},
+						                                {"active_s", o.activeSeconds},
+						                                {"overlap_fraction", o.fraction},
+						                                {"strongest_ranges", ranges}});
+					              }
+				              auto fmt1 = [] (double v) {
+					              char b[32];
+					              snprintf (b, sizeof b, "%.1f", v);
+					              return std::string (b);
+				              };
+				              json c = {{"band", n}, {"hz", hz[n]}, {"levels_db", comp}, {"overlap", pairs}};
+				              if (overlapS < 0.15) // under about three frames: they take turns
+				              {
+					              c["note"] = names + ": strong in " + n + " and close in level, but they never sound there at the same "
+					                                  "time (they take turns), so neither masks the other";
+					              alternating.push_back (c);
+				              }
+				              else
+				              {
+					              c["note"] = names + ": all strong in " + n + " and within " + std::to_string ((int)kClose) +
+					                          " dB of each other, sounding together for " + fmt1 (overlapS) +
+					                          " s: possible masking (strongest_ranges are ready to loop with locators)";
+					              conflicts.push_back (c);
+				              }
+			              }
+	}
+	json out = {{"from", from}, {"to", to}, {"tracks", perTrack}, {"band_hz", hz}, {"band_leaders", leaders}, {"conflicts", conflicts}};
+	if (!alternating.empty ())
+			              out["alternating"] = alternating;
+	out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
+	                        "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
+	                        "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
+	                        "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
+	for (auto& t : perTrack)
+			              if (t.value ("silent", false))
+			              {
+				              hintIfLoading (out);
+				              break;
+			              }
+	return out;
 }
 
 //------------------------------------------------------------------------
@@ -3537,6 +3728,367 @@ static json compareReference (const json& a)
 	return out;
 }
 
+static std::optional<json> findIn (const json& list, const char* key, const json& value);
+static std::string lower (std::string s);
+
+//------------------------------------------------------------------------
+// tune_to_target (issue #60): one gain-like control tuned to a measured outcome within a render budget
+//------------------------------------------------------------------------
+/** A control the tuning writes: the track's fader, a send level or an insert plug-in parameter (normalized). */
+struct TuneControl
+{
+	std::string kind = "volume"; // volume | send | plugin
+	json track;
+	int slot = 0;
+	json param;                  // plugin: {index} after resolution
+	std::string label, unit;
+
+	/** the value now, exact (dB; normalized for a plug-in parameter); -inf for a silent fader or send */
+	double read () const
+	{
+		if (kind == "volume")
+		{
+			json m = checked (P::getMixer ({{"track", track}, {"_exact", true}}));
+			const json& v = m["channels"].at (0)["volume_db"];
+			return v.is_number () ? v.get<double> () : -INFINITY;
+		}
+		if (kind == "send")
+		{
+			json s = checked (P::getSends ({{"track", track}, {"_exact", true}}));
+			for (auto& e : s.value ("sends", json::array ()))
+				if (e.value ("slot", 0) == slot)
+					return e.value ("volume_db", json ()).is_number () ? e["volume_db"].get<double> () : -INFINITY;
+			throw std::runtime_error ("send " + std::to_string (slot) + " is no longer routed");
+		}
+		json p = checked (P::getPluginParams ({{"track", track}, {"slot", slot}, {"_exact", true}}));
+		for (auto& e : p.value ("params", json::array ()))
+			if (e.value ("index", -1) == param.value ("index", -2))
+				return e.value ("normalized", 0.0);
+		throw std::runtime_error ("the parameter is gone (another plug-in in slot " + std::to_string (slot) + "?)");
+	}
+	void write (double v) const
+	{
+		if (kind == "volume")
+			checked (P::setMixer ({{"track", track}, {"volume_db", v}}));
+		else if (kind == "send")
+			checked (P::setSend ({{"track", track}, {"slot", slot}, {"volume_db", v}}));
+		else
+			checked (P::setPluginParams ({{"track", track}, {"slot", slot}, {"params", json::array ({{{"index", param["index"]}, {"normalized", v}}})}}));
+	}
+	double eps () const { return kind == "plugin" ? 1e-4 : 0.01; }
+	/** the call that puts a value back (the recovery's restore) */
+	json restoreCall (double v) const
+	{
+		if (kind == "volume")
+			return {{"tool", "set_mixer"}, {"arguments", {{"track", track}, {"volume_db", std::isfinite (v) ? json (v) : json ("-inf")}}}};
+		if (kind == "send")
+			return {{"tool", "set_send"}, {"arguments", {{"track", track}, {"slot", slot}, {"volume_db", std::isfinite (v) ? json (v) : json ("-inf")}}}};
+		return {{"tool", "set_plugin_params"}, {"arguments", {{"track", track}, {"slot", slot}, {"params", json::array ({{{"index", param["index"]}, {"normalized", v}}})}}}};
+	}
+};
+
+/** Resolves and checks the control before anything is written (issue #28): the track, slot and parameter exist once,
+ *  a plug-in parameter is writable, the fader is not driven by automation. */
+static TuneControl tuneControl (const json& a)
+{
+	TuneControl c;
+	c.track = a["track"];
+	json ctl = a.value ("control", json {{"kind", "volume"}});
+	c.kind = ctl.value ("kind", "volume");
+	json brief = checked (P::getMixer ({{"track", c.track}}));
+	std::string name = brief["channels"].at (0).value ("track", std::string ());
+	c.track = brief["channels"].at (0).value ("id", c.track); // the id: a rename during the trial does not move it
+	if (c.kind == "volume")
+	{
+		json lane = checked (P::getAutomation ({{"track", c.track}, {"param", "volume"}}, timeMap ()));
+		if (lane.value ("read", false) && !lane.value ("points", json::array ()).empty ())
+			throw std::runtime_error ("the fader of '" + name + "' follows its volume automation (" + std::to_string (lane["points"].size ()) +
+			                          " points, read on): a static change would be overridden. Nothing was changed. Tune a send or a plug-in "
+			                          "gain instead, or switch automation read off first.");
+		c.label = "the fader of '" + name + "'";
+		c.unit = "dB";
+	}
+	else if (c.kind == "send")
+	{
+		c.slot = ctl.value ("slot", 0);
+		json s = checked (P::getSends ({{"track", c.track}}));
+		auto e = findIn (s.value ("sends", json ()), "slot", c.slot);
+		if (!e)
+			throw std::runtime_error ("send " + std::to_string (c.slot) + " of '" + name + "' is not routed. Nothing was changed.");
+		c.label = "send " + std::to_string (c.slot) + " of '" + name + "' to '" + e->value ("destination", std::string ()) + "'";
+		c.unit = "dB";
+	}
+	else if (c.kind == "plugin")
+	{
+		c.slot = ctl.value ("slot", 0);
+		json p = checked (P::getPluginParams ({{"track", c.track}, {"slot", c.slot}}));
+		std::vector<json> hits;
+		for (auto& e : p.value ("params", json::array ()))
+		{
+			bool match = ctl.contains ("param_id") ? e.value ("param_id", json ()) == ctl["param_id"]
+			             : ctl.contains ("index")  ? e.value ("index", -1) == ctl.value ("index", -2)
+			                                       : lower (e.value ("name", std::string ())) == lower (ctl.value ("param", std::string ("~")));
+			if (match)
+				hits.push_back (e);
+		}
+		if (hits.empty ())
+			throw std::runtime_error ("no such parameter in " + p.value ("plugin", std::string ()) + " (get_plugin_params lists them). Nothing was changed.");
+		if (hits.size () > 1)
+			throw std::runtime_error ("the parameter name is ambiguous in " + p.value ("plugin", std::string ()) + "; give index or param_id. Nothing was changed.");
+		if (hits[0].value ("read_only", false))
+			throw std::runtime_error ("'" + hits[0].value ("name", std::string ()) + "' is read-only (a meter or display). Nothing was changed.");
+		c.param = {{"index", hits[0]["index"]}};
+		c.label = "'" + hits[0].value ("name", std::string ()) + "' of " + p.value ("plugin", std::string ()) + " (insert " + std::to_string (c.slot) + ") on '" + name + "'";
+		c.unit = "normalized";
+	}
+	else
+		throw std::runtime_error ("control.kind: volume, send or plugin");
+	return c;
+}
+
+static json tuneToTarget (const json& a)
+{
+	auto tm = timeMap ();
+	TuneControl c = tuneControl (a);
+	const std::string project = P::projectId ();
+	const double v0 = c.read ();
+	if (!std::isfinite (v0))
+		throw std::runtime_error (c.label + " is at -inf: there is no level to tune from. Nothing was changed.");
+	// --- the plan, disclosed: what is written, what is measured, what it costs ------------------------------
+	const std::string metric = a.value ("metric", "loudness");
+	const std::string measure = a.value ("measure", "track");
+	if (measure != "track" && measure != "mix")
+		throw std::runtime_error ("measure: track (its stem) or mix");
+	if (a.contains ("change") == a.contains ("target"))
+		throw std::runtime_error ("give 'change' (relative to the measured baseline, e.g. -2 for 2 LU down) or 'target' (absolute)");
+	const double tolerance = a.value ("tolerance", 0.5);
+	if (!(tolerance > 0))
+		throw std::runtime_error ("tolerance must be > 0");
+	const int budget = std::clamp (a.value ("max_renders", 6), 1, 16);
+	const bool repeat = a.value ("repeat_baseline", false), mixCompare = a.value ("compare_mix", false);
+	const int fixed = 1 + (repeat ? 1 : 0) + (mixCompare ? 2 : 0); // baseline, its repeat, mix before and after
+	if (budget < fixed + 1)
+		throw std::runtime_error ("max_renders " + std::to_string (budget) + " leaves no trial: the baseline" + (repeat ? ", its repeat" : "") +
+		                          (mixCompare ? ", the mix before and after" : "") + " take " + std::to_string (fixed) + ". Nothing was changed.");
+	double lo, hi;
+	if (a.contains ("range"))
+	{
+		if (!a["range"].is_array () || a["range"].size () != 2 || !a["range"][0].is_number () || !a["range"][1].is_number ())
+			throw std::runtime_error ("range: [lowest, highest] in the control's unit");
+		lo = a["range"][0], hi = a["range"][1];
+	}
+	else if (c.kind == "plugin")
+		lo = 0, hi = 1;
+	else
+		lo = std::max (v0 - 12.0, -60.0), hi = std::min (v0 + 12.0, 6.0);
+	if (c.kind != "plugin")
+		hi = std::min (hi, 6.0);
+	else
+		lo = std::max (lo, 0.0), hi = std::min (hi, 1.0);
+	if (!(hi > lo))
+		throw std::runtime_error ("the permitted range is empty");
+	json renderArgs = json::object ();
+	for (const char* k : {"from", "to"})
+		if (a.contains (k))
+			renderArgs[k] = a[k];
+	if (measure == "track")
+		renderArgs["tracks"] = json::array ({c.track});
+	auto measureOf = [&] (const Audio::Buffer& buf, json* full = nullptr) -> std::optional<double> {
+		json r = Audio::analyze (buf);
+		if (full)
+			*full = r;
+		if (metric == "loudness")
+		{
+			const json& l = r["loudness"]["integrated_lufs"];
+			return l.is_number () ? std::optional<double> (l.get<double> ()) : std::nullopt;
+		}
+		for (auto& b : r["spectrum"]["bands"])
+			if (b.value ("band", "") == metric)
+				return b["level_db"].is_number () ? std::optional<double> (b["level_db"].get<double> ()) : std::nullopt;
+		throw std::runtime_error ("metric: loudness or a band of analyze_audio's spectrum (sub, bass, low_mid, mid, high_mid, presence, brilliance)");
+	};
+	const char* unitM = metric == "loudness" ? "LU" : "dB";
+	int renders = 0;
+	tStages = budget;
+	tStage = 0;
+	json trace = json::array ();
+	auto render = [&] (const json& args) {
+		auto r = renderMix (args, tm, "wav");
+		++renders;
+		tStage = renders;
+		return r;
+	};
+	json mixBefore, mixBeforeRes;
+	Audio::Buffer mixBeforeBuf;
+	double lastWritten = v0;
+	bool owned = true; // the control still holds what the trial wrote (or the original value)
+	std::string conflict;
+	auto restore = [&] () -> json {
+		// only a value the trial still owns goes back; a hand move since stays
+		try
+		{
+			double now = c.read ();
+			if (std::fabs (now - lastWritten) > c.eps ())
+				return {{"restored", false}, {"why", "the control was moved since the last write (" + Tune::fmt1 (now) + "): left as it is"}};
+			c.write (v0);
+			return {{"restored", true}, {"value", std::fabs (c.read () - v0) <= c.eps () ? json (v0) : json (c.read ())}};
+		}
+		catch (const std::exception& e)
+		{
+			return {{"restored", false}, {"why", e.what ()}};
+		}
+	};
+	std::vector<Tune::Trial> trials;
+	Tune::Spec spec;
+	spec.tolerance = tolerance;
+	spec.lo = lo, spec.hi = hi;
+	spec.slopeGuess = c.kind == "plugin" ? 0.0 : (measure == "track" ? 1.0 : 0.5);
+	spec.probeStep = c.kind == "plugin" ? 0.1 : 3.0;
+	Tune::Next stop;
+	json result;
+	double baseline = 0, spread = -1;
+	try
+	{
+		if (mixCompare)
+		{
+			json m = renderArgs;
+			m.erase ("tracks");
+			auto r = render (m);
+			mixBeforeBuf = Audio::read (r.file);
+			mixBeforeRes = Audio::analyze (mixBeforeBuf);
+			mixBefore = {{"file", r.file}, {"integrated_lufs", mixBeforeRes["loudness"]["integrated_lufs"]}};
+		}
+		auto r0 = render (renderArgs);
+		auto m0 = measureOf (Audio::read (r0.file));
+		trace.push_back ({{"value", v0}, {"measured", m0 ? json (std::round (*m0 * 100) / 100) : json (nullptr)}, {"file", r0.file}, {"baseline", true}});
+		if (!m0)
+		{
+			result = {{"stop", "silence"}, {"why", "the baseline render is silent in this range: nothing to tune. Nothing was changed."}};
+			hintIfLoading (result);
+			throw std::runtime_error (result["why"].get<std::string> ());
+		}
+		baseline = *m0;
+		if (repeat)
+		{
+			auto m1 = measureOf (Audio::read (render (renderArgs).file));
+			spread = m1 ? std::fabs (*m1 - *m0) : -1;
+			spec.noise = std::max (spread, 0.0);
+		}
+		spec.target = a.contains ("change") ? baseline + a["change"].get<double> () : a["target"].get<double> ();
+		spec.maxTrials = budget - fixed;
+		trials.push_back ({v0, baseline});
+		for (;;)
+		{
+			stop = Tune::next (spec, trials);
+			if (stop.stop != Tune::Stop::None)
+				break;
+			throwIfCancelled ();
+			if (P::projectId () != project)
+			{
+				conflict = "another project was opened during the trial";
+				owned = false;
+				break;
+			}
+			double now = c.read ();
+			if (std::fabs (now - lastWritten) > c.eps ())
+			{
+				conflict = "the control was moved by hand during the trial (" + Tune::fmt1 (now) + " " + c.unit + ", the trial had set " + Tune::fmt1 (lastWritten) + ")";
+				owned = false;
+				break;
+			}
+			c.write (stop.value);
+			double got = c.read ();
+			lastWritten = got;
+			auto r = render (renderArgs);
+			auto m = measureOf (Audio::read (r.file));
+			trace.push_back ({{"value", std::round (got * 1000) / 1000}, {"measured", m ? json (std::round (*m * 100) / 100) : json (nullptr)}, {"file", r.file}});
+			if (std::fabs (got - stop.value) > c.eps ())
+				trace.back ()["note"] = "asked for " + Tune::fmt1 (stop.value) + ", the control took " + Tune::fmt1 (got);
+			if (!m)
+			{
+				stop.stop = Tune::Stop::Unreachable;
+				stop.why = "the render went silent at " + Tune::fmt1 (got) + " " + c.unit;
+				break;
+			}
+			trials.push_back ({got, *m});
+		}
+	}
+	catch (...)
+	{ // cancelled, paused, a failed render: put back what the trial still owns, then report the failure
+		if (owned && std::fabs (lastWritten - v0) > c.eps ())
+		{
+			json rs = restore ();
+			log ("tune_to_target stopped: control %s", rs.value ("restored", false) ? "restored" : "left as it is");
+		}
+		throw;
+	}
+	// --- the outcome --------------------------------------------------------------------------------------
+	const Tune::Trial& best = Tune::best (trials, spec.target);
+	const bool converged = std::fabs (best.measured - spec.target) <= tolerance;
+	const bool keep = conflict.empty () && (converged || a.value ("keep_best", false));
+	json out = {{"control", {{"label", c.label}, {"kind", c.kind}, {"unit", c.unit}, {"before", v0}, {"range", {lo, hi}}}},
+	            {"metric", metric},
+	            {"measured_on", measure == "track" ? "the track on its own (its stem, with its sends and groups)" : "the full mix"},
+	            {"baseline", std::round (baseline * 100) / 100},
+	            {"target", std::round (spec.target * 100) / 100},
+	            {"tolerance", tolerance},
+	            {"unit", unitM},
+	            {"trace", trace},
+	            {"renders", {{"used", renders}, {"budget", budget}}},
+	            {"best", {{"value", std::round (best.value * 1000) / 1000}, {"measured", std::round (best.measured * 100) / 100}}}};
+	out["stop"] = conflict.empty () ? json ({{"reason", Tune::stopName (stop.stop)}, {"why", stop.why}}) : json ({{"reason", "conflict"}, {"why", conflict}});
+	if (spread >= 0)
+		out["render_spread"] = {{"value", std::round (spread * 100) / 100},
+		                        {"note", spread > tolerance / 2 ? "two renders of the same state differ by more than half the tolerance: the output varies "
+		                                                          "(random modulation, a sampler's round robin); a measured change this small is not proof"
+		                                                        : "two renders of the same state agree; a change bigger than this spread is real"}};
+	else
+		out["render_spread"] = "not measured (repeat_baseline: true measures it with one more render; issue #54 would give it without one)";
+	if (!conflict.empty ())
+	{ // a hand move or another project: the trial owns nothing any more, nothing is written or put back
+		out["final"] = {{"value", nullptr}, {"verified", false}, {"note", "left as it is: " + conflict}};
+		return out;
+	}
+	if (keep)
+	{
+		if (std::fabs (lastWritten - best.value) > c.eps ())
+		{
+			c.write (best.value);
+			lastWritten = c.read ();
+		}
+		double fin = c.read ();
+		out["final"] = {{"value", std::round (fin * 1000) / 1000},
+		                {"changed", std::fabs (fin - v0) > c.eps ()},
+		                {"verified", converged && std::fabs (fin - best.value) <= c.eps ()},
+		                {"note", converged ? "the value that measured within the tolerance, read back" : "keep_best: the closest value, not within the tolerance"}};
+	}
+	else
+	{
+		json rs = std::fabs (lastWritten - v0) > c.eps () ? restore () : json {{"restored", true}, {"value", v0}};
+		out["final"] = {{"value", rs.value ("restored", false) ? json (v0) : json (nullptr)},
+		                {"changed", false},
+		                {"verified", false},
+		                {"note", rs.value ("restored", false) ? "not reached: the control is back where it was" : "not reached, and " + rs.value ("why", std::string ())}};
+		if (!rs.value ("restored", false))
+			out["final"]["changed"] = true;
+	}
+	if (mixCompare && out["final"].value ("changed", false) && renders < budget)
+	{ // the full mix after, the same range: what changed there
+		json m = renderArgs;
+		m.erase ("tracks");
+		auto r = render (m);
+		Audio::Buffer after = Audio::read (r.file);
+		json afterRes = Audio::analyze (after);
+		json cmp = Audio::compare (mixBeforeBuf, mixBeforeRes, after, afterRes);
+		out["mix"] = {{"before", mixBefore},
+		              {"after", {{"file", r.file}, {"integrated_lufs", afterRes["loudness"]["integrated_lufs"]}}},
+		              {"change", cmp}};
+	}
+	out["renders"]["used"] = renders;
+	out["listen"] = "analyze_audio or the companion's Listen with the same range: keep it, or revert_changes with this call's change set";
+	return out;
+}
+
 //------------------------------------------------------------------------
 // Song form against a reference (issue #65)
 //------------------------------------------------------------------------
@@ -5461,6 +6013,46 @@ t.push_back ({"list_presets",
 		              [] (const json& a) { return checked (P::setPluginParams (a)); }});
 	}
 
+	t.push_back ({"capture_mix_setup",
+	              "Save channel chains and sends as a mix setup",
+	              "Capture the setup of selected channels as a versioned recipe, independent of this project's ids and of "
+	              "any audio or MIDI: level, pan, output, insert plug-ins in slot order with bypass and every writable "
+	              "parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends "
+	              "(destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside "
+	              "itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its "
+	              "parameters). With 'name' it is saved locally (~/Library/Application Support/cubase-mcp/recipes, "
+	              "overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.",
+	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 1}, {"maxItems", 32}, {"description", "Channels to capture"}}},
+	                    {"name", str ("Save under this name (letters, digits, space, - and _)")},
+	                    {"overwrite", boolean ("Replace a saved setup of the same name")},
+	                    {"inline", boolean ("Also return the whole recipe when saving")}},
+	                   {"tracks"}),
+	              {false, false, true},
+	              [] (const json& a) { return captureMixSetup (a); }});
+
+	t.push_back ({"apply_mix_setup",
+	              "Compare or apply a mix setup",
+	              "Show what a mix setup (capture_mix_setup: a saved name or the recipe object) would change on other "
+	              "channels, per explicit mapping [{from: a channel of the setup, to: a track here}]; with apply: true "
+	              "run it. The plan, per channel and step: apply (with from -> to), same, skip (a missing plug-in, a "
+	              "send whose FX channel or group does not exist here by name: a shared return is never created, "
+	              "side-chains that depend on other tracks, instruments) or conflict (an occupied insert slot or strip "
+	              "module, a send already going elsewhere: never silently replaced; replace_occupied with discard "
+	              "replaces). include limits it to mixer, inserts, eq, strip, sends. The whole plan is resolved before "
+	              "the first change (an unknown channel, an ambiguous or duplicate destination refuse the call). Applied "
+	              "steps go through the setters with their own recovery and are verified by fresh reads; the answer "
+	              "lists applied, verified, skipped and failed steps; a cancellation stops between steps and keeps the "
+	              "applied ones in the recovery. Equal parameters are not proof of equal sound.",
+	              obj ({{"recipe", {{"type", {"string", "object"}}, {"description", "A saved setup's name, or the recipe object"}}},
+	                    {"mapping", {{"type", "array"}, {"items", obj ({{"from", str ("Channel key in the setup")}, {"to", kTrack}}, {"from", "to"})}}},
+	                    {"include", {{"type", "array"}, {"items", oneOf ({"mixer", "inserts", "eq", "strip", "sends"}, "")}, {"description", "Default all"}}},
+	                    {"replace_occupied", boolean ("Replace other plug-ins or modules in the same place (needs discard)")},
+	                    {"discard", boolean ("Confirm that replaced plug-in settings are thrown away for good")},
+	                    {"apply", boolean ("Run the plan (default: show it only)")}},
+	                   {"recipe", "mapping"}),
+	              {false, true, false},
+	              [] (const json& a) { return applyMixSetup (a); }});
+
 	t.push_back ({"get_channel_strip",
 	              "Read a channel's EQ and dynamics",
 	              "The channel strip of an audio, instrument or group track: the 4-band channel EQ (per band: on, type, "
@@ -5564,11 +6156,34 @@ t.push_back ({"list_presets",
 	              }});
 
 	// --- automation ------------------------------------------------------
+	const json kTarget = obj ({{"kind", oneOf ({"volume", "pan", "mute", "send", "plugin"}, "What is automated")},
+	                           {"slot", integer ("send: send 1-8; plugin: insert slot 1-16")},
+	                           {"destination", str ("send: the FX channel or group it must go to (a different one is refused as stale)")},
+	                           {"plugin", str ("plugin: the plug-in that must be in the slot (or, without slot, finds it)")},
+	                           {"param", str ("plugin: parameter name (exact, or a unique part of it)")},
+	                           {"index", integer ("plugin: parameter index from get_plugin_params")},
+	                           {"param_id", integer ("plugin: the plug-in's own parameter id (stable across sessions)")}},
+	                          {"kind"});
+	t.push_back ({"list_automation_targets",
+	              "What can be automated on a track",
+	              "The automation targets of a track's channel, with identity, unit, range and current value: the volume, pan "
+	              "and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and "
+	              "the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, "
+	              "'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, "
+	              "write_automation and automation_gesture. Sends and plug-in parameters are checked and described as "
+	              "targets but their lanes cannot be read or written yet (see limits).",
+	              obj ({{"track", kTrack}, {"filter", str ("Substring of plug-in parameter names")}, {"limit", integer ("Parameters per plug-in (default 24)")}},
+	                   {"track"}),
+	              {true, false, true},
+	              [] (const json& a) { return checked (P::automationTargets (a)); }});
+
 	t.push_back ({"get_automation",
 	              "Read automation",
 	              "Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), "
-	              "and whether automation read is on.",
-	              obj ({{"track", kTrack}, {"param", oneOf ({"volume", "pan", "mute"}, "default volume")}, {"from", kPos}, {"to", kPos}},
+	              "with unit and range, whether automation read is on, and without a lane the static value the channel "
+	              "plays. 'target' (from list_automation_targets) instead of 'param': a send or plug-in target is checked "
+	              "(stale, ambiguous, read-only) and then refused, because its lane cannot be reached yet.",
+	              obj ({{"track", kTrack}, {"param", oneOf ({"volume", "pan", "mute"}, "default volume")}, {"target", kTarget}, {"from", kPos}, {"to", kPos}},
 	                   {"track"}),
 	              {true, false, true},
 	              [] (const json& a) { return checked (P::getAutomation (a, timeMap ())); }});
@@ -5576,8 +6191,8 @@ t.push_back ({"list_presets",
 	{
 		json point = obj ({{"pos", kPos},
 		                   {"start", number ("Beats after 'start'")},
-		                   {"value", {{"type", {"number", "string", "boolean"}}, {"description", "volume: dB (\"-inf\"), pan: -100..100, mute: true/false"}}}},
-		                  {"value"});
+		                   {"value", {{"type", {"number", "string", "boolean"}}, {"description", "volume: dB (\"-inf\"), pan: -100..100, mute: true/false"}}},
+		                   {"normalized", number ("Instead of value: the lane's own value 0..1 (as get_automation reports it)")}});
 		json ramp = obj ({{"pos", kPos},
 		                  {"start", number ("Beats after 'start'")},
 		                  {"length", number ("Beats (default 4)")},
@@ -5591,25 +6206,68 @@ t.push_back ({"list_presets",
 		              "Write automation points and ramps (fades, swells, pan sweeps) for a track's volume, pan or mute, in one "
 		              "undo step. Positions: 'pos', or 'start' beats after the top-level 'start'. mode 'replace' first removes "
 		              "the existing points between the first and last written point, or in [from, to) (from alone: to the "
-		              "end). On an empty lane the channel's current value is anchored at the project start, so the shape "
+		              "end); with keep_outside (default) guard points hold the old curve at the edges, so the curve outside "
+		              "the range stays exactly as it was, also where it was moving. replace with from and to and no points "
+		              "clears that range. dry_run: the preview (points removed and added, guards, read state), nothing "
+		              "changes. On an empty lane the channel's current value is anchored at the project start, so the shape "
 		              "only takes effect from its first point. Switches the track's automation read (R) on so playback "
-		              "and export follow it (read: false switches it off). A lane the call creates has no undo step of "
-		              "its own: reverting the call removes it again once it is empty.",
+		              "and export follow it (read: false switches it off). The lane is read back afterwards (verified). A "
+		              "lane the call creates has no undo step of its own: reverting the call removes it again once it is "
+		              "empty. Send and plug-in targets are refused (see list_automation_targets).",
 		              obj ({{"track", kTrack},
 		                    {"param", oneOf ({"volume", "pan", "mute"}, "default volume")},
+		                    {"target", kTarget},
 		                    {"start", kPos},
 		                    {"mode", oneOf ({"add", "replace"}, "default add")},
 		                    {"from", kPos},
 		                    {"to", kPos},
+		                    {"keep_outside", boolean ("replace: keep the curve outside the range exactly (guard points at the edges); default true")},
 		                    {"points", {{"type", "array"}, {"items", point}}},
 		                    {"ramps", {{"type", "array"}, {"items", ramp}}},
 		                    {"read", boolean ("Track automation read (R): on by default")},
+		                    {"dry_run", boolean ("Only preview the points that would be removed and added")},
 		                    {"remove_lane", boolean ("Remove the parameter's whole lane with its points (one undo step), as "
 		                                             "Cubase's Remove Parameter does; no points or ramps with it")}},
 		                   {"track"}),
 		              {false, true, false},
 		              [] (const json& a) { return checked (P::writeAutomation (a, timeMap ())); }});
 	}
+
+	t.push_back ({"automation_gesture",
+	              "Delay throw, reverb swell, filter rise",
+	              "A production gesture over a musical range, as editable automation on top of the curve that is already "
+	              "there: throw (a send into a delay opens for the selected word or event and closes right after it, so "
+	              "only its echoes ring on), swell (a reverb send rises over the range and drops back), rise / fall (a "
+	              "filter cutoff ramps to 'level' and returns to the existing curve at 'to' or 'hold_until', e.g. at the "
+	              "drop), dip (the track's volume down by 'amount' dB for a passage, with short ramps). Range: from/to "
+	              "(bars, \"bar.beat.sixteenth.tick\", markers), 'section', or 'event' (a part or audio event id, e.g. "
+	              "the selected word from get_selection); positions follow tempo changes. Without 'target' the plausible "
+	              "one is found (the send into a delay or reverb, a filter cutoff); several plausible targets or none are "
+	              "an error that lists them. The answer is a preview: the points with values as the target shows them "
+	              "(guards keep the curve outside), what it replaces, the value right after the end, and a listening "
+	              "range with pre-roll and tail. apply: true writes it in one undo step and reads the value after the end "
+	              "back. Only volume and pan lanes can be written today: send and plug-in targets are previewed, and a "
+	              "send gesture offers the return channel's volume as an alternative (which affects every track sending there).",
+	              obj ({{"track", kTrack},
+	                    {"gesture", oneOf ({"throw", "swell", "rise", "fall", "dip"}, "The gesture")},
+	                    {"target", kTarget},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name as the range")},
+	                    {"event", str ("A part or audio event id (prt_...) as the range, e.g. a selected word")},
+	                    {"level", {{"type", {"number", "string"}}, {"description", "The value at the gesture's peak: dB for volume and sends, -100..100 for pan, 0..1 for a plug-in parameter"}}},
+	                    {"amount", number ("Instead of level: an offset from the existing curve (dB for volume and sends)")},
+	                    {"hold_until", kPos},
+	                    {"attack", number ("Beats to open (default: throw 1/32, dip 1/8)")},
+	                    {"release", number ("Beats to close after the range (default: throw 1/16, swell 1/8, rise/fall one tick)")},
+	                    {"curve", oneOf ({"linear", "exponential", "logarithmic", "sine"}, "Ramp shape (default per gesture)")},
+	                    {"resolution", number ("Beats between ramp points (default 0.25)")},
+	                    {"pre_roll_bars", number ("Bars of pre-roll in the listening range (default 2)")},
+	                    {"tail_bars", number ("Bars after the gesture in the listening range (default 2)")},
+	                    {"apply", boolean ("Write it (one undo step); default: preview only")}},
+	                   {"track", "gesture"}),
+	              {false, true, false},
+	              [] (const json& a) { return checked (P::automationGesture (a, timeMap ())); }});
 
 	// --- markers -------------------------------------------------------
 	t.push_back ({"get_markers",
@@ -6085,184 +6743,87 @@ t.push_back ({"list_presets",
 	                    {"to", kPos}},
 	                   {"tracks"}),
 	              {false, false, true},
-	              [] (const json& a) {
-		              auto tm = timeMap ();
-		              json perTrack = json::array ();
-		              json hz = json::object ();
-		              std::vector<std::string> bandOrder;
-		              std::string from, to;
-		              if (!a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 12)
-			              throw std::runtime_error ("'tracks' is a list of 1 to 12 tracks (each one is a render)");
-		              tStages = (int)a["tracks"].size ();
-		              tStage = 0;
-		              std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
-		              double fromS = 0;
-		              for (auto& id : a["tracks"])
-		              {
-			              json one = a;
-			              one["tracks"] = json::array ({id});
-			              auto r = renderMix (one, tm, "wav");
-			              from = tm.format (r.from);
-			              to = tm.format (r.to);
-			              fromS = r.from;
-			              Audio::Buffer buf = Audio::read (r.file);
-			              frames.push_back (Audio::bandFrames (buf));
-			              json res = Audio::analyze (buf);
-			              json bands = json::object ();
-			              for (auto& b : res["spectrum"]["bands"])
-			              {
-				              std::string n = b["band"];
-				              bands[n] = b["level_db"];
-				              if (!hz.contains (n))
-				              {
-					              hz[n] = b["hz"];
-					              bandOrder.push_back (n);
-				              }
-			              }
-			              perTrack.push_back ({{"track", r.tracks.empty () ? id : r.tracks[0]},
-			                                   {"file", r.file},
-			                                   {"integrated_lufs", res["loudness"]["integrated_lufs"]},
-			                                   {"peak_dbfs", res["level"]["peak_dbfs"]},
-			                                   {"silent", res.value ("silent", false)},
-			                                   {"bands", bands}});
-			              ++tStage;
-		              }
-		              // two tracks with the same name stay apart: the name is the key below
-		              {
-			              std::map<std::string, int> seen;
-			              for (auto& tr : perTrack)
-				              seen[tr["track"].get<std::string> ()]++;
-			              for (size_t k = 0; k < perTrack.size (); ++k)
-				              if (seen[perTrack[k]["track"].get<std::string> ()] > 1)
-					              perTrack[k]["track"] = perTrack[k]["track"].get<std::string> () + " (" +
-					                                     (a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ()) + ")";
-		              }
-		              // a band is one of a track's main bands when it is within 10 dB of the track's strongest band, per
-		              // octave: the bands are 0.6 to 2 octaves wide, and a wide band holds more energy for the same sound
-		              constexpr double kMain = 10.0, kClose = 6.0;
-		              auto level = [] (const json& v) { return v.is_number () ? v.get<double> () : -INFINITY; };
-		              auto octaves = [&] (const std::string& n) {
-			              const json& h = hz.value (n, json ());
-			              if (h.is_array () && h.size () == 2 && h[0].is_number () && h[1].is_number () && h[0].get<double> () > 0 && h[1] > h[0])
-				              return std::log2 (h[1].get<double> () / h[0].get<double> ());
-			              return 1.0;
-		              };
-		              auto density = [&] (const json& tr, const std::string& n) { return level (tr["bands"][n]) - 10.0 * std::log10 (octaves (n)); };
-		              json leaders = json::object ();
-		              json conflicts = json::array (), alternating = json::array ();
-		              for (auto& tr : perTrack)
-		              {
-			              double top = -INFINITY;
-			              for (auto& n : bandOrder)
-				              top = std::max (top, density (tr, n));
-			              json main = json::array ();
-			              for (auto& n : bandOrder)
-				              if (std::isfinite (top) && density (tr, n) >= top - kMain)
-					              main.push_back (n);
-			              tr["main_bands"] = main;
-		              }
-		              double loudest = -INFINITY; // bands far below the loudest band of all tracks are left out
-		              for (auto& tr : perTrack)
-			              for (auto& [n, v] : tr["bands"].items ())
-				              loudest = std::max (loudest, level (v));
-		              constexpr double kAudible = 40.0;
-		              for (auto& n : bandOrder)
-		              {
-			              std::vector<std::pair<double, std::string>> lv;
-			              for (auto& tr : perTrack)
-				              if (std::isfinite (level (tr["bands"][n])))
-					              lv.push_back ({level (tr["bands"][n]), tr["track"].get<std::string> ()});
-			              std::sort (lv.rbegin (), lv.rend ());
-			              if (lv.empty () || lv[0].first < loudest - kAudible)
-				              continue;
-			              json lead = {{"track", lv[0].second}, {"level_db", std::round (lv[0].first * 10) / 10}};
-			              if (lv.size () > 1)
-				              lead["ahead_db"] = std::round ((lv[0].first - lv[1].first) * 10) / 10;
-			              leaders[n] = lead;
-			              // competing: tracks for which the band is a main band, within kClose dB of the loudest of them
-			              json comp = json::object ();
-			              double best = -INFINITY;
-			              for (auto& tr : perTrack)
-			              {
-				              bool isMain = false;
-				              for (auto& m : tr["main_bands"])
-					              isMain = isMain || m == n;
-				              if (isMain)
-					              best = std::max (best, level (tr["bands"][n]));
-			              }
-			              for (auto& tr : perTrack)
-			              {
-				              bool isMain = false;
-				              for (auto& m : tr["main_bands"])
-					              isMain = isMain || m == n;
-				              double l = level (tr["bands"][n]);
-				              if (isMain && l >= best - kClose)
-					              comp[tr["track"].get<std::string> ()] = std::round (l * 10) / 10;
-			              }
-			              if (comp.size () >= 2)
-			              {
-				              std::string names;
-				              for (auto& [k, v] : comp.items ())
-					              names += (names.empty () ? "" : ", ") + k;
-				              // when: pairs of the competing tracks that sound in this band at the same time (issue #47)
-				              json pairs = json::array ();
-				              double overlapS = 0;
-				              std::vector<size_t> members;
-				              for (size_t k = 0; k < perTrack.size (); ++k)
-					              if (comp.contains (perTrack[k]["track"].get<std::string> ()))
-						              members.push_back (k);
-				              for (size_t x = 0; x < members.size (); ++x)
-					              for (size_t y = x + 1; y < members.size (); ++y)
-					              {
-						              auto o = Audio::bandOverlap (frames[members[x]], frames[members[y]], n);
-						              overlapS = std::max (overlapS, o.seconds);
-						              json ranges = json::array ();
-						              for (auto& rg : o.ranges)
-							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
-							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
-						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
-						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
-						                                {"overlap_s", o.seconds},
-						                                {"active_s", o.activeSeconds},
-						                                {"overlap_fraction", o.fraction},
-						                                {"strongest_ranges", ranges}});
-					              }
-				              auto fmt1 = [] (double v) {
-					              char b[32];
-					              snprintf (b, sizeof b, "%.1f", v);
-					              return std::string (b);
-				              };
-				              json c = {{"band", n}, {"hz", hz[n]}, {"levels_db", comp}, {"overlap", pairs}};
-				              if (overlapS < 0.15) // under about three frames: they take turns
-				              {
-					              c["note"] = names + ": strong in " + n + " and close in level, but they never sound there at the same "
-					                                  "time (they take turns), so neither masks the other";
-					              alternating.push_back (c);
-				              }
-				              else
-				              {
-					              c["note"] = names + ": all strong in " + n + " and within " + std::to_string ((int)kClose) +
-					                          " dB of each other, sounding together for " + fmt1 (overlapS) +
-					                          " s: possible masking (strongest_ranges are ready to loop with locators)";
-					              conflicts.push_back (c);
-				              }
-			              }
-		              }
-		              json out = {{"from", from}, {"to", to}, {"tracks", perTrack}, {"band_hz", hz}, {"band_leaders", leaders}, {"conflicts", conflicts}};
-		              if (!alternating.empty ())
-			              out["alternating"] = alternating;
-		              out["overlap_method"] = "A track counts as sounding in a band where the band is at least -60 dBFS and within 30 dB of "
-		                                      "its own loudest moment there (about 93 ms frames, 46 ms apart); overlap_fraction = time both "
-		                                      "sound / time at least one does. Each track was rendered on its own, so side-chains and shared "
-		                                      "bus processing can sound different in the full mix: these are possible masking spots, not proof.";
-		              for (auto& t : perTrack)
-			              if (t.value ("silent", false))
-			              {
-				              hintIfLoading (out);
-				              break;
-			              }
-		              return out;
-	              }});
+	              [] (const json& a) { return compareTracks (a); }});
+
+	t.push_back ({"review_mix",
+	              "Find places in the mix worth listening to",
+	              "Turn measurements into a short list of findings, each with a range to loop: clipping and stereo "
+	              "cancellation risk per bar of the mix (one render), and with 'tracks' (2 to 12, one render each, like "
+	              "compare_tracks) competition in a frequency band where two tracks sound at the same time. Each finding "
+	              "keeps what was measured, how sure it is and why it may be wrong ('possible masking', not proof) apart "
+	              "from the suggestion; listen.call sets the locators around it (pre_roll_bars, tail_bars: default 1); "
+	              "where one track can be changed it offers try_mix_experiment arguments (a section-local dip; the "
+	              "track turned down is the one that is not 'focus', else the louder one in the band) and names a "
+	              "whole-track EQ alternative. 'checked' and 'not_checked' say what was looked at. Changes nothing.",
+	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 2}, {"maxItems", 12}, {"description", "Tracks to compare with each other (optional)"}}},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"focus", kTrack},
+	                    {"max_findings", integer ("1 to 20, default 6")},
+	                    {"pre_roll_bars", integer ("Bars before a finding in its loop (default 1)")},
+	                    {"tail_bars", integer ("Bars after it (default 1)")}}),
+	              {false, false, true},
+	              [] (const json& a) { return reviewMix (a); }});
+
+	t.push_back ({"try_mix_experiment",
+	              "Try a change on a passage, measured and reversible",
+	              "An A/B experiment from a review_mix finding: lower one track by 'amount' dB (default -2, -0.5 to -12) "
+	              "only in [from, to) with volume automation (one undo step; the lane is kept outside the range), "
+	              "rendering the mix of that passage before and after: loudness change, difference_db and, with 'band', "
+	              "that band's level before and after. The answer has a loop to listen to and how to decide: keep it "
+	              "(nothing to do) or revert_changes with the answer's change_set (the lane goes back as it was; inside "
+	              "begin_changes that is the whole named set). A "
+	              "cancelled or failed after-render writes the lane back. The numbers say what changed, not whether it "
+	              "is better.",
+	              obj ({{"track", kTrack},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"amount", number ("Dip in dB, -0.5 to -12 (default -2)")},
+	                    {"band", oneOf ({"sub", "bass", "low_mid", "mid", "high_mid", "presence", "brilliance"}, "Band to report before and after")}},
+	                   {"track", "from", "to"}),
+	              {false, false, false},
+	              [] (const json& a) { return tryMixExperiment (a); }});
+
+	t.push_back ({"tune_to_target",
+	              "Tune a level to a measured target",
+	              "Reach a measured outcome with one gain-like control, within a render budget: e.g. the bass 2 LU down in "
+	              "the chorus, within 0.5 LU. control: the track's fader (default), a send level (kind send, slot) or an "
+	              "insert plug-in parameter (kind plugin, slot, param / index / param_id; normalized). metric: loudness "
+	              "(integrated LUFS) or a spectrum band (bass, low_mid ...); measure: the track on its own (default) or "
+	              "the full mix; change (relative to the measured baseline) or target (absolute); tolerance (default 0.5); "
+	              "range (default: ±12 dB around the current value, at most +6; 0..1 for a parameter). Checked before "
+	              "anything changes: the parameter exists once and is writable, the fader is not driven by automation. "
+	              "Then: a baseline render, bounded steps (each written, read back and measured with a new render), stop "
+	              "on convergence, silence, budget, an unreachable target (range limit, saturation such as a limiter), "
+	              "a response that is not monotone, cancellation, a hand move of the control or another project. Every "
+	              "render counts against max_renders (default 6): the baseline, repeat_baseline (measures the "
+	              "render-to-render spread) and compare_mix (the full mix before and after). The answer has the trace, "
+	              "the best result, the final value read back and whether the target was verified. Not reached: the "
+	              "control goes back (keep_best keeps the closest); cancelled or failed: it goes back if it still holds "
+	              "what the trial wrote; a hand move is never overwritten. Not an undo step: the recovery puts the old "
+	              "value back (revert_changes rejects the result).",
+	              obj ({{"track", kTrack},
+	                    {"control", obj ({{"kind", oneOf ({"volume", "send", "plugin"}, "default volume (the fader)")},
+	                                      {"slot", integer ("send 1-8 or insert slot 1-16")},
+	                                      {"param", str ("plugin: parameter name")},
+	                                      {"index", integer ("plugin: parameter index")},
+	                                      {"param_id", integer ("plugin: the plug-in's parameter id")}})},
+	                    {"change", number ("Change of the measurement from the baseline (LU, or dB for a band), e.g. -2")},
+	                    {"target", number ("Instead of change: the absolute measurement to reach (LUFS, or dB for a band)")},
+	                    {"metric", str ("loudness (default) or a band: sub, bass, low_mid, mid, high_mid, presence, brilliance")},
+	                    {"measure", oneOf ({"track", "mix"}, "default track: render the track on its own")},
+	                    {"tolerance", number ("Default 0.5")},
+	                    {"range", {{"type", "array"}, {"items", {{"type", "number"}}}, {"description", "[lowest, highest] the control may take (its unit)"}}},
+	                    {"max_renders", integer ("Every render counts (default 6, at most 16)")},
+	                    {"repeat_baseline", boolean ("Render the baseline twice to measure the render spread (one more render)")},
+	                    {"compare_mix", boolean ("Render the full mix before and after (two more renders)")},
+	                    {"keep_best", boolean ("Keep the closest value when the target is not reached (default: put the control back)")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"section", str ("A cycle marker's name as the range")}},
+	                   {"track"}),
+	              {false, true, false},
+	              [] (const json& a) { return tuneToTarget (a); }});
 
 	t.push_back ({"locators",
 	              "Get or set the locators",
@@ -6773,16 +7334,18 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_automation", "import_audio", "quantize_audio"},
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_automation", "automation_gesture",
+	      "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor"},
 	     [] { timeMap (); }},
-	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain"},
+	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
 	     [] { P::getMixer (json::object ()); }},
 	    {"effects", "Insert effects, plug-in parameters, channel strip, instruments",
-	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument"},
+	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument",
+	      "capture_mix_setup", "apply_mix_setup"},
 	     {"VstParamValue::plugin", "VstParamValue::index", "PlugIn::parameterHost", "ParameterHost::editController", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::listPlugins (json::object ()); }},
 	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset", "audition_sounds", "find_similar_sounds"},
@@ -6790,7 +7353,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound", "compare_structure", "export_delivery"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound", "compare_structure", "export_delivery", "tune_to_target", "review_mix", "try_mix_experiment"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -7025,6 +7588,245 @@ static json oldParams (const json& before, const json& changes, json& rec)
 	return out;
 }
 
+/** the lane a write_automation call addresses, as {track, param} (param from 'param' or target.kind) */
+static json autoLane (const json& a)
+{
+	std::string param = a.value ("param", "");
+	if (param.empty () && a.contains ("target") && a["target"].is_object ())
+		param = a["target"].value ("kind", "");
+	return {{"track", a.value ("track", json ())}, {"param", param.empty () ? "volume" : param}};
+}
+
+/** the lane an applied automation_gesture wrote: the target's volume or pan lane (a dip without target: volume) */
+static json gestureLane (const json& a)
+{
+	std::string kind = a.contains ("target") && a["target"].is_object () ? a["target"].value ("kind", "") : (a.value ("gesture", "") == "dip" ? "volume" : "");
+	return {{"track", a.value ("track", json ())}, {"param", kind.empty () ? "volume" : kind}};
+}
+
+/** the whole lane, exact: to spot a later hand edit of it, and to write it back when undo is unsafe */
+static json autoLaneBefore (const json& a)
+{
+	if (a.value ("dry_run", false))
+		return json ();
+	json q = autoLane (a);
+	q["_exact"] = true;
+	json r = checked (P::getAutomation (q, timeMap ()));
+	json pts = json::array ();
+	for (auto& p : r.value ("points", json::array ()))
+		pts.push_back ({{"t", p.value ("t", 0.0)}, {"normalized", p.value ("normalized", 0.0)}});
+	return json {{"lane", r.contains ("lane")}, {"read", r.value ("read", false)}, {"points", pts}};
+}
+
+static void autoLaneAfter (const json& args, const json& b, const json& out, json& rec)
+{
+	if (out.value ("dry_run", false))
+	{
+		rec = nullptr; // a preview changes nothing
+		return;
+	}
+	const json lane = autoLane (args);
+	if (b.is_object () && b.contains ("points") && b["points"].size () <= 500 && !out.contains ("lane_removed"))
+	{ // when undo is unsafe later (other edits on top): write the old points back, if the lane is still as left
+		json pts = json::array ();
+		for (auto& p : b["points"])
+			pts.push_back ({{"pos", seconds (p.value ("t", 0.0))}, {"normalized", p.value ("normalized", 0.0)}});
+		json r = lane;
+		r.update ({{"mode", "replace"}, {"from", "0s"}, {"to", "999999s"}, {"keep_outside", false}, {"read", b.value ("read", true)}});
+		if (!pts.empty ())
+			r["points"] = pts;
+		rec["selective"] = json::array ({restoreCall ("write_automation", r)});
+	}
+	if (out.contains ("read_before") && out.contains ("read") && out["read_before"] != out["read"])
+	{
+		json r = lane;
+		r["read"] = out["read_before"];
+		if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
+			rec["after_undo"] = json::array ({restoreCall ("write_automation", r)});
+		else
+			addRestore (rec, restoreCall ("write_automation", r));
+	}
+	if (out.value ("lane_created", false))
+	{ // not in the undo history: removed after the whole revert (the removal is an undo step of its own,
+	  // which must not land between the undo batches), and only while the lane is still empty
+		json r = lane;
+		r["remove_lane"] = true;
+		r["_if_empty"] = true;
+		rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
+	}
+}
+
+//------------------------------------------------------------------------
+// Mix findings and experiments (issue #59)
+//------------------------------------------------------------------------
+/** a listening loop around [from, to): whole bars, pre-roll and tail in bars, ready for the locators */
+static json listenLoop (const P::TimeMap& tm, const json& from, const json& to, int pre, int tail)
+{
+	double a = tm.secondsToBeats (tm.parsePosition (from)), b = tm.secondsToBeats (tm.parsePosition (to));
+	double l = tm.barStartBeats (a + 1e-6);
+	for (int i = 0; i < pre && l > 0; ++i)
+		l = tm.barStartBeats (std::max (0.0, l - 1e-6));
+	double r = tm.barStartBeats (b - 1e-6);
+	if (r < b - 1e-6)
+		r += tm.barLengthBeats (r);
+	for (int i = 0; i < tail; ++i)
+		r += tm.barLengthBeats (r);
+	json left = tm.format (tm.beatsToSeconds (std::max (0.0, l))), right = tm.format (tm.beatsToSeconds (r));
+	return {{"left", left}, {"right", right}, {"call", restoreCall ("locators", {{"left", left}, {"right", right}})}};
+}
+
+static json reviewMix (const json& a)
+{
+	auto tm = timeMap ();
+	const int pre = std::clamp (a.value ("pre_roll_bars", 1), 0, 8), tail = std::clamp (a.value ("tail_bars", 1), 0, 8);
+	json range = json::object ();
+	for (const char* k : {"from", "to"})
+		if (a.contains (k))
+			range[k] = a[k];
+	const bool withTracks = a.contains ("tracks") && a["tracks"].is_array () && a["tracks"].size () >= 2;
+	if (a.contains ("tracks") && !withTracks)
+		throw std::runtime_error ("tracks: 2 to 12 tracks to look for competition between (each one is a render), or leave it out");
+	// the mix, per bar: clipping and stereo
+	auto r = renderMix (range, tm, "wav");
+	Audio::Buffer buf = Audio::read (r.file);
+	auto segs = barSegments (tm, r.from, r.from + buf.seconds ());
+	if (segs.empty ())
+		segs = Audio::evenSegments (buf.seconds ());
+	auto stats = Audio::segmentStats (buf, segs);
+	std::vector<MixReview::Bar> bars;
+	for (size_t i = 0; i < segs.size (); ++i)
+		bars.push_back ({tm.format (r.from + segs[i].from), tm.format (r.from + segs[i].to), stats[i]});
+	json mixRes = Audio::analyze (buf);
+	throwIfCancelled ();
+	// the tracks against each other (one render each)
+	json cmp;
+	std::map<std::string, std::string> ids;
+	if (withTracks)
+	{
+		json c = a;
+		c["from"] = tm.format (r.from);
+		c["to"] = tm.format (r.to);
+		for (const char* k : {"focus", "max_findings", "pre_roll_bars", "tail_bars"})
+			c.erase (k);
+		cmp = compareTracks (c);
+		const json& tracks = cmp["tracks"];
+		for (size_t k = 0; k < tracks.size () && k < a["tracks"].size (); ++k)
+			ids[tracks[k]["track"].get<std::string> ()] = a["tracks"][k].is_string () ? a["tracks"][k].get<std::string> () : a["tracks"][k].dump ();
+	}
+	MixReview::Options o;
+	o.maxFindings = (size_t)std::clamp (a.value ("max_findings", 6), 1, 20);
+	if (a.contains ("focus"))
+		o.focus = a["focus"].is_string () ? a["focus"].get<std::string> () : a["focus"].dump ();
+	json res = MixReview::findings (bars, cmp, ids, o);
+	for (auto& f : res["findings"])
+	{
+		f["listen"] = listenLoop (tm, f["range"]["from"], f["range"]["to"], pre, tail);
+		if (f.value ("experiment", json ()).is_object ())
+		{
+			json e = f["experiment"];
+			f["experiment"] = {{"tool", "try_mix_experiment"},
+			                   {"arguments", {{"track", e["track"]}, {"from", e["from"]}, {"to", e["to"]}, {"amount", e["amount"]}}},
+			                   {"why", e["why"]}};
+			if (f.contains ("band"))
+				f["experiment"]["arguments"]["band"] = f["band"];
+		}
+	}
+	json checked = json::array ({"clipping per bar of the mix", "stereo correlation per bar of the mix"});
+	if (withTracks)
+		checked.push_back ("competition in a frequency band where the given tracks sound at the same time");
+	json out = {{"from", tm.format (r.from)}, {"to", tm.format (r.to)},
+	            {"mix", {{"file", r.file}, {"integrated_lufs", mixRes["loudness"]["integrated_lufs"]}, {"peak_dbfs", mixRes["level"]["peak_dbfs"]}}},
+	            {"findings", res["findings"]},
+	            {"checked", checked},
+	            {"not_checked", json::array ({"tonal balance against a reference (compare_reference)", "arrangement, timing, tuning",
+	                                          "masking inside a single track"})}};
+	if (!withTracks)
+		out["hint"] = "tracks: [two or more tracks] also looks for band competition between them (one render each)";
+	if (res["more"].get<int> () > 0)
+		out["more"] = res["more"];
+	out["note"] = res["findings"].empty () ? "Nothing to report in what was checked; that is not a verdict on the mix."
+	                                       : "Findings are ordered by how much they stand out; each has a loop to listen to "
+	                                         "(listen.call sets the locators) and, where one track can be changed, a reversible "
+	                                         "experiment. Measured facts and suggestions are kept apart; the suggestions are judgment calls.";
+	return out;
+}
+
+/** one reversible experiment: a section-local level dip on one track, measured on the mix before and after */
+static json tryMixExperiment (const json& a)
+{
+	auto tm = timeMap ();
+	if (!a.contains ("track") || !a.contains ("from") || !a.contains ("to"))
+		throw std::runtime_error ("track, from and to (or section): the passage to try it in");
+	double amount = a.value ("amount", -2.0);
+	if (!(amount >= -12 && amount <= -0.5))
+		throw std::runtime_error ("amount: a dip of -0.5 to -12 dB (a boost is not offered as an experiment)");
+	json range = {{"from", a["from"]}, {"to", a["to"]}};
+	std::string band = a.value ("band", std::string ());
+	tStages = 3;
+	tStage = 0;
+	auto measure = [&] (json& res) {
+		auto r = renderMix (range, tm, "wav");
+		Audio::Buffer b = Audio::read (r.file);
+		res = Audio::analyze (b);
+		res["file"] = r.file;
+		++tStage;
+		return b;
+	};
+	json resB, resA;
+	Audio::Buffer before = measure (resB);
+	throwIfCancelled ();
+	json lane = gestureLane ({{"track", a["track"]}, {"gesture", "dip"}});
+	json laneBefore = autoLaneBefore (lane);
+	json g = runDirect ("automation_gesture", {{"track", a["track"]}, {"gesture", "dip"}, {"from", a["from"]}, {"to", a["to"]}, {"amount", amount}, {"apply", true}});
+	json after;
+	Audio::Buffer afterBuf;
+	try
+	{
+		throwIfCancelled ();
+		afterBuf = measure (resA);
+	}
+	catch (...)
+	{ // not measured: the dip is written back out, so a cancelled or failed experiment leaves nothing behind
+		json rec = json::object ();
+		autoLaneAfter (lane, laneBefore, g.value ("written", json::object ()), rec);
+		for (auto& c : rec.value ("selective", json::array ()))
+			try
+			{
+				runDirect (c["tool"], c["arguments"]);
+			}
+			catch (const std::exception&)
+			{
+			}
+		throw;
+	}
+	json cmp = Audio::compare (before, resB, afterBuf, resA);
+	auto bandLevel = [&] (const json& res) -> json {
+		for (auto& b : res["spectrum"]["bands"])
+			if (b.value ("band", "") == band)
+				return b["level_db"];
+		return nullptr;
+	};
+	json measured = {{"loudness_change_lu", cmp.value ("loudness_lu", json ())},
+	                 {"mix_before", {{"file", resB["file"]}, {"integrated_lufs", resB["loudness"]["integrated_lufs"]}}},
+	                 {"mix_after", {{"file", resA["file"]}, {"integrated_lufs", resA["loudness"]["integrated_lufs"]}}},
+	                 {"difference_db", cmp.value ("difference_db", json ())}};
+	if (!band.empty ())
+		measured["band"] = {{"band", band}, {"before_db", bandLevel (resB)}, {"after_db", bandLevel (resA)}};
+	json out = {{"experiment", {{"kind", "dip"}, {"track", a["track"]}, {"from", tm.format (tm.parsePosition (a["from"]))}, {"to", tm.format (tm.parsePosition (a["to"]))},
+	                            {"amount_db", amount}}},
+	            {"written", g.value ("written", json ())},
+	            {"measured", measured},
+	            {"listen", listenLoop (tm, a["from"], a["to"], 1, 1)},
+	            {"decide", {{"keep", "nothing to do: the dip stays"},
+	                        {"discard", "revert_changes with this answer's change_set: the volume lane goes back as it was (inside begin_changes that is the whole named set)"}}},
+	            {"limits", json::array ({"a dip lowers the whole track in this passage, in every band, not only where it competed",
+	                                     "the numbers say what changed in the mix, not whether it sounds better: listen to the loop"})}};
+	for (const char* k : {"lane_created", "read", "verified"})
+		if (g.contains (k))
+			out[k] = g[k];
+	return out;
+}
+
 static const std::map<std::string, Recovery>& recoveries ()
 {
 	static const std::map<std::string, Recovery> m = {
@@ -7208,26 +8010,59 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      if (n > 0)
 			      addRestore (rec, restoreCall ("undo", {{"steps", n}, {"redo", !redo}}));
 	      }}},
-	    {"write_automation", // the points are one undo step; automation read (R) is not in the undo history
-	     {nullptr,
-	      [] (const json& a, const json&, const json& out, json& rec) {
-		      if (out.contains ("read_before") && out.contains ("read") && out["read_before"] != out["read"])
+	    {"write_automation", {autoLaneBefore, autoLaneAfter}}, // the points are one undo step; read (R) is not in the undo history
+	    {"automation_gesture", // a gesture that was applied is a write_automation on a volume or pan lane
+	     {[] (const json& a) {
+		      json lane = gestureLane (a);
+		      return a.value ("apply", false) && (lane["param"] == "volume" || lane["param"] == "pan") ? autoLaneBefore (lane) : json ();
+	      },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      if (!out.contains ("written"))
 		      {
-			      json r = {{"track", a["track"]}, {"read", out["read_before"]}};
-			      if (a.contains ("param"))
-				      r["param"] = a["param"];
-			      if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
-				      rec["after_undo"] = json::array ({restoreCall ("write_automation", r)});
-			      else
-				      addRestore (rec, restoreCall ("write_automation", r));
+			      rec = nullptr; // a preview
+			      return;
 		      }
-		      if (out.value ("lane_created", false))
-		      { // not in the undo history: removed after the whole revert (the removal is an undo step of its own,
-		        // which must not land between the undo batches), and only while the lane is still empty
-			      json r = {{"track", a["track"]}, {"remove_lane", true}, {"_if_empty", true}};
-			      if (a.contains ("param"))
-				      r["param"] = a["param"];
-			      rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
+		      autoLaneAfter (gestureLane (a), b, out["written"], rec);
+	      }}},
+	    {"try_mix_experiment", // a dip on the volume lane, like an applied automation_gesture
+	     {[] (const json& a) { return autoLaneBefore (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}})); },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      autoLaneAfter (gestureLane ({{"track", a.value ("track", json ())}, {"gesture", "dip"}}), b, out.value ("written", json::object ()), rec);
+	      }}},
+	    {"tune_to_target", // mixer and plug-in values are not undo steps: the old value is put back with its setter
+	     {[] (const json& a) { return json {{"value", tuneControl (a).read ()}}; },
+	      [] (const json& a, const json& b, const json& out, json& rec) {
+		      if (!out.value ("final", json::object ()).value ("changed", false))
+			      return; // not reached and put back, or left alone after a hand move: nothing of the trial's remains
+		      addRestore (rec, tuneControl (a).restoreCall (b["value"].get<double> ()));
+	      }}},
+	    {"apply_mix_setup", // each applied step carries its own setter's recovery; they run newest first
+	     {[] (const json& a) {
+		      json chans = json::array ();
+		      if (a.value ("apply", false))
+			      for (auto& m : a.value ("mapping", json::array ()))
+				      chans.push_back (captureChannel (m.value ("to", json ())));
+		      return json {{"channels", chans}};
+	      },
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (!out.contains ("applied"))
+		      {
+			      rec = nullptr; // a plan only
+			      return;
+		      }
+		      const json& chans = out.value ("channels", json::array ());
+		      for (auto c = chans.rbegin (); c != chans.rend (); ++c)
+		      {
+			      const json& steps = (*c).value ("steps", json::array ());
+			      for (auto st = steps.rbegin (); st != steps.rend (); ++st)
+			      {
+				      if ((*st).value ("status", std::string ()) != "applied")
+					      continue;
+				      for (auto& r : (*st).value ("restore", json::array ()))
+					      addRestore (rec, r);
+				      for (auto& l : (*st).value ("lost", json::array ()))
+					      addLost (rec, l.get<std::string> ());
+			      }
 		      }
 	      }}},
 	    {"create_variations", // a preview writes each candidate and undoes it: only what could not be undone stays
@@ -7291,6 +8126,7 @@ static bool changesProject (const Tool& t, const json& a)
 	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
 	                                         "measure_render_variation", "watch_sound", "audition_takes",
 	                                         "compare_structure", "export_delivery", "check_delivery", "review_passage",
+	                                         "capture_mix_setup", "review_mix",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;
@@ -7304,6 +8140,8 @@ static bool changesProject (const Tool& t, const json& a)
 	if (t.name == "revert_changes" && !flagArg (a, "confirm"))
 		return false;
 	if (t.name == "create_variations" && !a.contains ("apply") && !a.contains ("preview")) // a proposal only reads; a preview writes and undoes
+		return false;
+	if ((t.name == "automation_gesture" || t.name == "apply_mix_setup") && !flagArg (a, "apply")) // a preview or plan only reads
 		return false;
 	return true;
 }
@@ -7485,7 +8323,7 @@ static json setJson (const ChangeSet& c, bool details)
 }
 
 /** Called for every call that can change the project, after it ran. */
-static void recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter)
+static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter)
 {
 	ChangeRecord r;
 	r.time = nowIso ();
@@ -7494,8 +8332,11 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 	r.tool = t.name;
 	r.title = t.title;
 	r.args = briefArgs (a);
-	std::string full = a.dump ();
-	r.fullArgs = full.size () <= 4000 ? a : r.args;
+	json slim = a; // an inline mix setup is not needed to check or take the change back (the mapping is)
+	if (slim.contains ("recipe") && slim["recipe"].is_object ())
+		slim["recipe"] = "(inline)";
+	std::string full = slim.dump ();
+	r.fullArgs = full.size () <= 4000 ? slim : r.args;
 	r.ok = !res.isError;
 	r.error = res.isError ? utf8Prefix (res.text, 300) : "";
 	r.undo = undo;
@@ -7579,6 +8420,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			ev["change_set_name"] = set->name;
 		Events::emit ("project.edited", ev, r.client, r.connection);
 	}
+	std::string setId = set->id;
 	gHistory.push_back (std::move (r));
 	while (gHistory.size () > 500)
 		gHistory.pop_front ();
@@ -7588,6 +8430,7 @@ static void recordChange (const Tool& t, const json& a, const Result& res, int u
 			gOpenSet.erase (gSets.front ().connection);
 		gSets.pop_front ();
 	}
+	return setId;
 }
 
 static json beginChanges (const json& a)
@@ -7681,6 +8524,324 @@ static json runDirect (const std::string& name, const json& args)
 	checkArgs (*it, args);
 	return it->run (withMarkers (*it, args));
 }
+
+//------------------------------------------------------------------------
+// Mix setups (issue #61): capture channels as a local recipe, plan and apply it on other channels
+//------------------------------------------------------------------------
+/** One channel as a mix setup holds it: level, pan, output, inserts with their writable parameters, EQ, strip modules,
+ *  sends; exact values (for restores and comparisons). Read only. */
+static json captureChannel (const json& track)
+{
+	json m = checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
+	json ch = {{"key", m.value ("track", std::string ())},
+	           {"id", m.value ("id", std::string ())},
+	           {"mixer", {{"volume_db", m.value ("volume_db", json ())}, {"pan", m.value ("pan", json ())}, {"output", m.value ("output", json ())}}}};
+	json ins = checked (P::getInserts ({{"track", track}}));
+	json inserts = json::array ();
+	for (auto& i : ins.value ("inserts", json::array ()))
+	{
+		json e = {{"slot", i["slot"]}, {"plugin", i.value ("plugin", json ())}, {"bypass", i.value ("bypass", false)}};
+		json ps = json::array ();
+		for (auto& p : checked (P::getPluginParams ({{"track", track}, {"slot", i["slot"]}, {"_exact", true}})).value ("params", json::array ()))
+			if (!p.value ("read_only", false))
+			{
+				json q = {{"index", p["index"]}, {"name", p.value ("name", std::string ())}, {"normalized", p["normalized"]}, {"value", p.value ("value", json ())}};
+				for (const char* k : {"param_id", "units"})
+					if (p.contains (k))
+						q[k] = p[k];
+				ps.push_back (q);
+			}
+		e["params"] = ps;
+		if (i.contains ("sidechain"))
+			e["sidechain"] = i["sidechain"];
+		inserts.push_back (e);
+	}
+	ch["inserts"] = inserts;
+	if (ins.value ("instrument", json ()).is_string ())
+		ch["instrument"] = ins["instrument"];
+	json strip = checked (P::getChannelStrip ({{"track", track}, {"params", true}, {"_exact", true}}));
+	ch["eq"] = strip.value ("eq", json::object ());
+	json mods = json::array ();
+	for (auto& md : strip.value ("modules", json::array ()))
+	{
+		json e = {{"kind", md.value ("kind", std::string ())}, {"module", md.value ("module", json ())}};
+		if (md.value ("module", json ()).is_string ())
+		{
+			e["bypass"] = md.value ("bypass", false);
+			json ps = json::array ();
+			for (auto& p : md.value ("params", json::array ()))
+				if (!p.value ("read_only", false))
+					ps.push_back ({{"index", p["index"]}, {"name", p.value ("name", std::string ())}, {"normalized", p["normalized"]}, {"value", p.value ("value", json ())}});
+			e["params"] = ps;
+			if (md.contains ("sidechain"))
+				e["sidechain"] = md["sidechain"];
+		}
+		mods.push_back (e);
+	}
+	ch["strip"] = mods;
+	ch["sends"] = checked (P::getSends ({{"track", track}, {"_exact", true}})).value ("sends", json::array ());
+	return ch;
+}
+
+static std::filesystem::path recipeDir ()
+{
+	const char* home = getenv ("HOME");
+	return std::filesystem::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp/recipes";
+}
+
+static json captureMixSetup (const json& a)
+{
+	if (!a.contains ("tracks") || !a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 32)
+		throw std::runtime_error ("tracks: 1 to 32 channels (names, ids or indexes)");
+	json channels = json::array ();
+	std::set<std::string> keys;
+	for (auto& t : a["tracks"])
+	{
+		json ch = captureChannel (t);
+		if (!keys.insert (ch["key"].get<std::string> ()).second)
+			ch["key"] = ch["key"].get<std::string> () + " (" + ch["id"].get<std::string> () + ")"; // two tracks of one name stay apart
+		channels.push_back (ch);
+	}
+	// what the channels depend on outside themselves: send destinations and outputs not among the captured channels
+	std::set<std::string> deps;
+	for (auto& ch : channels)
+	{
+		for (auto& s : ch["sends"])
+			if (s.value ("destination", json ()).is_string ())
+				deps.insert ("send to " + s["destination"].get<std::string> ());
+		if (ch["mixer"].value ("output", json ()).is_string ())
+			deps.insert ("output " + ch["mixer"]["output"].get<std::string> ());
+		for (auto& i : ch["inserts"])
+			if (i.contains ("sidechain") && i["sidechain"].value ("active", false))
+				deps.insert ("side-chain of " + i.value ("plugin", std::string ()) + " on " + ch["key"].get<std::string> ());
+	}
+	std::string name = a.value ("name", std::string ());
+	json recipe = {{"format", MixSetup::kFormat}, {"version", MixSetup::kVersion}, {"name", name}, {"captured", nowIso ()},
+	               {"source", {{"project", P::projectBrief ().value ("name", json ())}}}, {"channels", channels},
+	               {"depends_on", json (std::vector<std::string> (deps.begin (), deps.end ()))}, {"limits", MixSetup::limits ()}};
+	for (auto& ch : recipe["channels"])
+		ch.erase ("id"); // project ids mean nothing elsewhere
+	json brief = json::array ();
+	for (auto& ch : channels)
+		brief.push_back ({{"key", ch["key"]}, {"track_id", ch["id"]}, {"inserts", ch["inserts"].size ()}, {"sends", ch["sends"].size ()},
+		                  {"strip_modules", std::count_if (ch["strip"].begin (), ch["strip"].end (), [] (const json& m) { return m["module"].is_string (); })}});
+	json out = {{"channels", brief}, {"depends_on", recipe["depends_on"]}, {"limits", recipe["limits"]}};
+	if (!name.empty ())
+	{
+		namespace fs = std::filesystem;
+		std::error_code ec;
+		fs::create_directories (recipeDir (), ec);
+		fs::path file = recipeDir () / MixSetup::fileName (name);
+		if (fs::exists (file, ec) && !a.value ("overwrite", false))
+			throw std::runtime_error ("a mix setup named '" + name + "' exists; overwrite: true replaces it");
+		std::ofstream f (file);
+		f << recipe.dump (1);
+		if (!f)
+			throw std::runtime_error ("could not write " + file.string ());
+		out["saved"] = file.string ();
+		out["name"] = name;
+	}
+	if (name.empty () || a.value ("inline", false))
+		out["recipe"] = recipe;
+	out["note"] = "Read only: nothing in the project changed. apply_mix_setup shows what it would change on other channels.";
+	return out;
+}
+
+/** a recipe by name (saved) or inline */
+static json loadRecipe (const json& r)
+{
+	if (r.is_object ())
+		return MixSetup::checkRecipe (r);
+	if (!r.is_string ())
+		throw std::runtime_error ("recipe: the name of a saved mix setup or the recipe object");
+	std::ifstream f (recipeDir () / MixSetup::fileName (r.get<std::string> ()));
+	if (!f)
+		throw std::runtime_error ("no saved mix setup '" + r.get<std::string> () + "' (capture_mix_setup with a name saves one)");
+	json j = json::parse (f, nullptr, false);
+	if (j.is_discarded ())
+		throw std::runtime_error ("the saved mix setup '" + r.get<std::string> () + "' is not valid JSON");
+	return MixSetup::checkRecipe (j);
+}
+
+/** the plan for every mapped channel; throws for an unknown source key or an ambiguous destination */
+static json mixSetupPlan (const json& a, json& recipe, std::vector<json>& destIds)
+{
+	recipe = loadRecipe (a.value ("recipe", json ()));
+	if (!a.contains ("mapping") || !a["mapping"].is_array () || a["mapping"].empty ())
+	{
+		json keys = json::array ();
+		for (auto& ch : recipe["channels"])
+			keys.push_back (ch["key"]);
+		throw std::runtime_error ("mapping: [{from: a channel of the setup, to: a track here}], explicit; the setup has " + keys.dump ());
+	}
+	MixSetup::Options o;
+	if (a.contains ("include"))
+	{
+		o.include.clear ();
+		for (auto& i : a["include"])
+			o.include.insert (i.get<std::string> ());
+	}
+	o.replaceOccupied = a.value ("replace_occupied", false);
+	if (o.replaceOccupied && !a.value ("discard", false))
+		throw std::runtime_error ("replace_occupied throws the replaced plug-ins' settings away for good: it needs discard: true");
+	MixSetup::Env env;
+	for (auto& p : checked (P::listPlugins (json::object ())).value ("effects", json::array ()))
+	{
+		std::string n = p.is_string () ? p.get<std::string> () : std::string ();
+		env.plugins.insert (MixSetup::lower (n.substr (n.rfind ('/') == std::string::npos ? 0 : n.rfind ('/') + 1)));
+	}
+	auto tm = timeMap ();
+	for (auto& t : P::overview (tm).value ("tracks", json::array ()))
+	{
+		std::string type = t.value ("type", std::string ());
+		if (type == "fx" || type == "group")
+			env.returns.push_back (t.value ("name", std::string ()));
+	}
+	json plans = json::array ();
+	std::set<std::string> seen;
+	for (auto& m : a["mapping"])
+	{
+		std::string from = m.value ("from", std::string ());
+		const json* src = nullptr;
+		for (auto& ch : recipe["channels"])
+			if (ch["key"] == from)
+				src = &ch;
+		if (!src)
+			throw std::runtime_error ("the setup has no channel '" + from + "'");
+		json dst = captureChannel (m.value ("to", json ())); // an ambiguous name is refused here (names both ids)
+		std::string id = dst["id"];
+		if (!seen.insert (id).second)
+			throw std::runtime_error ("two mappings go to the same track '" + dst["key"].get<std::string> () + "'");
+		destIds.push_back (id);
+		json steps = MixSetup::planChannel (*src, dst, id, o, env);
+		plans.push_back ({{"from", from}, {"to", {{"track", dst["key"]}, {"id", id}}}, {"steps", steps}, {"summary", MixSetup::summary (steps)}});
+	}
+	return plans;
+}
+
+static json applyMixSetup (const json& a)
+{
+	json recipe;
+	std::vector<json> ids;
+	json plans = mixSetupPlan (a, recipe, ids);
+	const bool apply = a.value ("apply", false);
+	json out = {{"setup", recipe.value ("name", std::string ())}, {"channels", plans}, {"limits", recipe["limits"]}};
+	if (!apply)
+	{
+		out["note"] = "Nothing was changed. apply: true runs the steps marked 'apply' (conflicts and skips stay as they are).";
+		return out;
+	}
+	// run the steps through the setters, each with the recovery its tool gives; stop at a cancellation
+	bool interrupted = false;
+	int applied = 0, failed = 0;
+	for (auto& ch : out["channels"])
+	{
+		std::set<std::string> broken; // a failed plug-in load: its parameter and bypass steps are skipped
+		for (auto& st : ch["steps"])
+		{
+			if (st["status"] != "apply")
+				continue;
+			std::string key = st.value ("area", std::string ()) + "|" + st.value ("slot", json ()).dump ();
+			if (interrupted || broken.count (key))
+			{
+				st["status"] = interrupted ? "not run" : "skip";
+				st["why"] = interrupted ? "interrupted before this step" : "the plug-in it belongs to could not be loaded";
+				continue;
+			}
+			try
+			{
+				throwIfCancelled ();
+			}
+			catch (const std::exception&)
+			{
+				interrupted = true;
+				st["status"] = "not run";
+				st["why"] = "interrupted before this step";
+				continue;
+			}
+			std::string tool = st["tool"];
+			const json args = st["arguments"];
+			const Recovery* rec = nullptr;
+			if (auto f = recoveries ().find (tool); f != recoveries ().end ())
+				rec = &f->second;
+			json before;
+			bool haveBefore = false;
+			if (rec && rec->before)
+				try
+				{
+					before = rec->before (args);
+					haveBefore = true;
+				}
+				catch (const std::exception&)
+				{
+				}
+			try
+			{
+				json r = runDirect (tool, args);
+				json sr = {{"kind", "unchanged"}};
+				if (rec && rec->after && (haveBefore || !rec->before))
+					rec->after (args, before, r, sr);
+				st["status"] = "applied";
+				if (sr.is_object () && sr.contains ("restore"))
+					st["restore"] = sr["restore"];
+				if (sr.is_object () && sr.contains ("lost"))
+					st["lost"] = sr["lost"];
+				++applied;
+			}
+			catch (const std::exception& e)
+			{
+				st["status"] = "failed";
+				st["why"] = e.what ();
+				++failed;
+				if (tool == "set_insert" && args.contains ("plugin"))
+					broken.insert (key);
+			}
+		}
+	}
+	// verify by fresh reads: plan again against the channels as they are now; what is the same now is verified
+	recipe = json ();
+	std::vector<json> again;
+	json now;
+	try
+	{
+		json recheck = a;
+		now = mixSetupPlan (recheck, recipe, again);
+	}
+	catch (const std::exception&)
+	{
+	}
+	int verified = 0;
+	for (size_t c = 0; c < out["channels"].size (); ++c)
+	{
+		json& steps = out["channels"][c]["steps"];
+		for (auto& st : steps)
+		{
+			if (st["status"] != "applied")
+				continue;
+			// verified: read fresh, nothing of this area (and slot) differs from the setup any more
+			bool ok = now.is_array () && c < now.size ();
+			if (ok)
+				for (auto& n : now[c]["steps"])
+					if (n["area"] == st["area"] && n.value ("slot", json ()) == st.value ("slot", json ()) &&
+					    (n["status"] == "apply" || n["status"] == "conflict"))
+						ok = false;
+			// a step whose area still differs for another reason (another step of it failed) is not verified
+			st["verified"] = ok;
+			verified += ok;
+		}
+		out["channels"][c]["summary"] = MixSetup::summary (steps);
+	}
+	out["applied"] = applied;
+	out["verified"] = verified;
+	if (failed)
+		out["failed"] = failed;
+	if (interrupted)
+		out["interrupted"] = "stopped at a cancellation: the steps before it stay applied and are in this call's recovery";
+	out["note"] = "Each applied step lists the calls that put it back (restore); revert_changes with this call's change set runs them, "
+	              "newest first, and keeps a value changed by hand since.";
+	return out;
+}
+
 
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);
@@ -7901,6 +9062,30 @@ static json revertChanges (const json& a)
 				item.calls.push_back ({{"tool", "#delete_track_if_ours"}, {"arguments", {{"track", r.result["id"]}}}});
 				item.why = whyNotUndo + "; the track is deleted only if nothing but this change set's parts are on it";
 			}
+			else if ((r.tool == "write_automation" || r.tool == "automation_gesture" || r.tool == "try_mix_experiment") && r.recovery.contains ("selective"))
+			{ // automation points: undo is unsafe, but the lane can be put back as it was if nobody changed it since (the
+			  // event stream says that something was edited, not which parameter: the lane itself is compared)
+				if (stillAsLeft (r))
+				{
+					item.action = "write the automation lane back as it was before the change";
+					item.status = "will do";
+					for (auto& c : r.recovery["selective"])
+						item.calls.push_back (c);
+					for (auto& c : r.recovery.value ("after_revert", json::array ()))
+					{
+						json internal = c;
+						internal["internal"] = true;
+						item.calls.push_back (internal);
+					}
+					item.why = whyNotUndo + "; the lane is as this change left it, so its old points are written back (a new undo step)";
+				}
+				else
+				{
+					item.action = "write the automation lane back";
+					item.status = "conflict";
+					item.why = whyNotUndo + "; and the lane was changed since (by hand or by another call), so it is left as it is";
+				}
+			}
 			else if (r.tool == "create_part" && r.result.contains ("id"))
 			{
 				item.action = "delete the part it created";
@@ -8051,6 +9236,16 @@ static json revertChanges (const json& a)
 					continue;
 				}
 				runDirect ("update_track", {{"track", args["track"]}, {"delete", true}});
+				continue;
+			}
+			if (c.value ("internal", false))
+			{ // internal arguments ("_if_empty") are not in the tool's schema
+				auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == tool; });
+				if (it == tools ().end ())
+					throw std::runtime_error ("internal: no tool " + tool);
+				json r = it->run (args);
+				if (r.contains ("lane_kept"))
+					kept.push_back ("the automation lane it created stays: " + r["lane_kept"].get<std::string> ());
 				continue;
 			}
 			runDirect (tool, args);
@@ -8692,7 +9887,14 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		std::string kind = r.isError ? "" : r.structured.value ("recovery", json::object ()).value ("kind", "");
 		// a refused call, a dry run, a call that only read or changed nothing are not changes
 		if (!dry && ((!r.isError && !kind.empty () && kind != "unchanged") || (r.isError && steps > 0)))
-			recordChange (*it, called, r, steps, afterSnap, haveAfter);
+		{
+			std::string setId = recordChange (*it, called, r, steps, afterSnap, haveAfter);
+			if (name == "try_mix_experiment" && !r.isError)
+			{ // the experiment is decided by its change set: keep it, or revert_changes with this id
+				r.structured["change_set"] = setId;
+				r.text = r.structured.dump (1);
+			}
+		}
 	}
 	if (changes)
 		Events::afterClientChange (); // what Cubase reports about this change is the client's, not the user's

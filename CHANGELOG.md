@@ -366,6 +366,48 @@ A review of what the tools answer and do (not whether they hold up) found these,
   too; an even timeline is labelled with project positions; a pause stops a render with "the user paused" instead
   of "cancelled"; the spectrum window grows with the sample rate (96 and 192 kHz); `compare_reference` leaves out
   bands that one file's Nyquist frequency cuts.
+- Automation targets (issue #57): `list_automation_targets` lists what a track's channel can automate, with
+  identity, unit, range and current value: the volume, pan and mute lanes (writable), the routed sends (slot,
+  destination) and the insert plug-ins' parameters (slot, plug-in, index and the plug-in's own `param_id`).
+  `get_automation` and `write_automation` take such a `target`; a send or plug-in target is checked (a stale
+  destination, plug-in or parameter id, an ambiguous name and read-only parameters are refused) and then refused
+  without creating a lane, because their lanes cannot be reached on this build yet; nothing imitates automation
+  with timed writes. `write_automation` replace keeps the curve outside the range exactly (`keep_outside`, default
+  on: guard points at the edges, also where the curve was moving), clears a range with from/to and no points, takes
+  `normalized` values, previews with `dry_run`, and reads the lane back (`verified`). A revert whose undo is unsafe
+  (other undo steps on top) writes the lane back as it was when the lane itself is unchanged since, and reports a
+  conflict when it was edited: the event stream says that something was edited, the lane says what.
+- `automation_gesture` (issue #58): delay throw, reverb swell, filter rise or fall and level dip over bars, beats,
+  markers, a section or a selected part or audio event, on top of the curve that is already there (it keeps moving
+  under the gesture, and the curve before and after stays). Finds the plausible send or cutoff and asks when there
+  are several or none; previews the points with values, what it replaces, the value right after the end and a
+  listening range with pre-roll and tail; `apply` writes one undo step and checks the value after the end. Only
+  volume and pan lanes are written today: send and plug-in gestures are previews, a send gesture offers the return
+  channel's volume (disclosed as affecting every track sending there).
+- `tune_to_target` (issue #60): one gain-like control (fader, send level or a plug-in parameter) tuned to a
+  measured outcome, e.g. the bass stem 2 LU down in the chorus within 0.5 LU. The control is resolved and checked
+  first (one writable parameter, no fader driven by automation), the scope and render cost are in the answer, and
+  every render counts against `max_renders` (baseline, optional repeat for the render spread, optional full mix
+  before and after). Bounded steps (slope guess, then bracketing and interpolation), each written, read back and
+  measured; stops on convergence, silence, budget, an unreachable target (range limit or saturation), a response
+  that is not monotone, cancellation, a hand move of the control or another project. Trace, best result, final
+  value read back and verified flag; not reached or interrupted puts back only what the trial still owns.
+- Mix setups (issue #61): `capture_mix_setup` saves selected channels as a versioned local recipe (level, pan,
+  output, insert plug-ins in slot order with bypass and every writable parameter with unit and the plug-in's
+  parameter id, channel EQ, strip modules, sends by destination name, side-chain state), with what it depends on
+  outside itself and its limits; no audio, MIDI, automation or project ids. `apply_mix_setup` shows per explicit
+  mapping what would change (from -> to), what is the same, skipped (missing plug-in, a send destination that does
+  not exist here, side-chains, instruments) or a conflict (occupied insert or strip module, a send going elsewhere:
+  never silently replaced; `replace_occupied` with `discard`). With `apply` the whole plan is resolved first, the
+  steps run through the existing setters with their own recovery, are verified by fresh reads, and a cancellation
+  stops between steps with the applied ones in the recovery.
+- Mix findings to listening loops and experiments (issue #59): `review_mix` turns measurements into a short,
+  ordered list of findings (clipping and stereo cancellation risk per bar of the mix; with `tracks`, competition in
+  a band where two tracks sound at the same time, from `compare_tracks`), each with what was measured, how sure it
+  is and why it may be wrong, a loop ready for the locators, and where one track can be changed a
+  `try_mix_experiment` call. `try_mix_experiment` dips one track in a passage with volume automation, renders the
+  passage before and after and returns the measured change plus the change set to keep or revert; a cancelled or
+  failed after-render writes the lane back.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

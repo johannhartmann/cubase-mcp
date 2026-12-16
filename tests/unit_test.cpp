@@ -3,12 +3,16 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
-#include "listening.h"
+#include "automation_shapes.h"
 #include "delivery.h"
-#include "review.h"
+#include "listening.h"
+#include "mix_review.h"
+#include "mix_setup.h"
 #include "note_selection.h"
+#include "review.h"
 #include "revoice.h"
 #include "takes.h"
+#include "tune_search.h"
 #include "variations.h"
 #include "verified_builds.h"
 #include "window_choice.h"
@@ -955,6 +959,274 @@ static void review ()
 	check ("review: nothing changed by content gives an empty diff", diff (before, before).fresh.empty () && diff (before, before).changed.empty ());
 }
 
+static void automationShapes ()
+{
+	namespace A = Automation;
+	std::vector<A::Point> ramp = {{0, 0.2}, {10, 0.8}};
+	check ("automation: linear between points", std::fabs (*A::valueAt (ramp, 5) - 0.5) < 1e-12);
+	check ("automation: first value before, last after", *A::valueAt (ramp, -3) == 0.2 && *A::valueAt (ramp, 12) == 0.8);
+	check ("automation: a step lane holds the previous value", *A::valueAt (ramp, 9.9, true) == 0.2);
+	check ("automation: an empty lane has no value", !A::valueAt ({}, 1).has_value ());
+
+	// a plateau written into the middle of a moving curve: the curve outside stays exactly as it was
+	const double d = 0.01;
+	auto sp = A::splice (ramp, {{4, 0.5}, {6, 0.5}}, 4, 6, d, d);
+	auto after = A::applied (ramp, sp);
+	bool outside = true;
+	for (double t : {-1.0, 0.0, 1.0, 3.0, 3.99, 6.01, 7.0, 9.5, 10.0, 11.0})
+		outside = outside && std::fabs (*A::valueAt (after, t) - *A::valueAt (ramp, t)) < 1e-9;
+	check ("automation: splice keeps the moving curve outside the range", outside, std::to_string (after.size ()) + " points");
+	check ("automation: two guards, at the tick before and after", sp.add.size () == 4 && sp.add.front ().guard && sp.add.back ().guard &&
+	                                                                     std::fabs (sp.add.front ().t - 3.99) < 1e-12 && std::fabs (sp.add.back ().t - 6.01) < 1e-12);
+	check ("automation: inside it is the new shape", std::fabs (*A::valueAt (after, 5) - 0.5) < 1e-12);
+
+	// a shape that starts after 'from': the guard sits on the edge itself
+	auto sp2 = A::splice (ramp, {{5, 0.9}}, 4, 6, d, d);
+	check ("automation: guard on the edge when the shape starts inside", sp2.add.size () == 3 && sp2.add[0].t == 4 && sp2.add[2].t == 6);
+
+	// existing points inside are removed, also at the edges; a half-open range keeps an old point at its end
+	std::vector<A::Point> pts = {{0, 0.1}, {4, 0.3}, {5, 0.9}, {6, 0.3}, {8, 0.1}};
+	auto sp3 = A::splice (pts, {{4, 0.6}, {5.5, 0.6}}, 4, 6, d, d, false, true);
+	bool removed45 = sp3.remove.size () == 2 && sp3.remove[0].t == 4 && sp3.remove[1].t == 5;
+	bool noRightGuard = !sp3.add.back ().guard;
+	auto after3 = A::applied (pts, sp3);
+	check ("automation: half-open range removes [4, 6) and keeps the point at 6", removed45 && noRightGuard && *A::valueAt (after3, 6) == 0.3 &&
+	                                                                              std::fabs (*A::valueAt (after3, 7) - 0.2) < 1e-12);
+	check ("automation: an empty lane gets no guards", A::splice ({}, {{2, 0.5}}, 2, 2, d, d).add.size () == 1);
+	auto clear = A::splice (pts, {}, 3, 7, d, d, false, true);
+	auto after4 = A::applied (pts, clear);
+	check ("automation: clearing a range holds the old values at its edges",
+	       std::fabs (*A::valueAt (after4, 2) - *A::valueAt (pts, 2)) < 1e-12 && std::fabs (*A::valueAt (after4, 7.5) - *A::valueAt (pts, 7.5)) < 1e-12 &&
+	           after4.size () == 4);
+	auto muted = A::applied (pts, A::splice (pts, {{4.5, 1}}, 4.5, 4.5, d, d, true));
+	check ("automation: a mute point replaces only its own instant of a step lane", *A::valueAt (muted, 4.505, true) == 1 &&
+	                                                                                    *A::valueAt (muted, 4.52, true) == 0.3 && *A::valueAt (muted, 4.4, true) == 0.3);
+
+	// gestures
+	A::Gesture th;
+	th.kind = "throw";
+	th.from = 30;
+	th.to = 31; // the last word: one beat
+	th.targetNorm = 0.7;
+	auto g = A::gesturePoints (th, {}, 0.0);
+	check ("gesture: a throw opens at the word, holds and closes right after",
+	       g.size () >= 4 && g.front ().t == 30 && g.front ().v == 0 && std::fabs (*A::valueAt (g, 30.5) - 0.7) < 1e-12 && g.back ().v == 0 &&
+	           std::fabs (g.back ().t - (31 + 1.0 / 16)) < 1e-12);
+	A::Gesture rise;
+	rise.kind = "rise";
+	rise.from = 56;
+	rise.to = 64; // the last two bars before the drop
+	rise.targetNorm = 1.0;
+	std::vector<A::Point> moving = {{40, 0.2}, {70, 0.5}};
+	auto r = A::gesturePoints (rise, moving, 0);
+	bool starts = std::fabs (r.front ().v - *A::valueAt (moving, 56)) < 1e-12;
+	bool ends = std::fabs (r.back ().v - *A::valueAt (moving, r.back ().t)) < 1e-12;
+	bool monotone = true;
+	for (size_t i = 1; i < r.size (); ++i)
+		monotone = monotone && (r[i].t > r[i - 1].t);
+	check ("gesture: a filter rise starts and returns on the moving curve", starts && ends && monotone && std::fabs (*A::valueAt (r, 64) - 1.0) < 1e-12,
+	       std::to_string (r.size ()) + " points");
+	auto s2 = A::splice (moving, r, r.front ().t, r.back ().t, 1.0 / 480, 1.0 / 480);
+	auto a2 = A::applied (moving, s2);
+	check ("gesture: spliced in, the curve after the drop is the old one", std::fabs (*A::valueAt (a2, 66) - *A::valueAt (moving, 66)) < 1e-12 &&
+	                                                                              std::fabs (*A::valueAt (a2, 50) - *A::valueAt (moving, 50)) < 1e-12);
+	A::Gesture dip;
+	dip.kind = "dip";
+	dip.from = 8;
+	dip.to = 16;
+	dip.offset = -3; // dB
+	A::Converter db; // a toy fader law: 0..1 <-> -60..+6 dB, -inf at 0
+	db.toValue = [] (double n) { return n <= 0 ? -INFINITY : -60 + 66 * n; };
+	db.toNorm = [] (double v) { return std::isfinite (v) ? std::clamp ((v + 60) / 66, 0.0, 1.0) : 0.0; };
+	auto dp = A::gesturePoints (dip, {}, db.toNorm (-6), db);
+	check ("gesture: a dip lowers by its offset in dB and comes back", std::fabs (db.toValue (*A::valueAt (dp, 12)) - -9) < 1e-9 &&
+	                                                                       std::fabs (db.toValue (dp.back ().v) - -6) < 1e-9);
+	check ("gesture: an offset on a silent send is refused", !thrown ([&] {
+		                                                         A::Gesture t2 = th;
+		                                                         t2.targetNorm.reset ();
+		                                                         t2.offset = 6;
+		                                                         A::gesturePoints (t2, {}, 0.0, db);
+	                                                         }).empty ());
+	check ("gesture: unknown kind refused", !thrown ([&] {
+		                                        A::Gesture x = th;
+		                                        x.kind = "wobble";
+		                                        A::gesturePoints (x, {}, 0);
+	                                        }).empty ());
+}
+
+static void tuneSearch ()
+{
+	using namespace Tune;
+	// runs a search against a response curve; returns the stop and the trials
+	auto run = [] (Spec s, double start, const std::function<double (double)>& f, std::vector<Trial>& trials) {
+		trials = {{start, f (start)}};
+		for (int guard = 0; guard < 50; ++guard)
+		{
+			Next n = next (s, trials);
+			if (n.stop != Stop::None)
+				return n;
+			trials.push_back ({n.value, f (n.value)});
+		}
+		return Next {};
+	};
+	std::vector<Trial> tr;
+	Spec lin;
+	lin.target = -22;
+	lin.lo = -12, lin.hi = 6;
+	lin.slopeGuess = 1;
+	auto n = run (lin, 0, [] (double v) { return v - 20; }, tr);
+	check ("tune: linear gain converges with one render after the baseline", n.stop == Stop::Converged && tr.size () == 2 && std::fabs (tr[1].value + 2) < 1e-9,
+	       n.why);
+	Spec lim = lin;
+	lim.target = -10;
+	lim.hi = 12;
+	n = run (lim, 0, [] (double v) { return std::min (v - 20, -14.0); }, tr);
+	check ("tune: a limiter that holds the level is reported unreachable, not chased", n.stop == Stop::Unreachable && tr.size () <= 4, n.why);
+	Spec far = lin;
+	far.target = -40;
+	n = run (far, 0, [] (double v) { return v - 20; }, tr);
+	check ("tune: a target beyond the permitted range stops at the limit", n.stop == Stop::Unreachable && tr.back ().value == -12, n.why);
+	Spec rnd = lin;
+	rnd.target = -25;
+	rnd.maxTrials = 6;
+	n = next (rnd, {{0, -20}, {-2, -21}, {-1, -23.5}});
+	check ("tune: a response that is not monotone stops the search", n.stop == Stop::NonMonotone, n.why);
+	Spec bud = lin;
+	bud.maxTrials = 1;
+	n = run (bud, 0, [] (double v) { return -20 + 0.3 * v; }, tr);
+	check ("tune: the render budget is respected", n.stop == Stop::Budget && tr.size () == 2, n.why);
+	Spec plug;
+	plug.target = -16;
+	plug.lo = 0, plug.hi = 1;
+	plug.probeStep = 0.1;
+	n = run (plug, 0.5, [] (double v) { return -30 + 20 * v; }, tr);
+	check ("tune: an unknown slope is probed, then followed", n.stop == Stop::Converged && tr.size () == 3, n.why + " " + std::to_string (tr.size ()));
+	Spec curve = lin;
+	curve.target = -26;
+	curve.tolerance = 0.1;
+	curve.maxTrials = 8;
+	n = run (curve, 0, [] (double v) { return -20 + 0.6 * v - 0.02 * v * v; }, tr);
+	check ("tune: a curved response is bracketed and narrowed", n.stop == Stop::Converged && tr.size () <= 6, std::to_string (tr.size ()) + " " + n.why);
+	n = next (lin, {{0, -21.8}});
+	check ("tune: the baseline itself can already be within tolerance", n.stop == Stop::Converged);
+}
+
+static void mixSetup ()
+{
+	namespace M = MixSetup;
+	using json = nlohmann::json;
+	json src = json::parse (R"({
+	  "key": "Lead Vox", "mixer": {"volume_db": -3.5, "pan": -20, "output": "Stereo Out"},
+	  "inserts": [{"slot": 1, "plugin": "StereoDelay", "bypass": false,
+	               "params": [{"index": 0, "param_id": 10, "name": "Mix", "normalized": 0.3, "value": "30"},
+	                          {"index": 1, "param_id": 11, "name": "Feedback", "normalized": 0.5, "value": "50"}],
+	               "sidechain": {"active": false}},
+	              {"slot": 2, "plugin": "MissingFX", "params": []}],
+	  "eq": {"bands": [{"band": 1, "on": true, "type": "High Pass II", "freq_hz": 90, "gain_db": 0, "q": 1, "inverted": false}], "bypass": false},
+	  "strip": [{"kind": "compressor", "module": "Standard Compressor", "bypass": false, "params": [{"index": 0, "name": "Threshold", "normalized": 0.4, "value": "-20"}]}],
+	  "sends": [{"slot": 1, "destination": "FX 1-Vocal Verb", "volume_db": -10, "on": true, "pre_fader": false},
+	            {"slot": 2, "destination": "FX 2-Delay Bus", "volume_db": -12, "on": true}],
+	  "instrument": null})");
+	json fresh = json::parse (R"({"mixer": {"volume_db": 0, "pan": 0, "output": "Stereo Out"}, "inserts": [], "sends": [],
+	  "eq": {"bands": [{"band": 1, "on": false, "type": "Parametric II", "freq_hz": 100, "gain_db": 0, "q": 1, "inverted": false}], "bypass": false},
+	  "strip": [{"kind": "compressor", "module": null}]})");
+	M::Env env;
+	env.plugins = {"stereodelay", "chorus"};
+	env.returns = {"Vocal Verb", "Drum Room"};
+	M::Options o;
+	json plan = M::planChannel (src, fresh, "trk_new", o, env);
+	auto find = [&] (const std::string& area, const std::string& status, int slot = 0) {
+		for (auto& s : plan)
+			if (s["area"] == area && s["status"] == status && (!slot || s.value ("slot", 0) == slot))
+				return s;
+		return json ();
+	};
+	json mixer = find ("mixer", "apply");
+	check ("mix setup: level and pan planned, the same output left alone",
+	       !mixer.is_null () && mixer["arguments"]["volume_db"] == -3.5 && mixer["arguments"]["pan"] == -20 && !mixer["arguments"].contains ("output"));
+	check ("mix setup: an empty slot gets the plug-in, then its parameters",
+	       find ("insert", "apply", 1)["tool"] == "set_insert" && plan.dump ().find ("\"set_plugin_params\"") != std::string::npos);
+	check ("mix setup: a missing plug-in is skipped with the reason", find ("insert", "skip", 2).value ("why", "").find ("missing plug-in") == 0);
+	check ("mix setup: EQ and strip module planned", find ("eq", "apply")["tool"] == "set_channel_eq" && find ("strip", "apply")["arguments"]["load"] == "Standard Compressor");
+	json send = find ("send", "apply", 1);
+	check ("mix setup: a send goes to the return of the same name here", send["arguments"]["destination"] == "Vocal Verb" && send["arguments"]["volume_db"] == -10);
+	check ("mix setup: a send whose return does not exist here is skipped", find ("send", "skip", 2).value ("why", "").find ("no FX channel") == 0);
+	auto sum = M::summary (plan);
+	check ("mix setup: summary counts", sum["skip"] == 2 && sum["conflict"] == 0, sum.dump ());
+
+	json occupied = fresh;
+	occupied["inserts"] = json::parse (R"([{"slot": 1, "plugin": "Chorus", "params": []}])");
+	plan = M::planChannel (src, occupied, "trk_new", o, env);
+	check ("mix setup: an occupied insert is a conflict, never silently replaced", find ("insert", "conflict", 1).value ("why", "").find ("Chorus") != std::string::npos &&
+	                                                                                 find ("insert", "apply", 1).is_null ());
+	o.replaceOccupied = true;
+	plan = M::planChannel (src, occupied, "trk_new", o, env);
+	check ("mix setup: replace_occupied replaces with discard", find ("insert", "apply", 1)["arguments"].value ("discard", false));
+	o.replaceOccupied = false;
+
+	// the destination already as the recipe (a round trip): nothing to apply
+	json same = src;
+	same["sends"][0]["destination"] = "FX 1-Vocal Verb";
+	same["inserts"].erase (1);
+	json src2 = src;
+	src2["inserts"].erase (1);
+	src2["sends"].erase (1);
+	plan = M::planChannel (src2, same, "trk_x", o, env);
+	check ("mix setup: a channel already set up has nothing to apply", M::summary (plan)["apply"] == 0, plan.dump ().substr (0, 300));
+	// a manual adjustment shows up as a one-parameter diff
+	same["inserts"][0]["params"][1]["normalized"] = 0.7;
+	plan = M::planChannel (src2, same, "trk_x", o, env);
+	json pp = find ("insert", "apply", 1);
+	check ("mix setup: a hand-changed parameter is the only change", pp["tool"] == "set_plugin_params" && pp["arguments"]["params"].size () == 1 &&
+	                                                                     pp["arguments"]["params"][0]["index"] == 1);
+	check ("mix setup: format and version are checked", !thrown ([] { M::checkRecipe (json {{"format", "x"}}); }).empty () &&
+	                                                        !thrown ([] { M::checkRecipe (json {{"format", M::kFormat}, {"version", 99}, {"channels", {1}}}); }).empty ());
+	check ("mix setup: file names stay in their folder", M::fileName ("../../etc/passwd") == "______etc_passwd.json");
+}
+
+static void mixReview ()
+{
+	namespace R = MixReview;
+	using json = nlohmann::json;
+	// segment stats: bar 1 clean and in phase, bar 2 clipping, bar 3 out of phase
+	Audio::Buffer b;
+	b.sampleRate = 1000;
+	b.channels.assign (2, std::vector<float> (3000));
+	for (int i = 0; i < 3000; ++i)
+	{
+		float v = 0.5f * (float)std::sin (i * 0.3);
+		b.channels[0][i] = i >= 1000 && i < 2000 ? (i % 4 == 0 ? 1.0f : v) : v;
+		b.channels[1][i] = i >= 2000 ? -v : b.channels[0][i];
+	}
+	auto st = Audio::segmentStats (b, {{0, 1, "1"}, {1, 2, "2"}, {2, 3, "3"}});
+	check ("segment stats: clipping only where it is", st[0].clipped == 0 && st[1].clipped == 2 * 250 && st[2].clipped == 0, std::to_string (st[1].clipped));
+	check ("segment stats: correlation +1 in phase, -1 out of phase", st[0].correlation > 0.99 && st[2].correlation < -0.99);
+	std::vector<R::Bar> bars;
+	for (int i = 0; i < 3; ++i)
+		bars.push_back ({std::to_string (i + 1) + ".1.1.0", std::to_string (i + 2) + ".1.1.0", st[i]});
+	json cmp = json::parse (R"({"tracks": [{"track": "Bass", "integrated_lufs": -14}, {"track": "Kick", "integrated_lufs": -16}],
+	  "conflicts": [{"band": "bass", "hz": [60, 250], "levels_db": {"Bass": -18, "Kick": -20},
+	                 "overlap": [{"tracks": ["Bass", "Kick"], "overlap_s": 3.2, "overlap_fraction": 0.6,
+	                              "strongest_ranges": [{"from": "5.1.1.0", "to": "7.1.1.0", "level_db": -15}]}]}]})");
+	std::map<std::string, std::string> ids = {{"Bass", "trk_b"}, {"Kick", "trk_k"}};
+	R::Options o;
+	json r = R::findings (bars, cmp, ids, o);
+	const json& f = r["findings"];
+	check ("review: clipping first, then stereo, then band competition", f.size () == 3 && f[0]["kind"] == "clipping" && f[1]["kind"] == "stereo_cancellation_risk" &&
+	                                                                         f[2]["kind"] == "band_competition", f.dump ().substr (0, 200));
+	check ("review: ranges are the bars where it happens", f[0]["range"]["from"] == "2.1.1.0" && f[0]["range"]["to"] == "3.1.1.0" && f[1]["range"]["from"] == "3.1.1.0");
+	check ("review: without focus the louder track in the band is dipped", f[2]["experiment"]["track"] == "trk_b" && f[2]["experiment"]["from"] == "5.1.1.0");
+	check ("review: competition is possible masking, not proof", f[2]["uncertainty"].get<std::string> ().find ("possible masking") == 0);
+	check ("review: stereo finding offers no experiment (no track known)", f[1]["experiment"].is_null ());
+	o.focus = "trk_b";
+	r = R::findings (bars, cmp, ids, o);
+	check ("review: with a focus the other track makes room", r["findings"][2]["experiment"]["track"] == "trk_k");
+	o.maxFindings = 1;
+	r = R::findings (bars, cmp, ids, o);
+	check ("review: bounded list, the rest counted", r["findings"].size () == 1 && r["more"] == 2);
+	check ("review: nothing found in a clean mix", R::findings ({bars[0]}, json (), {}, R::Options ())["findings"].empty ());
+}
+
 int main ()
 {
 	soundDescriptors ();
@@ -963,6 +1235,10 @@ int main ()
 	renderVariation ();
 	review ();
 	delivery ();
+	mixReview ();
+	mixSetup ();
+	tuneSearch ();
+	automationShapes ();
 	variations ();
 	revoicing ();
 	combining ();

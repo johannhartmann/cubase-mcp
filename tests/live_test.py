@@ -1051,6 +1051,240 @@ def main():
         expect_lufs("redo: automation back", -32, 2, 3)
     step("automation", automation)
 
+    # --- automation targets, edges kept, revert by writing the lane back, gestures (issues #57, #58) ----------
+    def bars_of(pos):  # "bar.beat.sixteenth.tick" in 4/4 at 120 BPM -> bar number with fraction
+        b, be, si, ti = (float(x) for x in pos.split("."))
+        return b + ((be - 1) + (si - 1) / 4 + ti / 480) / 4
+
+    def curve_at(points, bar):  # the lane's normalized value at a bar (linear, as Cubase plays it)
+        pts = sorted((bars_of(p["pos"]), p["normalized"]) for p in points)
+        if not pts:
+            return None
+        if bar <= pts[0][0]:
+            return pts[0][1]
+        for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+            if t0 <= bar <= t1:
+                return v1 if t1 == t0 else v0 + (v1 - v0) * (bar - t0) / (t1 - t0)
+        return pts[-1][1]
+
+    def fx_with(name, plugin):
+        before = {t["id"] for t in tool("project_overview")["tracks"]}
+        tool("add_track", {"type": "fx", "name": name})
+        created.append(name)
+        new = [t for t in tool("project_overview")["tracks"] if t["id"] not in before]
+        if any(t["type"] == "folder" for t in new):
+            created.insert(0, next(t["id"] for t in new if t["type"] == "folder"))
+        tool("set_insert", {"track": name, "slot": 1, "plugin": plugin})
+
+    def automation_targets():
+        D = PREFIX + "Dly"
+        fx_with(D, "StereoDelay")
+        tool("set_send", {"track": A, "slot": 3, "destination": D, "on": True, "volume_db": "-inf"})
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "MorphFilter"})
+        tg = tool("list_automation_targets", {"track": A, "filter": "cut"})
+        send = next((s for s in tg["sends"] if s["target"]["slot"] == 3), None)
+        cut = next((p for pl in tg["plugins"] for p in pl["params"] if "cut" in p["name"].lower()), None)
+        report(send and D in json.dumps(send) and send["writable"] is False and cut and "param_id" in cut and
+               any(l["target"]["kind"] == "volume" and l["writable"] for l in tg["lanes"]),
+               "list_automation_targets: lanes, the delay send and the filter cutoff with its param_id", json.dumps(tg)[:400])
+        had_pan = "lane" in tool("get_automation", {"track": A, "param": "pan"})
+        ok1, m1 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        ok2, m2 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": "Nowhere"}})
+        ok3, m3 = tool_error("write_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
+                                                  "points": [{"pos": 2, "normalized": 0.5}]})
+        report(ok1 and "target is valid" in m1 and ok2 and "stale" in m2 and ok3 and "no lane was" in m3 and
+               ("lane" in tool("get_automation", {"track": A, "param": "pan"})) == had_pan,
+               "send and plug-in targets: checked (stale refused), then refused without a lane or timed writes", f"{m1[:80]} | {m2[:80]} | {m3[:80]}")
+        # an existing ramp across both edges of a replaced range: the curve outside stays exactly
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 4, "to": 9,
+                                  "ramps": [{"pos": 4, "length": 16, "from_value": -12, "to_value": 0, "resolution": 4}]})
+        before = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        prev = tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "dry_run": True,
+                                         "points": [{"pos": 5, "value": -6}, {"pos": 6, "value": -6}]})
+        same = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(prev.get("dry_run") and prev.get("guards") == 2 and same == before, "write_automation dry_run: guards previewed, nothing written",
+               json.dumps(prev)[:300])
+        lufs_after_before, _ = lufs(6.5, 7.5)
+        w = tool("write_automation", {"track": A, "param": "volume", "mode": "replace",
+                                      "points": [{"pos": 5, "value": -6}, {"pos": 6, "value": -6}]})
+        after = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        outside = all(abs(curve_at(after, b) - curve_at(before, b)) < 0.003 for b in (4.25, 4.9, 6.1, 7.0, 8.5))
+        report(w.get("verified") and w.get("guards") == 2 and outside, "write_automation replace keeps the moving curve outside the range",
+               json.dumps(w)[:300])
+        got, _ = lufs(6.5, 7.5)
+        report(got is not None and lufs_after_before is not None and abs(got - lufs_after_before) < 0.3, "the render after the range is unchanged",
+               f"{lufs_after_before} -> {got} LUFS")
+        # revert when undo is unsafe (another change set's undo step on top): the lane is written back
+        cs = tool("begin_changes", {"name": "LiveTest lane back"})["change_set"]
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "points": [{"pos": 5.5, "value": -20}]})
+        tool("end_changes")
+        mk = tool("write_markers", {"add": [{"name": PREFIX + "Top", "pos": 2}]})
+        plan = tool("revert_changes", {"change_set": cs})
+        item = next((i for i in plan["plan"] if "automation lane back" in i.get("action", "")), {})
+        r = tool("revert_changes", {"change_set": cs, "confirm": True})
+        back = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(item.get("status") == "will do" and r.get("complete") and
+               [(p["pos"], p["normalized"]) for p in back] == [(p["pos"], p["normalized"]) for p in after],
+               "revert with undo unsafe: the lane is written back exactly", json.dumps(r["plan"])[:300])
+        tool("write_markers", {"delete": [m["id"] for m in tool("get_markers")["markers"] if m["name"] == PREFIX + "Top"]})
+        del mk
+    step("automation_targets", automation_targets)
+
+    def gestures():
+        D = PREFIX + "Dly"
+        th = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6})
+        report(th["target"]["kind"] == "send" and th["can_apply"] is False and "alternative" in th and th["points"],
+               "gesture throw: finds the delay send, previews it, offers the return channel", json.dumps(th)[:300])
+        refused, msg = tool_error("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6, "apply": True})
+        report(refused and "not applied" in msg, "gesture throw apply on a send: refused, nothing written", msg[:120])
+        ri = tool("automation_gesture", {"track": A, "gesture": "rise", "from": 6, "to": 8, "level": 1.0})
+        report(ri["target"]["kind"] == "plugin" and "cut" in ri["target"]["name"].lower(), "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
+        refused, msg = tool_error("automation_gesture", {"track": D, "gesture": "throw", "from": 6, "to": 7, "level": -6})
+        report(refused and "missing effect" in msg, "gesture on a track without a delay send: missing effect", msg[:120])
+        lane0 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        base, _ = lufs(5.25, 5.75)
+        cs = tool("begin_changes", {"name": "LiveTest dip"})["change_set"]
+        d1 = tool("automation_gesture", {"track": A, "gesture": "dip", "from": 5, "to": 5.5, "amount": -6, "apply": True})
+        d2 = tool("automation_gesture", {"track": A, "gesture": "dip", "from": 5.5, "to": 6, "amount": -6, "apply": True})
+        tool("end_changes")
+        dipped, _ = lufs(5.15, 5.35)
+        lane1 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(d1["after_end"].get("verified") and d2["after_end"].get("verified") and
+               all(abs(curve_at(lane1, b) - curve_at(lane0, b)) < 0.003 for b in (4.5, 6.2, 7.5)),
+               "two consecutive dips: written, values after the end verified, the curve after them as before", json.dumps(d2)[:300])
+        report(dipped is not None and base is not None and dipped < base - 3, "dip audible in the render", f"{base} -> {dipped} LUFS")
+        r = tool("revert_changes", {"change_set": cs, "confirm": True})
+        lane2 = tool("get_automation", {"track": A, "param": "volume"})["points"]
+        report(r.get("complete") and lane2 == lane0, "dips reverted: the lane as before", json.dumps(r["plan"])[:200])
+        # clean up: the delay send, the filter, the lane
+        tool("set_send", {"track": A, "slot": 3, "destination": None})
+        tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+        tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 1, "to": 10, "points": [{"pos": 1, "value": 0}]})
+        expect_lufs("after the gesture checks: back to -20 LUFS", -20)
+        del D
+    step("gestures", gestures)
+
+    # --- tune one control to a measured target (issue #60) ----------------------------------------
+    def tune():
+        refused, msg = tool_error("tune_to_target", {"track": A, "change": -2, "from": 1, "to": 3})
+        report(refused and "automation" in msg, "tune_to_target: a fader driven by automation is refused", msg[:120])
+        T = PREFIX + "Tune"
+        tool("import_audio", {"track_name": T, "files": [{"path": wav, "pos": 1}]})
+        created.append(T)
+        tool("set_mixer", {"track": A, "mute": True})
+        cs = tool("begin_changes", {"name": "LiveTest tune"})["change_set"]
+        r = tool("tune_to_target", {"track": T, "change": -2, "tolerance": 0.3, "from": 1, "to": 3, "max_renders": 4,
+                                    "repeat_baseline": True})
+        tool("end_changes")
+        fin = r["final"]
+        report(r["stop"]["reason"] == "converged" and fin["verified"] and abs(fin["value"] + 2) < 0.4 and r["renders"]["used"] <= 4,
+               "tune_to_target: linear gain, -2 LU in two or three renders", json.dumps({k: r[k] for k in ("stop", "final", "renders", "trace")})[:400])
+        report(isinstance(r.get("render_spread"), dict) and r["render_spread"]["value"] < 0.1, "tune_to_target: the render spread of a sine is ~0",
+               json.dumps(r.get("render_spread")))
+        expect_lufs("the tuned level measures in the render", r["target"], tol=0.4)
+        far = tool("tune_to_target", {"track": T, "change": 20, "from": 1, "to": 3, "max_renders": 4})
+        now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
+        report(far["stop"]["reason"] == "unreachable" and far["final"]["changed"] is False and abs(now - fin["value"]) < 0.05,
+               "tune_to_target: an out-of-range target stops at the limit and puts the fader back", json.dumps(far["stop"]))
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        now = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
+        report(rv.get("complete") and abs(now) < 0.05, "tune_to_target rejected: revert puts the fader back to 0 dB", json.dumps(rv["plan"])[:200])
+        tool("set_mixer", {"track": A, "mute": False})
+        tool("update_track", {"track": T, "delete": True})
+        created.remove(T)
+    step("tune", tune)
+
+    # --- mix setups: capture, compare, apply, revert (issue #61) ----------------------------------
+    def mix_setup():
+        V, V2, V3, R = PREFIX + "Vox", PREFIX + "Vox2", PREFIX + "Vox3", PREFIX + "Verb"
+        fx_with(R, "RoomWorks")
+        tool("import_audio", {"track_name": V, "files": [{"path": wav, "pos": 1}]})
+        created.append(V)
+        for t in (V2, V3):
+            created.append(tool("add_track", {"type": "audio", "name": t})["id"])
+        tool("set_insert", {"track": V, "slot": 1, "plugin": "Compressor"})
+        tool("set_insert", {"track": V, "slot": 2, "plugin": "DeEsser"})
+        tool("set_plugin_params", {"track": V, "slot": 1, "params": [{"name": "Threshold", "value": "-24"}]})
+        tool("set_send", {"track": V, "slot": 1, "destination": R, "on": True, "volume_db": -12})
+        tool("set_mixer", {"track": V, "volume_db": -3, "pan": -20})
+        cap = tool("capture_mix_setup", {"tracks": [V], "name": "LiveTest vocal chain", "overwrite": True, "inline": True})
+        rec = cap["recipe"]
+        text = json.dumps(rec)
+        report(cap.get("saved") and rec["channels"][0]["inserts"][0]["plugin"].lower().startswith("compressor") and
+               not any(k in text for k in ('"parts"', '"notes"', '"file"')),
+               "capture_mix_setup: chain, sends and levels saved, no audio or MIDI", json.dumps(cap)[:300])
+        plan = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        steps = plan["channels"][0]["steps"]
+        report(plan["channels"][0]["summary"]["apply"] >= 4 and tool("get_inserts", {"track": V2})["inserts"] == [],
+               "apply_mix_setup plan: steps listed, nothing changed", json.dumps(plan["channels"][0]["summary"]))
+        cs = tool("begin_changes", {"name": "LiveTest setup"})["change_set"]
+        done = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}], "apply": True})
+        tool("end_changes")
+        again = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        sends2 = tool("get_sends", {"track": V2})["sends"]
+        report(done["applied"] >= 4 and done["verified"] == done["applied"] and again["channels"][0]["summary"]["apply"] == 0 and
+               any(R in json.dumps(s) and abs(s["volume_db"] + 12) < 0.1 for s in sends2),
+               "apply_mix_setup: applied, verified by fresh reads, a second plan has nothing left to apply",
+               json.dumps({"done": done.get("applied"), "verified": done.get("verified"), "again": again["channels"][0]["summary"]}))
+        v2 = next((t for t in tool("project_overview")["tracks"] if t["name"] == V2), {})
+        report(not v2.get("parts"), "apply_mix_setup copies no material (no parts on the destination)", json.dumps(v2)[:200])
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(rv.get("complete") and tool("get_inserts", {"track": V2})["inserts"] == [] and not tool("get_sends", {"track": V2})["sends"],
+               "apply_mix_setup reverted: inserts and send gone again", json.dumps(rv["plan"])[:300])
+        # an occupied insert is never replaced silently; a missing plug-in is skipped
+        tool("set_insert", {"track": V3, "slot": 1, "plugin": "Chorus"})
+        p3 = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V3}], "apply": True})
+        ins3 = tool("get_inserts", {"track": V3})["inserts"]
+        report(any(s["status"] == "conflict" for s in p3["channels"][0]["steps"]) and ins3[0]["plugin"].lower().startswith("chorus"),
+               "apply_mix_setup: an occupied insert stays (conflict)", json.dumps(ins3))
+        bad = json.loads(json.dumps(rec))
+        bad["channels"][0]["inserts"][1]["plugin"] = "NoSuchPlugin"
+        pb = tool("apply_mix_setup", {"recipe": bad, "mapping": [{"from": V, "to": V2}]})
+        report(any(s["status"] == "skip" and "missing plug-in" in s.get("why", "") for s in pb["channels"][0]["steps"]),
+               "apply_mix_setup: a missing plug-in is skipped with the reason")
+        dup = tool("add_track", {"type": "audio", "name": V2})["id"]
+        created.append(dup)
+        refused, msg = tool_error("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
+        report(refused and "ambiguous" in msg, "apply_mix_setup: a duplicate track name is refused", msg[:120])
+    step("mix_setup", mix_setup)
+
+    # --- mix findings -> loops and reversible experiments (issue #59) -----------------------------
+    def review():
+        X, Y = PREFIX + "RevX", PREFIX + "RevY"
+        for t in (X, Y):  # the same sine twice: they compete in one band for the whole range
+            tool("import_audio", {"track_name": t, "files": [{"path": wav, "pos": 1}]})
+            created.append(t)
+        tool("set_mixer", {"track": A, "mute": True})
+        tool("set_mixer", {"track": Y, "volume_db": -2})
+        rv = tool("review_mix", {"tracks": [X, Y], "from": 1, "to": 5, "focus": X})
+        comp = [f for f in rv["findings"] if f["kind"] == "band_competition"]
+        report(comp and comp[0]["experiment"]["arguments"]["track"] == Y and comp[0]["listen"]["left"] and
+               "possible masking" in comp[0]["uncertainty"] and not any(f["kind"] == "clipping" for f in rv["findings"]),
+               "review_mix: competition found with a loop and an experiment on the non-focus track, no clipping on a -20 dB sine",
+               json.dumps(rv["findings"])[:400])
+        report(not tool("get_automation", {"track": Y, "param": "volume"}).get("points"), "review_mix changed nothing")
+        loop = comp[0]["listen"]["call"]
+        tool(loop["tool"], loop["arguments"])
+        loc = tool("locators")
+        report(loc["left"] == comp[0]["listen"]["left"], "review_mix: listen.call sets the locators around the finding", json.dumps(loc))
+        args = dict(comp[0]["experiment"]["arguments"], **{"from": 2, "to": 3})
+        ex = tool("try_mix_experiment", args)
+        m = ex["measured"]
+        report(m["loudness_change_lu"] is not None and m["loudness_change_lu"] < -0.3 and ex.get("verified") is not False,
+               "try_mix_experiment: the dip is written and measured in the mix", json.dumps(m)[:300])
+        lufs_in, _ = lufs(2.2, 2.8)
+        lufs_out, _ = lufs(3.5, 4.5)
+        report(lufs_in is not None and lufs_out is not None and lufs_in < lufs_out - 0.3, "try_mix_experiment: only inside the passage",
+               f"{lufs_in} vs {lufs_out}")
+        rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
+        report(rb.get("complete") and not tool("get_automation", {"track": Y, "param": "volume"}).get("points"),
+               "try_mix_experiment discarded: the lane is as before", json.dumps(rb["plan"])[:200])
+        tool("set_mixer", {"track": A, "mute": False})
+        for t in (X, Y):
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
+    step("review", review)
+
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"
 

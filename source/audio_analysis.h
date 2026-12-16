@@ -240,4 +240,14 @@ Buffer withGain (const Buffer& b, double db);
  *  sample peak, true peak, samples at or over full scale and the loudness change. */
 nlohmann::json compareDecoded (const Buffer& source, const nlohmann::json& sourceResult, const Buffer& decoded);
 
+/** Per segment (issue #59): sample peak, samples at full scale and, for stereo, the correlation and side-to-mid
+ *  ratio, so a finding can say where it happens. NaN where a value does not exist (silence, mono). */
+struct SegmentStats
+{
+	double peakDb = -INFINITY;
+	long clipped = 0;
+	double correlation = NAN, sideToMidDb = NAN, rmsDb = -INFINITY;
+};
+std::vector<SegmentStats> segmentStats (const Buffer& b, const std::vector<Segment>& segments);
+
 } // namespace CubaseMcp::Audio

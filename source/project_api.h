@@ -115,8 +115,14 @@ nlohmann::json setSend (const nlohmann::json& args);
 /** side-chain input of an insert plug-in (slot) or channel-strip module (module): switch it on or off and choose the
  *  tracks that feed it (each through one of its sends) */
 nlohmann::json setSidechain (const nlohmann::json& args);
+/** What can be automated on a track (issue #57): volume, pan and mute lanes (writable), routed sends and insert
+ *  plug-in parameters with their identity and current value (targets only: their lanes are not reachable yet). */
+nlohmann::json automationTargets (const nlohmann::json& args);
 nlohmann::json getAutomation (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json writeAutomation (const nlohmann::json& args, const TimeMap& tm);
+/** A production gesture (throw, swell, rise, fall, dip) over a range, on top of the curve already there (issue #58):
+ *  a preview of the points, or with apply: true one undo step on a volume or pan lane. */
+nlohmann::json automationGesture (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json getMarkers (const TimeMap& tm);
 nlohmann::json writeMarkers (const nlohmann::json& args, const TimeMap& tm);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */
