@@ -205,6 +205,7 @@ do {
 }
 
 await runFollowupTests()
+await runAuditionTests()
 
 print("\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

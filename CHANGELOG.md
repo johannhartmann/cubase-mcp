@@ -125,6 +125,10 @@ checkout: README, Quick start).
   project, bars and tracks before rendering A (issue #39).
 - The demo's first suggested edit is a measurable velocity change in the chorus, with a Check Demo Keys button and
   a hint when A is silent; the chorus hi-hats are swung, so the groove dry run shows a timing difference (issue #40).
+- Core for auditions of several takes (the player UI is not built yet): an `audition_takes` answer as the player's
+  state (numbers until reveal), one loop clock over the shortest take that keeps the position when switching, keys
+  1 to 9, arrows and space, votes bound to the take's revision and refused once it was re-rendered, N-take level
+  matching that only turns down (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the
   compatibility and regression issue forms can be filled in when the extension does not load and `diagnostics`
   cannot run (issue #44).
