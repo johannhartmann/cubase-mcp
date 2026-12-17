@@ -53,3 +53,21 @@ Still open before cubase-mcp uses it: the version's name (not located yet), a li
 whether `Switch to Version` builds an undo step: 0x101d58804 builds an `MSwitchToVariation` (an
 `IFunctor<MTrackEvent>`, vtable 0x104186298) with the undo name, the version id and a mode; the group's vslot 0x30
 applies it to each of its tracks. Applying the functor to one explicit track would switch that track only.
+
+## Live check, 2026-12-17 (Cubase 16.0.5.174)
+On a new instrument track with one `New Version` (track selected by hand for the check, `run_command` for the
+command), through `debug_inspect`:
+- the track's +0x20 base is `FAttributeList<FIntIDAttribute, unsigned int, CmOrderedArray>`, as read statically;
+- `0x10092b8b4 (track)` returned 2, `0x10092b964 (track, &index)` returned the second version with index 1 (the new
+  one is active), `0x10092b80c (track, i)` returned both and null for i = 2;
+- each version is a `Steinberg::MTrackVariation`: an `FString` name at +0x10 ("v1", "v2"; buffer at +0x18,
+  length and flags at +0x20), its `MListNode` at +0x28 (a different list per version), an id at +0x38 (1, 2).
+
+So a read-only listing (name, id, active) is possible for any track, without the selection. Switching one explicit
+track is the next step: `MSwitchToVariation` applied to that track alone; its undo behaviour still has to be checked
+live before cubase-mcp offers it.
+
+## In cubase-mcp
+`project_overview` lists the versions of every track that has more than one (`TrackVersions::count`, `::active`,
+`::at` in the ABI table; each version checked as `MTrackVariation` with an `FString` at +0x10 before it is read).
+Checked live: three versions v1..v3, the active one following `Previous Version`.

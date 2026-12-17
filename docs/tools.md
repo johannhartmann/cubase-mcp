@@ -124,7 +124,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 
 **Project overview**
 
-The open project at a glance: tempo map, time signatures and every track (id, index, name, type, folder) with its parts (id, start/end position, note count). Call this first; the ids are used by the other tools.
+The open project at a glance: tempo map, time signatures and every track (id, index, name, type, folder) with its parts (id, start/end position, note count) and, for a track with Track Versions, its versions (index, name, id, active: the active one plays). Call this first; the ids are used by the other tools.
 
 No parameters.
 

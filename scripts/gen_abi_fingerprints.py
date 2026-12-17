@@ -215,6 +215,13 @@ FUNCTIONS = [
     # attribute in the event's 'ScAr' collection (what the Key Editor's info line builds)
     ("MAddData::MAddData", 0x101ac1cf0),
     ("MRemoveData::MRemoveData", 0x101ac2168),
+    # Track Versions (issue #50, docs/re/track-versions.md), read only, the track (most derived MTrackEvent) as x0:
+    # (track) -> number of versions (1 when it has none of its own, -1 when the track cannot have versions)
+    ("TrackVersions::count", 0x10092b8b4),
+    # (track, int* index) -> the active MTrackVariation (index set, -1 when none)
+    ("TrackVersions::active", 0x10092b964),
+    # (track, index) -> the MTrackVariation at index, or null
+    ("TrackVersions::at", 0x10092b80c),
 ]
 
 FUNCTION_VIAS = [

@@ -1454,6 +1454,9 @@ def main():
         report(cap.get("saved") and rec["channels"][0]["inserts"][0]["plugin"].lower().startswith("compressor") and
                not any(k in text for k in ('"parts"', '"notes"', '"file"')),
                "capture_mix_setup: chain, sends and levels saved, no audio or MIDI", json.dumps(cap)[:300])
+        ov50 = {t["name"]: t for t in tool("project_overview")["tracks"]}
+        report(V2 in ov50 and "versions" not in ov50[V2],
+               "project_overview: a track without Track Versions of its own lists none (#50)", json.dumps(ov50.get(V2))[:200])
         ids = [i.get("class_id", "") for i in rec["channels"][0]["inserts"]]
         live_ids = [i.get("class_id", "") for i in tool("get_inserts", {"track": V})["inserts"]]
         report(len(ids) == 2 and all(re.fullmatch(r"[0-9A-F]{32}", x) for x in ids) and ids[0] != ids[1] and ids == live_ids,

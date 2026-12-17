@@ -1117,6 +1117,71 @@ std::map<std::string, std::pair<double, double>> eventSpans ()
 	return m;
 }
 
+/** A track's Track Versions (issue #50, docs/re/track-versions.md): [{index, name, id, active}], read only; empty
+ *  when the track has none of its own (one implicit version) or this build's functions were not found. Each version is
+ *  checked by its class (MTrackVariation) before its name (an FString member) and id are read. */
+json trackVersions (void* track)
+{
+	json out = json::array ();
+	try
+	{
+		using Count = int32 (*) (void*);
+		using Active = void* (*) (void*, int32*);
+		using At = void* (*) (void*, int64_t);
+		const int32 n = ((Count)Abi::function ("TrackVersions::count")) (track);
+		if (n < 2 || n > 256)
+			return out;
+		int32 activeIndex = -1;
+		((Active)Abi::function ("TrackVersions::active")) (track, &activeIndex);
+		for (int32 i = 0; i < n; ++i)
+		{
+			void* v = ((At)Abi::function ("TrackVersions::at")) (track, i);
+			if (!v || Introspect::className (v) != "Steinberg::MTrackVariation" ||
+			    Introspect::className ((const char*)v + 0x10) != "Steinberg::FString")
+				return json::array (); // not the layout checked on 16.0.5.174: say nothing rather than guess
+			const void* buf = nullptr;
+			uint32_t len = 0;
+			int32 id = -1;
+			Introspect::readSafe ((const char*)v + 0x18, &buf, sizeof (buf));
+			Introspect::readSafe ((const char*)v + 0x20, &len, sizeof (len));
+			Introspect::readSafe ((const char*)v + 0x38, &id, sizeof (id));
+			std::string name;
+			const uint32_t chars = len & 0x3fffffff;
+			if (buf && chars < 256)
+			{
+				if (len & 0x40000000)
+				{ // UTF-16 to UTF-8 (a version name; no surrogate pairs expected, replaced by '?')
+					std::vector<char16_t> u (chars);
+					if (Introspect::readSafe (buf, u.data (), chars * 2))
+						for (char16_t c : u)
+						{
+							if (c < 0x80)
+								name += (char)c;
+							else if (c < 0x800)
+								name += (char)(0xc0 | (c >> 6)), name += (char)(0x80 | (c & 0x3f));
+							else if (c >= 0xd800 && c < 0xe000)
+								name += '?';
+							else
+								name += (char)(0xe0 | (c >> 12)), name += (char)(0x80 | ((c >> 6) & 0x3f)), name += (char)(0x80 | (c & 0x3f));
+						}
+				}
+				else
+				{
+					std::vector<char> c (chars);
+					if (Introspect::readSafe (buf, c.data (), chars))
+						name.assign (c.begin (), c.end ());
+				}
+			}
+			out.push_back ({{"index", i + 1}, {"name", name}, {"id", id}, {"active", i == activeIndex}});
+		}
+	}
+	catch (const std::exception&) // a function not found on this build
+	{
+		return json::array ();
+	}
+	return out;
+}
+
 json overview (const TimeMap& tm)
 {
 	return run ([&] {
@@ -1137,6 +1202,9 @@ json overview (const TimeMap& tm)
 					if (p.kind == Kind::MidiPart || p.kind == Kind::AudioPart)
 						parts.push_back (partJson (s, p, ctx, tm));
 				tj["parts"] = parts;
+				json versions = trackVersions (topOf (t->po));
+				if (!versions.empty ())
+					tj["versions"] = versions; // Track Versions: the active one plays (switch them in Cubase)
 			}
 			tracks.push_back (tj);
 		}

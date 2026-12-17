@@ -531,6 +531,8 @@ A review of what the tools answer and do (not whether they hold up) found these,
     not offer is skipped (`get_mixer` of one track lists `output_choices`) (#61). Every insert carries its VST3
     class ID (`class_id` in `get_inserts` and in a captured setup), and a setup matches plug-ins by it: a plug-in of
     the same name but another class in the destination slot is a conflict, not the same plug-in (#61).
+  - `project_overview` lists a track's Track Versions (index, name, id, which one is active), read from the track
+    itself without the selection (#50; docs/re/track-versions.md). Switching versions is not offered yet.
   - `render.finished` of a call that rendered several files (`compare_tracks`) lists all of them in `files`, also in
     `get_events` and the events every result reports (#35). A transport change the watcher notices late is still
     the client's whose call caused it, not the user's.
