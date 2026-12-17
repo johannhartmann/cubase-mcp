@@ -408,6 +408,16 @@ the project's own track list (`MEditContext +0x28`). cubase-mcp calls the same t
 back with its points, redo removes it again (checked live). `write_automation remove_lane` uses it, and a revert of a
 call that created a lane runs it after all undo batches, only while the lane is empty.
 
+### Send and plug-in lanes (reading) — verified
+The lanes of a track are a list in its `MAutomationNode`: head at node+0xb0, each `MAutomationTrackEvent` links on at
++0x10 and points to its device entry (`MAutomationTrack`) at +0x50; the entry's owner is at entry+0xd8 and the lane's
+tag at lane+0x170. A send level lane is tag 0x1001 with the send's `ASendSlot` as owner (reached from the send's
+`VSTVolumeValue`), a plug-in parameter lane is 0x1069 + the VST3 param id with the slot's `VstCtrlInternalEffect` as
+owner (the instrument parameters' route: effectType → `APluginSlot`/`SynthSlot` → `VstCtrlInternalEffect`). Every
+object on the walk is checked by RTTI; the points come from `IAutomationTrack` at lane+0x160 as for volume. Lanes are
+only found, never created: `IAutomation` slots 12/13 (the FUID search) are not called. Details and the live tags:
+docs/re/automation-lanes-sends-plugins.md.
+
 ### Undo history and hand edits — verified
 The project's undo manager is `*(*(project + 0x178) + 0xd0)` (`0x1008c7fd4`), the `IUndoManager<GAction>` subobject
 (+16) of `GUndoManager`; its slot 4 (`0x102beeffc`) takes a new action and forwards to the primary vtable slot 27

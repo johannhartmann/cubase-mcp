@@ -1088,13 +1088,18 @@ def main():
                any(l["target"]["kind"] == "volume" and l["writable"] for l in tg["lanes"]),
                "list_automation_targets: lanes, the delay send and the filter cutoff with its param_id", json.dumps(tg)[:400])
         had_pan = "lane" in tool("get_automation", {"track": A, "param": "pan"})
-        ok1, m1 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        rs = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        rp = tool("get_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}})
         ok2, m2 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": "Nowhere"}})
         ok3, m3 = tool_error("write_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
                                                   "points": [{"pos": 2, "normalized": 0.5}]})
-        report(ok1 and "target is valid" in m1 and ok2 and "stale" in m2 and ok3 and "no lane was" in m3 and
-               ("lane" in tool("get_automation", {"track": A, "param": "pan"})) == had_pan,
-               "send and plug-in targets: checked (stale refused), then refused without a lane or timed writes", f"{m1[:80]} | {m2[:80]} | {m3[:80]}")
+        read_ok = all(r["param"] in ("send", "plugin") and r["writable"] is False and r["points"] == [] and "lane" not in r and
+                      r["target"]["slot"] in (1, 3) for r in (rs, rp))
+        report(read_ok and ok2 and "stale" in m2 and ok3 and "no lane was" in m3 and
+               ("lane" in tool("get_automation", {"track": A, "param": "pan"})) == had_pan and
+               "automated" not in json.dumps(tool("get_plugin_params", {"track": A, "slot": 1, "filter": "freq"})["params"]),
+               "send and plug-in targets: read without a lane (stale refused), never written or created",
+               f"{json.dumps(rs)[:120]} | {m2[:80]} | {m3[:80]}")
         # an existing ramp across both edges of a replaced range: the curve outside stays exactly
         tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 4, "to": 9,
                                   "ramps": [{"pos": 4, "length": 16, "from_value": -12, "to_value": 0, "resolution": 4}]})

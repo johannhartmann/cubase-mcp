@@ -69,8 +69,8 @@ slot 1, the level of send 1.
 
 * **Plug-in lanes are per instance** (step 2): two DJ-Eqs give two entries with different owners and the same tag. A
   plug-in lane is identified by (owner = the slot's `VstCtrlInternalEffect`, tag); no FUID is involved.
-* The plug-in tag follows the parameter: id 1 → 0x106a, id 2 → 0x106b. Whether it is 0x1069 + param id or + index
-  (equal for these two) needs one parameter where they differ (DJ-Eq LoCut: index 3, param_id 9).
+* The plug-in tag is **0x1069 + the VST3 param id**: id 1 → 0x106a, id 2 → 0x106b, and DJ-Eq HiCut (index 5,
+  param_id 11) → 0x1074 (2026-12-17; index would have given 0x106e).
 * **Sends** (step 5): the send level lane is tag 0x1001 with the send's `ASendSlot` as owner; the secondary interface
   (`IAutomationEx`) is not needed to find it.
 * Reading needs no unknown call: walk the list, match owner and tag. The owner objects are reachable by RTTI as for
@@ -80,3 +80,13 @@ slot 1, the level of send 1.
 
 If any step differs from the expectation, the target stays read-only as today (`list_automation_targets` already
 lists sends and plug-in parameters with their identity).
+
+## Implemented (2026-12-17): reading
+
+`get_automation` with a send or plug-in `target` finds the lane by (owner, tag) as above and reads its points with
+`pointsOf`; `list_automation_targets` gives `lane` and `points` per send and parameter; `get_plugin_params` marks
+parameters with a lane `automated: true` and reports `automation_read`; `watch_sound check` notes when a changed
+parameter has a lane while R is on. Checked live on a fresh project: lanes recorded by Cubase itself (W on, then
+`set_plugin_params` / `set_send` during playback, all through MCP) are found with the right points, send values in dB,
+plug-in values as the plug-in's text. Creating and writing these lanes (step 4) stays open, so `write_automation`
+still refuses them.

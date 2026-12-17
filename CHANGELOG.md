@@ -387,9 +387,13 @@ A review of what the tools answer and do (not whether they hold up) found these,
   identity, unit, range and current value: the volume, pan and mute lanes (writable), the routed sends (slot,
   destination) and the insert plug-ins' parameters (slot, plug-in, index and the plug-in's own `param_id`).
   `get_automation` and `write_automation` take such a `target`; a send or plug-in target is checked (a stale
-  destination, plug-in or parameter id, an ambiguous name and read-only parameters are refused) and then refused
-  without creating a lane, because their lanes cannot be reached on this build yet; nothing imitates automation
-  with timed writes. `write_automation` replace keeps the curve outside the range exactly (`keep_outside`, default
+  destination, plug-in or parameter id, an ambiguous name and read-only parameters are refused). `get_automation`
+  reads the existing lane of a send level (dB) or plug-in parameter (the plug-in's own text) and says
+  `writable: false`; `list_automation_targets` says per send and parameter whether a lane exists and how many points
+  it has. `write_automation` still refuses them without creating a lane; nothing imitates automation with timed
+  writes. `get_plugin_params` marks parameters that have a lane (`automated`) and says whether the track reads
+  automation; `watch_sound check` adds a note when a changed parameter has a lane while R is on, so a value that
+  comes from the lane after a stop is not taken for a hand change. `write_automation` replace keeps the curve outside the range exactly (`keep_outside`, default
   on: guard points at the edges, also where the curve was moving), clears a range with from/to and no points, takes
   `normalized` values, previews with `dry_run`, and reads the lane back (`verified`). A revert whose undo is unsafe
   (other undo steps on top) writes the lane back as it was when the lane itself is unchanged since, and reports a

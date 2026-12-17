@@ -802,6 +802,13 @@ static void listening ()
 	playing["params"][2]["value"] = "-6.0", playing["params"][2]["normalized"] = 0.5;
 	check ("watch: a meter (read-only parameter) is not watched, so playback is no change",
 	       L::paramsOf (metered).size () == 2 && L::paramChanges (L::paramsOf (metered), L::paramsOf (playing))["count"] == 0);
+	json lane = swept;
+	lane["params"][0]["automated"] = true;
+	auto lc = L::paramChanges (pb, L::paramsOf (lane));
+	check ("watch: a changed parameter with an automation lane is marked, and noted only while the track reads",
+	       lc["changed"][0].value ("automated", false) && !L::automatedNote (lc, true).empty () && L::automatedNote (lc, false).empty () &&
+	           L::automatedNote (ch, true).empty (),
+	       lc.dump ());
 	json shown = before;
 	shown["params"].push_back ({{"index", 2}, {"name", "Show Spectrum"}, {"value", "Off"}, {"normalized", 0}, {"display_only", true}});
 	check ("watch: a display switch (Show Spectrum) is not watched", L::paramsOf (shown).size () == 2);

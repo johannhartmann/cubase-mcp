@@ -1603,11 +1603,13 @@ static json pinSlot (int slot)
 	return slot < 0 ? json ("instrument") : json (slot);
 }
 
-static std::vector<Listening::Param> readParams (const SoundPin& p, std::string* plugin = nullptr)
+static std::vector<Listening::Param> readParams (const SoundPin& p, std::string* plugin = nullptr, bool* reading = nullptr)
 {
 	json r = checked (P::getPluginParams ({{"track", p.track}, {"slot", pinSlot (p.slot)}}));
 	if (plugin)
 		*plugin = r.value ("plugin", "");
+	if (reading)
+		*reading = r.value ("automation_read", false);
 	auto all = Listening::paramsOf (r);
 	if (p.filter.empty ())
 		return all;
@@ -1762,14 +1764,18 @@ static json watchSound (const json& a)
 		else
 		{
 			std::this_thread::sleep_for (std::chrono::milliseconds (400)); // a second read: still moving?
-			auto second = readParams (p);
+			bool reading = false;
+			auto second = readParams (p, nullptr, &reading);
 			paramsOut = Listening::paramChanges (p.params, second);
 			paramsOut["settled"] = !playing && Listening::motion (first, second) == Listening::Motion::Settled;
+			std::string automated = Listening::automatedNote (paramsOut, reading);
 			if (playing)
 				paramsOut["note"] = "Cubase is playing: automated parameters move by themselves, so these changes are not attributed to you; "
 				                    "stop playback for a reliable check.";
 			else if (!paramsOut["settled"].get<bool> ())
 				paramsOut["note"] = "The values are still moving (a knob is being turned): check again when you stop.";
+			else if (!automated.empty ())
+				paramsOut["note"] = automated;
 		}
 	}
 	else
@@ -6471,7 +6477,8 @@ t.push_back ({"list_presets",
 	t.push_back ({"get_plugin_params",
 	              "Read effect parameters",
 	              "Parameters of the effect in an insert slot, or of the instrument of an instrument track (slot \"instrument\"): index, name, value as Cubase shows it (with unit, e.g. "
-	              "\"150.0 ms\", \"On\", \"-6.0 dB\") and normalized 0..1. Optional name filter.",
+	              "\"150.0 ms\", \"On\", \"-6.0 dB\") and normalized 0..1. Optional name filter. automated: true marks a parameter "
+	              "with an automation lane: while the track reads automation (automation_read) it moves by itself during playback.",
 	              obj ({{"track", kTrack}, {"slot", kFxSlot}, {"filter", str ("Substring of the parameter name")}},
 	                   {"track", "slot"}),
 	              {true, false, true},
@@ -6650,8 +6657,8 @@ t.push_back ({"list_presets",
 	              "and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and "
 	              "the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, "
 	              "'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, "
-	              "write_automation and automation_gesture. Sends and plug-in parameters are checked and described as "
-	              "targets but their lanes cannot be read or written yet (see limits).",
+	              "write_automation and automation_gesture. For sends and plug-in parameters 'lane' and 'points' say whether "
+	              "Cubase has a lane; get_automation reads it, writing is not possible yet (see limits).",
 	              obj ({{"track", kTrack}, {"filter", str ("Substring of plug-in parameter names")}, {"limit", integer ("Parameters per plug-in (default 24)")}},
 	                   {"track"}),
 	              {true, false, true},
@@ -6661,8 +6668,9 @@ t.push_back ({"list_presets",
 	              "Read automation",
 	              "Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), "
 	              "with unit and range, whether automation read is on, and without a lane the static value the channel "
-	              "plays. 'target' (from list_automation_targets) instead of 'param': a send or plug-in target is checked "
-	              "(stale, ambiguous, read-only) and then refused, because its lane cannot be reached yet.",
+	              "plays. 'target' (from list_automation_targets) instead of 'param' reads the existing lane of a send "
+	              "level (dB) or plug-in parameter (the plug-in's own text, e.g. \"On\", \"-3.0 dB\"), checked first "
+	              "(stale, ambiguous); those lanes are read only (writable: false).",
 	              obj ({{"track", kTrack}, {"param", oneOf ({"volume", "pan", "mute"}, "default volume")}, {"target", kTarget}, {"from", kPos}, {"to", kPos}},
 	                   {"track"}),
 	              {true, false, true},

@@ -168,6 +168,12 @@ constexpr Abi::Method IsDisabled {"IActionManager2::isDisabled", 8}; // (categor
 namespace Offset {
 constexpr size_t ParamTitle = 0x90; // VstParamValue: Steinberg::String title
 constexpr size_t ParamUnits = 0xa8; // VstParamValue: Steinberg::String units
+// Automation lanes (issue #57, docs/re/automation-lanes-sends-plugins.md); each pointer is checked by its RTTI class
+constexpr size_t AutoLaneHead = 0xb0;   // MAutomationNode: first MAutomationTrackEvent (its lanes)
+constexpr size_t LaneNext = 0x10;       // MAutomationTrackEvent: the next lane, nullptr at the end
+constexpr size_t LaneEntry = 0x50;      // MAutomationTrackEvent: its MAutomationTrack (the device entry)
+constexpr size_t LaneTag = 0x170;       // MAutomationTrackEvent: uint32 parameter tag
+constexpr size_t EntryOwner = 0xd8;     // MAutomationTrack: the device the lane automates
 } // namespace Offset
 
 //------------------------------------------------------------------------

@@ -642,7 +642,7 @@ Load a VST instrument (name or "Category/Name" from list_plugins kind instrument
 
 **Read effect parameters**
 
-Parameters of the effect in an insert slot, or of the instrument of an instrument track (slot "instrument"): index, name, value as Cubase shows it (with unit, e.g. "150.0 ms", "On", "-6.0 dB") and normalized 0..1. Optional name filter.
+Parameters of the effect in an insert slot, or of the instrument of an instrument track (slot "instrument"): index, name, value as Cubase shows it (with unit, e.g. "150.0 ms", "On", "-6.0 dB") and normalized 0..1. Optional name filter. automated: true marks a parameter with an automation lane: while the track reads automation (automation_read) it moves by itself during playback.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -790,7 +790,7 @@ Switch the side-chain input of an insert plug-in (slot) or of a channel-strip mo
 
 **What can be automated on a track**
 
-The automation targets of a track's channel, with identity, unit, range and current value: the volume, pan and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, 'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, write_automation and automation_gesture. Sends and plug-in parameters are checked and described as targets but their lanes cannot be read or written yet (see limits).
+The automation targets of a track's channel, with identity, unit, range and current value: the volume, pan and mute lanes (whether the lane exists, its points, writable), the routed sends (slot, destination) and the parameters of its insert plug-ins (slot, plug-in, index, param_id, unit; 'filter' narrows them, 'limit' per plug-in, default 24). Each entry's 'target' can be passed to get_automation, write_automation and automation_gesture. For sends and plug-in parameters 'lane' and 'points' say whether Cubase has a lane; get_automation reads it, writing is not possible yet (see limits).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -802,7 +802,7 @@ The automation targets of a track's channel, with identity, unit, range and curr
 
 **Read automation**
 
-Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), with unit and range, whether automation read is on, and without a lane the static value the channel plays. 'target' (from list_automation_targets) instead of 'param': a send or plug-in target is checked (stale, ambiguous, read-only) and then refused, because its lane cannot be reached yet.
+Automation points of a track's volume (dB), pan (-100..100) or mute (true/false), optionally in [from, to), with unit and range, whether automation read is on, and without a lane the static value the channel plays. 'target' (from list_automation_targets) instead of 'param' reads the existing lane of a send level (dB) or plug-in parameter (the plug-in's own text, e.g. "On", "-3.0 dB"), checked first (stale, ambiguous); those lanes are read only (writable: false).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

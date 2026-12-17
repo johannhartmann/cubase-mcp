@@ -267,6 +267,7 @@ struct Param
 	int index = 0;
 	std::string name, value; // value as the plug-in shows it, with its unit
 	double normalized = 0;
+	bool automated = false;  // it has an automation lane on the track (get_plugin_params "automated")
 };
 
 /** the parameters of a get_plugin_params answer */
@@ -284,6 +285,7 @@ inline std::vector<Param> paramsOf (const nlohmann::json& r)
 		x.name = p.value ("name", std::string ());
 		x.value = p.contains ("value") && p["value"].is_string () ? p["value"].get<std::string> () : (p.contains ("value") ? p["value"].dump () : "");
 		x.normalized = p.contains ("normalized") && p["normalized"].is_number () ? p["normalized"].get<double> () : 0;
+		x.automated = p.value ("automated", false);
 		out.push_back (x);
 	}
 	return out;
@@ -300,17 +302,37 @@ inline nlohmann::json paramChanges (const std::vector<Param>& before, const std:
 			if (b.index == n.index && (std::fabs (b.normalized - n.normalized) > 1e-6 || b.value != n.value))
 			{
 				if (++total <= max)
-					list.push_back ({{"name", n.name},
-					                 {"index", n.index},
-					                 {"before", b.value},
-					                 {"now", n.value},
-					                 {"normalized_change", std::round ((n.normalized - b.normalized) * 1000.0) / 1000.0}});
+				{
+					nlohmann::json c = {{"name", n.name},
+					                    {"index", n.index},
+					                    {"before", b.value},
+					                    {"now", n.value},
+					                    {"normalized_change", std::round ((n.normalized - b.normalized) * 1000.0) / 1000.0}};
+					if (n.automated)
+						c["automated"] = true;
+					list.push_back (c);
+				}
 				break;
 			}
 	nlohmann::json out = {{"changed", list}, {"count", total}};
 	if (total > max)
 		out["more"] = total - max;
 	return out;
+}
+
+/** The note for changed parameters that have an automation lane while the track reads automation: their value may
+ *  come from the lane (the last point after a stop), not from a hand turn. Empty when none. */
+inline std::string automatedNote (const nlohmann::json& changes, bool reading)
+{
+	std::string names;
+	for (auto& c : changes.value ("changed", nlohmann::json::array ()))
+		if (c.value ("automated", false))
+			names += (names.empty () ? "" : ", ") + c.value ("name", std::string ());
+	if (names.empty () || !reading)
+		return {};
+	return names + " " + (names.find (',') != std::string::npos ? "have" : "has") +
+	       " an automation lane and the track reads automation (R on): the value may come from the lane, not from a hand "
+	       "change. get_automation with target kind plugin shows the lane.";
 }
 
 /** whether the parameter list belongs to the same plug-in (same names at the same indexes) */
