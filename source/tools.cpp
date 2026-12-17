@@ -1010,16 +1010,59 @@ static std::string hex64 (uint64_t v)
 	return b;
 }
 
-/** A render's revision: its name, size and modification time. A file replaced at the same path gets another one.
- *  "" if the file is missing. */
+/** FNV-1a 64 of a file's bytes; nullopt if it cannot be read */
+static std::optional<uint64_t> fileContentHash (const std::string& path)
+{
+	std::ifstream f (path, std::ios::binary);
+	if (!f)
+		return std::nullopt;
+	uint64_t h = 1469598103934665603ull;
+	char buf[65536];
+	while (f)
+	{
+		f.read (buf, sizeof buf);
+		for (std::streamsize i = 0, n = f.gcount (); i < n; ++i)
+			h = (h ^ (unsigned char)buf[i]) * 1099511628211ull;
+	}
+	if (f.bad ())
+		return std::nullopt;
+	return h;
+}
+
+/** A render's revision: its name, size, modification time and content. A file replaced at the same path gets another
+ *  one, also when the file system keeps the time in whole seconds (HFS+, exFAT) and the new render has the same size.
+ *  The content hash is reused for a file whose time is older than a few seconds and unchanged; a fresh file is read
+ *  each time. "" if the file is missing. The companion computes the same (renderRevision in Audition.swift). */
 static std::string fileRevision (const std::string& path)
 {
 	struct stat st {};
 	if (stat (path.c_str (), &st) != 0)
 		return "";
-	std::string k = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
-	                std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
-	return "rv_" + hex64 (fnv64 (k)).substr (0, 12);
+	std::string stamp = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
+	                    std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
+	static std::mutex m;
+	static std::map<std::string, uint64_t> cache; // path + stamp -> content hash, only for files settled when read
+	const std::string ck = path + "\n" + stamp;
+	std::optional<uint64_t> content;
+	{
+		std::lock_guard<std::mutex> lock (m);
+		if (auto it = cache.find (ck); it != cache.end ())
+			content = it->second;
+	}
+	if (!content)
+	{
+		content = fileContentHash (path);
+		if (!content)
+			return "";
+		if ((long long)time (nullptr) - (long long)st.st_mtimespec.tv_sec > 3)
+		{
+			std::lock_guard<std::mutex> lock (m);
+			if (cache.size () > 4096)
+				cache.clear ();
+			cache[ck] = *content;
+		}
+	}
+	return "rv_" + hex64 (fnv64 (stamp + "|" + hex64 (*content))).substr (0, 12);
 }
 
 static double round3 (double v) { return std::round (v * 1000.0) / 1000.0; }

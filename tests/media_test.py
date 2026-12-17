@@ -329,8 +329,9 @@ try:
     # --- revisions, eviction, project scope ---------------------------------------------------------------------
     err, text, _ = tool("preview_audio", {"file": TONE, "revision": rev})
     report(not err, "the current revision is accepted", text[:120])
-    time.sleep(0.01)
+    before = os.stat(TONE)
     render("1000-0", 4.0, tone(500, -12))  # re-rendered at the same path
+    os.utime(TONE, ns=(before.st_atime_ns, before.st_mtime_ns))  # same size and time: only the content tells
     err, text, _ = tool("preview_audio", {"file": TONE, "revision": rev})
     report(err and "was replaced" in text, "a replaced render revision is refused", text[:160])
     err, text, st = tool("preview_audio", {"file": TONE})
@@ -533,8 +534,10 @@ try:
     err, text, vote = tool("audition_takes", {"action": "vote", "audition": aid, "take": 2, "feedback": "warmer"})
     report(not err and vote["recorded"]["take"] == 2 and "hidden" in vote.get("note", ""), "a vote is bound to the take heard", text[:200])
     replaced = next(t["file"] for t in heard if t["take"] == 3)
-    time.sleep(0.01)
+    before = os.stat(replaced)
     write_wav(replaced, 2.0, tone(220, -9, 0))
+    # the same size and modification time, as on a file system with whole seconds: only the content tells
+    os.utime(replaced, ns=(before.st_atime_ns, before.st_mtime_ns))
     err, text, _ = tool("audition_takes", {"action": "vote", "audition": aid, "take": 3})
     report(err and "re-rendered" in text, "a vote on a re-rendered take is refused", text[:160])
     host.terminate()
@@ -575,11 +578,15 @@ try:
 
     def py_revision(path):  # the extension's fileRevision, as the companion computes it (renderRevision in Audition.swift)
         st = os.stat(path)
-        key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}"
-        h = 1469598103934665603
-        for c in key.encode():
-            h = ((h ^ c) * 1099511628211) & (2**64 - 1)
-        return "rv_" + f"{h:016x}"[:12]
+        def fnv(data):
+            h = 1469598103934665603
+            for c in data:
+                h = ((h ^ c) * 1099511628211) & (2**64 - 1)
+            return h
+        with open(path, "rb") as f:
+            content = fnv(f.read())
+        key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}|{content:016x}"
+        return "rv_" + f"{fnv(key.encode()):016x}"[:12]
     report(not err and [t["letter"] for t in heard3] == ["A", "B", "C"] and all(py_revision(t["file"]) == t["revision"] for t in heard3),
            "prepare: letters A to C, revisions the companion can compute", text[:300])
     err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aid3})
@@ -703,8 +710,10 @@ try:
         r = legacy("preview_audio", {"audition": nm.get("audition"), "take": k, "kind": "audio", "length_s": 1, "media": True})
         raw.append(round(rms_db(r["content"][1]["data"])[0], 1) if not r.get("isError") else None)
     report(None not in raw and abs(abs(raw[0] - raw[1]) - 6.0) < 0.3, "level_match off: the takes play as rendered (6 dB apart)", json.dumps(raw))
-    time.sleep(0.02)
+    rerendered = os.path.join(cache, "render-3103-0.wav")
+    before = os.stat(rerendered)
     render("3103-0", 2.0, tone(550, -3, 0))  # re-rendered at the same path
+    os.utime(rerendered, ns=(before.st_atime_ns, before.st_mtime_ns))  # same size and time: only the content tells
     errs = []
     for k in range(1, 6):
         err, text, _ = tool("preview_audio", {"audition": aida, "take": k, "kind": "audio", "length_s": 1})

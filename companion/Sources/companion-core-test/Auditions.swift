@@ -111,13 +111,13 @@ func runAuditionPlayerTests() async {
         FileManager.default.createFile(atPath: p, contents: Data(repeating: 1, count: 100))
         paths.append(p)
     }
-    // the revision as the extension computes it: a fixed file, size and mtime against a value computed independently
+    // the revision as the extension computes it: a fixed file (name, size, mtime, content) against a value computed independently
     let fixed = tmp.appendingPathComponent("take.wav")
     FileManager.default.createFile(atPath: fixed.path, contents: Data(count: 10))
     var times = [timespec(tv_sec: 1_700_000_000, tv_nsec: 123_456_789), timespec(tv_sec: 1_700_000_000, tv_nsec: 123_456_789)]
     _ = utimensat(AT_FDCWD, fixed.path, &times, 0)
-    check(String(format: "%016llx", fnv64("abc")) == "e16801510db89efd" && renderRevision(fixed.path) == "rv_0d126c66dc1e",
-          "audition files: the render revision is the extension's (FNV-1a of name, size, mtime)", renderRevision(fixed.path))
+    check(String(format: "%016llx", fnv64("abc")) == "e16801510db89efd" && renderRevision(fixed.path) == "rv_7938cf3ebd0c",
+          "audition files: the render revision is the extension's (FNV-1a of name, size, mtime, content)", renderRevision(fixed.path))
     check(renderRevision(tmp.appendingPathComponent("none.wav").path) == "", "audition files: a missing render has no revision")
     let rev = Dictionary(uniqueKeysWithValues: paths.map { ($0, renderRevision($0)) })
 

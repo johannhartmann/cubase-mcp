@@ -42,7 +42,7 @@ public struct ReferenceEntry: Equatable {
         self.created = created
     }
 
-    /** the file is still the one approved (same name, size and modification time) */
+    /** the file is still the one approved (same name, size, modification time and content) */
     public var current: Bool { renderRevision(path) == revision }
 }
 

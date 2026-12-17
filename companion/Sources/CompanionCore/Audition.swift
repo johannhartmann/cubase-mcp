@@ -316,14 +316,51 @@ public struct AuditionFiles {
     }
 }
 
-/** a render's revision as the extension computes it (fileRevision in tools.cpp: FNV-1a 64 of name|size|mtime);
- *  "" when the file is missing. A file re-rendered at the same path gets another revision. */
+/** a render's revision as the extension computes it (fileRevision in tools.cpp: FNV-1a 64 of
+ *  name|size|mtime|content hash); "" when the file is missing. A file re-rendered at the same path gets another
+ *  revision, also on a file system that keeps whole seconds (HFS+, exFAT) when the size stays the same. The content
+ *  hash is reused for a file whose time is older than a few seconds and unchanged; a fresh file is read each time. */
 public func renderRevision(_ path: String) -> String {
     var st = stat()
     guard stat(path, &st) == 0 else { return "" }
-    let key = "\((path as NSString).lastPathComponent)|\(Int64(st.st_size))|\(Int64(st.st_mtimespec.tv_sec)).\(Int64(st.st_mtimespec.tv_nsec))"
-    return "rv_" + String(String(format: "%016llx", fnv64(key)).prefix(12))
+    let stamp = "\((path as NSString).lastPathComponent)|\(Int64(st.st_size))|\(Int64(st.st_mtimespec.tv_sec)).\(Int64(st.st_mtimespec.tv_nsec))"
+    let key = path + "\n" + stamp
+    var content = contentHashCache.get(key)
+    if content == nil {
+        guard let h = fileContentHash(path) else { return "" }
+        content = h
+        if Int64(time(nil)) - Int64(st.st_mtimespec.tv_sec) > 3 { contentHashCache.set(key, h) }
+    }
+    return "rv_" + String(String(format: "%016llx", fnv64(stamp + "|" + String(format: "%016llx", content!))).prefix(12))
 }
+
+/** FNV-1a 64 of a file's bytes; nil if it cannot be read */
+public func fileContentHash(_ path: String) -> UInt64? {
+    guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? fh.close() }
+    var h: UInt64 = 1469598103934665603
+    while true {
+        let chunk: Data?
+        do { chunk = try fh.read(upToCount: 65536) } catch { return nil }
+        guard let chunk, !chunk.isEmpty else { break } // nil or empty: the end of the file
+        chunk.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            for b in p { h = (h ^ UInt64(b)) &* 1099511628211 }
+        }
+    }
+    return h
+}
+
+private final class ContentHashCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var map: [String: UInt64] = [:]
+    func get(_ k: String) -> UInt64? { lock.lock(); defer { lock.unlock() }; return map[k] }
+    func set(_ k: String, _ v: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        if map.count > 4096 { map.removeAll() }
+        map[k] = v
+    }
+}
+private let contentHashCache = ContentHashCache()
 
 public func fnv64(_ s: String) -> UInt64 {
     var h: UInt64 = 1469598103934665603

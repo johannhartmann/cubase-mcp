@@ -376,6 +376,10 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- A render's revision now includes its content, not only name, size and modification time: on a file system that
+  keeps whole seconds (HFS+, exFAT; an external drive) a take re-rendered at the same path within the same second and
+  with the same length kept its revision, so a vote or a pick could be counted for audio nobody heard. The extension
+  and the companion compute the same value; a settled file's content hash is reused, a fresh one is read each time.
 - Musical time: tempo ramps are read from Cubase and followed (positions after a ramp were off by bars), with the
   shape Cubase itself uses (tempo linear over the beats; checked against its own conversion); `set_tempo` can write
   a ramp (`ramp: true`, an accelerando or ritardando up to 'at'); a position
