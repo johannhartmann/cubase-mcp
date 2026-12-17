@@ -534,6 +534,7 @@ struct Session
 		if (ends ("MInstrumentTrackEvent")) { type = "instrument"; return Kind::Track; }
 		if (ends ("MAudioTrackEvent")) { type = "audio"; return Kind::Track; }
 		if (ends ("MDeviceTrackEvent")) { type = "device"; return Kind::Track; } // refined in build ()
+		if (ends ("MChordTrackEvent")) { type = "chord"; return Kind::Track; }
 		if (ends ("TrackEvent") || ends ("Track")) { type = cls.substr (cls.rfind (':') + 1); return Kind::Track; }
 		if (ends ("MMidiPartEvent")) return Kind::MidiPart;
 		if (ends ("MAudioEvent") || ends ("MAudioPartEvent")) return Kind::AudioPart;
@@ -6525,6 +6526,148 @@ json getMarkers (const TimeMap& tm)
 		json out = {{"markers", list}};
 		if (!mt)
 			out["note"] = "the project has no marker track yet; write_markers creates one";
+		return out;
+	});
+}
+
+//------------------------------------------------------------------------
+// Chord track events (issue #67)
+//------------------------------------------------------------------------
+namespace {
+
+const TUID kChordEventCID = INLINE_UID (0xF73C97A3, 0x0F1B4B1E, 0xA5425DE4, 0x968ED97E); // MChordEvent (host class #54)
+
+/** The chord track; created (own undo step) when create is set and there is none. */
+Node* chordTrack (Session& s, bool create, bool& created)
+{
+	created = false;
+	for (auto t : s.tracks ())
+		if (endsWith (t->cls, "MChordTrackEvent"))
+			return t;
+	if (!create)
+		return nullptr;
+	FUnknown* trk = vcall<FUnknown*> (s.project, Slot::CreateTrack, "chord");
+	if (!trk || Introspect::className (trk) != "Steinberg::MChordTrackEvent")
+		throw std::runtime_error ("Cubase could not create a chord track");
+	Edit e (s);
+	e.insert (s.context (nullptr), trk);
+	e.commit ("MCP: Akkordspur anlegen");
+	created = true;
+	s.root = Node {};
+	s.root.po = s.rootPO;
+	s.root.cls = "MRoot";
+	s.build (s.root, 0);
+	for (auto t : s.tracks ())
+		if (endsWith (t->cls, "MChordTrackEvent"))
+			return t;
+	throw std::runtime_error ("internal: new chord track not found");
+}
+
+struct ChordEv { FUnknown* po; double t; int key, bass, structure; };
+
+std::vector<ChordEv> chordEventsOf (Session& s, Node& ct)
+{
+	std::vector<ChordEv> v;
+	auto ctx = s.context (ct.po);
+	for (auto c : Session::children (ct.po))
+	{
+		if (Introspect::className (c) != "Steinberg::MChordEvent")
+			continue;
+		void* ce = Introspect::subobject (c, "Steinberg::IChordEvent");
+		if (!ce)
+			continue;
+		v.push_back ({c, Session::start (c, ctx), (int)(int16_t)vcall<int32> (ce, ChordSlot::KeyNote), (int)(int16_t)vcall<int32> (ce, ChordSlot::BassNote),
+		              (int)(uint16_t)vcall<int32> (ce, ChordSlot::Structure)});
+	}
+	std::sort (v.begin (), v.end (), [] (auto& a, auto& b) { return a.t < b.t; });
+	return v;
+}
+
+json chordJson (const ChordEv& c)
+{
+	json j = {{"id", idOf ("chd_", c.po)}, {"t", c.t}, {"key", c.key}, {"structure", c.structure}};
+	if (c.structure != 0)
+		j["bass"] = ((c.bass % 12) + 12) % 12;
+	return j;
+}
+
+} // namespace
+
+json chordEvents ()
+{
+	return run ([&] {
+		Session s;
+		bool created = false;
+		Node* ct = chordTrack (s, false, created);
+		json ev = json::array ();
+		if (ct)
+			for (auto& c : chordEventsOf (s, *ct))
+				ev.push_back (chordJson (c));
+		return json {{"track", ct != nullptr}, {"events", ev}};
+	});
+}
+
+json writeChords (const json& args)
+{
+	return run ([&] {
+		Session s;
+		const json add = args.value ("add", json::array ());
+		bool created = false;
+		Node* ct = chordTrack (s, !add.empty (), created);
+		if (!ct)
+			throw std::runtime_error ("the project has no chord track");
+		auto now = chordEventsOf (s, *ct);
+		// everything is checked before the first change
+		std::vector<FUnknown*> remove;
+		for (auto& id : args.value ("remove", json::array ()))
+		{
+			FUnknown* hit = nullptr;
+			for (auto& c : now)
+				if (idOf ("chd_", c.po) == id.get<std::string> ())
+					hit = c.po;
+			if (!hit)
+				throw std::runtime_error ("no chord event '" + id.get<std::string> () + "' (ids come from get_chords_and_keys); nothing was changed");
+			remove.push_back (hit);
+		}
+		for (auto& a : add)
+		{
+			double t = a.value ("t", -1.0);
+			int key = a.value ("key", -1), bass = a.value ("bass", -1), st = a.value ("structure", 0);
+			if (t < 0 || key < 0 || key > 11 || bass < 0 || bass > 11 || st <= 0 || st > 0x7ff)
+				throw std::runtime_error ("internal: bad chord " + a.dump ());
+			for (auto& c : now)
+				if (std::fabs (c.t - t) < 1e-4 && std::find (remove.begin (), remove.end (), c.po) == remove.end ())
+					throw std::runtime_error ("a chord event is already at that position (" + idOf ("chd_", c.po) + "); nothing was changed");
+		}
+		auto ctx = s.context (ct->po);
+		Edit e (s);
+		for (auto po : remove)
+			e.remove (ctx, po);
+		std::vector<FUnknown*> added;
+		for (auto& a : add)
+		{
+			FUnknown* obj = s.make (kChordEventCID);
+			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			void* ce = Introspect::subobject (obj, "Steinberg::IChordEvent");
+			if (!po || !ce || Introspect::className (obj) != "Steinberg::MChordEvent")
+				throw std::runtime_error ("internal: Cubase's chord event has unexpected interfaces");
+			vcall<int32> (po, Slot::SetStart, ctx, a["t"].get<double> (), (FUnknown*)nullptr);
+			// key first (the bass follows it), then the bass, then the structure: the other order loses the interval the
+			// bass doubles (checked live: Am7 then bass G gave Amin/G)
+			vcall<int32> (ce, ChordSlot::SetKeyNote, (int32)a["key"].get<int> ());
+			vcall<int32> (ce, ChordSlot::SetBassNote, (int32)a["bass"].get<int> ());
+			vcall<int32> (ce, ChordSlot::SetStructure, (int32)a["structure"].get<int> ());
+			e.insert (ctx, obj);
+			added.push_back (po);
+		}
+		e.commit ("MCP: Akkorde");
+		json out = {{"removed", remove.size ()}, {"created_track", created}, {"undo_steps", (created ? 1 : 0) + ((remove.empty () && add.empty ()) ? 0 : 1)}};
+		json got = json::array ();
+		for (auto& c : chordEventsOf (s, *ct))
+			for (auto& p : added)
+				if (c.po == p)
+					got.push_back (chordJson (c));
+		out["added"] = got;
 		return out;
 	});
 }

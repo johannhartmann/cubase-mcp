@@ -28,6 +28,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`project_overview`](#project_overview) | Project overview | read-only, idempotent |
 | [`get_notes`](#get_notes) | Read MIDI notes | read-only, idempotent |
 | [`get_chords_and_keys`](#get_chords_and_keys) | Read chord and key tracks | read-only, idempotent |
+| [`write_chords`](#write_chords) | Write chords on the chord track | destructive |
 | [`create_part`](#create_part) | Create an empty MIDI part |  |
 | [`write_notes`](#write_notes) | Write MIDI notes | destructive |
 | [`edit_notes`](#edit_notes) | Edit or delete MIDI notes | destructive |
@@ -140,6 +141,26 @@ Events of the chord track and the key signature track, optionally in [from, to).
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `from` | number or string |  | Position (format: see instructions) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+
+## write_chords
+
+**Write chords on the chord track**
+
+Put chords on Cubase's chord track as native chord events, in one undo step: chords [{pos, chord}] with names such as "Am7", "C/E", "F#m7b5", "Bbmaj7", "Gsus4", "Dm9" (inversions and slash basses with '/'), or {pos, root, intervals (semitones above the root, e.g. [4, 7, 10, 13] for a 7b9), bass}. mode add (default) refuses a position that already has a chord; mode replace with from and to removes the chords in [from, to) first (no chords: only clears). Chords outside the range and the key track stay as they are. dry_run: the chords there now, what would be removed and added, and whether the chord track would be created; nothing changes. The chord track is created when missing (an undo step of its own). Afterwards every chord is read back from Cubase (its own name, e.g. "Amin7/G") and checked (verified).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `chords` | array of objects |  |  |
+| `chords[].bass` | string |  | With root: the bass note, e.g. "G" |
+| `chords[].chord` | string |  | Chord name: root, quality, optional /bass |
+| `chords[].intervals` | array of integer |  | With root: semitones above it |
+| `chords[].pos` | number or string | yes | Position (format: see instructions) |
+| `chords[].root` | string |  | Instead of chord: the root, e.g. "A" |
+| `dry_run` | boolean |  | Preview only |
+| `from` | number or string |  | Position (format: see instructions) |
+| `mode` | `add` \| `replace` |  | default add |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 

@@ -1557,6 +1557,49 @@ def main():
         report(len(parts()) == 1, "undo removes the created part")
     step("arrangement", arrangement)
 
+    # --- native chord track events (issue #67) -------------------------------------------------------------------
+    def chords():
+        def now():
+            return [(c["pos"], c["name"]) for c in tool("get_chords_and_keys", {"from": 20, "to": 30})["chords"]]
+        before_all = tool("get_chords_and_keys")["chords"]
+        def chord_tracks():
+            return [t for t in tool("project_overview").get("tracks", []) if t.get("type") == "chord"]
+        had_track = bool(chord_tracks())
+        if now():
+            report(False, "write_chords: bars 20-30 of the scratch project are free of chords", str(now()))
+            return
+        prog = [{"pos": 20, "chord": "Am7"}, {"pos": 21, "chord": "C/E"}, {"pos": 22, "root": "G", "intervals": [4, 7, 10, 13]},
+                {"pos": 23, "chord": "F#m7b5"}]
+        d = tool("write_chords", {"chords": prog, "dry_run": True})
+        report(d.get("dry_run") and [x["chord"] for x in d["add"]] == ["Am7", "C/E", "G [4,7,10,13]", "F#m7b5"] and d["add"][1]["bass"] == "E"
+               and now() == [], "write_chords dry run: plan with the slash bass, nothing written", json.dumps(d)[:200])
+        w = tool("write_chords", {"chords": prog})
+        report(bool(w.get("chord_track_created")) == (not had_track) and len(chord_tracks()) == 1,
+               "write_chords: " + ("uses the chord track" if had_track else "creates the missing chord track"), str(w.get("undo_steps")))
+        names = [x.get("cubase") for x in w.get("written", [])]
+        report(w.get("verified") is True and names == ["Amin7", "C/E", "G7/b9", "F#min7/b5"],
+               "write_chords: native chord events, inversion and slash bass read back", str(names))
+        steps_ = w.get("undo_steps", 1)
+        got = tool("get_chords_and_keys", {"from": 20, "to": 30})["chords"]
+        report([c["pos"] for c in got] == ["20.1.1.0", "21.1.1.0", "22.1.1.0", "23.1.1.0"] and got[1]["bassNote"] == "28"
+               and all(c.get("id", "").startswith("chd_") for c in got), "get_chords_and_keys: positions, bass and ids", str(got[:2]))
+        bad, msg = tool_error("write_chords", {"chords": [{"pos": 21, "chord": "Em"}]})
+        report(bad and "conflicting chord" in msg and "C/E" in msg and now()[1] == ("21.1.1.0", "C/E"),
+               "write_chords refuses a position with an authored chord, nothing changed", msg[:90])
+        bad, msg = tool_error("write_chords", {"chords": [{"pos": 24, "chord": "Hxyz"}]})
+        report(bad and "cannot read the chord" in msg and len(now()) == 4, "write_chords refuses an unreadable chord name", msg[:80])
+        r = tool("write_chords", {"mode": "replace", "from": 21, "to": 23, "chords": [{"pos": 21, "chord": "Em"}, {"pos": "21.3.1", "chord": "E7"}]})
+        report(r.get("verified") and [x["chord"] for x in r["removed"]] == ["C/E", "G7/b9"]
+               and now() == [("20.1.1.0", "Amin7"), ("21.1.1.0", "Emin"), ("21.3.1.0", "E7"), ("23.1.1.0", "F#min7/b5")],
+               "write_chords replace: only the range changes", str(now()))
+        tool("undo", {"steps": 1})
+        report([n for _, n in now()] == ["Amin7", "C/E", "G7/b9", "F#min7/b5"], "undo restores the replaced chords", str(now()))
+        tool("undo", {"steps": steps_})
+        after = tool("get_chords_and_keys")["chords"]
+        report(now() == [] and len(after) == len(before_all) and bool(chord_tracks()) == had_track,
+               "undo removes the written chords" + ("" if had_track else " and the new chord track"), str(after[:2]))
+    step("chords", chords)
+
     # --- create_variations (issue #49): proposals change nothing; apply is bound to the revision ----------------
     VR = PREFIX + "Var"
 

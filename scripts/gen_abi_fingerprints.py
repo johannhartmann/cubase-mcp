@@ -104,6 +104,13 @@ METHODS = [
     ("IAutomation::trackFor", "N9Steinberg11IAutomationE", 4),
     ("IAutomation::setRead", "N9Steinberg11IAutomationE", 9),
     ("IAutomation::isRead", "N9Steinberg11IAutomationE", 10),
+    # chord track events (issue #67): structure = bit k for the interval k+1 above the key note, key and bass pitch
+    ("IChordEvent::structure", "N9Steinberg11IChordEventE", 3),
+    ("IChordEvent::keyNote", "N9Steinberg11IChordEventE", 4),
+    ("IChordEvent::bassNote", "N9Steinberg11IChordEventE", 5),
+    ("IChordEvent::setStructure", "N9Steinberg11IChordEventE", 9),
+    ("IChordEvent::setKeyNote", "N9Steinberg11IChordEventE", 10),
+    ("IChordEvent::setBassNote", "N9Steinberg11IChordEventE", 11),
     # (const char* device path below the channel device, ParamID tag, int create) -> IAutomationTrack of the lane
     ("IAutomationEx::laneFor", "N9Steinberg13IAutomationExE", 3),
     ("ICurvePoint::getValue", "N9Steinberg11ICurvePointE", 7),

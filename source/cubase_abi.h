@@ -94,6 +94,15 @@ constexpr Abi::Method SetFadeOut {"IAudioEvent2::setFadeOut", 12}; // (ctx, seco
 constexpr Abi::Method Clone {"MAudioEvent::clone", 26};            // (int mode 0) -> new MAudioEvent, same clip, not inserted
 } // namespace AudioSlot
 
+namespace ChordSlot { // IChordEvent (MChordEvent, host class #54); setters write the event directly: used on new events only
+constexpr Abi::Method Structure {"IChordEvent::structure", 3};       // -> int16: bit k = interval k+1 above the key note
+constexpr Abi::Method KeyNote {"IChordEvent::keyNote", 4};           // -> int16 pitch class of the chord's root
+constexpr Abi::Method BassNote {"IChordEvent::bassNote", 5};         // -> int16 24 + pitch class of the bass
+constexpr Abi::Method SetStructure {"IChordEvent::setStructure", 9}; // (int16); set key and bass first
+constexpr Abi::Method SetKeyNote {"IChordEvent::setKeyNote", 10};    // (int16 pitch class); the bass follows
+constexpr Abi::Method SetBassNote {"IChordEvent::setBassNote", 11};  // (int16 pitch class)
+} // namespace ChordSlot
+
 namespace AutoSlot {
 constexpr Abi::Method Automation {"ITrack::automation", 6};      // -> IAutomation
 constexpr Abi::Method TrackFor {"IAutomation::trackFor", 4};      // (int kind, int create) -> IAutomationTrack

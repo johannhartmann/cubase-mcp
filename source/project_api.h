@@ -125,6 +125,10 @@ nlohmann::json writeAutomation (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json automationGesture (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json getMarkers (const TimeMap& tm);
 nlohmann::json writeMarkers (const nlohmann::json& args, const TimeMap& tm);
+/** chord track events (issue #67): {track, events: [{id, t, key, bass, structure}]} */
+nlohmann::json chordEvents ();
+/** remove chord events by id and add new ones ({t, key, bass, structure}) in one undo step; creates the chord track */
+nlohmann::json writeChords (const nlohmann::json& args);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */
 bool findMarker (const std::string& name, double& startSeconds, double& endSeconds);
 

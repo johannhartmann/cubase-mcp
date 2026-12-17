@@ -43,6 +43,14 @@ checkout: README, Quick start).
 - Internals of Cubase are found at run time by their code, not by fixed addresses; `cubase_status` reports how.
 
 ### Musical context
+- `write_chords` (#67): native chord events on Cubase's chord track, in one undo step. It takes names (Am7, C/E,
+  F#m7b5, Bbmaj7, Gsus4, Dm9) or a root with intervals and a bass. The chord track is created when it is missing.
+  - `mode replace` replaces the chords of a range; a position that already has a chord is refused in `add` mode.
+  - `dry_run` shows the existing, removed and added chords.
+  - Every chord is read back with Cubase's own name (`verified`).
+  - `get_chords_and_keys` gives chord ids. The chord track is type `chord` in `project_overview`.
+  - The authored-chord reader of revoicing decodes Cubase's chord structure correctly.
+  - Follow Chord Track modes are not read or set yet (docs/re/native-chords-articulations-arranger.md).
 - `get_selection`: the parts, audio events and MIDI notes selected in Cubase (with track and part ids) and the
   locators. What cannot be read (selected tracks, editor focus, range selection, cursor) is listed as unsupported,
   apart from an empty selection. `quantize_notes` and `humanize_notes` take the selected note ids; a note that has

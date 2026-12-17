@@ -2713,18 +2713,31 @@ static Variations::Reading authoredReading (const json& e)
 			}
 		return -1;
 	};
-	long root = intOf ("root"), mask = intOf ("mask"), bass = intOf ("bassNote");
+	long root = intOf ("keyNote"), bass = intOf ("bassNote");
+	if (root < 0)
+		root = intOf ("root");
+	long mask = -1;
+	if (e.contains ("mask") && e["mask"].is_string ())
+		try
+		{
+			mask = std::stol (e["mask"].get<std::string> (), nullptr, 0); // "0x244"
+		}
+		catch (...)
+		{
+		}
+	else
+		mask = intOf ("mask");
 	r.readable = false;
 	r.name = utf8Prefix (e.dump (), 80);
 	if (root < 0 || root > 11 || mask <= 0)
 		return r;
-	bool rel = mask & 1, abs = (mask >> root) & 1;
-	if (!rel && !abs)
-		return r;
-	std::set<int> iv;
-	for (int b = 0; b < 24; ++b)
+	// Cubase's chord structure: bit k is the interval k+1 above the key note (checked live, issue #67)
+	std::set<int> iv = {0};
+	for (int b = 0; b < 11; ++b)
 		if ((mask >> b) & 1)
-			iv.insert (rel ? b % 12 : (((b - (int)root) % 12) + 12) % 12);
+			iv.insert (b + 1);
+	if (bass >= 0)
+		bass %= 12; // 24 + pitch class
 	std::vector<int> tones = {0};
 	for (auto group : {std::vector<int> {4, 3, 5, 2}, std::vector<int> {7, 6, 8}, std::vector<int> {10, 11, 9}})
 		for (int x : group)
@@ -2754,6 +2767,163 @@ static Variations::Reading authoredReading (const json& e)
 	r.name = Music::pitchClassName ((int)root) + suffix + (r.bass >= 0 && r.bass != r.root ? "/" + Music::pitchClassName (r.bass) : "");
 	r.readable = true;
 	return r;
+}
+
+/** write_chords (issue #67): parse, check against the chords there, write through P::writeChords, read back */
+static json writeChordsTool (const json& a)
+{
+	namespace V = Variations;
+	auto tm = timeMap ();
+	const std::string mode = a.value ("mode", "add");
+	if (mode != "add" && mode != "replace")
+		throw std::runtime_error ("mode: add or replace");
+	const bool replace = mode == "replace";
+	if (replace && !(a.contains ("from") && a.contains ("to")))
+		throw std::runtime_error ("mode replace needs from and to (the range whose chords are replaced)");
+	double from = a.contains ("from") ? tm.parsePosition (a["from"]) : 0, to = a.contains ("to") ? tm.parsePosition (a["to"]) : 0;
+	if (replace && !(to > from))
+		throw std::runtime_error ("'to' must be after 'from'");
+	auto pcOf = [] (const std::string& n) {
+		V::Reading r;
+		if (!V::parseChord (n, r) || r.bass >= 0)
+			throw std::runtime_error ("not a note name: '" + n + "'");
+		return r.root;
+	};
+	struct New { double t; int key, bass, structure; std::string name; json pos; };
+	std::vector<New> adds;
+	for (auto& c : a.value ("chords", json::array ()))
+	{
+		if (!c.contains ("pos"))
+			throw std::runtime_error ("each chord needs 'pos'");
+		New n;
+		n.pos = c["pos"];
+		n.t = tm.parsePosition (c["pos"]);
+		std::vector<int> tones;
+		if (c.contains ("chord"))
+		{
+			V::Reading r;
+			std::string name = c["chord"].is_string () ? c["chord"].get<std::string> () : c["chord"].dump ();
+			if (!V::parseChord (name, r))
+			{
+				std::string known;
+				for (auto& [sfx, iv] : V::chordTable ())
+					known += (known.empty () ? "" : ", ") + std::string ("X") + sfx;
+				throw std::runtime_error ("cannot read the chord '" + name + "' (qualities: " + known +
+				                          "; a slash bass: C/E). For other chords give root and intervals. Nothing was changed.");
+			}
+			n.key = r.root;
+			n.bass = r.bass >= 0 ? r.bass : r.root;
+			tones = r.tones;
+			n.name = r.name;
+		}
+		else if (c.contains ("root") && c.contains ("intervals"))
+		{
+			n.key = pcOf (c["root"].get<std::string> ());
+			n.bass = c.contains ("bass") ? pcOf (c["bass"].get<std::string> ()) : n.key;
+			for (auto& i : c["intervals"])
+				tones.push_back (i.get<int> ());
+			n.name = c["root"].get<std::string> () + " " + c["intervals"].dump () + (c.contains ("bass") ? "/" + c["bass"].get<std::string> () : "");
+		}
+		else
+			throw std::runtime_error ("each chord needs 'chord' (a name) or 'root' with 'intervals'");
+		n.structure = 0;
+		for (int iv : tones)
+			if (int m = ((iv % 12) + 12) % 12; m != 0)
+				n.structure |= 1 << (m - 1);
+		if (n.structure == 0)
+			throw std::runtime_error ("chord at " + c["pos"].dump () + " has no interval above its root");
+		if (replace && (n.t < from - 1e-9 || n.t >= to - 1e-9))
+			throw std::runtime_error ("chord at " + tm.format (n.t) + " is outside [from, to); nothing was changed");
+		for (auto& o : adds)
+			if (std::fabs (o.t - n.t) < 1e-4)
+				throw std::runtime_error ("two chords at " + tm.format (n.t) + "; nothing was changed");
+		adds.push_back (n);
+	}
+	if (adds.empty () && !replace)
+		throw std::runtime_error ("nothing to write: give chords (or mode replace with from and to to clear a range)");
+	// the chords there now, with Cubase's names
+	json native = checked (P::chordEvents ());
+	json names = musicalTrack ("Chord");
+	auto cubaseName = [&] (double t) -> json {
+		if (names.contains ("response") && names["response"].contains ("track"))
+			for (auto& trk : names["response"]["track"])
+				for (auto& e : trk.value ("events", json::array ()))
+					if (e.contains ("start_time") && std::fabs (e["start_time"].get<double> () - t) < 1e-4)
+						return e.value ("name", json ());
+		return nullptr;
+	};
+	json existing = json::array (), removeIds = json::array (), removed = json::array ();
+	for (auto& e : native.value ("events", json::array ()))
+	{
+		double t = e.value ("t", 0.0);
+		json row = {{"id", e["id"]}, {"pos", tm.format (t)}, {"chord", cubaseName (t)}};
+		bool inRange = replace ? (t >= from - 1e-9 && t < to - 1e-9) : false;
+		if (inRange)
+		{
+			removeIds.push_back (e["id"]);
+			removed.push_back (row);
+		}
+		else
+			for (auto& n : adds)
+				if (std::fabs (n.t - t) < 1e-4)
+					throw std::runtime_error ("conflicting chord: " + row["chord"].dump () + " is already at " + row["pos"].get<std::string> () +
+					                          " (" + e["id"].get<std::string> () + "). Use mode replace with a range, or another position. Nothing was changed.");
+		if (!replace || inRange || (t >= from - 1e-9 && t < to - 1e-9))
+			existing.push_back (row);
+	}
+	json addRows = json::array ();
+	for (auto& n : adds)
+		addRows.push_back ({{"pos", tm.format (n.t)}, {"chord", n.name}, {"key", Music::pitchClassName (n.key)},
+		                    {"bass", Music::pitchClassName (n.bass)}, {"structure", n.structure}});
+	if (a.value ("dry_run", false))
+	{
+		json out = {{"dry_run", true}, {"mode", mode}, {"remove", removed}, {"add", addRows},
+		            {"chord_track", native.value ("track", false) ? json ("present") : json ("would be created (an undo step of its own)")},
+		            {"note", "Nothing was changed. The same call without dry_run writes this in one undo step."}};
+		if (replace)
+			out["range"] = {{"from", tm.format (from)}, {"to", tm.format (to)}};
+		return out;
+	}
+	json spec = {{"remove", removeIds}, {"add", json::array ()}};
+	for (auto& n : adds)
+		spec["add"].push_back ({{"t", n.t}, {"key", n.key}, {"bass", n.bass}, {"structure", n.structure}});
+	json w = checked (P::writeChords (spec));
+	// read back: Cubase's own fields and name for every new event
+	json after = musicalTrack ("Chord");
+	json written = json::array ();
+	size_t bad = 0;
+	for (auto& n : adds)
+	{
+		json got;
+		if (after.contains ("response") && after["response"].contains ("track"))
+			for (auto& trk : after["response"]["track"])
+				for (auto& e : trk.value ("events", json::array ()))
+					if (e.contains ("start_time") && std::fabs (e["start_time"].get<double> () - n.t) < 1e-4)
+						got = e;
+		long key = -1, mask = -1, bass = -1;
+		try
+		{
+			key = std::stol (got.value ("keyNote", std::string ("-1")));
+			mask = std::stol (got.value ("mask", std::string ("-1")), nullptr, 0);
+			bass = std::stol (got.value ("bassNote", std::string ("-1"))) % 12;
+		}
+		catch (...)
+		{
+		}
+		bool ok = key == n.key && mask == n.structure && bass == n.bass;
+		bad += !ok;
+		json row = {{"pos", tm.format (n.t)}, {"asked", n.name}, {"cubase", got.value ("name", json ())}, {"verified", ok}};
+		for (auto& g : w.value ("added", json::array ()))
+			if (std::fabs (g.value ("t", -1.0) - n.t) < 1e-4)
+				row["id"] = g["id"];
+		written.push_back (row);
+	}
+	json out = {{"written", written}, {"removed", removed}, {"verified", bad == 0}, {"undo_steps", w.value ("undo_steps", 0)}};
+	if (w.value ("created_track", false))
+		out["chord_track_created"] = true;
+	if (bad)
+		out["verify"] = std::to_string (bad) + " chord(s) read back differently from what was asked: check the chord track";
+	return out;
 }
 
 static Harmony harmonyFor (const json& a, const json& t, const std::vector<Variations::Note>& src, double b0, double b1, double ps, double pe,
@@ -5875,8 +6045,39 @@ static std::vector<Tool> makeTools ()
 					              }
 			              return out;
 		              };
-		              return json {{"chords", collect ("Chord")}, {"keys", collect ("Key Signature")}};
+		              json chords = collect ("Chord");
+		              json native = checked (P::chordEvents ()).value ("events", json::array ());
+		              for (auto& c : chords)
+			              for (auto& n : native)
+				              if (c.contains ("start_time") && std::fabs (c["start_time"].get<double> () - n.value ("t", -1.0)) < 1e-4)
+					              c["id"] = n["id"];
+		              return json {{"chords", chords}, {"keys", collect ("Key Signature")}};
 	              }});
+
+	t.push_back ({"write_chords",
+	              "Write chords on the chord track",
+	              "Put chords on Cubase's chord track as native chord events, in one undo step: chords [{pos, chord}] "
+	              "with names such as \"Am7\", \"C/E\", \"F#m7b5\", \"Bbmaj7\", \"Gsus4\", \"Dm9\" (inversions and slash "
+	              "basses with '/'), or {pos, root, intervals (semitones above the root, e.g. [4, 7, 10, 13] for a 7b9), "
+	              "bass}. mode add (default) refuses a position that already has a chord; mode replace with from and to "
+	              "removes the chords in [from, to) first (no chords: only clears). Chords outside the range and the key "
+	              "track stay as they are. dry_run: the chords there now, what would be removed and added, and whether "
+	              "the chord track would be created; nothing changes. The chord track is created when missing (an undo "
+	              "step of its own). Afterwards every chord is read back from Cubase (its own name, e.g. \"Amin7/G\") and "
+	              "checked (verified).",
+	              obj ({{"chords", {{"type", "array"},
+	                                {"items", obj ({{"pos", kPos},
+	                                                {"chord", str ("Chord name: root, quality, optional /bass")},
+	                                                {"root", str ("Instead of chord: the root, e.g. \"A\"")},
+	                                                {"intervals", {{"type", "array"}, {"items", {{"type", "integer"}}}, {"description", "With root: semitones above it"}}},
+	                                                {"bass", str ("With root: the bass note, e.g. \"G\"")}},
+	                                               {"pos"})}}},
+	                    {"mode", oneOf ({"add", "replace"}, "default add")},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"dry_run", boolean ("Preview only")}}),
+	              {false, true, false},
+	              [] (const json& a) { return writeChordsTool (a); }});
 
 	// --- MIDI editing --------------------------------------------------
 	t.push_back ({"create_part",
@@ -7866,12 +8067,13 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_automation", "automation_gesture",
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_automation", "automation_gesture",
 	      "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
-	      "IAutomationEx::laneFor"},
+	      "IAutomationEx::laneFor", "IChordEvent::structure", "IChordEvent::keyNote", "IChordEvent::bassNote", "IChordEvent::setStructure",
+	      "IChordEvent::setKeyNote", "IChordEvent::setBassNote"},
 	     [] { timeMap (); }},
 	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
