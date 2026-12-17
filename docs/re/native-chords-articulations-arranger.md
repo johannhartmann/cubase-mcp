@@ -3,8 +3,9 @@
 Status (2026-12-17, Cubase 16.0.5.174 arm64):
 - **#67 chord events: verified live** — `write_chords` writes native chord events; see "Results: chord track" below.
   Follow Chord Track modes are not readable or settable yet (blocker below).
-- **#69 arranger sections: verified live** — `get_arranger` and `write_arranger` read, create and delete native arranger
-  events; see "Results: arranger". Chains (create, edit, switch, audition) are not done yet.
+- **#69 arranger: verified live** — `get_arranger` and `write_arranger` read, create and delete native arranger
+  events; `write_arranger_chain` creates, edits, renames, deletes and switches chains and arranger mode; `export_mix
+  arranger_chain` renders a chain. See "Results: arranger" and "Results: arranger chains".
 - #68 expression maps: not started live, blocker below.
 
 This note collects what the binary shows statically and the steps checked live in a disposable project. The existing
@@ -130,28 +131,52 @@ recipe: setStart, setEnd, setName with the arranger track's context, insert, com
 undo step. Delete uses `IProjectEdit::remove`. Readback goes through IProjectObject2 (name, start, end). Undo
 restores exactly, including the arranger track. Nothing on other tracks moves.
 
-**Chains (read in memory only; no tool yet):**
-- The track keeps its chains in an embedded `CmLinkedList` at +0x140. Nodes are {+0 next, +8 `MPlayOrderList`}.
-- The active chain is at +0x168.
-- An `MPlayOrderList` (a `CmLinkedList` of `MPlayRangeListItem`) has its name as a `Steinberg::String` at +0x28
-  (buffer +0x30, length +0x38 with bit 30 = UTF-16) and a UUID at +0x50.
-- The edits are commands: `MPlayOrderEventChangeCommand`, `MPlayOrderRepeatChangeCommand(2)`,
-  `MPlayOrderChangeActiveListCommand`, `MPlayOrderNameChangeCommand`.
-- `IArranger` (`ArrangerImpl`, host class #108) has these slots:
-  - 3 switches arranger mode on (value "playorderactivate" = 1);
-  - 4 reads the mode;
-  - 5 gives the number of chains;
-  - 6 gives a chain's name by index;
-  - 7 gives the active chain index (+0x94 of the chain);
-  - 8 gives the current entry (+0x98);
-  - 9 triggers a section by id ("TriggerSection").
+## Results: arranger chains (#69), verified live 2026-12-17
 
-**What #69 still needs:**
-- Build chains (items with repeats) through those commands.
-- Switch the active chain and arranger mode, and audition with restore.
-- None of that is done until the command constructors are decoded and an undo path is verified.
-- Until then, a chain plan stays the reference-based plan of #65 on cycle markers.
-- `write_arranger from_markers` turns those markers into native sections.
+Procedure: `python3 tests/live_test.py --only=import_audio,arranger,arranger_chains` in an empty scratch project.
+
+Offsets are from the `MPlayRangeTrackEvent` itself (the most derived object; its `IProjectObject2` is at +0x28).
+
+**Memory (read with field patterns and `CmLinkedList::at`, slot 34):**
+- +0x168: an embedded `CmLinkedList` of the chains (`MPlayOrderList`); +0x190: the active chain.
+- `CmLinkedList::at(index)` returns the element or null. The count slot is a two-instruction getter shared with its
+  neighbours, so lists are walked with `at`.
+- `MPlayOrderList` is a `CmLinkedList` of `MPlayRangeListItem`. Its name comes from `MPlayOrderList::name` (a
+  `const char16*`, found through the call in the duplicate function).
+- `MPlayRangeListItem`: +0x10 the section (`MPlayRangeEvent`), +0x18 whole repeats (int), +0x20 a fraction of one
+  more pass (double).
+
+**Edits: the arranger editor's own functions.** The track argument is the most derived object. Each builds an
+`MMacroCommand` and registers it with `CommandManager::registerExecuted`, so each is one undo step with Cubase's label:
+
+| Pattern | Static address | Arguments | Undo label |
+|---|---|---|---|
+| `PlayOrder::newChain` | 0x1016b3798 | (track); the new chain becomes active | Create Chain |
+| `PlayOrder::duplicateChain` | 0x1016b3998 | (track); copies the active chain | Duplicate Chain |
+| `PlayOrder::removeActiveChain` | 0x1016b3c04 | (track) | Remove Chain |
+| `PlayOrder::renameActiveChain` | 0x1016b3d54 | (track, const char16*) | Rename Chain |
+| `PlayOrder::appendSection` | 0x1016b3ddc | (track, event): to the active chain; the same section right after itself adds a repeat | Add Chain Step |
+| `PlayOrder::setRepeats` | 0x1016b4028 | (track, chain, item, int, double) | Chain Step Repeat Change |
+| `PlayOrder::removeEntry` | 0x1016b56f8 | (track, chain, item) | Arranger - Remove Entry |
+
+- After every edit Cubase merges neighbouring entries of one section (0x1016b4114). The tool therefore removes
+  entries from the end and merges repeated sections itself before writing.
+- **Switching the active chain** has no editor function; Cubase only switches it inside larger macros. The tool builds
+  `MPlayOrderChangeActiveListCommand` itself (constructor 0x1016b6fb4 (this, track, chain), size 0x30) and registers
+  it. `registerExecuted` runs the command (checked: the native rename is constructor plus registration only).
+- **Undo, checked live:** undoing "Create Chain" or "Remove Chain" leaves the first chain active, because those set
+  the active chain directly. The tool puts a switch command before them, and undoing that command brings back the
+  chain that was active. After create, edit, copy, rename and delete, undoing `undo_steps` gives back the same chains,
+  entries and active chain.
+- **Arranger mode** is the `playorderactivate` value (`Binding::Value`, `IValue2` getInt slot 5, setInt slot 6) of the
+  arranger track's controller (`PPlayRangeTrackController`, from `MEvent::controller`, found through the first call of
+  `IArranger` slot 3). It is not in the undo history. A new arranger track has no controller until Cubase's next user
+  interface pass, so the tools wait up to 1.5 s for it.
+- **Audition:** Cubase's offline export ignores arranger mode. A render with a chain A B A and arranger mode on gave the
+  linear A B C (test tones 440/660/880 Hz). `export_mix arranger_chain` therefore renders the sections' range once and
+  assembles the chain in play order: B, A ×3, B gave 660, 440, 440, 440, 660 Hz.
+- `IArranger` (`ArrangerImpl`, host class #108, CID C911C16D43014221ACA61C314654AE95) is about sections, not chains:
+  slot 5 counts sections, 6 names one, 9 triggers one, 3 and 4 switch on and read arranger mode (it cannot switch it off).
 
 ## Status: expression maps (#68), not evaluated live
 

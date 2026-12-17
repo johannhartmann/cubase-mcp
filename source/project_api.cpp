@@ -6713,6 +6713,158 @@ std::vector<FUnknown*> arrangerEvents (Node& t)
 	return v;
 }
 
+/* Chains (play orders) of the arranger track. The track (MPlayRangeTrackEvent, most derived object) keeps them in a
+ * CmLinkedList of MPlayOrderList; one of them is active. A chain is a CmLinkedList of MPlayRangeListItem: a section
+ * (the MPlayRangeEvent) and how often it plays (whole repeats plus a fraction of one more pass). Every edit goes
+ * through the function the arranger editor calls, and each of those registers one undo step of its own. */
+struct ChainEntry
+{
+	void* item = nullptr;
+	void* event = nullptr; // MPlayRangeEvent (most derived)
+	int repeats = 1;
+	double fraction = 0;
+	double total () const { return repeats + fraction; }
+};
+
+struct Chain
+{
+	void* list = nullptr; // MPlayOrderList
+	std::string name;
+	std::vector<ChainEntry> entries;
+};
+
+template <typename T>
+T fieldOf (const void* obj, const char* id)
+{
+	T v {};
+	if (!obj || !Introspect::readSafe ((const char*)obj + Abi::field (id), &v, sizeof (T)))
+		throw std::runtime_error (std::string ("internal: unreadable ") + id);
+	return v;
+}
+
+std::vector<void*> listElements (void* list)
+{
+	std::vector<void*> v;
+	for (int32 i = 0; i < 100000; ++i)
+	{
+		void* e = vcall<void*> (list, ListSlot::At, i);
+		if (!e)
+			break;
+		v.push_back (e);
+	}
+	return v;
+}
+
+std::string chainName (void* list)
+{
+	using Name = const char16_t* (*) (void*);
+	const char16_t* n = ((Name)Abi::function ("MPlayOrderList::name")) (list);
+	return n ? utf8 (n) : std::string ();
+}
+
+Chain readChain (void* list)
+{
+	Chain c;
+	c.list = list;
+	c.name = chainName (list);
+	for (void* item : listElements (list))
+	{
+		ChainEntry e;
+		e.item = item;
+		e.event = fieldOf<void*> (item, "MPlayRangeListItem::event");
+		e.repeats = fieldOf<int32> (item, "MPlayRangeListItem::repeats");
+		e.fraction = fieldOf<double> (item, "MPlayRangeListItem::fraction");
+		c.entries.push_back (e);
+	}
+	return c;
+}
+
+std::vector<Chain> readChains (void* track, void** active)
+{
+	std::vector<Chain> out;
+	void* list = (char*)track + Abi::field ("MPlayRangeTrackEvent::chains");
+	for (void* c : listElements (list))
+		out.push_back (readChain (c));
+	if (active)
+		*active = fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain");
+	return out;
+}
+
+/** IValue2 of the arranger track's "playorderactivate" value: arranger mode (the play order is followed). The value
+ *  belongs to the track's controller, which Cubase attaches on a later pass of its user interface: right after the
+ *  arranger track was created there is none yet (null). */
+void* arrangerModeValueOrNull (void* track)
+{
+	using Controller = void* (*) (void*);
+	void* ctl = ((Controller)Abi::function ("MEvent::controller")) (track);
+	void* ictl = ctl ? Introspect::subobject (ctl, "Steinberg::IController") : nullptr;
+	void* v = ictl ? vcall<void*> (ictl, MixSlot::Lookup, "playorderactivate") : nullptr;
+	return v ? Introspect::subobject (v, "Steinberg::IValue2") : nullptr;
+}
+
+
+/** The arranger editor's own chain operations; each is one undo step (counted) */
+struct PlayOrderOps
+{
+	void* track;
+	int steps = 0;
+
+	void step () { ++steps, ++gUndoSteps; }
+	void newChain ()
+	{
+		((void (*) (void*))Abi::function ("PlayOrder::newChain")) (track);
+		step ();
+	}
+	void duplicateActive ()
+	{
+		((void (*) (void*))Abi::function ("PlayOrder::duplicateChain")) (track);
+		step ();
+	}
+	void removeActive ()
+	{
+		((void (*) (void*))Abi::function ("PlayOrder::removeActiveChain")) (track);
+		step ();
+	}
+	void renameActive (const std::string& name)
+	{
+		auto u = utf16 (name);
+		((void (*) (void*, const char16_t*))Abi::function ("PlayOrder::renameActiveChain")) (track, u.c_str ());
+		step ();
+	}
+	void append (void* event)
+	{
+		((void (*) (void*, void*))Abi::function ("PlayOrder::appendSection")) (track, event);
+		step ();
+	}
+	void setRepeats (void* chain, void* item, double total)
+	{
+		int whole = (int)std::floor (total);
+		((void (*) (void*, void*, void*, int32, double))Abi::function ("PlayOrder::setRepeats")) (track, chain, item, whole, total - whole);
+		step ();
+	}
+	void removeEntry (void* chain, void* item)
+	{
+		((void (*) (void*, void*, void*))Abi::function ("PlayOrder::removeEntry")) (track, chain, item);
+		step ();
+	}
+	/** MPlayOrderChangeActiveListCommand, registered (and so executed) as one undo step */
+	void setActive (void* chain)
+	{
+		using Ctor = void* (*) (void*, void*, void*);
+		using ProjectOf = void* (*) (void*);
+		using Register = uint64_t (*) (void*, const char16_t*, void*);
+		auto ctor = (Ctor)Abi::function ("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand");
+		auto projectOf = (ProjectOf)Abi::function ("projectOf(MTrackEvent)");
+		auto reg = (Register)Abi::function ("CommandManager::registerExecuted");
+		void* project = projectOf (track);
+		void* cmd = ::operator new (Abi::field ("MPlayOrderChangeActiveListCommand::size"));
+		ctor (cmd, track, chain);
+		reg (cmd, u"Arranger-Kette wechseln (MCP)", project);
+		step ();
+		((FUnknown*)cmd)->release ();
+	}
+};
+
 } // namespace
 
 json arrangerSections ()
@@ -6729,7 +6881,174 @@ json arrangerSections ()
 				ev.push_back ({{"id", idOf ("arr_", po)}, {"name", Session::name (po)}, {"start", Session::start (po, ctx)}, {"end", Session::end (po, ctx)}});
 			std::sort (ev.begin (), ev.end (), [] (const json& a, const json& b) { return a["start"].get<double> () < b["start"].get<double> (); });
 		}
-		return json {{"track", t != nullptr}, {"sections", ev}};
+		json out = {{"track", t != nullptr}, {"sections", ev}};
+		if (t)
+			try
+		{
+			void* track = objectTop (t->po);
+			std::map<void*, json> sec; // event -> {id, name}
+			for (auto po : arrangerEvents (*t))
+				sec[objectTop (po)] = {{"id", idOf ("arr_", po)}, {"name", Session::name (po)}};
+			void* active = nullptr;
+			json chains = json::array ();
+			for (auto& c : readChains (track, &active))
+			{
+				json entries = json::array ();
+				for (auto& e : c.entries)
+				{
+					auto it = sec.find (e.event);
+					json j = it != sec.end () ? it->second : json {{"id", nullptr}, {"name", nullptr}};
+					entries.push_back ({{"section", j["id"]}, {"name", j["name"]}, {"repeats", e.total ()}});
+				}
+				chains.push_back ({{"name", c.name}, {"active", c.list == active}, {"entries", entries}});
+				if (c.list == active)
+					out["active_chain"] = c.name;
+			}
+			out["chains"] = chains;
+			void* mode = arrangerModeValueOrNull (track);
+			out["arranger_mode"] = mode ? json (vcall<int32> (mode, FxSlot::GetInt) != 0) : json ();
+		}
+		catch (const std::exception& e)
+		{ // the sections stay readable when this Cubase build hides the chains
+			out["chains_error"] = e.what ();
+		}
+		return out;
+	});
+}
+
+json writeArrangerChain (const json& args)
+{
+	return run ([&] {
+		Session s;
+		bool created = false;
+		Node* t = arrangerTrack (s, false, created);
+		if (!t)
+			throw std::runtime_error ("the project has no arranger track (write_arranger adds sections and creates it)");
+		void* track = objectTop (t->po);
+		PlayOrderOps ops {track};
+		void* active = nullptr;
+		auto chains = readChains (track, &active);
+		auto find = [&] (const std::string& name) -> void* {
+			for (auto& c : chains)
+				if (c.name == name)
+					return c.list;
+			return nullptr;
+		};
+		const std::string name = args.value ("chain", "");
+		void* target = name.empty () ? active : find (name);
+		void* mode = arrangerModeValueOrNull (track);
+		if (args.contains ("arranger_mode") && !mode)
+			throw std::runtime_error ("arranger mode is not reachable yet: Cubase attaches it to a new arranger track on its next "
+			                          "user interface pass; try again; nothing was changed");
+		void* const previousActive = active;
+		json out;
+
+		// sections by event: the caller resolved names to ids
+		std::map<std::string, void*> eventOf;
+		for (auto po : arrangerEvents (*t))
+			eventOf[idOf ("arr_", po)] = objectTop (po);
+		struct Want { void* event; double repeats; };
+		std::vector<Want> want;
+		for (auto& e : args.value ("entries", json::array ()))
+		{
+			auto it = eventOf.find (e["section"].get<std::string> ());
+			if (it == eventOf.end ())
+				throw std::runtime_error ("no arranger section " + e["section"].dump () + "; nothing was changed");
+			want.push_back ({it->second, e["repeats"].get<double> ()});
+		}
+
+		if (args.value ("delete", false))
+		{
+			if (!target)
+				throw std::runtime_error ("no chain '" + name + "'; nothing was changed");
+			if (chains.size () < 2)
+				throw std::runtime_error ("the only chain cannot be deleted; nothing was changed");
+			if (target == active)
+			{ // undoing "Remove Chain" does not make the chain active again: these two commands, undone, do
+				for (auto& c : chains)
+					if (c.list != target)
+					{
+						ops.setActive (c.list);
+						break;
+					}
+			}
+			ops.setActive (target);
+			ops.removeActive ();
+			out["deleted"] = name;
+		}
+		else
+		{
+			if (!target)
+			{
+				// Undoing "Create Chain" (or a copy) leaves the first chain active, set directly, not by a command. So the
+				// first chain is made active by a command before: undoing that command then brings back the chain that
+				// was active (the command swaps back to what it replaced).
+				void* first = chains.empty () ? nullptr : chains.front ().list;
+				if (first && fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain") != first)
+					ops.setActive (first);
+				if (const std::string from = args.value ("copy_from", ""); !from.empty ())
+				{
+					void* src = find (from);
+					if (!src)
+						throw std::runtime_error ("no chain '" + from + "' to copy; nothing was changed");
+					if (src != fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain"))
+						ops.setActive (src);
+					ops.duplicateActive ();
+				}
+				else
+					ops.newChain ();
+				target = fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain");
+				ops.renameActive (name);
+				out["created"] = true;
+			}
+			if (args.contains ("entries"))
+			{
+				Chain c = readChain (target);
+				size_t keep = 0; // entries that already are what is wanted stay
+				while (keep < c.entries.size () && keep < want.size () && c.entries[keep].event == want[keep].event &&
+				       std::fabs (c.entries[keep].total () - want[keep].repeats) < 1e-9)
+					++keep;
+				// removing from the end never puts two entries of one section next to each other (Cubase would merge them)
+				for (size_t i = c.entries.size (); i-- > keep;)
+					ops.removeEntry (target, c.entries[i].item);
+				if (keep < want.size () && target != fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain"))
+					ops.setActive (target); // Cubase appends to the active chain only
+				for (size_t i = keep; i < want.size (); ++i)
+				{
+					ops.append (want[i].event);
+					auto now = readChain (target).entries;
+					if (now.size () != i + 1 || now.back ().event != want[i].event)
+						throw std::runtime_error ("internal: Cubase did not append the section as entry " + std::to_string (i + 1) +
+						                          " (undo_steps so far: " + std::to_string (ops.steps) + ")");
+					if (std::fabs (now.back ().total () - want[i].repeats) > 1e-9)
+						ops.setRepeats (target, now.back ().item, want[i].repeats);
+				}
+			}
+			if (args.contains ("rename"))
+			{
+				if (target != fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain"))
+					ops.setActive (target);
+				ops.renameActive (args["rename"].get<std::string> ());
+			}
+		}
+		// the chain that plays: as asked, else as it was (when it still exists)
+		void* nowActive = fieldOf<void*> (track, "MPlayRangeTrackEvent::activeChain");
+		void* wantActive = args.value ("activate", false) && !args.value ("delete", false) ? target : previousActive;
+		bool exists = false;
+		for (void* c : listElements ((char*)track + Abi::field ("MPlayRangeTrackEvent::chains")))
+			exists = exists || c == wantActive;
+		if (exists && wantActive != nowActive)
+			ops.setActive (wantActive);
+
+		if (mode)
+		{
+			bool modeBefore = vcall<int32> (mode, FxSlot::GetInt) != 0;
+			out["previous_arranger_mode"] = modeBefore;
+			if (args.contains ("arranger_mode") && args["arranger_mode"].get<bool> () != modeBefore)
+				vcall<void> (mode, FxSlot::SetInt, (int32)(args["arranger_mode"].get<bool> () ? 1 : 0));
+		}
+		out["undo_steps"] = ops.steps;
+		return out;
 	});
 }
 

@@ -30,6 +30,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`get_chords_and_keys`](#get_chords_and_keys) | Read chord and key tracks | read-only, idempotent |
 | [`get_arranger`](#get_arranger) | Read the arranger track | read-only, idempotent |
 | [`write_arranger`](#write_arranger) | Add or delete arranger sections | destructive |
+| [`write_arranger_chain`](#write_arranger_chain) | Build, edit and switch arranger chains | destructive |
 | [`write_chords`](#write_chords) | Write chords on the chord track | destructive |
 | [`create_part`](#create_part) | Create an empty MIDI part |  |
 | [`write_notes`](#write_notes) | Write MIDI notes | destructive |
@@ -150,7 +151,7 @@ Events of the chord track and the key signature track, optionally in [from, to).
 
 **Read the arranger track**
 
-Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time order. 'track' false: the project has none (sections may still be cycle markers: get_markers).
+Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time order, its chains (name, active, entries [{section, name, repeats}] in play order), the active chain and whether arranger mode is on. 'track' false: the project has none (sections may still be cycle markers: get_markers).
 
 No parameters.
 
@@ -169,6 +170,25 @@ Native arranger events on Cubase's arranger track, in one undo step: add [{name,
 | `delete` | array of string |  |  |
 | `dry_run` | boolean |  | Preview only |
 | `from_markers` | boolean |  | Add a section for every cycle marker |
+
+## write_arranger_chain
+
+**Build, edit and switch arranger chains**
+
+Arranger chains (play orders) on Cubase's arranger track: which sections play in which order and how often. chain: the chain's name (missing: it is created, empty or as a copy of copy_from; omitted: the active chain). entries [{section (id or name from get_arranger), repeats (1..999, default 1)}] replace the chain's entries; a section twice in a row becomes one entry with the repeats added, as in Cubase. rename, delete (not the only chain), activate (make it the chain that plays; otherwise the active chain stays as it was) and arranger_mode (on: playback follows the active chain). Each change is one of the arranger editor's own operations, so a call can be several undo steps (undo_steps; the recovery takes them all back). arranger_mode is not in the undo history; the recovery restores it. Sections and the linear arrangement stay as they are. dry_run: the plan.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `activate` | boolean |  | Make it the active chain (the one arranger mode plays) |
+| `arranger_mode` | boolean |  | Arranger mode on or off |
+| `chain` | string |  | Chain name; created when missing. Omitted: the active chain |
+| `copy_from` | string |  | Create the chain as a copy of this chain |
+| `delete` | boolean |  | Delete the chain |
+| `dry_run` | boolean |  | Preview only |
+| `entries` | array of objects |  |  |
+| `entries[].repeats` | integer |  | How often it plays, 1..999 (default 1) |
+| `entries[].section` | string | yes | Section id or name from get_arranger |
+| `rename` | string |  | New name of the chain |
 
 ## write_chords
 
@@ -1046,16 +1066,17 @@ Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go ba
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `redo` | boolean |  | Redo instead of undo |
-| `steps` | integer |  | Number of steps, default 1 |
+| `steps` | integer |  | Number of steps, 1..50, default 1 |
 
 ## export_mix
 
 **Render audio to listen**
 
-Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. The file is kept in ~/Library/Caches/cubase-mcp/renders (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem).
+Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. The file is kept in ~/Library/Caches/cubase-mcp/renders (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With arranger_chain (a chain name, or "" for the active one) it renders the chain as it plays: its sections in order with their repeats (from and to are left out; a timeline says which section is where).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `arranger_chain` | string |  | Render this arranger chain as it plays ("": the active chain) |
 | `format` | `wav` \| `aiff` |  | default wav |
 | `from` | number or string |  | Position (format: see instructions) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |

@@ -118,7 +118,11 @@ METHODS = [
     ("IController::lookup", "N9Steinberg11IControllerE", 4),
     ("ITransportDevice3::isRunning", "N9Steinberg17ITransportDevice3E", 5),
     ("IValue2::getString", "N9Steinberg7IValue2E", 3),
+    ("IValue2::getInt", "N9Steinberg7IValue2E", 5),
     ("IValue2::setInt", "N9Steinberg7IValue2E", 6),
+    # (index) -> element or null: arranger chains (issue #69) are CmLinkedLists of MPlayOrderList / MPlayRangeListItem.
+    # The count slot is a two-instruction getter shared by its neighbours, so lists are walked with at() instead.
+    ("CmLinkedList::at", "N9Steinberg12CmLinkedListE", 34),
     ("IValue2::fromString", "N9Steinberg7IValue2E", 18),
     ("IOptionMenu::menu", "N9Steinberg11IOptionMenuE", 5),
     ("IMenu::itemAt", "N9Steinberg5IMenuE", 9),
@@ -133,6 +137,20 @@ FUNCTIONS = [
     # () -> new MPlayRangeEvent (an arranger event; IProjectObject2 at +0x28): the class's own factory. It is not a
     # host class, but IProjectEdit::insert takes any MEvent (issue #69)
     ("MPlayRangeEvent::create", 0x1016aced8),
+    # Arranger chains (issue #69). Each is what the arranger editor calls; each registers one undo step of its own
+    # ("Create Chain", "Remove Chain", "Rename Chain", "Add Chain Step", "Chain Step Repeat Change",
+    # "Arranger - Remove Entry"). The track argument is the MPlayRangeTrackEvent (most derived object).
+    ("PlayOrder::newChain", 0x1016b3798),          # (track): a new empty chain, made the active one
+    ("PlayOrder::duplicateChain", 0x1016b3998),    # (track): a copy of the active chain, made the active one
+    ("PlayOrder::removeActiveChain", 0x1016b3c04),  # (track)
+    ("PlayOrder::renameActiveChain", 0x1016b3d54),  # (track, const char16* name)
+    ("PlayOrder::appendSection", 0x1016b3ddc),     # (track, MPlayRangeEvent*): to the active chain; the same section
+                                                   # right after itself adds a repeat instead
+    ("PlayOrder::setRepeats", 0x1016b4028),        # (track, chain, item, int repeats, double fraction)
+    ("PlayOrder::removeEntry", 0x1016b56f8),       # (track, chain, item)
+    ("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand", 0x1016b6fb4),  # (this, track, chain)
+    # IArranger slot 3 (arranger mode on): its first call gets the arranger track's controller
+    ("ArrangerImpl::activate", 0x1016aaa0c),
     ("FolderGroup::Services::createTrack", 0x100a5fa40),
     ("CommandManager::registerExecuted", 0x100866d70),
     # (MEvent* lane or track, MTrackList* list) -> new MMacroCommand that removes it from the list: what
@@ -179,6 +197,8 @@ FUNCTION_VIAS = [
     ("MediaApplier::instance", "VstPresetDropTarget::applyInstrument", 15, 8),
     ("MediaApplier::apply", "VstPresetDropTarget::applyInstrument", 19, 16),  # (applier, medium, list, 0)
     ("ObjectList::destroy", "VstPresetDropTarget::applyInstrument", 21, 16),
+    ("MPlayOrderList::name", "PlayOrder::duplicateChain", 8, 3),  # (chain) -> const char16*: ldr x8, [x0, #0x28]!; ...
+    ("MEvent::controller", "ArrangerImpl::activate", 4, 5),       # (event) -> its FController (PPlayRangeTrackController)
     ("VSTChannel::ofTrack", "VstPresetDropTarget::applyEffect", 16, 16),        # (MTrack*) -> VSTChannel* or null
     ("InsertSlots::firstFree", "VstPresetDropTarget::applyEffect", 21, 16),     # (inserts) -> index or -1
     ("InsertSlots::loadPreset", "VstPresetDropTarget::applyEffect", 29, 16),    # (inserts, index, medium) -> bool
@@ -207,6 +227,17 @@ FIELDS = [
     ("MContext::editTarget", 0x1001203bc, 10, 20, 0xd8),
     # sizeof (PAudioPitchCommand): mov w0, #0x38; bl operator new; ...; bl PAudioPitchCommand (every caller agrees)
     ("PAudioPitchCommand::size", 0x10004b860, 0, 7, 0x38),
+    # Arranger chains (issue #69), offsets in the MPlayRangeTrackEvent (most derived object):
+    # PlayOrder::newChain: add x20, x19, #0x168 (the CmLinkedList of chains)
+    ("MPlayRangeTrackEvent::chains", 0x1016b3798, 16, 20, 0x168),
+    # PlayOrder::appendSection: ldr x19, [x0, #0x190] (the active MPlayOrderList)
+    ("MPlayRangeTrackEvent::activeChain", 0x1016b3ddc, 6, 16, 0x190),
+    # MPlayRangeListItem(event, repeats): str x1, [x0, #0x10]; str wzr, [x0, #0x18]; str xzr, [x0, #0x20]
+    ("MPlayRangeListItem::event", 0x1016addbc, 9, 13, 0x10),
+    ("MPlayRangeListItem::repeats", 0x1016addbc, 10, 13, 0x18),   # int: whole repeats
+    ("MPlayRangeListItem::fraction", 0x1016addbc, 11, 13, 0x20),  # double: a part of one more pass
+    # sizeof (MPlayOrderChangeActiveListCommand): mov w0, #0x30; bl new; ...; the class's vtable (Flatten Arranger Track)
+    ("MPlayOrderChangeActiveListCommand::size", 0x1016b6a2c, 0, 7, 0x30),
     # sizeof (PAudioStretchCommand), from "Sizing applies time stretch": mov w0, #0x38; bl new; ...; bl ctor
     ("PAudioStretchCommand::size", 0x1000f168c, 0, 12, 0x38),
     # sizeof (FNPath) and sizeof (VstPresetMedium): mov w0, #size; bl new; ...; bl ctor

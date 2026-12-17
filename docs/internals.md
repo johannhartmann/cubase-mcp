@@ -315,7 +315,15 @@ commit. `IProject4` slot 12 returns the marker track used for new markers (a hid
 The arranger track is `createTrack("arranger")` → MPlayRangeTrackEvent. Its events (MPlayRangeEvent) are not a
 host class, but the class's own factory (code pattern `MPlayRangeEvent::create`) builds one. It is set and inserted
 like a marker, because `IProjectEdit::insert` takes any MEvent. This is verified (`write_arranger`; details in
-docs/re/native-chords-articulations-arranger.md). Chains are not written yet.
+docs/re/native-chords-articulations-arranger.md).
+
+Arranger chains are read in memory and written through the arranger editor's own functions (code patterns
+`PlayOrder::*`). Each of those registers one undo step of its own, so `write_arranger_chain` reports several. The
+active chain is switched with `MPlayOrderChangeActiveListCommand`, registered with `CommandManager::registerExecuted`
+(which also runs it). Creating or deleting a chain sets the active chain directly, outside the undo history, so the tool
+puts a switch command in front that brings the right chain back on undo. Arranger mode is the `playorderactivate` value
+of the arranger track's controller. Cubase attaches that controller on a later user interface pass, so the tools wait
+briefly for it after the track was created.
 
 ### Chord track events — verified
 `createTrack("chord")` → MChordTrackEvent. MChordEvent is host class #54. `IChordEvent`:

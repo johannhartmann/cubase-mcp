@@ -131,6 +131,10 @@ nlohmann::json chordEvents ();
 nlohmann::json arrangerSections ();
 /** remove sections by id and add new ones ({name, start, end} seconds) in one undo step; creates the arranger track */
 nlohmann::json writeArrangerSections (const nlohmann::json& args);
+/** arranger chains (issue #69): create (or copy_from), replace entries [{section id, repeats}], rename, delete, activate,
+ *  arranger_mode, through the arranger editor's own operations (one undo step each: undo_steps). The tool resolves and
+ *  checks everything first; arrangerSections() also lists the chains, the active chain and arranger_mode. */
+nlohmann::json writeArrangerChain (const nlohmann::json& args);
 /** remove chord events by id and add new ones ({t, key, bass, structure}) in one undo step; creates the chord track */
 nlohmann::json writeChords (const nlohmann::json& args);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */

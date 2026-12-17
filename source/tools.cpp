@@ -2843,6 +2843,241 @@ static json writeArrangerTool (const json& a)
 	return out;
 }
 
+/** get_arranger's reading; arranger mode is waited for a moment when a new arranger track has no controller yet
+ *  (Cubase attaches it on its next user interface pass, which this thread leaves time for) */
+static json arrangerReading ()
+{
+	json r = checked (P::arrangerSections ());
+	for (int i = 0; i < 15 && r.value ("track", false) && !r.contains ("chains_error") && r.value ("arranger_mode", json ()).is_null (); ++i)
+	{
+		std::this_thread::sleep_for (std::chrono::milliseconds (100));
+		r = checked (P::arrangerSections ());
+	}
+	return r;
+}
+
+/** The chain named (or the active one) of a get_arranger reading, or null */
+static const json* chainIn (const json& arr, const std::string& name)
+{
+	if (!arr.contains ("chains") || !arr["chains"].is_array ())
+		return nullptr;
+	for (auto& c : arr["chains"]) // by reference: the pointer must point into arr, not into a copy
+		if (name.empty () ? c.value ("active", false) : c.value ("name", "") == name)
+			return &c;
+	return nullptr;
+}
+
+/** export_mix with arranger_chain: Cubase's offline export plays the project linearly, also in arranger mode (checked
+ *  live). So the sections the chain uses are rendered once, in one pass over their range, and the chain is assembled
+ *  from that render in play order with the repeats. Jumps are hard cuts: a tail that would ring over a jump in real
+ *  playback (reverb, delay) is cut there. */
+static std::string seconds (double s);
+
+static json renderArrangerChain (const json& a)
+{
+	namespace fs = std::filesystem;
+	if (a.contains ("from") || a.contains ("to"))
+		throw std::runtime_error ("arranger_chain plays the chain's sections: leave out from and to");
+	auto tm = timeMap ();
+	json arr = checked (P::arrangerSections ());
+	if (!arr.value ("track", false))
+		throw std::runtime_error ("the project has no arranger track");
+	if (arr.contains ("chains_error"))
+		throw std::runtime_error ("arranger chains are not available in this Cubase build: " + arr["chains_error"].get<std::string> ());
+	const std::string name = a["arranger_chain"].is_string () ? a["arranger_chain"].get<std::string> () : std::string ();
+	const json* chain = chainIn (arr, name);
+	if (!chain)
+		throw std::runtime_error ("no chain '" + name + "' (get_arranger lists them)");
+	struct Piece { std::string id, name; double start, end, repeats; };
+	std::vector<Piece> pieces;
+	double lo = 1e300, hi = -1e300, total = 0;
+	for (auto& e : (*chain)["entries"])
+	{
+		const json* sec = nullptr;
+		for (auto& x : arr["sections"])
+			if (x["id"] == e["section"])
+				sec = &x;
+		if (!sec)
+			throw std::runtime_error ("the chain has an entry whose section is not on the arranger track");
+		Piece p {e["section"], e.value ("name", ""), (*sec)["start"].get<double> (), (*sec)["end"].get<double> (), e["repeats"].get<double> ()};
+		lo = std::min (lo, p.start), hi = std::max (hi, p.end);
+		total += (p.end - p.start) * p.repeats;
+		pieces.push_back (p);
+	}
+	if (pieces.empty ())
+		throw std::runtime_error ("chain '" + (*chain)["name"].get<std::string> () + "' has no entries");
+	if (total > 4 * 3600)
+		throw std::runtime_error ("the chain plays longer than four hours");
+	json ra = {{"from", seconds (lo)}, {"to", seconds (hi)}};
+	if (a.contains ("tracks"))
+		ra["tracks"] = a["tracks"];
+	auto r = renderMix (ra, tm, "wav");
+	Audio::Buffer in = Audio::read (r.file), out;
+	out.sampleRate = in.sampleRate;
+	out.channelMask = in.channelMask;
+	out.channels.resize (in.channels.size ());
+	const double sr = in.sampleRate;
+	json timeline = json::array ();
+	for (auto& p : pieces)
+	{
+		size_t s0 = (size_t)std::llround ((p.start - lo) * sr), s1 = std::min ((size_t)std::llround ((p.end - lo) * sr), in.frames ());
+		const int whole = (int)std::floor (p.repeats);
+		const double frac = p.repeats - whole;
+		for (int k = 0; k <= whole; ++k)
+		{
+			size_t e1 = k < whole ? s1 : s0 + (size_t)std::llround ((s1 - s0) * frac);
+			if (e1 <= s0)
+				continue;
+			double at = out.frames () / sr;
+			for (size_t c = 0; c < in.channels.size (); ++c)
+				out.channels[c].insert (out.channels[c].end (), in.channels[c].begin () + s0, in.channels[c].begin () + e1);
+			timeline.push_back ({{"section", p.id}, {"name", p.name}, {"pass", k + 1}, {"from_s", std::round (at * 1000) / 1000},
+			                     {"to_s", std::round (out.frames () / sr * 1000) / 1000}});
+		}
+	}
+	std::string file = r.file;
+	auto dot = file.rfind ('.');
+	file = (dot == std::string::npos ? file : file.substr (0, dot)) + "-chain.wav";
+	Audio::writeFloatWav (file, out);
+	std::error_code ec;
+	fs::remove (r.file, ec); // the linear render was only the material
+	fs::remove (r.file + ".json", ec);
+	json res = {{"file", file}, {"format", "WAV"}, {"length_s", std::round (out.seconds () * 1000.0) / 1000.0},
+	            {"arranger_chain", (*chain)["name"]}, {"timeline", timeline},
+	            {"note", "assembled from one render of the sections in play order with the repeats; jumps are hard cuts, so "
+	                     "tails that would ring over a jump (reverb, delay) end there"}};
+	if (!r.tracks.is_null ())
+		res["tracks"] = r.tracks;
+	return res;
+}
+
+/** write_arranger_chain (issue #69): resolve and check everything, write through P::writeArrangerChain, read back */
+static json writeArrangerChainTool (const json& a)
+{
+	json now = arrangerReading ();
+	if (!now.value ("track", false))
+		throw std::runtime_error ("the project has no arranger track: add sections with write_arranger first");
+	if (now.contains ("chains_error"))
+		throw std::runtime_error ("arranger chains are not available in this Cubase build: " + now["chains_error"].get<std::string> ());
+	const std::string name = a.value ("chain", "");
+	const bool del = a.value ("delete", false);
+	const bool hasEntries = a.contains ("entries"), hasRename = a.contains ("rename"), hasCopy = a.contains ("copy_from");
+	const json* chain = chainIn (now, name);
+	if (name.empty () && (del || hasCopy))
+		throw std::runtime_error ("'chain' names the chain to delete or create");
+	if (del && (hasEntries || hasRename || hasCopy || a.value ("activate", false)))
+		throw std::runtime_error ("delete goes alone (with arranger_mode at most)");
+	if (del && !chain)
+		throw std::runtime_error ("no chain '" + name + "'; nothing was changed");
+	if (del && now["chains"].size () < 2)
+		throw std::runtime_error ("the only chain cannot be deleted; nothing was changed");
+	if (hasCopy && chain)
+		throw std::runtime_error ("chain '" + name + "' exists already; copy_from makes a new chain");
+	if (hasCopy && !chainIn (now, a["copy_from"].get<std::string> ()))
+		throw std::runtime_error ("no chain '" + a["copy_from"].get<std::string> () + "' to copy; nothing was changed");
+	if (hasRename)
+	{
+		std::string to = a["rename"].get<std::string> ();
+		if (to.empty ())
+			throw std::runtime_error ("rename: give the new name");
+		if (to != name && chainIn (now, to))
+			throw std::runtime_error ("a chain '" + to + "' exists already; nothing was changed");
+	}
+	// entries: sections by id or by name; one section twice in a row is one entry with the repeats added (Cubase keeps
+	// it that way too)
+	json entries = json::array (), merged = json::array ();
+	if (hasEntries)
+	{
+		if (a["entries"].size () > 64)
+			throw std::runtime_error ("at most 64 entries");
+		for (auto& e : a["entries"])
+		{
+			std::string ref = e.is_string () ? e.get<std::string> () : e.value ("section", "");
+			const json* hit = nullptr;
+			int byName = 0;
+			for (auto& x : now["sections"])
+				if (x["id"] == ref)
+					hit = &x;
+			if (!hit)
+				for (auto& x : now["sections"])
+					if (x["name"] == ref)
+						hit = &x, ++byName;
+			if (!hit)
+				throw std::runtime_error ("no arranger section '" + ref + "' (an id or a name from get_arranger); nothing was changed");
+			if (byName > 1)
+				throw std::runtime_error ("more than one section is named '" + ref + "': give its id; nothing was changed");
+			json rep = e.is_object () ? e.value ("repeats", json (1)) : json (1);
+			if (!rep.is_number_integer () || rep.get<int> () < 1 || rep.get<int> () > 999)
+				throw std::runtime_error ("repeats: a whole number 1..999 (section '" + ref + "')");
+			if (!entries.empty () && entries.back ()["section"] == (*hit)["id"])
+			{
+				entries.back ()["repeats"] = entries.back ()["repeats"].get<int> () + rep.get<int> ();
+				merged.push_back (ref);
+			}
+			else
+				entries.push_back ({{"section", (*hit)["id"]}, {"name", (*hit)["name"]}, {"repeats", rep.get<int> ()}});
+		}
+	}
+	if (!del && !hasEntries && !hasRename && !hasCopy && !a.contains ("activate") && !a.contains ("arranger_mode") && chain)
+		throw std::runtime_error ("nothing to write: give entries, rename, copy_from, delete, activate or arranger_mode");
+	const bool create = !del && !chain;
+	json before = {{"active_chain", now.value ("active_chain", json ())}, {"arranger_mode", now.value ("arranger_mode", json ())}};
+	if (a.value ("dry_run", false))
+	{
+		json plan = {{"dry_run", true}, {"chain", name.empty () ? now.value ("active_chain", json ()) : json (name)}, {"now", before}};
+		if (create)
+			plan["would_create"] = hasCopy ? "a copy of '" + a["copy_from"].get<std::string> () + "'" : std::string ("an empty chain");
+		if (chain)
+			plan["entries_now"] = (*chain)["entries"];
+		if (hasEntries)
+			plan["entries"] = entries;
+		if (!merged.empty ())
+			plan["merged"] = merged;
+		plan["note"] = "Nothing was changed.";
+		return plan;
+	}
+	json spec = {{"chain", name}, {"delete", del}};
+	for (const char* k : {"rename", "copy_from", "activate", "arranger_mode"})
+		if (a.contains (k))
+			spec[k] = a[k];
+	if (hasEntries)
+	{
+		spec["entries"] = json::array ();
+		for (auto& e : entries)
+			spec["entries"].push_back ({{"section", e["section"]}, {"repeats", e["repeats"]}});
+	}
+	json w = checked (P::writeArrangerChain (spec));
+	// read back
+	json after = arrangerReading ();
+	const std::string finalName = hasRename ? a["rename"].get<std::string> () : name;
+	const json* got = del ? nullptr : chainIn (after, finalName);
+	bool ok = del ? chainIn (after, name) == nullptr : got != nullptr;
+	if (got && hasEntries)
+	{
+		const json& ge = (*got)["entries"];
+		ok = ok && ge.size () == entries.size ();
+		for (size_t i = 0; ok && i < entries.size (); ++i)
+			ok = ge[i]["section"] == entries[i]["section"] && std::fabs (ge[i]["repeats"].get<double> () - entries[i]["repeats"].get<double> ()) < 1e-9;
+	}
+	if (got && a.value ("activate", false))
+		ok = ok && (*got).value ("active", false);
+	if (a.contains ("arranger_mode"))
+		ok = ok && after.value ("arranger_mode", json ()) == a["arranger_mode"];
+	json out = {{"active_chain", after.value ("active_chain", json ())}, {"arranger_mode", after.value ("arranger_mode", json ())},
+	            {"previous", before}, {"verified", ok}, {"undo_steps", w["undo_steps"]}};
+	if (got)
+		out["chain"] = *got;
+	if (del)
+		out["deleted"] = name;
+	if (create)
+		out["created"] = true;
+	if (!merged.empty ())
+		out["merged"] = merged;
+	if (!ok)
+		out["note"] = "the readback differs from what was asked: compare 'chain' with the request (undo with undo_steps takes it back)";
+	return out;
+}
+
 /** write_chords (issue #67): parse, check against the chords there, write through P::writeChords, read back */
 static json writeChordsTool (const json& a)
 {
@@ -6131,12 +6366,13 @@ static std::vector<Tool> makeTools ()
 	t.push_back ({"get_arranger",
 	              "Read the arranger track",
 	              "Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time "
-	              "order. 'track' false: the project has none (sections may still be cycle markers: get_markers).",
+	              "order, its chains (name, active, entries [{section, name, repeats}] in play order), the active chain and "
+	              "whether arranger mode is on. 'track' false: the project has none (sections may still be cycle markers: get_markers).",
 	              obj (json::object ()),
 	              {true, false, true},
 	              [] (const json&) {
 		              auto tm = timeMap ();
-		              json r = checked (P::arrangerSections ());
+		              json r = arrangerReading ();
 		              for (auto& x : r["sections"])
 		              {
 			              x["from"] = tm.format (x["start"].get<double> ());
@@ -6160,6 +6396,30 @@ static std::vector<Tool> makeTools ()
 	                    {"dry_run", boolean ("Preview only")}}),
 	              {false, true, false},
 	              [] (const json& a) { return writeArrangerTool (a); }});
+
+	t.push_back ({"write_arranger_chain",
+	              "Build, edit and switch arranger chains",
+	              "Arranger chains (play orders) on Cubase's arranger track: which sections play in which order and how often. "
+	              "chain: the chain's name (missing: it is created, empty or as a copy of copy_from; omitted: the active chain). "
+	              "entries [{section (id or name from get_arranger), repeats (1..999, default 1)}] replace the chain's entries; "
+	              "a section twice in a row becomes one entry with the repeats added, as in Cubase. rename, delete (not the only "
+	              "chain), activate (make it the chain that plays; otherwise the active chain stays as it was) and arranger_mode "
+	              "(on: playback follows the active chain). Each change is one of the arranger editor's own operations, so a "
+	              "call can be several undo steps (undo_steps; the recovery takes them all back). arranger_mode is not in the "
+	              "undo history; the recovery restores it. Sections and the linear arrangement stay as they are. dry_run: the plan.",
+	              obj ({{"chain", str ("Chain name; created when missing. Omitted: the active chain")},
+	                    {"entries", {{"type", "array"},
+	                                 {"items", obj ({{"section", str ("Section id or name from get_arranger")},
+	                                                 {"repeats", integer ("How often it plays, 1..999 (default 1)")}},
+	                                                {"section"})}}},
+	                    {"copy_from", str ("Create the chain as a copy of this chain")},
+	                    {"rename", str ("New name of the chain")},
+	                    {"delete", boolean ("Delete the chain")},
+	                    {"activate", boolean ("Make it the active chain (the one arranger mode plays)")},
+	                    {"arranger_mode", boolean ("Arranger mode on or off")},
+	                    {"dry_run", boolean ("Preview only")}}),
+	              {false, true, false},
+	              [] (const json& a) { return writeArrangerChainTool (a); }});
 
 	t.push_back ({"write_chords",
 	              "Write chords on the chord track",
@@ -7222,10 +7482,12 @@ t.push_back ({"list_presets",
 	t.push_back ({"undo",
 	              "Undo or redo",
 	              "Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go back after listening.",
-	              obj ({{"steps", integer ("Number of steps, default 1")}, {"redo", boolean ("Redo instead of undo")}}),
+	              obj ({{"steps", integer ("Number of steps, 1..50, default 1")}, {"redo", boolean ("Redo instead of undo")}}),
 	              {false, true, false},
 	              [] (const json& a) {
-		              int steps = std::clamp ((int)num (a.value ("steps", json (1)), 1), 1, 50);
+		              int steps = (int)num (a.value ("steps", json (1)), 1);
+		              if (steps < 1 || steps > 50) // never a silent clamp: 0 must not undo a step
+			              throw std::runtime_error ("steps must be 1..50");
 		              bool redo = a.value ("redo", false);
 		              int done = 0;
 		              for (; done < steps; ++done)
@@ -7241,10 +7503,15 @@ t.push_back ({"list_presets",
 	              "Render audio to listen",
 	              "Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, "
 	              "so the result can be listened to. The file is kept in ~/Library/Caches/cubase-mcp/renders (the newest 50 "
-	              "renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem).",
-	              obj ({{"from", kPos}, {"to", kPos}, {"tracks", kTracks}, {"format", oneOf ({"wav", "aiff"}, "default wav")}}),
+	              "renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With "
+	              "arranger_chain (a chain name, or \"\" for the active one) it renders the chain as it plays: its sections "
+	              "in order with their repeats (from and to are left out; a timeline says which section is where).",
+	              obj ({{"from", kPos}, {"to", kPos}, {"tracks", kTracks}, {"format", oneOf ({"wav", "aiff"}, "default wav")},
+	                    {"arranger_chain", str ("Render this arranger chain as it plays (\"\": the active chain)")}}),
 	              {false, false, false},
 	              [] (const json& a) {
+		              if (a.contains ("arranger_chain"))
+			              return renderArrangerChain (a);
 		              auto r = renderMix (a, timeMap (), a.value ("format", "wav"));
 		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
 		              if (!r.tracks.is_null ())
@@ -8174,13 +8441,18 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_arranger", "write_automation", "automation_gesture",
-	      "import_audio", "quantize_audio"},
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_arranger", "write_arranger_chain", "write_automation",
+	      "automation_gesture", "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
 	      "IAutomationEx::laneFor", "IChordEvent::structure", "IChordEvent::keyNote", "IChordEvent::bassNote", "IChordEvent::setStructure",
-	      "IChordEvent::setKeyNote", "IChordEvent::setBassNote", "MPlayRangeEvent::create"},
+	      "IChordEvent::setKeyNote", "IChordEvent::setBassNote", "MPlayRangeEvent::create", "PlayOrder::newChain", "PlayOrder::duplicateChain",
+	      "PlayOrder::removeActiveChain", "PlayOrder::renameActiveChain", "PlayOrder::appendSection", "PlayOrder::setRepeats",
+	      "PlayOrder::removeEntry", "MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand",
+	      "MPlayOrderChangeActiveListCommand::size", "MPlayOrderList::name", "CmLinkedList::at", "MPlayRangeTrackEvent::chains",
+	      "MPlayRangeTrackEvent::activeChain", "MPlayRangeListItem::event", "MPlayRangeListItem::repeats", "MPlayRangeListItem::fraction",
+	      "ArrangerImpl::activate", "MEvent::controller", "IValue2::getInt"},
 	     [] { timeMap (); }},
 	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
@@ -9052,6 +9324,23 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      addRestore (rec, restoreCall ("locators", {{"left", std::to_string (b.value ("left_locator_time", 0.0)) + "s"},
 		                                                 {"right", std::to_string (b.value ("right_locator_time", 0.0)) + "s"}}));
+	      }}},
+	    {"write_arranger_chain", // the chain edits are undo steps; arranger mode is not in the undo history
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (out.value ("dry_run", false))
+		      {
+			      rec = nullptr;
+			      return;
+		      }
+		      const json prev = out.contains ("previous") ? out["previous"].value ("arranger_mode", json ()) : json ();
+		      if (!prev.is_boolean () || out.value ("arranger_mode", json ()) == prev)
+			      return;
+		      json call = restoreCall ("write_arranger_chain", {{"arranger_mode", prev}});
+		      if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
+			      rec["after_undo"] = json::array ({call});
+		      else
+			      addRestore (rec, call);
 	      }}},
 	    {"set_tempo",
 	     {nullptr,

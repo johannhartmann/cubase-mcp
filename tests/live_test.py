@@ -82,6 +82,9 @@ def step(name, fn):
     try:
         fn()
     except Exception as e:  # noqa: BLE001 - report and go on
+        if os.environ.get("LIVE_TRACEBACK"):
+            import traceback
+            traceback.print_exc()
         report(False, name, f"{type(e).__name__}: {e}")
 
 
@@ -1640,6 +1643,61 @@ def main():
         report(names() == before, "undo removes the sections made from markers")
         tool("write_markers", {"delete": [x["id"] for x in tool("get_markers")["markers"] if x["name"] in (PREFIX + "Intro", PREFIX + "Hook")]})
     step("arranger", arranger)
+
+    # --- arranger chains (issue #69): build, edit, switch, audition; undo takes it all back ----------------------
+    def arranger_chains():
+        def state():
+            g = tool("get_arranger")
+            return ([(c["name"], c["active"], [(e["name"], e["repeats"]) for e in c["entries"]]) for c in g.get("chains", [])],
+                    g.get("arranger_mode"), g.get("active_chain"))
+        w = tool("write_arranger", {"add": [{"name": PREFIX + "V", "from": 30, "to": 32}, {"name": PREFIX + "C", "from": 32, "to": 34}]})
+        before = state()
+        g0 = tool("get_arranger")
+        if "chains_error" in g0:
+            report(False, "get_arranger reads the chains", g0["chains_error"])
+            tool("undo", {"steps": w["undo_steps"]})
+            return
+        ch, V, C = PREFIX + "Chain", PREFIX + "V", PREFIX + "C"
+        d = tool("write_arranger_chain", {"chain": ch, "entries": [C, {"section": V, "repeats": 2}], "dry_run": True})
+        report(d.get("dry_run") and d.get("would_create") and state() == before, "write_arranger_chain dry run: plan, nothing written", json.dumps(d)[:160])
+        steps = 0
+        a = tool("write_arranger_chain", {"chain": ch, "entries": [C, {"section": V, "repeats": 2}]})
+        steps += a["undo_steps"]
+        got = [(e["name"], e["repeats"]) for e in a["chain"]["entries"]]
+        report(a.get("verified") and a.get("created") and got == [(C, 1), (V, 2)] and state()[2] == before[2],
+               "write_arranger_chain builds a chain (sections, repeats); the active chain stays", json.dumps(a)[:220])
+        b = tool("write_arranger_chain", {"chain": ch, "entries": [V, C, C]})
+        steps += b["undo_steps"]
+        report(b.get("verified") and [(e["name"], e["repeats"]) for e in b["chain"]["entries"]] == [(V, 1), (C, 2)] and b.get("merged") == [C],
+               "write_arranger_chain replaces the entries; a section twice in a row is one entry with repeats", json.dumps(b)[:220])
+        c = tool("write_arranger_chain", {"chain": ch, "activate": True, "arranger_mode": True})
+        steps += c["undo_steps"]
+        report(c.get("verified") and c["active_chain"] == ch and c["arranger_mode"] is True and
+               c.get("recovery", {}).get("after_undo", [{}])[0].get("arguments") == {"arranger_mode": before[1]},
+               "write_arranger_chain switches the active chain and arranger mode (recovery restores the mode)", json.dumps(c)[:260])
+        r = tool("export_mix", {"arranger_chain": ""})
+        tl = [(x["name"], x["pass"]) for x in r.get("timeline", [])]
+        report(tl == [(V, 1), (C, 1), (C, 2)] and abs(r["length_s"] - r["timeline"][-1]["to_s"]) < 0.01 and os.path.exists(r["file"]),
+               "export_mix arranger_chain renders the chain in play order with repeats", json.dumps(r)[:240])
+        e = tool("write_arranger_chain", {"chain": ch + "2", "copy_from": ch})
+        steps += e["undo_steps"]
+        f = tool("write_arranger_chain", {"chain": ch + "2", "rename": ch + "3"})
+        steps += f["undo_steps"]
+        report(e.get("verified") and f.get("verified") and [(x["name"], x["repeats"]) for x in f["chain"]["entries"]] == [(V, 1), (C, 2)],
+               "write_arranger_chain copies and renames a chain", json.dumps(f)[:200])
+        g = tool("write_arranger_chain", {"chain": ch + "3", "delete": True})
+        steps += g["undo_steps"]
+        report(g.get("verified") and ch + "3" not in [n for n, _, _ in state()[0]], "write_arranger_chain deletes a chain")
+        for bad_args, want in (({"chain": ch, "entries": ["nope"]}, "no arranger section"),
+                               ({"chain": ch, "entries": [{"section": V, "repeats": 0}]}, "repeats"),
+                               ({"chain": ch, "rename": before[0][0][0]}, "exists already")):
+            bad, msg = tool_error("write_arranger_chain", bad_args)
+            report(bad and want in msg, "write_arranger_chain refuses: " + want, msg[:100])
+        tool("undo", {"steps": steps})
+        tool("write_arranger_chain", {"arranger_mode": before[1]})
+        report(state() == before, "undo restores the chains and the active chain; the mode is restored", str(state())[:200])
+        tool("undo", {"steps": w["undo_steps"]})
+    step("arranger_chains", arranger_chains)
 
     # --- create_variations (issue #49): proposals change nothing; apply is bound to the revision ----------------
     VR = PREFIX + "Var"

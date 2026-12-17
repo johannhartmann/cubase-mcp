@@ -103,6 +103,10 @@ constexpr Abi::Method SetKeyNote {"IChordEvent::setKeyNote", 10};    // (int16 p
 constexpr Abi::Method SetBassNote {"IChordEvent::setBassNote", 11};  // (int16 pitch class)
 } // namespace ChordSlot
 
+namespace ListSlot { // CmLinkedList (arranger chains and their entries, issue #69)
+constexpr Abi::Method At {"CmLinkedList::at", 34}; // (int32 index) -> element, or null past the end
+} // namespace ListSlot
+
 namespace AutoSlot {
 constexpr Abi::Method Automation {"ITrack::automation", 6};      // -> IAutomation
 constexpr Abi::Method TrackFor {"IAutomation::trackFor", 4};      // (int kind, int create) -> IAutomationTrack
@@ -151,6 +155,7 @@ constexpr Abi::Method IsRunning {"ITransportDevice3::isRunning", 5}; // () -> bo
 namespace FxSlot {
 // IValue2 (subobject of Binding values)
 constexpr Abi::Method GetString {"IValue2::getString", 3};
+constexpr Abi::Method GetInt {"IValue2::getInt", 5};
 constexpr Abi::Method SetInt {"IValue2::setInt", 6}; // set + performEdit
 constexpr Abi::Method FromString {"IValue2::fromString", 18};
 // UMenuValue (primary vtable; base of VstEffectTypeValue and VSTBusValue)

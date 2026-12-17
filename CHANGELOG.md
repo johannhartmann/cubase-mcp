@@ -57,7 +57,15 @@ checkout: README, Quick start).
     step, with a dry run.
   - Overlaps are refused. The arranger track is created when it is missing, and nothing on other tracks moves.
   - Every section is read back (`verified`). The arranger track is type `arranger` in `project_overview`.
-  - Chains are not built or switched yet.
+- `write_arranger_chain` (#69): arranger chains (play orders), built, edited and switched natively.
+  - A chain is created (empty or as a copy), its entries are replaced (sections by id or name, with repeats),
+    renamed, deleted or made active; arranger mode is switched on or off. There is a dry run.
+  - Every change is the arranger editor's own operation, so a call can be several undo steps (`undo_steps`). Undoing
+    them also brings back the chain that was active. Arranger mode is not in the undo history; the recovery restores it.
+  - `get_arranger` lists the chains (entries in play order with repeats), the active chain and arranger mode.
+  - `export_mix` with `arranger_chain` renders a chain as it plays. Cubase's export plays linearly even in arranger
+    mode, so the sections are rendered once and assembled in play order with a timeline. Jumps are hard cuts.
+- `undo` refuses `steps` outside 1..50 instead of quietly clamping them (`steps: 0` undid a step).
 - `get_selection`: the parts, audio events and MIDI notes selected in Cubase (with track and part ids) and the
   locators. What cannot be read (selected tracks, editor focus, range selection, cursor) is listed as unsupported,
   apart from an empty selection. `quantize_notes` and `humanize_notes` take the selected note ids; a note that has
