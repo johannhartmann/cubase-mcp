@@ -6324,7 +6324,8 @@ static std::vector<Tool> makeTools ()
 	              "Read the mixer",
 	              "Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "
 	              "\"-inf\" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel "
-	              "feeding them is soloed), output (the group or bus the channel feeds). MIDI-only tracks have no audio "
+	              "feeding them is soloed), output (the group or bus the channel feeds), automation_read / automation_write "
+	              "(the track's R and W buttons). MIDI-only tracks have no audio "
 	              "channel; they are listed under no_audio_channel.",
 	              obj ({{"track", kTrack}}),
 	              {true, false, true},
@@ -6337,13 +6338,18 @@ static std::vector<Tool> makeTools ()
 	              "where the channel goes (a group track's name, an output bus such as \"Stereo Out\", null = not "
 	              "connected; Cubase offers only routings without feedback, an error lists them). Mixer "
 	              "changes are not undo steps in Cubase: the result's recovery holds the set_mixer call that puts the old "
-	              "values back. Returns the new values.",
+	              "values back. automation_read / automation_write: the track's R and W buttons. While W is on, every "
+	              "value of this channel that changes during playback (by a tool or by hand: fader, pan, sends, plug-in "
+	              "parameters) is recorded as automation by Cubase itself, until W is switched off; that is how send and "
+	              "plug-in lanes can be made (write_automation cannot write those yet). Returns the new values.",
 	              obj ({{"track", kTrack},
 	                    {"volume_db", {{"type", {"number", "string"}}, {"description", "dB, e.g. -6.5; \"-inf\" for silence"}}},
 	                    {"pan", number ("-100 (left) .. 100 (right)")},
 	                    {"mute", boolean ("Mute")},
 	                    {"solo", boolean ("Solo")},
-	                    {"output", {{"type", {"string", "null"}}, {"description", "Output: group track or output bus name; null = not connected"}}}},
+	                    {"output", {{"type", {"string", "null"}}, {"description", "Output: group track or output bus name; null = not connected"}}},
+	                    {"automation_read", boolean ("Automation read (R): lanes play back")},
+	                    {"automation_write", boolean ("Automation write (W): changes during playback are recorded")}},
 	                   {"track"}),
 	              {false, true, true},
 	              [] (const json& a) { return checked (P::setMixer (a)); }});
@@ -8544,7 +8550,7 @@ static const std::map<std::string, Recovery>& recoveries ()
 	     {[] (const json& a) { return P::getMixer ({{"track", a["track"]}, {"_exact", true}})["channels"].at (0); },
 	      [] (const json& a, const json& b, const json&, json& rec) {
 		      json r = {{"track", b["id"]}};
-		      for (const char* f : {"volume_db", "pan", "mute", "solo", "output"})
+		      for (const char* f : {"volume_db", "pan", "mute", "solo", "output", "automation_read", "automation_write"})
 			      if (a.contains (f))
 				      r[f] = b.value (f, json ());
 		      addRestore (rec, restoreCall ("set_mixer", r));

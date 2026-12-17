@@ -505,7 +505,7 @@ Rename a track, move it into a folder track (folder: the folder's name or id; nu
 
 **Read the mixer**
 
-Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "-inf" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel feeding them is soloed), output (the group or bus the channel feeds). MIDI-only tracks have no audio channel; they are listed under no_audio_channel.
+Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "-inf" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel feeding them is soloed), output (the group or bus the channel feeds), automation_read / automation_write (the track's R and W buttons). MIDI-only tracks have no audio channel; they are listed under no_audio_channel.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -515,10 +515,12 @@ Channel settings of audio, instrument and group tracks (all, or one 'track'): vo
 
 **Set volume, pan, mute, solo, output**
 
-Set mixer values of a track's channel; only the given fields change. volume_db: fader level in dB (at most +6; "-inf" or <= -120 = silent), pan: -100 (left) .. 100 (right), mute and solo: true/false, output: where the channel goes (a group track's name, an output bus such as "Stereo Out", null = not connected; Cubase offers only routings without feedback, an error lists them). Mixer changes are not undo steps in Cubase: the result's recovery holds the set_mixer call that puts the old values back. Returns the new values.
+Set mixer values of a track's channel; only the given fields change. volume_db: fader level in dB (at most +6; "-inf" or <= -120 = silent), pan: -100 (left) .. 100 (right), mute and solo: true/false, output: where the channel goes (a group track's name, an output bus such as "Stereo Out", null = not connected; Cubase offers only routings without feedback, an error lists them). Mixer changes are not undo steps in Cubase: the result's recovery holds the set_mixer call that puts the old values back. automation_read / automation_write: the track's R and W buttons. While W is on, every value of this channel that changes during playback (by a tool or by hand: fader, pan, sends, plug-in parameters) is recorded as automation by Cubase itself, until W is switched off; that is how send and plug-in lanes can be made (write_automation cannot write those yet). Returns the new values.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `automation_read` | boolean |  | Automation read (R): lanes play back |
+| `automation_write` | boolean |  | Automation write (W): changes during playback are recorded |
 | `mute` | boolean |  | Mute |
 | `output` | string or null |  | Output: group track or output bus name; null = not connected |
 | `pan` | number |  | -100 (left) .. 100 (right) |

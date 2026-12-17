@@ -1135,6 +1135,47 @@ def main():
         del mk
     step("automation_targets", automation_targets)
 
+    def automation_write_switch():  # W through set_mixer: Cubase records send and plug-in lanes itself (issue #57)
+        D = PREFIX + "Dly"
+        tg = tool("list_automation_targets", {"track": A, "filter": "freq"})
+        cut = next(p for pl in tg["plugins"] if pl["slot"] == 1 for p in pl["params"] if "freq" in p["name"].lower())
+        w = tool("set_mixer", {"track": A, "automation_write": True})
+        undo_w = w["recovery"]["restore"][0]
+        report(w.get("automation_write") is True and undo_w["arguments"].get("automation_write") is False,
+               "set_mixer automation_write: W on, the recovery switches it back off", json.dumps(w)[:200])
+        try:
+            tool("transport", {"action": "locate", "at": 1})
+            tool("transport", {"action": "play"})
+            time.sleep(1.0)
+            tool("set_send", {"track": A, "slot": 3, "volume_db": -12})
+            tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"index": cut["index"], "normalized": 0.3}]})
+            time.sleep(1.0)
+            tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"index": cut["index"], "normalized": 0.6}]})
+            time.sleep(0.5)
+        finally:
+            tool("transport", {"action": "stop"})
+            tool(undo_w["tool"], undo_w["arguments"])
+        off = tool("get_mixer", {"track": A})["channels"][0]
+        report(off.get("automation_write") is False, "the recovery switched W off again", json.dumps(off)[:200])
+        rs = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        rp = tool("get_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}})
+        report(rs.get("lane") and len(rs["points"]) >= 2 and any(p["value"] == -12.0 for p in rs["points"]) and rs["writable"] is False,
+               "send lane recorded by Cubase while W was on, read back in dB", json.dumps(rs)[:300])
+        report(rp.get("lane") and len(rp["points"]) >= 2 and {0.3, 0.6} <= {round(p["normalized"], 2) for p in rp["points"]},
+               "plug-in lane recorded while W was on, read back (normalized and the plug-in's text)", json.dumps(rp)[:300])
+        tg2 = tool("list_automation_targets", {"track": A, "filter": "freq"})
+        s3 = next(x for x in tg2["sends"] if x["target"]["slot"] == 3)
+        c2 = next(p for pl in tg2["plugins"] if pl["slot"] == 1 for p in pl["params"] if p["param_id"] == cut["param_id"])
+        pp = tool("get_plugin_params", {"track": A, "slot": 1, "filter": cut["name"]})
+        report(s3["lane"] and s3["points"] == len(rs["points"]) and c2["lane"] and c2["points"] == len(rp["points"]) and
+               any(p.get("automated") for p in pp["params"]) and pp.get("automation_read") is True,
+               "list_automation_targets and get_plugin_params show the new lanes", json.dumps([s3, c2])[:300])
+        tool("set_mixer", {"track": A, "automation_read": False})
+        report(tool("get_mixer", {"track": A})["channels"][0].get("automation_read") is False,
+               "set_mixer automation_read: R off", "")
+        tool("set_mixer", {"track": A, "automation_read": True})
+    step("automation_write_switch", automation_write_switch)
+
     def gestures():
         D = PREFIX + "Dly"
         th = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6})

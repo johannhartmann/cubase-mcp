@@ -3170,8 +3170,15 @@ json stripJson (Node& t, const Strip& st)
 	if (st.solo)
 		j["solo"] = vcall<int32> (st.solo, MixSlot::GetValue) != 0;
 	if (void* ctl = channelController (t))
+	{
 		if (void* out = lookupValue (ctl, "outputBus", "VSTBusValue"))
 			j["output"] = vcall<int32> (out, MixSlot::GetValue) != 0 ? json (valueString (out)) : json (nullptr);
+		// the track's R and W buttons (one switch each for all of the channel's lanes)
+		if (void* r = lookupValue (ctl, "readEnable", nullptr))
+			j["automation_read"] = vcall<int32> (r, MixSlot::GetValue) != 0;
+		if (void* w = lookupValue (ctl, "writeEnable", nullptr))
+			j["automation_write"] = vcall<int32> (w, MixSlot::GetValue) != 0;
+	}
 	return j;
 }
 
@@ -3239,6 +3246,16 @@ json setMixer (const json& args)
 				throw std::runtime_error ("this channel has no output routing");
 			chooseBus (out, args["output"], "output");
 		}
+		for (const char* k : {"automation_read", "automation_write"})
+			if (args.contains (k))
+			{ // R / W: through the channel's Binding value with the edit protocol, as a click on the button
+				if (!args[k].is_boolean ())
+					throw std::runtime_error (std::string (k) + ": true or false");
+				void* v = lookupValue (channelController (t), k == std::string ("automation_read") ? "readEnable" : "writeEnable", nullptr);
+				if (!v)
+					throw std::runtime_error (std::string ("this channel has no automation ") + (k[11] == 'r' ? "read" : "write") + " switch");
+				editValue (v, MixSlot::SetValue, (int32)(args[k].get<bool> () ? 1 : 0));
+			}
 		return stripJson (t, st);
 	});
 }
@@ -5177,7 +5194,8 @@ const char* const kNoLane =
     "cubase-mcp can read the existing automation lane of a send level or plug-in parameter (get_automation), but cannot "
     "yet create or write one on this Cubase build: writing is known for volume, pan and mute only. Nothing was changed "
     "and no lane was created; automation is never imitated with timed parameter writes. For a static value use set_send "
-    "or set_plugin_params; for a curve, draw the lane in Cubase.";
+    "or set_plugin_params; for a curve, record it: set_mixer automation_write true, change the value with set_send or "
+    "set_plugin_params during playback (Cubase writes the lane), then automation_write false.";
 
 /** A send or an insert plug-in parameter of a track as an automation target, checked: the send must be routed, the
  *  slot must hold a plug-in, the parameter must exist once, be writable, and match what the caller expects

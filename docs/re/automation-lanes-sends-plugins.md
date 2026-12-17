@@ -90,3 +90,8 @@ parameter has a lane while R is on. Checked live on a fresh project: lanes recor
 `set_plugin_params` / `set_send` during playback, all through MCP) are found with the right points, send values in dB,
 plug-in values as the plug-in's text. Creating and writing these lanes (step 4) stays open, so `write_automation`
 still refuses them.
+
+The track's W button is the channel's `writeEnable` Binding value (next to `readEnable`, the R button); `set_mixer
+automation_write` switches it with the edit protocol. With W on, values changed through MCP during playback
+(`set_send`, `set_plugin_params`) are recorded by Cubase itself as automation, which the live suite now uses
+(`automation_write_switch`) to make send and plug-in lanes without a click.

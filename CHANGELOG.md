@@ -393,11 +393,16 @@ A review of what the tools answer and do (not whether they hold up) found these,
   it has. `write_automation` still refuses them without creating a lane; nothing imitates automation with timed
   writes. `get_plugin_params` marks parameters that have a lane (`automated`) and says whether the track reads
   automation; `watch_sound check` adds a note when a changed parameter has a lane while R is on, so a value that
-  comes from the lane after a stop is not taken for a hand change. `write_automation` replace keeps the curve outside the range exactly (`keep_outside`, default
-  on: guard points at the edges, also where the curve was moving), clears a range with from/to and no points, takes
+  comes from the lane after a stop is not taken for a hand change. `write_automation` replace keeps the curve outside
+  the range exactly (`keep_outside`, default on: guard points at the edges, also where the curve was moving), clears a
+  range with from/to and no points, takes
   `normalized` values, previews with `dry_run`, and reads the lane back (`verified`). A revert whose undo is unsafe
   (other undo steps on top) writes the lane back as it was when the lane itself is unchanged since, and reports a
   conflict when it was edited: the event stream says that something was edited, the lane says what.
+- The track's automation buttons through MCP: `get_mixer` reports `automation_read` and `automation_write` (R and W),
+  `set_mixer` switches them with the recovery that puts them back. With W on, Cubase records what a tool or the user
+  changes during playback, so send and plug-in lanes can be made without the mouse (`write_automation` still cannot
+  write them); its refusal says so.
 - `automation_gesture` (issue #58): delay throw, reverb swell, filter rise or fall and level dip over bars, beats,
   markers, a section or a selected part or audio event, on top of the curve that is already there (it keeps moving
   under the gesture, and the curve before and after stays). Finds the plausible send or cutoff and asks when there
