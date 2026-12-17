@@ -233,6 +233,21 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- Codex skills for listening workflows, in `.agents/skills/`. Each has a trigger example and an evaluation case
+  in `tests/listening_eval_cases.json`. CI checks that every tool and field a skill names exists in the tool
+  reference (issues #81–#92):
+  - `cubase-arrange-by-ear`: an entrance that lands harder by arrangement, not level.
+  - `cubase-rebuild-reference`: a passage rebuilt as editable parts.
+  - `cubase-phrase-to-part`: a hummed or beatboxed idea turned into a part.
+  - `cubase-mix-by-ear`: mix problems traced through controlled views.
+  - `cubase-preset-by-role`: a preset chosen by how it plays in the song.
+  - `cubase-take-coach`: one performance note per take, observational only.
+  - `cubase-orchestrate`: a sketch arranged for playable instruments.
+  - `cubase-adapt-reference`: a reference's production decision applied with the song's own material.
+  - `cubase-vocal-arrangement`: backing vocals with cues and guide MIDI.
+  - `cubase-synth-match`: a synth sound matched through reversible parameter trials.
+  - `cubase-hook-clarity`: tune or accompaniment, tested accompaniment-first.
+  - `cubase-transitions`: fills, breaks and throws, with honest limits on hard-cut chain previews.
 - `tests/listening_eval.py` is the offline part of the listening evaluation. It generates synthetic,
   redistributable fixtures (drum break, bass dropout, arpeggio, dense bar, eight-note melody with a pickup,
   gain-only and A/A controls, silence) and scores delivery, perception, transcription (stated tolerances), A/A

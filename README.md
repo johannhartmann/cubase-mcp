@@ -124,6 +124,7 @@ the UI, needs no MIDI Remote scripts and opens no dialogs.
 | `run_command`, `list_commands` | Any Cubase command from the Key Commands catalogue (quantize, split, …) |
 
 Full reference with all parameters: [docs/tools.md](docs/tools.md).
+Listening workflows for agent skills (Codex and other clients that read `SKILL.md`): [docs/skills.md](docs/skills.md).
 
 Positions are bars (`9`, `9.5`), `"bar.beat.sixteenth.tick"` (`"5.3.1.0"`) or seconds (`"12.5s"`); note starts
 and lengths are beats; pitches are MIDI numbers or names (C3 = 60). Example `write_notes` call:

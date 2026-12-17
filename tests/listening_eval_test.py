@@ -100,6 +100,25 @@ try:
         os.path.exists(os.path.join(skills_dir, c["skill"], "SKILL.md")) for c in cases["cases"])
     report(ok and len(cases["cases"]) >= 1, "every evaluation case names a fixture that exists and a skill that exists",
            json.dumps([(c["id"], c["skill"], c["fixture"]) for c in cases["cases"]])[:300])
+    # every tool a skill names exists (docs/tools.md is generated from tools/list), and every skill has a case
+    import re
+    tool_doc = open(os.path.join(le.ROOT, "docs", "tools.md")).read()
+    tools = set(re.findall(r"^## ([a-z_]+)$", tool_doc, re.M))
+    # a backticked snake_case name is a tool, an argument or result field the tool reference documents, a field of
+    # the local helper's record, or a fixture name; anything else is an invented name
+    known = set(re.findall(r"[a-z]+_[a-z_]+", tool_doc)) | set(re.findall(r"[a-z]+_[a-z_]+", open(le.HELPER).read())) | names
+    unknown = {}
+    for sk in os.listdir(skills_dir):
+        text = open(os.path.join(skills_dir, sk, "SKILL.md")).read()
+        named = set(re.findall(r"`([a-z]+_[a-z_]+)`", text)) | set(re.findall(r"`([a-z]+_[a-z_]+)\(", text))
+        bad = sorted(n for n in named if n not in known)
+        if bad:
+            unknown[sk] = bad
+        if not text.startswith("---\nname: " + sk + "\n"):
+            unknown.setdefault(sk, []).append("front matter name")
+    report(len(tools) > 50 and not unknown, "skills name only tools that exist, with front matter", json.dumps(unknown))
+    report({c["skill"] for c in cases["cases"]} >= set(os.listdir(skills_dir)), "every skill has an evaluation case",
+           str(set(os.listdir(skills_dir)) - {c["skill"] for c in cases["cases"]}))
     report(all("answer" not in json.dumps(c["prompt"]).lower() and "pitch" not in c["prompt"].lower() for c in cases["cases"]),
            "case prompts carry no answer key")
 finally:

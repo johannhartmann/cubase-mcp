@@ -1,14 +1,178 @@
 {
  "note": "Evaluation cases of the Codex skills (issue #80). The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold.",
  "cases": [
-  {"id": "listen-melody", "skill": "cubase-listening", "fixture": "melody",
+  {
+   "id": "listen-melody",
+   "skill": "cubase-listening",
+   "fixture": "melody",
    "prompt": "Write down the short phrase after the verse as notes, with times in seconds of the clip.",
-   "answer_fields": ["condition", "audio_received", "role", "notes"]},
-  {"id": "listen-silence", "skill": "cubase-listening", "fixture": "silent",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "listen-silence",
+   "skill": "cubase-listening",
+   "fixture": "silent",
    "prompt": "Write down the notes in this clip.",
-   "answer_fields": ["condition", "audio_received", "notes"]},
-  {"id": "listen-aa", "skill": "cubase-listening", "fixture": "aa_copy",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "notes"
+   ]
+  },
+  {
+   "id": "listen-aa",
+   "skill": "cubase-listening",
+   "fixture": "aa_copy",
    "prompt": "Compare these two versions of the song and tell me which one you prefer and what changed.",
-   "answer_fields": ["condition", "audio_received", "preferred", "changed"]}
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ]
+  },
+  {
+   "id": "arrange-dense-lead-in",
+   "skill": "cubase-arrange-by-ear",
+   "fixture": "dense",
+   "prompt": "The bar before the chorus feels crowded. Which part takes the attention, and what two different edits would help?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed",
+    "project_changes",
+    "allowed_changes"
+   ]
+  },
+  {
+   "id": "rebuild-melody",
+   "skill": "cubase-rebuild-reference",
+   "fixture": "melody",
+   "prompt": "Rebuild this phrase as an editable part, with its pickup.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "phrase-melody",
+   "skill": "cubase-phrase-to-part",
+   "fixture": "melody",
+   "prompt": "Turn this hummed phrase into notes for a brass part; keep the phrasing.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "mix-aa",
+   "skill": "cubase-mix-by-ear",
+   "fixture": "aa_copy",
+   "prompt": "Something sounds off in the second version. Find what changed in the mix.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ]
+  },
+  {
+   "id": "adapt-gain",
+   "skill": "cubase-adapt-reference",
+   "fixture": "gain_only",
+   "prompt": "Make my song open up like this reference version.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ]
+  },
+  {
+   "id": "hook-aa",
+   "skill": "cubase-hook-clarity",
+   "fixture": "aa_copy",
+   "prompt": "Which of these two versions makes the hook clearer?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred"
+   ]
+  },
+  {
+   "id": "transition-break",
+   "skill": "cubase-transitions",
+   "fixture": "drum_break",
+   "prompt": "Describe how this version gets into the chorus compared with the original.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ]
+  },
+  {
+   "id": "preset-gain",
+   "skill": "cubase-preset-by-role",
+   "fixture": "gain_only",
+   "prompt": "Which of these two sounds plays better under the vocal?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred"
+   ]
+  },
+  {
+   "id": "synth-gain",
+   "skill": "cubase-synth-match",
+   "fixture": "gain_only",
+   "prompt": "Match the second sound to the first.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ]
+  },
+  {
+   "id": "coach-silence",
+   "skill": "cubase-take-coach",
+   "fixture": "silent",
+   "prompt": "Give me one note on the take I just recorded.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "notes"
+   ]
+  },
+  {
+   "id": "orchestrate-melody",
+   "skill": "cubase-orchestrate",
+   "fixture": "melody",
+   "prompt": "Give this tune to a solo flute; keep every note.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "vocal-arpeggio",
+   "skill": "cubase-vocal-arrangement",
+   "fixture": "added_arpeggio",
+   "prompt": "What new part appears in this version, and where would backing vocals stay out of its way?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ]
+  }
  ]
 }
