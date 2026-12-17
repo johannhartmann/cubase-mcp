@@ -130,6 +130,9 @@ METHODS = [
 FUNCTIONS = [
     # id, static address in the analysed build
     ("MMacroCommand::MMacroCommand", 0x1008686b0),
+    # () -> new MPlayRangeEvent (an arranger event; IProjectObject2 at +0x28): the class's own factory. It is not a
+    # host class, but IProjectEdit::insert takes any MEvent (issue #69)
+    ("MPlayRangeEvent::create", 0x1016aced8),
     ("FolderGroup::Services::createTrack", 0x100a5fa40),
     ("CommandManager::registerExecuted", 0x100866d70),
     # (MEvent* lane or track, MTrackList* list) -> new MMacroCommand that removes it from the list: what

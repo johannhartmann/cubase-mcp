@@ -535,6 +535,7 @@ struct Session
 		if (ends ("MAudioTrackEvent")) { type = "audio"; return Kind::Track; }
 		if (ends ("MDeviceTrackEvent")) { type = "device"; return Kind::Track; } // refined in build ()
 		if (ends ("MChordTrackEvent")) { type = "chord"; return Kind::Track; }
+		if (ends ("MPlayRangeTrackEvent")) { type = "arranger"; return Kind::Track; }
 		if (ends ("TrackEvent") || ends ("Track")) { type = cls.substr (cls.rfind (':') + 1); return Kind::Track; }
 		if (ends ("MMidiPartEvent")) return Kind::MidiPart;
 		if (ends ("MAudioEvent") || ends ("MAudioPartEvent")) return Kind::AudioPart;
@@ -6669,6 +6670,119 @@ json writeChords (const json& args)
 					got.push_back (chordJson (c));
 		out["added"] = got;
 		return out;
+	});
+}
+
+//------------------------------------------------------------------------
+// Arranger track (issue #69): events are sections; chains play them in another order
+//------------------------------------------------------------------------
+namespace {
+
+Node* arrangerTrack (Session& s, bool create, bool& created)
+{
+	created = false;
+	for (auto t : s.tracks ())
+		if (endsWith (t->cls, "MPlayRangeTrackEvent"))
+			return t;
+	if (!create)
+		return nullptr;
+	FUnknown* trk = vcall<FUnknown*> (s.project, Slot::CreateTrack, "arranger");
+	if (!trk || Introspect::className (trk) != "Steinberg::MPlayRangeTrackEvent")
+		throw std::runtime_error ("Cubase could not create an arranger track");
+	Edit e (s);
+	e.insert (s.context (nullptr), trk);
+	e.commit ("MCP: Arrangerspur anlegen");
+	created = true;
+	s.root = Node {};
+	s.root.po = s.rootPO;
+	s.root.cls = "MRoot";
+	s.build (s.root, 0);
+	for (auto t : s.tracks ())
+		if (endsWith (t->cls, "MPlayRangeTrackEvent"))
+			return t;
+	throw std::runtime_error ("internal: new arranger track not found");
+}
+
+std::vector<FUnknown*> arrangerEvents (Node& t)
+{
+	std::vector<FUnknown*> v;
+	for (auto c : Session::children (t.po))
+		if (Introspect::className (c) == "Steinberg::MPlayRangeEvent")
+			if (FUnknown* po = qiNoRef (c, kProjectObject2IID))
+				v.push_back (po);
+	return v;
+}
+
+} // namespace
+
+json arrangerSections ()
+{
+	return run ([&] {
+		Session s;
+		bool created = false;
+		Node* t = arrangerTrack (s, false, created);
+		json ev = json::array ();
+		if (t)
+		{
+			auto ctx = s.context (t->po);
+			for (auto po : arrangerEvents (*t))
+				ev.push_back ({{"id", idOf ("arr_", po)}, {"name", Session::name (po)}, {"start", Session::start (po, ctx)}, {"end", Session::end (po, ctx)}});
+			std::sort (ev.begin (), ev.end (), [] (const json& a, const json& b) { return a["start"].get<double> () < b["start"].get<double> (); });
+		}
+		return json {{"track", t != nullptr}, {"sections", ev}};
+	});
+}
+
+json writeArrangerSections (const json& args)
+{
+	return run ([&] {
+		using Factory = FUnknown* (*) ();
+		auto factory = (Factory)Abi::function ("MPlayRangeEvent::create");
+		Session s;
+		const json add = args.value ("add", json::array ());
+		bool created = false;
+		Node* t = arrangerTrack (s, !add.empty (), created);
+		if (!t)
+			throw std::runtime_error ("the project has no arranger track");
+		auto ctx = s.context (t->po);
+		std::vector<FUnknown*> remove;
+		for (auto& id : args.value ("remove", json::array ()))
+		{
+			FUnknown* hit = nullptr;
+			for (auto po : arrangerEvents (*t))
+				if (idOf ("arr_", po) == id.get<std::string> ())
+					hit = po;
+			if (!hit)
+				throw std::runtime_error ("no arranger section '" + id.get<std::string> () + "'; nothing was changed");
+			remove.push_back (hit);
+		}
+		Edit e (s);
+		for (auto po : remove)
+			e.remove (ctx, po);
+		std::vector<FUnknown*> added;
+		for (auto& a : add)
+		{
+			FUnknown* obj = factory ();
+			if (!obj || Introspect::className (obj) != "Steinberg::MPlayRangeEvent")
+				throw std::runtime_error ("internal: Cubase's arranger event factory returned something else");
+			s.fresh.insert (Session::identity (obj));
+			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			if (!po)
+				throw std::runtime_error ("internal: arranger event has no IProjectObject2");
+			double st = a["start"].get<double> (), en = a["end"].get<double> ();
+			vcall<int32> (po, Slot::SetStart, ctx, st, (FUnknown*)nullptr);
+			vcall<int32> (po, Slot::SetEnd, ctx, en, (FUnknown*)nullptr);
+			auto u = utf16 (a["name"].get<std::string> ());
+			vcall<int32> (po, Slot::SetName, ctx, u.c_str (), (FUnknown*)nullptr);
+			e.insert (ctx, obj);
+			added.push_back (po);
+		}
+		e.commit ("MCP: Arranger");
+		json got = json::array ();
+		for (auto po : added)
+			got.push_back ({{"id", idOf ("arr_", po)}, {"name", Session::name (po)}, {"start", Session::start (po, ctx)}, {"end", Session::end (po, ctx)}});
+		return json {{"added", got}, {"removed", remove.size ()}, {"created_track", created},
+		             {"undo_steps", (created ? 1 : 0) + ((remove.empty () && add.empty ()) ? 0 : 1)}};
 	});
 }
 

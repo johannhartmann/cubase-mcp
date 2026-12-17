@@ -1600,6 +1600,47 @@ def main():
                "undo removes the written chords" + ("" if had_track else " and the new chord track"), str(after[:2]))
     step("chords", chords)
 
+    # --- native arranger sections (issue #69) --------------------------------------------------------------------
+    def arranger():
+        def arr_tracks():
+            return [t for t in tool("project_overview").get("tracks", []) if t.get("type") == "arranger"]
+        def names():
+            return [(x["name"], x["from"], x["to"]) for x in tool("get_arranger")["sections"]]
+        had = bool(arr_tracks())
+        before = names()
+        if any(n.startswith(PREFIX) for n, _, _ in before):
+            report(False, "arranger: no sections of an earlier run", str(before))
+            return
+        secs = [{"name": PREFIX + "Verse", "from": 30, "to": 34}, {"name": PREFIX + "Chorus", "from": 34, "to": 38},
+                {"name": PREFIX + "Bridge", "from": 38, "to": 40}]
+        d = tool("write_arranger", {"add": secs, "dry_run": True})
+        report(d.get("dry_run") and len(d["add"]) == 3 and names() == before, "write_arranger dry run: plan, nothing written", json.dumps(d)[:160])
+        w = tool("write_arranger", {"add": secs})
+        report(w.get("verified") is True and bool(w.get("arranger_track_created")) == (not had) and len(arr_tracks()) == 1,
+               "write_arranger: native arranger events" + ("" if had else ", arranger track created"), json.dumps(w)[:200])
+        got = [x for x in names() if x[0].startswith(PREFIX)]
+        report(got == [(PREFIX + "Verse", "30.1.1.0", "34.1.1.0"), (PREFIX + "Chorus", "34.1.1.0", "38.1.1.0"), (PREFIX + "Bridge", "38.1.1.0", "40.1.1.0")],
+               "get_arranger reads the sections back", str(got))
+        bad, msg = tool_error("write_arranger", {"add": [{"name": "X", "from": 33, "to": 35}]})
+        report(bad and "overlaps" in msg and len(names()) == len(before) + 3, "write_arranger refuses an overlapping section", msg[:90])
+        chorus = [x["id"] for x in tool("get_arranger")["sections"] if x["name"] == PREFIX + "Chorus"]
+        x = tool("write_arranger", {"delete": chorus})
+        report([r["name"] for r in x["deleted"]] == [PREFIX + "Chorus"] and PREFIX + "Chorus" not in [n for n, _, _ in names()],
+               "write_arranger deletes a section")
+        tool("undo", {"steps": 1})
+        report(PREFIX + "Chorus" in [n for n, _, _ in names()], "undo brings the section back")
+        tool("undo", {"steps": w["undo_steps"]})
+        report(names() == before and bool(arr_tracks()) == had, "undo removes the sections" + ("" if had else " and the arranger track"))
+        # cycle markers as sections
+        tool("write_markers", {"add": [{"name": PREFIX + "Intro", "pos": 30, "end": 32}, {"name": PREFIX + "Hook", "pos": 32, "end": 36}]})
+        m = tool("write_arranger", {"from_markers": True})
+        report([(a["name"], a["from"], a["to"]) for a in m["added"]] == [(PREFIX + "Intro", "30.1.1.0", "32.1.1.0"), (PREFIX + "Hook", "32.1.1.0", "36.1.1.0")]
+               and m.get("verified"), "write_arranger from_markers: cycle markers become native sections", str(m.get("added")))
+        tool("undo", {"steps": m["undo_steps"]})
+        report(names() == before, "undo removes the sections made from markers")
+        tool("write_markers", {"delete": [x["id"] for x in tool("get_markers")["markers"] if x["name"] in (PREFIX + "Intro", PREFIX + "Hook")]})
+    step("arranger", arranger)
+
     # --- create_variations (issue #49): proposals change nothing; apply is bound to the revision ----------------
     VR = PREFIX + "Var"
 

@@ -2769,6 +2769,80 @@ static Variations::Reading authoredReading (const json& e)
 	return r;
 }
 
+/** write_arranger (issue #69): sections from explicit ranges or cycle markers; overlaps are refused */
+static json writeArrangerTool (const json& a)
+{
+	auto tm = timeMap ();
+	struct Sec { std::string name; double start, end; };
+	std::vector<Sec> adds;
+	for (auto& x : a.value ("add", json::array ()))
+	{
+		Sec s {x.value ("name", ""), tm.parsePosition (x["from"]), tm.parsePosition (x["to"])};
+		if (s.name.empty ())
+			throw std::runtime_error ("each section needs a name");
+		if (!(s.end > s.start))
+			throw std::runtime_error ("section '" + s.name + "': 'to' must be after 'from'");
+		adds.push_back (s);
+	}
+	if (a.value ("from_markers", false))
+		for (auto& m : checked (P::getMarkers (tm)).value ("markers", json::array ()))
+			if (m.value ("type", "") == "cycle")
+				adds.push_back ({m.value ("name", ""), tm.parsePosition (m["pos"]), tm.parsePosition (m["end"])});
+	json now = checked (P::arrangerSections ());
+	std::set<std::string> del;
+	json removed = json::array ();
+	for (auto& id : a.value ("delete", json::array ()))
+	{
+		bool found = false;
+		for (auto& x : now["sections"])
+			if (x["id"] == id)
+			{
+				found = true;
+				removed.push_back ({{"id", id}, {"name", x["name"]}, {"from", tm.format (x["start"].get<double> ())}, {"to", tm.format (x["end"].get<double> ())}});
+			}
+		if (!found)
+			throw std::runtime_error ("no arranger section " + id.dump () + " (ids come from get_arranger); nothing was changed");
+		del.insert (id.get<std::string> ());
+	}
+	if (adds.empty () && del.empty ())
+		throw std::runtime_error ("nothing to write: give add, from_markers or delete");
+	auto overlaps = [] (double a0, double a1, double b0, double b1) { return a0 < b1 - 1e-6 && b0 < a1 - 1e-6; };
+	for (size_t i = 0; i < adds.size (); ++i)
+	{
+		for (auto& x : now["sections"])
+			if (!del.count (x["id"].get<std::string> ()) && overlaps (adds[i].start, adds[i].end, x["start"].get<double> (), x["end"].get<double> ()))
+				throw std::runtime_error ("section '" + adds[i].name + "' overlaps the arranger section '" + x["name"].get<std::string> () + "' (" +
+				                          x["id"].get<std::string> () + "); nothing was changed");
+		for (size_t j = 0; j < i; ++j)
+			if (overlaps (adds[i].start, adds[i].end, adds[j].start, adds[j].end))
+				throw std::runtime_error ("sections '" + adds[j].name + "' and '" + adds[i].name + "' overlap; nothing was changed");
+	}
+	json plan = json::array ();
+	for (auto& x : adds)
+		plan.push_back ({{"name", x.name}, {"from", tm.format (x.start)}, {"to", tm.format (x.end)}});
+	if (a.value ("dry_run", false))
+		return json {{"dry_run", true}, {"add", plan}, {"delete", removed},
+		             {"arranger_track", now.value ("track", false) ? json ("present") : json ("would be created (an undo step of its own)")},
+		             {"note", "Nothing was changed."}};
+	json spec = {{"remove", json (std::vector<std::string> (del.begin (), del.end ()))}, {"add", json::array ()}};
+	for (auto& x : adds)
+		spec["add"].push_back ({{"name", x.name}, {"start", x.start}, {"end", x.end}});
+	json w = checked (P::writeArrangerSections (spec));
+	json written = json::array ();
+	size_t bad = 0;
+	for (size_t i = 0; i < adds.size () && i < w["added"].size (); ++i)
+	{
+		auto& g = w["added"][i];
+		bool ok = g["name"] == adds[i].name && std::fabs (g["start"].get<double> () - adds[i].start) < 1e-4 && std::fabs (g["end"].get<double> () - adds[i].end) < 1e-4;
+		bad += !ok;
+		written.push_back ({{"id", g["id"]}, {"name", g["name"]}, {"from", tm.format (g["start"].get<double> ())}, {"to", tm.format (g["end"].get<double> ())}, {"verified", ok}});
+	}
+	json out = {{"added", written}, {"deleted", removed}, {"verified", bad == 0 && w["added"].size () == adds.size ()}, {"undo_steps", w["undo_steps"]}};
+	if (w.value ("created_track", false))
+		out["arranger_track_created"] = true;
+	return out;
+}
+
 /** write_chords (issue #67): parse, check against the chords there, write through P::writeChords, read back */
 static json writeChordsTool (const json& a)
 {
@@ -6054,6 +6128,39 @@ static std::vector<Tool> makeTools ()
 		              return json {{"chords", chords}, {"keys", collect ("Key Signature")}};
 	              }});
 
+	t.push_back ({"get_arranger",
+	              "Read the arranger track",
+	              "Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time "
+	              "order. 'track' false: the project has none (sections may still be cycle markers: get_markers).",
+	              obj (json::object ()),
+	              {true, false, true},
+	              [] (const json&) {
+		              auto tm = timeMap ();
+		              json r = checked (P::arrangerSections ());
+		              for (auto& x : r["sections"])
+		              {
+			              x["from"] = tm.format (x["start"].get<double> ());
+			              x["to"] = tm.format (x["end"].get<double> ());
+			              x.erase ("start");
+			              x.erase ("end");
+		              }
+		              r["native"] = true;
+		              return r;
+	              }});
+
+	t.push_back ({"write_arranger",
+	              "Add or delete arranger sections",
+	              "Native arranger events on Cubase's arranger track, in one undo step: add [{name, from, to}] or "
+	              "from_markers (every cycle marker becomes a section with its name and range), delete [section ids]. "
+	              "Creates the arranger track when missing (an undo step of its own). A new section may not overlap an "
+	              "existing one. Nothing on other tracks moves: the linear arrangement stays as it is. dry_run: the plan.",
+	              obj ({{"add", {{"type", "array"}, {"items", obj ({{"name", str ("Section name")}, {"from", kPos}, {"to", kPos}}, {"name", "from", "to"})}}},
+	                    {"from_markers", boolean ("Add a section for every cycle marker")},
+	                    {"delete", {{"type", "array"}, {"items", str ("Section id from get_arranger")}}},
+	                    {"dry_run", boolean ("Preview only")}}),
+	              {false, true, false},
+	              [] (const json& a) { return writeArrangerTool (a); }});
+
 	t.push_back ({"write_chords",
 	              "Write chords on the chord track",
 	              "Put chords on Cubase's chord track as native chord events, in one undo step: chords [{pos, chord}] "
@@ -8054,7 +8161,7 @@ struct Feature
 static const std::vector<Feature>& features ()
 {
 	static const std::vector<Feature> f = {
-	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys"},
+	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger"},
 	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch"},
 	     [] { P::overview (timeMap ()); }},
 	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations"},
@@ -8067,13 +8174,13 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_automation", "automation_gesture",
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_arranger", "write_automation", "automation_gesture",
 	      "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
 	      "IAutomationEx::laneFor", "IChordEvent::structure", "IChordEvent::keyNote", "IChordEvent::bassNote", "IChordEvent::setStructure",
-	      "IChordEvent::setKeyNote", "IChordEvent::setBassNote"},
+	      "IChordEvent::setKeyNote", "IChordEvent::setBassNote", "MPlayRangeEvent::create"},
 	     [] { timeMap (); }},
 	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},

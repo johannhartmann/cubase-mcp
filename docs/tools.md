@@ -28,6 +28,8 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`project_overview`](#project_overview) | Project overview | read-only, idempotent |
 | [`get_notes`](#get_notes) | Read MIDI notes | read-only, idempotent |
 | [`get_chords_and_keys`](#get_chords_and_keys) | Read chord and key tracks | read-only, idempotent |
+| [`get_arranger`](#get_arranger) | Read the arranger track | read-only, idempotent |
+| [`write_arranger`](#write_arranger) | Add or delete arranger sections | destructive |
 | [`write_chords`](#write_chords) | Write chords on the chord track | destructive |
 | [`create_part`](#create_part) | Create an empty MIDI part |  |
 | [`write_notes`](#write_notes) | Write MIDI notes | destructive |
@@ -143,6 +145,30 @@ Events of the chord track and the key signature track, optionally in [from, to).
 | `from` | number or string |  | Position (format: see instructions) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
+
+## get_arranger
+
+**Read the arranger track**
+
+Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time order. 'track' false: the project has none (sections may still be cycle markers: get_markers).
+
+No parameters.
+
+## write_arranger
+
+**Add or delete arranger sections**
+
+Native arranger events on Cubase's arranger track, in one undo step: add [{name, from, to}] or from_markers (every cycle marker becomes a section with its name and range), delete [section ids]. Creates the arranger track when missing (an undo step of its own). A new section may not overlap an existing one. Nothing on other tracks moves: the linear arrangement stays as it is. dry_run: the plan.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `add` | array of objects |  |  |
+| `add[].from` | number or string | yes | Position (format: see instructions) |
+| `add[].name` | string | yes | Section name |
+| `add[].to` | number or string | yes | Position (format: see instructions) |
+| `delete` | array of string |  |  |
+| `dry_run` | boolean |  | Preview only |
+| `from_markers` | boolean |  | Add a section for every cycle marker |
 
 ## write_chords
 

@@ -3,7 +3,9 @@
 Status (2026-12-17, Cubase 16.0.5.174 arm64):
 - **#67 chord events: verified live** — `write_chords` writes native chord events; see "Results: chord track" below.
   Follow Chord Track modes are not readable or settable yet (blocker below).
-- #68 expression maps and #69 arranger: see their result sections.
+- **#69 arranger sections: verified live** — `get_arranger` and `write_arranger` read, create and delete native arranger
+  events; see "Results: arranger". Chains (create, edit, switch, audition) are not done yet.
+- #68 expression maps: not started live, blocker below.
 
 This note collects what the binary shows statically and the steps checked live in a disposable project. The existing
 paths stay as they are:
@@ -111,4 +113,60 @@ Checked in the live suite:
 - **What a follow changes.** Whether displayed MIDI, played MIDI or both change when a track follows depends on
   the mode. It stays open together with the modes. Revoicing (#53) works on the notes themselves and is not
   affected.
+
+## Results: arranger (#69), verified live 2026-12-17
+
+Procedure: `python3 tests/live_test.py --only=import_audio,arranger` in an empty scratch project.
+
+**The arranger track.** `IProject4::createTrack("arranger")` returns an `MPlayRangeTrackEvent` (with `IPlayOrder`). It
+is inserted like the marker track, in one undo step. Cubase gives it an empty chain "Arranger-Abspielfolge 1".
+`project_overview` reports its type as `arranger`.
+
+**Sections.** `MPlayRangeEvent` is not a host class, but the class has its own factory: static 0x1016aced8 in
+16.0.5.174, resolved as the code pattern `MPlayRangeEvent::create`. It is a no-argument function: operator new(0x70),
+then the MEvent constructor, then the vtables. Its object carries `IProjectObject2` at +0x28, like every `MEvent`.
+`IProjectEdit::insert` takes any object whose `FObject::isTypeOf("MEvent")` is true, so the recipe is the marker
+recipe: setStart, setEnd, setName with the arranger track's context, insert, commit. All sections of a call are one
+undo step. Delete uses `IProjectEdit::remove`. Readback goes through IProjectObject2 (name, start, end). Undo
+restores exactly, including the arranger track. Nothing on other tracks moves.
+
+**Chains (read in memory only; no tool yet):**
+- The track keeps its chains in an embedded `CmLinkedList` at +0x140. Nodes are {+0 next, +8 `MPlayOrderList`}.
+- The active chain is at +0x168.
+- An `MPlayOrderList` (a `CmLinkedList` of `MPlayRangeListItem`) has its name as a `Steinberg::String` at +0x28
+  (buffer +0x30, length +0x38 with bit 30 = UTF-16) and a UUID at +0x50.
+- The edits are commands: `MPlayOrderEventChangeCommand`, `MPlayOrderRepeatChangeCommand(2)`,
+  `MPlayOrderChangeActiveListCommand`, `MPlayOrderNameChangeCommand`.
+- `IArranger` (`ArrangerImpl`, host class #108) has these slots:
+  - 3 switches arranger mode on (value "playorderactivate" = 1);
+  - 4 reads the mode;
+  - 5 gives the number of chains;
+  - 6 gives a chain's name by index;
+  - 7 gives the active chain index (+0x94 of the chain);
+  - 8 gives the current entry (+0x98);
+  - 9 triggers a section by id ("TriggerSection").
+
+**What #69 still needs:**
+- Build chains (items with repeats) through those commands.
+- Switch the active chain and arranger mode, and audition with restore.
+- None of that is done until the command constructors are decoded and an undo path is verified.
+- Until then, a chain plan stays the reference-based plan of #65 on cycle markers.
+- `write_arranger from_markers` turns those markers into native sections.
+
+## Status: expression maps (#68), not evaluated live
+
+Blocker: no project here has an assigned map, and no expression map files are installed (no `.expressionmap` on
+disk, no factory maps).
+
+- **Assigning a map.** A map is assigned in the Inspector, or created from a VST3 instrument's keyswitches
+  (`ExpressionMapFromVSTWithKeyswitchBuilderImpl`, `...VariationInfoBuilderImpl`). Both need UI menus that background
+  computer use cannot open.
+- **Where maps live.** The pool is `ExpressionMapPool`, filled by `MExpressionMapAddToPoolCommand`. A map
+  (`ExpressionMap`) has `PSoundSlot`s and `ExpressionMapTechniqueGroup`s.
+- **Articulations in parts.** They show up as `MidiNoteArticulation` (attribute) and `MidiStreamArticulation`
+  (direction), and `MSetArticulationNodeCommand` sets one.
+
+Next step: get a map onto a track. Either the user assigns one by hand in a disposable project, or Cubase builds one
+from HALion Sonic's keyswitches. Then read the pool, the slots and a note's articulation with `debug_inspect`
+before designing any tool. No articulation is ever derived from keyswitch pitches.
 

@@ -51,6 +51,13 @@ checkout: README, Quick start).
   - `get_chords_and_keys` gives chord ids. The chord track is type `chord` in `project_overview`.
   - The authored-chord reader of revoicing decodes Cubase's chord structure correctly.
   - Follow Chord Track modes are not read or set yet (docs/re/native-chords-articulations-arranger.md).
+- `get_arranger` and `write_arranger` (#69): native arranger sections on Cubase's arranger track. Before this, they
+  could not be created.
+  - Sections are added from explicit ranges or from every cycle marker (`from_markers`), or deleted, in one undo
+    step, with a dry run.
+  - Overlaps are refused. The arranger track is created when it is missing, and nothing on other tracks moves.
+  - Every section is read back (`verified`). The arranger track is type `arranger` in `project_overview`.
+  - Chains are not built or switched yet.
 - `get_selection`: the parts, audio events and MIDI notes selected in Cubase (with track and part ids) and the
   locators. What cannot be read (selected tracks, editor focus, range selection, cursor) is listed as unsupported,
   apart from an empty selection. `quantize_notes` and `humanize_notes` take the selected note ids; a note that has

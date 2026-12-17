@@ -127,6 +127,10 @@ nlohmann::json getMarkers (const TimeMap& tm);
 nlohmann::json writeMarkers (const nlohmann::json& args, const TimeMap& tm);
 /** chord track events (issue #67): {track, events: [{id, t, key, bass, structure}]} */
 nlohmann::json chordEvents ();
+/** arranger track sections (issue #69): {track, sections: [{id, name, start, end}]} (seconds) */
+nlohmann::json arrangerSections ();
+/** remove sections by id and add new ones ({name, start, end} seconds) in one undo step; creates the arranger track */
+nlohmann::json writeArrangerSections (const nlohmann::json& args);
 /** remove chord events by id and add new ones ({t, key, bass, structure}) in one undo step; creates the chord track */
 nlohmann::json writeChords (const nlohmann::json& args);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */

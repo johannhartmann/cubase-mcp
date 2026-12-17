@@ -312,8 +312,19 @@ MMarkerEvent `0499AB46…2D35` (position) and MRangeMarkerEvent `B52FC642…F81B
 setName with the marker track's edit context, then `IProjectEdit::insert(ctx, marker)` and commit. Markers are only
 visible when a marker track is in the track list: `IProject4::createTrack("marker")`, insert into the root context,
 commit. `IProject4` slot 12 returns the marker track used for new markers (a hidden default one before that).
-The arranger track is `createTrack("arranger")` → MPlayRangeTrackEvent; its events (MPlayRangeEvent) cannot be
-created through IHostClasses, so sections are cycle markers.
+The arranger track is `createTrack("arranger")` → MPlayRangeTrackEvent. Its events (MPlayRangeEvent) are not a
+host class, but the class's own factory (code pattern `MPlayRangeEvent::create`) builds one. It is set and inserted
+like a marker, because `IProjectEdit::insert` takes any MEvent. This is verified (`write_arranger`; details in
+docs/re/native-chords-articulations-arranger.md). Chains are not written yet.
+
+### Chord track events — verified
+`createTrack("chord")` → MChordTrackEvent. MChordEvent is host class #54. `IChordEvent`:
+- slot 9 setStructure: bit k = interval k+1 above the key;
+- slot 10 setKeyNote;
+- slot 11 setBassNote;
+- slots 3, 4, 5 read them back.
+
+Set the key, then the bass, then the structure, and insert like a marker (`write_chords`).
 
 ### Mixer channel — verified
 `ITrack` (RTTI base `Steinberg::ITrack` of the track event) slot 7 returns the channel (VSTAudioChannel etc.).
