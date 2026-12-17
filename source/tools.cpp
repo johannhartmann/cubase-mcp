@@ -4870,7 +4870,7 @@ static ProcessResult runProcess (const std::vector<std::string>& argv, double ti
 	char buf[2048];
 	lseek (fd, 0, SEEK_SET);
 	ssize_t n = read (fd, buf, sizeof (buf) - 1);
-	r.output = n > 0 ? std::string (buf, (size_t)n) : "";
+	r.output = n > 0 ? Delivery::validUtf8 (std::string (buf, (size_t)n)) : ""; // goes into JSON answers
 	while (!r.output.empty () && (r.output.back () == '\n' || r.output.back () == ' '))
 		r.output.pop_back ();
 	close (fd);

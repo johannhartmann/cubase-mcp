@@ -108,7 +108,8 @@ checkout: README, Quick start).
   project's content, mutes and solos are as before. `check_delivery` measures existing files the same way.
   `encode`: AAC, MP3 or Opus previews made by `afconvert` in its own process, decoded and compared with the WAV
   (codec delay by cross-correlation, padding, coding error, peak, true peak, samples over full scale, loudness
-  change); a codec the Mac cannot encode (MP3 on current macOS) is reported as unavailable. The WAVs are only read.
+  change); a codec the Mac cannot encode (MP3 on current macOS) is reported as unavailable, also when `afconvert`'s
+  message is not valid UTF-8 (it is shown with those bytes as `?`). The WAVs are only read.
 - Positions after a tempo change no longer print as the last tick of the bar before (13.1.1.0, not 12.4.4.119).
 - `preview_audio`: an existing render as a short audio excerpt (16-bit WAV, at most 30 s), a waveform or a
   spectrogram (PNG, at most 600 s) by seconds or bars, as an MCP `audio` or `image` content block only with

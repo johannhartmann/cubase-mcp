@@ -8,6 +8,9 @@
 #include "mcp_server.h"
 
 #include <csignal>
+#include <exception>
+#include <execinfo.h>
+#include <typeinfo>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -81,8 +84,46 @@ void settleClientChange () {} // no watcher outside Cubase
 } // namespace Watch
 } // namespace CubaseMcp
 
+/** A crash of the test host says where: the exception if there is one, and the call stack (CI has no debugger). */
+static void onTerminate ()
+{
+	fprintf (stderr, "[testhost] terminate called");
+	if (auto e = std::current_exception ())
+		try
+		{
+			std::rethrow_exception (e);
+		}
+		catch (const std::exception& x)
+		{
+			fprintf (stderr, ": %s: %s", typeid (x).name (), x.what ());
+		}
+		catch (...)
+		{
+			fprintf (stderr, ": a non-standard exception");
+		}
+	else
+		fprintf (stderr, " without an exception (a joinable std::thread destroyed or assigned?)");
+	fprintf (stderr, "\n");
+	void* frames[64];
+	backtrace_symbols_fd (frames, backtrace (frames, 64), 2);
+	abort ();
+}
+
+static void onFault (int sig)
+{
+	fprintf (stderr, "[testhost] signal %d\n", sig);
+	void* frames[64];
+	backtrace_symbols_fd (frames, backtrace (frames, 64), 2);
+	signal (sig, SIG_DFL);
+	raise (sig);
+}
+
 int main (int argc, char** argv)
 {
+	std::set_terminate (onTerminate);
+	signal (SIGABRT, onFault); // abort () from the C++ runtime or an assertion
+	signal (SIGILL, onFault);
+	signal (SIGTRAP, onFault);
 	setenv ("CUBASE_MCP_PORT", argc > 1 ? argv[1] : "7799", 1);
 	mcpServerAcquire ();
 	pause ();

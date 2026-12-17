@@ -30,6 +30,35 @@ struct Version
 	std::vector<std::string> errors, warnings;
 };
 
+/** Text from another program (an encoder's error message) as valid UTF-8: every byte that does not start a complete,
+ *  well-formed sequence becomes '?', so the message can go into a JSON answer. */
+inline std::string validUtf8 (const std::string& s)
+{
+	std::string out;
+	out.reserve (s.size ());
+	for (size_t i = 0; i < s.size ();)
+	{
+		unsigned char c = (unsigned char)s[i];
+		size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+		bool ok = n > 0 && i + n <= s.size ();
+		for (size_t k = 1; ok && k < n; ++k)
+			ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
+		if (ok && n > 1)
+		{ // no overlong forms, surrogates or code points past U+10FFFF
+			unsigned char d = (unsigned char)s[i + 1];
+			ok = !(n == 2 && c < 0xC2) && !(n == 3 && c == 0xE0 && d < 0xA0) && !(n == 3 && c == 0xED && d >= 0xA0) &&
+			     !(n == 4 && c == 0xF0 && d < 0x90) && !(n == 4 && (c > 0xF4 || (c == 0xF4 && d >= 0x90)));
+		}
+		if (ok && n == 1 && c < 0x20 && c != '\n' && c != '\t')
+			ok = false; // control characters: shown as '?' too
+		if (ok)
+			out.append (s, i, n), i += n;
+		else
+			out += '?', ++i;
+	}
+	return out;
+}
+
 /** A file name without characters that macOS, Windows or a delivery service would refuse. */
 inline std::string safeFileName (const std::string& s)
 {

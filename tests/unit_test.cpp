@@ -828,6 +828,10 @@ static void listening ()
 static void delivery ()
 {
 	using namespace Delivery;
+	check ("delivery: an encoder message that is not UTF-8 becomes valid text (bytes as ?), UTF-8 kept",
+	       validUtf8 ("fail (\xff\xfe\x01x) \xc3\xa4\xe2\x82\xac \xc3 \xed\xa0\x80") == "fail (???x) \xc3\xa4\xe2\x82\xac ? ???" &&
+	           json (validUtf8 ("\xc0\xaf\xf8")).dump ().size () > 0,
+	       validUtf8 ("fail (\xff\xfe\x01x)"));
 	using nlohmann::json;
 	std::vector<Track> t = {{"trk_1", "Drums", "instrument", 1}, {"trk_2", "Bass", "audio", 2}, {"trk_3", "Lead Vocal", "audio", 3},
 	                        {"trk_4", "Keys", "midi", 4},       {"trk_5", "Reverb", "fx", 5},    {"trk_6", "Vox", "audio", 6},

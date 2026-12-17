@@ -48,6 +48,16 @@ jobs:
       - name: Protocol, audio and stdio bridge tests (test host, no Cubase)
         run: scripts/ci_tests.sh build test-results
 
+      - name: Crash reports of the test host (only after a failure)
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/cubase-mcp-*; do
+            [ -e "$f" ] || continue
+            echo "== $f"; head -c 60000 "$f"; echo
+            cp "$f" test-results/ 2>/dev/null || true
+          done
+          tail -60 test-results/testhost.log || true
+
       - name: Package (ad-hoc signed)
         run: scripts/package_release.sh build
 
