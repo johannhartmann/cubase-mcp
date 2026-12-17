@@ -1,6 +1,6 @@
 # Send and plug-in automation lanes (issues #57, #58): static findings, live plan
 
-Status: static analysis of Cubase 16.0.5.174 (arm64), **not verified live**. Nothing here is called by cubase-mcp yet.
+Status: verified live on Cubase 16.0.5.174 (arm64); reading and writing are implemented (sections at the end).
 The rule stands: a slot is called only after it has been checked live with the debug tools.
 
 ## The IAutomation vtable (MAutomationNode, subobject at +0x110)
@@ -95,3 +95,28 @@ The track's W button is the channel's `writeEnable` Binding value (next to `read
 automation_write` switches it with the edit protocol. With W on, values changed through MCP during playback
 (`set_send`, `set_plugin_params`) are recorded by Cubase itself as automation, which the live suite now uses
 (`automation_write_switch`) to make send and plug-in lanes without a click.
+
+## Implemented (2026-12-17): creating and writing
+
+`IAutomationEx` slot 3 (0x1003fad00) is `laneFor (const char* path, ParamID tag, int32 create)`: it calls
+0x1003f71d0 (node, tag, path), which takes the channel device (first entry's owner through its vfunc +0xe8), resolves
+the path below it with 0x103237354 (components split at `\` or 0xb4, each a child by name through the device's
+vfunc +0xf0) and finds the lane by (tag at +0x170, device) with 0x1003f53ac; with create set, 0x1003f7540 makes it.
+It returns the lane's `IAutomationTrack` (+0x160) or nullptr.
+
+A device's path is what its vfunc +0xe8 (0x103237290) builds: the parent's path (parent at +0x30), a backslash, its
+name (`Steinberg::String` at +0x18: buffer at +0x20, length in the low 30 bits of +0x28, bit 30 = UTF-16). Read live:
+
+| Device | Path below the channel |
+|---|---|
+| send 1, send 2 (`ASendSlot`) | `Sends\Slot`, `Sends\Slot 2` |
+| DJ-Eq in insert 1 (`VstCtrlInternalEffect`) | `Inserts\Slot\B023870608424FABBCF5516BB15FF0EE-0` |
+| channel strip EQ (`VstCtrlEQ`) | `Strips\Slot 3\297BA567D83144E1AE921DEF07B41156-91` |
+
+Checked live on a scratch track (debug_inspect, then through `write_automation`): `create = 0` returns nullptr while
+there is no lane, `create = 1` makes it, `create = 0` afterwards returns the same lane; the lane shows up in the node's
+list with the expected owner and tag (`Sends\Slot`, 0x1001; the DJ-Eq path, 0x1074 for HiCut), is named by Cubase
+("X57 - Send-Effekte:1- X57fx - Pegel", "1 - DJ-Eq - HiCut"), and its points written through the lane's edit
+context are played back (live suite `send_plugin_lanes`: a MorphFilter cutoff lane changes the render by 8 LU; the
+revert removes both lanes). cubase-mcp reads the path from the devices, never composes it, and takes a created lane
+only when the list walk finds it by owner and tag.

@@ -99,6 +99,9 @@ constexpr Abi::Method Automation {"ITrack::automation", 6};      // -> IAutomati
 constexpr Abi::Method TrackFor {"IAutomation::trackFor", 4};      // (int kind, int create) -> IAutomationTrack
 constexpr Abi::Method SetRead {"IAutomation::setRead", 9};
 constexpr Abi::Method IsRead {"IAutomation::isRead", 10};
+// (const char* device path below the channel device, "Sends\\Slot 2", ParamID tag, int create) -> IAutomationTrack;
+// finds the lane of that device and tag, or creates it (docs/re/automation-lanes-sends-plugins.md)
+constexpr Abi::Method LaneFor {"IAutomationEx::laneFor", 3};
 constexpr Abi::Method GetValue {"ICurvePoint::getValue", 7};      // normalized double
 constexpr Abi::Method SetValue {"ICurvePoint::setValue", 8};
 // tier "class": VSTVolumeValue (float)
@@ -174,6 +177,10 @@ constexpr size_t LaneNext = 0x10;       // MAutomationTrackEvent: the next lane,
 constexpr size_t LaneEntry = 0x50;      // MAutomationTrackEvent: its MAutomationTrack (the device entry)
 constexpr size_t LaneTag = 0x170;       // MAutomationTrackEvent: uint32 parameter tag
 constexpr size_t EntryOwner = 0xd8;     // MAutomationTrack: the device the lane automates
+constexpr size_t AutoEntryCount = 0x138; // MAutomationNode: int32 number of device entries (MAutomationTrack)
+constexpr size_t AutoEntries = 0x140;    // MAutomationNode: the entries; the first is the channel device's own
+constexpr size_t DeviceName = 0x18;      // PDeviceNode: Steinberg::String name (its buffer at +8, length and wide flag at +0x10)
+constexpr size_t DeviceParent = 0x30;    // PDeviceNode: the parent device
 } // namespace Offset
 
 //------------------------------------------------------------------------

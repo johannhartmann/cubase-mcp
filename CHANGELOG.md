@@ -388,10 +388,13 @@ A review of what the tools answer and do (not whether they hold up) found these,
   destination) and the insert plug-ins' parameters (slot, plug-in, index and the plug-in's own `param_id`).
   `get_automation` and `write_automation` take such a `target`; a send or plug-in target is checked (a stale
   destination, plug-in or parameter id, an ambiguous name and read-only parameters are refused). `get_automation`
-  reads the existing lane of a send level (dB) or plug-in parameter (the plug-in's own text) and says
-  `writable: false`; `list_automation_targets` says per send and parameter whether a lane exists and how many points
-  it has. `write_automation` still refuses them without creating a lane; nothing imitates automation with timed
-  writes. `get_plugin_params` marks parameters that have a lane (`automated`) and says whether the track reads
+  reads the existing lane of a send level (dB) or plug-in parameter (the plug-in's own text);
+  `list_automation_targets` says per send and parameter whether a lane exists, how many points it has and whether it
+  is `writable`. `write_automation` creates and writes these lanes like volume (points in dB, or the plug-in's text
+  such as "2.5 kHz" or `normalized`; one undo step, read back); the lane is made through Cubase's own
+  `IAutomationEx` lookup by the device's path below the channel, the slot found by its fingerprint. A revert removes a
+  lane the call created while it is empty and puts the value the channel played before back (playback of a lane
+  leaves the last automated value on the control). Nothing imitates automation with timed writes. `get_plugin_params` marks parameters that have a lane (`automated`) and says whether the track reads
   automation; `watch_sound check` adds a note when a changed parameter has a lane while R is on, so a value that
   comes from the lane after a stop is not taken for a hand change. `write_automation` replace keeps the curve outside
   the range exactly (`keep_outside`, default on: guard points at the edges, also where the curve was moving), clears a
@@ -401,15 +404,16 @@ A review of what the tools answer and do (not whether they hold up) found these,
   conflict when it was edited: the event stream says that something was edited, the lane says what.
 - The track's automation buttons through MCP: `get_mixer` reports `automation_read` and `automation_write` (R and W),
   `set_mixer` switches them with the recovery that puts them back. With W on, Cubase records what a tool or the user
-  changes during playback, so send and plug-in lanes can be made without the mouse (`write_automation` still cannot
-  write them); its refusal says so.
+  changes during playback. `get_mixer` lists in `follows_automation` the volume, pan and mute values that playback
+  takes from their lanes (R on, lane present); the mixer watcher no longer reports such a value moved by playback,
+  for instance at the end of a render, as the user's hand change.
 - `automation_gesture` (issue #58): delay throw, reverb swell, filter rise or fall and level dip over bars, beats,
   markers, a section or a selected part or audio event, on top of the curve that is already there (it keeps moving
   under the gesture, and the curve before and after stays). Finds the plausible send or cutoff and asks when there
   are several or none; previews the points with values, what it replaces, the value right after the end and a
-  listening range with pre-roll and tail; `apply` writes one undo step and checks the value after the end. Only
-  volume and pan lanes are written today: send and plug-in gestures are previews, a send gesture offers the return
-  channel's volume (disclosed as affecting every track sending there).
+  listening range with pre-roll and tail; `apply` writes one undo step on the volume, pan, send or plug-in lane and
+  checks the value after the end; a send gesture also names the return channel's volume (disclosed as affecting every
+  track sending there). The recovery of an applied gesture without `target` addresses the lane the gesture chose.
 - `tune_to_target` (issue #60): one gain-like control (fader, send level or a plug-in parameter) tuned to a
   measured outcome, e.g. the bass stem 2 LU down in the chorus within 0.5 LU. The control is resolved and checked
   first (one writable parameter, no fader driven by automation), the scope and render cost are in the answer, and

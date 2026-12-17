@@ -104,6 +104,8 @@ METHODS = [
     ("IAutomation::trackFor", "N9Steinberg11IAutomationE", 4),
     ("IAutomation::setRead", "N9Steinberg11IAutomationE", 9),
     ("IAutomation::isRead", "N9Steinberg11IAutomationE", 10),
+    # (const char* device path below the channel device, ParamID tag, int create) -> IAutomationTrack of the lane
+    ("IAutomationEx::laneFor", "N9Steinberg13IAutomationExE", 3),
     ("ICurvePoint::getValue", "N9Steinberg11ICurvePointE", 7),
     ("ICurvePoint::setValue", "N9Steinberg11ICurvePointE", 8),
     ("IController::lookup", "N9Steinberg11IControllerE", 4),

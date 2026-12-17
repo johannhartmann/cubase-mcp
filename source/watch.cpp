@@ -239,7 +239,8 @@ static json mixerNow ()
 		                                  {"volume_db", c.contains ("volume_db") && c["volume_db"].is_string () ? c["volume_db"] : json (r1 (c.value ("volume_db", json (0.0)), 0.1))},
 		                                  {"pan", r1 (c.value ("pan", json (0.0)), 0.01)},
 		                                  {"mute", c.value ("mute", false)},
-		                                  {"solo", c.value ("solo", false)}};
+		                                  {"solo", c.value ("solo", false)},
+		                                  {"follows_automation", c.value ("follows_automation", json::array ())}};
 	}
 	json more = P::channelState (); // inserts, sends, channel EQ
 	for (auto& [id, c] : more.items ())
@@ -350,8 +351,19 @@ static void checkMixer (bool rebase, bool immediate)
 			continue; // a new channel: its track's edit is reported by project.edited
 		json changes = json::object ();
 		std::string what;
+		const json follows = v.value ("follows_automation", json::array ()); // a copy
+		auto byLane = [&] (const char* k) {
+			std::string n = std::string (k) == "volume_db" ? "volume" : k;
+			for (auto& f : follows)
+				if (f == n)
+					return true;
+			for (auto& f : gMixer[id].value ("follows_automation", json::array ()))
+				if (f == n)
+					return true;
+			return false;
+		};
 		for (const char* k : {"volume_db", "pan", "mute", "solo"})
-			if (gMixer[id][k] != v[k])
+			if (gMixer[id][k] != v[k] && !byLane (k)) // a value its lane moves during playback is not a hand change
 			{
 				changes[k] = {{"from", gMixer[id][k]}, {"to", v[k]}};
 				char b[64];

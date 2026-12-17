@@ -1046,6 +1046,9 @@ def main():
         expect_lufs("write_automation -12 dB in bar 2", -32, 2, 3)
         expect_lufs("bar 1 untouched", -20, 1, 2)
         tool("undo")
+        # the fader keeps the value automation last played (Cubase): put it at 0 dB; an empty lane no longer moves it
+        tool("set_mixer", {"track": A, "volume_db": 0})
+        report(tool("get_automation", {"track": A, "param": "volume"})["points"] == [], "undo: the points are gone", "")
         expect_lufs("undo: automation gone", -20, 2, 3)
         tool("undo", {"redo": True})
         expect_lufs("redo: automation back", -32, 2, 3)
@@ -1084,21 +1087,24 @@ def main():
         tg = tool("list_automation_targets", {"track": A, "filter": "freq"})  # MorphFilter's cutoff is "Frequency"
         send = next((s for s in tg["sends"] if s["target"]["slot"] == 3), None)
         cut = next((p for pl in tg["plugins"] for p in pl["params"] if any(w in p["name"].lower() for w in ("cut", "freq"))), None)
-        report(send and D in json.dumps(send) and send["writable"] is False and cut and "param_id" in cut and
+        report(send and D in json.dumps(send) and send["writable"] is True and cut and "param_id" in cut and
                any(l["target"]["kind"] == "volume" and l["writable"] for l in tg["lanes"]),
                "list_automation_targets: lanes, the delay send and the filter cutoff with its param_id", json.dumps(tg)[:400])
         had_pan = "lane" in tool("get_automation", {"track": A, "param": "pan"})
         rs = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
         rp = tool("get_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}})
         ok2, m2 = tool_error("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": "Nowhere"}})
-        ok3, m3 = tool_error("write_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
-                                                  "points": [{"pos": 2, "normalized": 0.5}]})
-        read_ok = all(r["param"] in ("send", "plugin") and r["writable"] is False and r["points"] == [] and "lane" not in r and
+        pv = tool("write_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
+                                       "points": [{"pos": 2, "normalized": 0.5}], "dry_run": True})
+        ok3, m3 = tool_error("write_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": "Nowhere"},
+                                                  "points": [{"pos": 2, "value": -6}]})
+        read_ok = all(r["param"] in ("send", "plugin") and r["writable"] is True and r["points"] == [] and "lane" not in r and
                       r["target"]["slot"] in (1, 3) for r in (rs, rp))
-        report(read_ok and ok2 and "stale" in m2 and ok3 and "no lane was" in m3 and
+        report(read_ok and ok2 and "stale" in m2 and ok3 and "stale" in m3 and pv.get("dry_run") and "lane_created" in pv and
+               "lane" not in tool("get_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}}) and
                ("lane" in tool("get_automation", {"track": A, "param": "pan"})) == had_pan and
                "automated" not in json.dumps(tool("get_plugin_params", {"track": A, "slot": 1, "filter": "freq"})["params"]),
-               "send and plug-in targets: read without a lane (stale refused), never written or created",
+               "send and plug-in targets: read without a lane, stale refused, a dry run creates nothing",
                f"{json.dumps(rs)[:120]} | {m2[:80]} | {m3[:80]}")
         # an existing ramp across both edges of a replaced range: the curve outside stays exactly
         tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 4, "to": 9,
@@ -1135,6 +1141,44 @@ def main():
         del mk
     step("automation_targets", automation_targets)
 
+    def send_plugin_lanes():  # write_automation creates and writes send and plug-in lanes (issue #57)
+        D = PREFIX + "Dly"
+        tg = tool("list_automation_targets", {"track": A, "filter": "freq"})
+        cut = next(p for pl in tg["plugins"] if pl["slot"] == 1 for p in pl["params"] if "freq" in p["name"].lower())
+        st = {"kind": "send", "slot": 3, "destination": D}
+        pt = {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}
+        base2, _ = lufs(2, 2.75)
+        base3, _ = lufs(3, 3.75)
+        cs = tool("begin_changes", {"name": "LiveTest send and plug-in lanes"})["change_set"]
+        # the send's points after the measured bars 2-3, so only the filter is heard there
+        ws = tool("write_automation", {"track": A, "target": st, "points": [{"pos": 4, "value": -12}, {"pos": 5, "value": -12},
+                                                                            {"pos": 5.5, "value": "-inf"}]})
+        # the cutoff at both ends (bar 2 lowest, bar 3 highest): whichever way the filter works, one end removes the sine
+        wp = tool("write_automation", {"track": A, "target": pt, "points": [{"pos": 2, "normalized": 0.0}, {"pos": 2.99, "normalized": 0.0},
+                                                                            {"pos": 3, "normalized": 1.0}, {"pos": 3.99, "normalized": 1.0}]})
+        tool("end_changes")
+        rs = tool("get_automation", {"track": A, "target": st})
+        rp = tool("get_automation", {"track": A, "target": pt})
+        report(ws.get("verified") and ws.get("lane_created") and wp.get("verified") and wp.get("lane_created") and
+               [p["value"] for p in rs["points"]][-3:] == [-12.0, -12.0, "-inf"] and
+               [round(p["normalized"], 3) for p in rp["points"]][-4:] == [0.0, 0.0, 1.0, 1.0],
+               "write_automation creates and writes a send lane (dB) and a plug-in lane, read back",
+               f"{json.dumps(rs['points'])[:200]} | {json.dumps(rp['points'])[:200]}")
+        report(rs.get("read") and any(p.get("automated") for p in tool("get_plugin_params", {"track": A, "slot": 1, "filter": cut["name"]})["params"]),
+               "automation read on, the parameter shows as automated", "")
+        got2, _ = lufs(2, 2.75)
+        got3, _ = lufs(3, 3.75)
+        moved = [abs((g if g is not None else -99) - b) for g, b in ((got2, base2), (got3, base3)) if b is not None]
+        report(moved and max(moved) > 6, "the plug-in lane is audible in the render (cutoff at its ends)",
+               f"bar 2 {base2} -> {got2}, bar 3 {base3} -> {got3} LUFS")
+        r = tool("revert_changes", {"change_set": cs, "confirm": True})
+        gone = all("lane" not in tool("get_automation", {"track": A, "target": t}) for t in (st, pt))
+        back, _ = lufs(3, 3.75)
+        report(r.get("complete") and gone and back is not None and base3 is not None and abs(back - base3) < 0.3,
+               "revert: points and both created lanes gone, the render as before",
+               f"complete {r.get('complete')} gone {gone} {base3} -> {back} LUFS " + json.dumps(r.get("plan"))[-300:])
+    step("send_plugin_lanes", send_plugin_lanes)
+
     def automation_write_switch():  # W through set_mixer: Cubase records send and plug-in lanes itself (issue #57)
         D = PREFIX + "Dly"
         tg = tool("list_automation_targets", {"track": A, "filter": "freq"})
@@ -1159,7 +1203,7 @@ def main():
         report(off.get("automation_write") is False, "the recovery switched W off again", json.dumps(off)[:200])
         rs = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
         rp = tool("get_automation", {"track": A, "target": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}})
-        report(rs.get("lane") and len(rs["points"]) >= 2 and any(p["value"] == -12.0 for p in rs["points"]) and rs["writable"] is False,
+        report(rs.get("lane") and len(rs["points"]) >= 2 and any(p["value"] == -12.0 for p in rs["points"]) and rs["writable"] is True,
                "send lane recorded by Cubase while W was on, read back in dB", json.dumps(rs)[:300])
         report(rp.get("lane") and len(rp["points"]) >= 2 and {0.3, 0.6} <= {round(p["normalized"], 2) for p in rp["points"]},
                "plug-in lane recorded while W was on, read back (normalized and the plug-in's text)", json.dumps(rp)[:300])
@@ -1179,10 +1223,19 @@ def main():
     def gestures():
         D = PREFIX + "Dly"
         th = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6})
-        report(th["target"]["kind"] == "send" and th["can_apply"] is False and "alternative" in th and th["points"],
-               "gesture throw: finds the delay send, previews it, offers the return channel", json.dumps(th)[:300])
-        refused, msg = tool_error("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6, "apply": True})
-        report(refused and "not applied" in msg, "gesture throw apply on a send: refused, nothing written", msg[:120])
+        report(th["target"]["kind"] == "send" and th["can_apply"] is True and "alternative" in th and th["points"],
+               "gesture throw: finds the delay send, previews it, names the return channel", json.dumps(th)[:300])
+        lane_s = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        cs_t = tool("begin_changes", {"name": "LiveTest throw"})["change_set"]
+        ta = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6, "apply": True})
+        tool("end_changes")
+        after_t = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        report(ta.get("after_end", {}).get("verified") and ta["written"].get("verified") and any(p["value"] == -6.0 for p in after_t["points"]),
+               "gesture throw applied on the send lane, the value after the end verified", json.dumps(ta.get("after_end"))[:200])
+        rt = tool("revert_changes", {"change_set": cs_t, "confirm": True})
+        now_t = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
+        report(rt.get("complete") and now_t["points"] == lane_s["points"] and ("lane" in now_t) == ("lane" in lane_s),
+               "throw reverted: the send lane as before", json.dumps(rt.get("plan"))[:200])
         ri = tool("automation_gesture", {"track": A, "gesture": "rise", "from": 6, "to": 8, "level": 1.0})
         report(ri["target"]["kind"] == "plugin" and any(w in ri["target"]["name"].lower() for w in ("cut", "freq")),
                "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
