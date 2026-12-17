@@ -1603,6 +1603,88 @@ def main():
                "undo removes the written chords" + ("" if had_track else " and the new chord track"), str(after[:2]))
     step("chords", chords)
 
+    # --- Follow Chord Track (issue #67): a bass on the roots, keys on the chords; undo and the recovery restore -------
+    def chord_follow():
+        def notes(t):
+            return [(n["name"], n["pos"]) for p in tool("get_notes", {"track": t}).get("parts", []) for n in p["notes"]]
+        def bar(ns, b):
+            return sorted(n for n, pos in ns if pos.startswith(str(b) + "."))
+        def followers():
+            return [(f["track"], f["mode"], f.get("voice")) for f in tool("get_chords_and_keys").get("followers", [])]
+        if tool("get_chords_and_keys", {"from": 40, "to": 43})["chords"] or followers():
+            report(False, "follow_chord_track: bars 40-43 free of chords, no track follows (scratch project)", str(followers()))
+            return
+        bass, keys = PREFIX + "FBass", PREFIX + "FKeys"
+        steps = 0
+        for name in (bass, keys):
+            steps += tool("add_track", {"type": "midi", "name": name})["recovery"]["undo_steps"]
+        if not tool("get_chords_and_keys")["chords"]:
+            bad, msg = tool_error("follow_chord_track", {"tracks": [{"track": bass, "mode": "root_notes"}]})
+            report(bad and "no chords" in msg, "follow_chord_track refuses when there are no chords", msg[:120])
+        steps += tool("write_chords", {"chords": [{"pos": 40, "chord": "C"}, {"pos": 41, "chord": "Am"}, {"pos": 42, "chord": "F"}]})["undo_steps"]
+        steps += tool("write_notes", {"track": bass, "start": 40, "notes": [{"pitch": "C2", "start": s, "length": 1} for s in range(12)]})["recovery"]["undo_steps"]
+        steps += tool("write_notes", {"track": keys, "start": 40, "notes": [{"pitch": p, "start": s, "length": 4} for s in (0, 4, 8)
+                                                                            for p in ("C3", "E3", "G3")]})["recovery"]["undo_steps"]
+        b0, k0 = notes(bass), notes(keys)
+        want = [{"track": bass, "mode": "root_notes"}, {"track": keys, "mode": "chords"}]
+        d = tool("follow_chord_track", {"tracks": want, "dry_run": True})
+        report(d.get("dry_run") and [t["now"]["mode"] for t in d["tracks"]] == ["off", "off"] and notes(bass) == b0 and not followers(),
+               "follow_chord_track dry run: each track's setting and what would happen, nothing changed", json.dumps(d)[:200])
+        a = tool("follow_chord_track", {"tracks": want})
+        bn, kn = notes(bass), notes(keys)
+        report(a.get("verified") and a["undo_steps"] == 2 and [bar(bn, b)[0] for b in (40, 41, 42)] == ["C2", "A2", "F2"]
+               and bar(kn, 41) == ["A2", "C3", "E3"] and bar(kn, 42) == ["A3", "C4", "F3"],
+               "follow_chord_track: the bass follows the roots, the keys the chords (Cubase transposed the notes)",
+               json.dumps(a)[:300])
+        report(followers() == [(bass, "root_notes", None), (keys, "chords", None)], "get_chords_and_keys lists the tracks that follow",
+               str(followers()))
+        c = tool("write_chords", {"mode": "replace", "from": 41, "to": 42, "chords": [{"pos": 41, "chord": "D"}]})
+        report(bar(notes(bass), 41)[0].startswith("D"), "a chord change moves a following track's notes", str(bar(notes(bass), 41)))
+        tool("undo", {"steps": c["undo_steps"]})
+        report(notes(bass) == bn, "undo of the chord change moves the notes back", str(bar(notes(bass), 41)))
+        s_ = tool("follow_chord_track", {"tracks": [{"track": bass, "mode": "chords"}]})
+        report(s_.get("verified") and s_["undo_steps"] == 0 and bar(notes(bass), 41) != bar(bn, 41),
+               "follow_chord_track switches between modes without an undo step", str(bar(notes(bass), 41)))
+        for r in s_["recovery"]["restore"]:
+            tool(r["tool"], r["arguments"])
+        report(notes(bass) == bn, "switching back (the recovery) gives exactly the notes of before", str(bar(notes(bass), 41)))
+        v = tool("follow_chord_track", {"tracks": [{"track": keys, "mode": "single_voice", "voice": "bass"}]})
+        report(v.get("verified") and v["tracks"][0].get("restarted") and v["undo_steps"] == 1 and set(bar(notes(keys), 41)) == {"A1"},
+               "single voice (bass) gives the roots; to a voicing mode the track starts again (an undo step)", str(bar(notes(keys), 41)))
+        for r in v["recovery"].get("before_undo", []):
+            tool(r["tool"], r["arguments"])
+        tool("undo", {"steps": v["recovery"]["undo_steps"]})
+        for r in v["recovery"]["after_undo"]:
+            tool(r["tool"], r["arguments"])
+        report(notes(keys) == kn and (keys, "chords", None) in followers(), "undo and the recovery give exactly the notes and the mode of before",
+               str(bar(notes(keys), 41)))
+        part = tool("get_notes", {"track": keys})["parts"][0]["id"]
+        bad, msg = tool_error("create_variations", {"track": keys, "part": part, "variations": [{"kind": "revoice"}]})
+        report(bad and "follows the chord track" in msg, "revoice refuses a track that follows the chord track", msg[:140])
+        for bad_args, wantmsg in (({"tracks": [{"track": keys, "mode": "chords", "voice": "alto"}]}, "only for mode single_voice"),
+                                  ({"tracks": [{"track": keys, "mode": "single_voice"}]}, "needs a voice"),
+                                  ({"tracks": [{"track": keys, "mode": "drums"}]}, "mode 'drums'"),
+                                  ({"tracks": [{"track": keys, "mode": "off"}, {"track": keys, "mode": "chords"}]}, "given twice")):
+            bad, msg = tool_error("follow_chord_track", bad_args)
+            report(bad and wantmsg in msg, "follow_chord_track refuses: " + wantmsg, msg[:100])
+        for r in a["recovery"].get("before_undo", []):
+            tool(r["tool"], r["arguments"])
+        tool("undo", {"steps": a["recovery"]["undo_steps"]})
+        for r in a["recovery"]["after_undo"]:
+            tool(r["tool"], r["arguments"])
+        report(notes(bass) == b0 and notes(keys) == k0 and not followers(),
+               "undo and the recovery take it all back: the notes as written, no track follows", str(followers()))
+        cs = tool("begin_changes", {"name": "LiveTest follow"})["change_set"]
+        tool("follow_chord_track", {"tracks": [{"track": keys, "mode": "chords"}]})
+        tool("follow_chord_track", {"tracks": [{"track": keys, "mode": "single_voice", "voice": "bass"}]})
+        tool("end_changes")
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(rv.get("complete") and notes(keys) == k0 and not followers(),
+               "revert_changes takes back following and a restart: the notes as written, no track follows",
+               str(bar(notes(keys), 41)) + " " + str(followers()))
+        tool("undo", {"steps": steps})
+    step("chord_follow", chord_follow)
+
     # --- native arranger sections (issue #69) --------------------------------------------------------------------
     def arranger():
         def arr_tracks():

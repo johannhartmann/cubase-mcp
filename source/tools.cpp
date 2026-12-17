@@ -2952,6 +2952,156 @@ static json renderArrangerChain (const json& a)
 }
 
 /** write_arranger_chain (issue #69): resolve and check everything, write through P::writeArrangerChain, read back */
+/** Follow Chord Track (issue #67): names of Cubase's modes (its numbers 0..6) and of the single voices */
+static const char* const kFollowModes[] = {"off", "chords", "scales", "root_notes", "chords_and_scales", "voicings", "single_voice"};
+static const char* const kFollowVoices[] = {"soprano", "alto", "tenor", "bass"};
+
+static json followJson (const json& r)
+{
+	int m = r.value ("mode", 0), v = r.value ("voice", 0);
+	json j = {{"mode", m >= 0 && m <= 6 ? json (kFollowModes[m]) : json (m)}};
+	if (m == 6)
+		j["voice"] = v >= 0 && v <= 3 ? json (kFollowVoices[v]) : json (v);
+	return j;
+}
+
+static json followChordTrackTool (const json& a)
+{
+	json items = a.value ("tracks", json::array ());
+	if (!items.is_array () || items.empty ())
+		throw std::runtime_error ("tracks: give at least one {track, mode}");
+	if (items.size () > 32)
+		throw std::runtime_error ("tracks: at most 32 per call");
+	struct Want { json track; std::string id, name; int mode, voice; json now; };
+	std::vector<Want> wants;
+	bool anyOn = false;
+	for (auto& it : items)
+	{
+		if (!it.is_object () || !it.contains ("track") || !it.contains ("mode"))
+			throw std::runtime_error ("tracks: every entry needs track and mode");
+		std::string mode = it.value ("mode", "");
+		int m = -1;
+		for (int k = 0; k < 7; ++k)
+			if (mode == kFollowModes[k])
+				m = k;
+		if (m < 0)
+			throw std::runtime_error ("mode '" + mode + "': off, chords, scales, root_notes, chords_and_scales, voicings or single_voice");
+		int v = 0;
+		if (it.contains ("voice"))
+		{
+			if (m != 6)
+				throw std::runtime_error ("voice is only for mode single_voice");
+			std::string voice = it.value ("voice", "");
+			v = -1;
+			for (int k = 0; k < 4; ++k)
+				if (voice == kFollowVoices[k])
+					v = k;
+			if (v < 0)
+				throw std::runtime_error ("voice '" + voice + "': soprano, alto, tenor or bass");
+		}
+		else if (m == 6)
+			throw std::runtime_error ("mode single_voice needs a voice: soprano, alto, tenor or bass");
+		json now = checked (P::chordFollow (it["track"]));
+		for (auto& w : wants)
+			if (w.id == now["track_id"])
+				throw std::runtime_error ("track '" + w.name + "' is given twice");
+		wants.push_back ({it["track"], now["track_id"], now["track"], m, v, now});
+		anyOn = anyOn || m != 0;
+	}
+	if (anyOn && checked (P::chordEvents ()).value ("events", json::array ()).empty ())
+		throw std::runtime_error ("the chord track has no chords to follow: write_chords first; nothing was changed");
+
+	auto effect = [] (int from, int to) -> std::string {
+		if (!from)
+			return "Cubase transposes the track's notes to the chords now (an undo step when notes change) and again whenever "
+			       "the chords change";
+		if (!to)
+			return "the notes stay as they are now; Cubase drops the notes it followed from (following again starts from "
+			       "the current notes)";
+		if (from >= 5 || to >= 5)
+			return "Cubase stops following and starts again from the current notes (an undo step: undo gives these notes "
+			       "back; voicings keep state of their own)";
+		return "Cubase recomputes the notes from the ones the track had when it started following (no undo step; switching "
+		       "back gives the same notes again)";
+	};
+	json plan = json::array ();
+	for (auto& w : wants)
+	{
+		json p = {{"track", w.name}, {"track_id", w.id}, {"now", followJson (w.now)}};
+		json to = followJson ({{"mode", w.mode}, {"voice", w.voice}});
+		p["to"] = to;
+		int from = w.now.value ("mode", 0);
+		bool same = from == w.mode && (w.mode != 6 || w.now.value ("voice", 0) == w.voice);
+		p["effect"] = same ? "unchanged" : effect (from, w.mode);
+		plan.push_back (p);
+	}
+	if (a.value ("dry_run", false))
+		return {{"dry_run", true}, {"tracks", plan}};
+
+	json done = json::array (), previous = json::array ();
+	int steps = 0;
+	bool verified = true;
+	for (size_t i = 0; i < wants.size (); ++i)
+	{
+		auto& w = wants[i];
+		if (plan[i]["effect"] == "unchanged")
+		{
+			json r = plan[i];
+			r["changed"] = false;
+			done.push_back (r);
+			continue;
+		}
+		auto pitches = [&] {
+			std::map<std::string, int> m;
+			for (auto& p : checked (P::getNotes ({{"track", w.id}}, timeMap ())).value ("parts", json::array ()))
+				for (auto& n : p.value ("notes", json::array ()))
+					m[n.value ("id", "")] = n.value ("pitch", 0);
+			return m;
+		};
+		auto before = pitches ();
+		json r = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.mode}, {"voice", w.voice}}));
+		// Cubase may transpose a moment later (the first use of the voicings): wait until its history and the notes settle
+		int n = -1, stable = 0;
+		std::map<std::string, int> now;
+		for (int k = 0; k < 25 && stable < 3; ++k)
+		{
+			if (k)
+				std::this_thread::sleep_for (std::chrono::milliseconds (100));
+			int n2 = checked (P::undoStepsSinceMark (w.id, r.value ("undo_mark", ""))).value ("steps", -1);
+			auto now2 = pitches ();
+			stable = (k && n2 == n && now2 == now) ? stable + 1 : 0;
+			n = n2, now = std::move (now2);
+		}
+		P::countUndoSteps (n);
+		int changed = 0;
+		for (auto& [id, p] : before)
+			changed += !now.count (id) || now[id] != p;
+		for (auto& [id, p] : now)
+			changed += !before.count (id);
+		bool ok = r.value ("mode", -1) == w.mode && (w.mode != 6 || r.value ("voice", -1) == w.voice);
+		verified = verified && ok;
+		if (n > 0)
+			steps += n;
+		json out = {{"track", r["track"]}, {"track_id", r["track_id"]}, {"previous", followJson (r["previous"])}, {"verified", ok},
+		            {"notes_changed", changed}, {"undo_steps", std::max (n, 0)}, {"changed", true}};
+		if (r.value ("restarted", false))
+			out["restarted"] = true; // stopped and started again from the current notes (voicings keep state of their own)
+		out.update (followJson (r));
+		if (n < 0)
+			out["undo_note"] = "Cubase's history could not be followed back to before the change";
+		done.push_back (out);
+		json prev = {{"track", w.id}};
+		prev.update (followJson (r["previous"]));
+		previous.push_back (prev);
+	}
+	json out = {{"tracks", done}, {"undo_steps", steps}, {"verified", verified}};
+	if (!previous.empty ())
+		out["previous"] = previous;
+	out["note"] = "The follow setting itself is not in Cubase's undo history: undo takes back the transposition when a track "
+	              "started following, and the recovery switches the setting back.";
+	return out;
+}
+
 static json writeArrangerChainTool (const json& a)
 {
 	json now = arrangerReading ();
@@ -3517,7 +3667,17 @@ static json createVariations (const json& a)
 	for (auto& js : specs)
 		wantsHarmony = wantsHarmony || (js.is_object () && js.value ("kind", "") == "revoice");
 	if (wantsHarmony)
+	{
+		// a track that follows the chord track (issue #67) has its notes rewritten by Cubase from its own reference whenever
+		// the chords change: a revoice would be lost or transformed twice
+		json follow = P::chordFollow (t["id"]);
+		if (follow.value ("mode", 0) != 0)
+			throw std::runtime_error ("track '" + follow.value ("track", std::string ()) + "' follows the chord track (" +
+			                          followJson (follow)["mode"].get<std::string> () + "): Cubase rewrites its notes whenever the "
+			                          "chords change, which would undo or double a revoice. Switch following off first "
+			                          "(follow_chord_track mode off keeps the notes as they are); nothing was changed");
 		harmony = harmonyFor (a, t, src, b0, b1, ps, pe, tm);
+	}
 
 	// combine (issue #52): a take is an earlier entry (index or label, or its id), "original", or a part over the same time
 	auto donorFor = [&] (const json& ref, size_t upTo) {
@@ -6332,7 +6492,8 @@ static std::vector<Tool> makeTools ()
 
 	t.push_back ({"get_chords_and_keys",
 	              "Read chord and key tracks",
-	              "Events of the chord track and the key signature track, optionally in [from, to).",
+	              "Events of the chord track and the key signature track, optionally in [from, to), and the MIDI and "
+	              "instrument tracks that follow the chord track (followers: track, mode, voice; follow_chord_track sets it).",
 	              obj ({{"from", kPos}, {"to", kPos}}),
 	              {true, false, true},
 	              [] (const json& a) {
@@ -6360,7 +6521,23 @@ static std::vector<Tool> makeTools ()
 			              for (auto& n : native)
 				              if (c.contains ("start_time") && std::fabs (c["start_time"].get<double> () - n.value ("t", -1.0)) < 1e-4)
 					              c["id"] = n["id"];
-		              return json {{"chords", chords}, {"keys", collect ("Key Signature")}};
+		              json out = {{"chords", chords}, {"keys", collect ("Key Signature")}};
+		              try
+		              {
+			              json f = json::array ();
+			              for (auto& x : checked (P::chordFollowers ()).value ("followers", json::array ()))
+			              {
+				              json j = {{"track", x["track"]}, {"track_id", x["track_id"]}};
+				              j.update (followJson (x));
+				              f.push_back (j);
+			              }
+			              out["followers"] = f;
+		              }
+		              catch (const std::exception& e)
+		              {
+			              out["followers_error"] = e.what ();
+		              }
+		              return out;
 	              }});
 
 	t.push_back ({"get_arranger",
@@ -6445,6 +6622,30 @@ static std::vector<Tool> makeTools ()
 	                    {"dry_run", boolean ("Preview only")}}),
 	              {false, true, false},
 	              [] (const json& a) { return writeChordsTool (a); }});
+
+	t.push_back ({"follow_chord_track",
+	              "Make tracks follow the chord track",
+	              "Cubase's Follow Chord Track setting of MIDI and instrument tracks (the Inspector's chord track section): "
+	              "tracks [{track, mode, voice}] with mode off, chords, scales, root_notes (e.g. a bass on the roots), "
+	              "chords_and_scales, voicings or single_voice (voice soprano, alto, tenor or bass of the chord track's "
+	              "voicings). A track that starts following has its notes transposed to the chords at once, and again by "
+	              "Cubase whenever the chords change (the stored MIDI changes, not only playback). Switching between modes "
+	              "recomputes the notes from the ones the track had when it started following (to or from voicings and "
+	              "single_voice the track starts again from its current notes, an undo step); off keeps the notes as they "
+	              "are. Refused when the chord track has no chords. dry_run: each track's setting now and what would happen. "
+	              "Every setting is read back (verified); notes_changed counts the notes Cubase moved. get_chords_and_keys "
+	              "lists the tracks that follow. The setting is not in Cubase's undo history: undo_steps covers the "
+	              "transposition when a track starts following, and the recovery switches the setting back.",
+	              obj ({{"tracks", {{"type", "array"},
+	                                {"items", obj ({{"track", kTrack},
+	                                                {"mode", oneOf ({"off", "chords", "scales", "root_notes", "chords_and_scales", "voicings", "single_voice"},
+	                                                                "Follow Chord Track mode")},
+	                                                {"voice", oneOf ({"soprano", "alto", "tenor", "bass"}, "For single_voice: the voice to follow")}},
+	                                               {"track", "mode"})}}},
+	                    {"dry_run", boolean ("Preview only")}},
+	                   {"tracks"}),
+	              {false, true, false},
+	              [] (const json& a) { return followChordTrackTool (a); }});
 
 	// --- MIDI editing --------------------------------------------------
 	t.push_back ({"create_part",
@@ -8441,7 +8642,7 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "write_arranger", "write_arranger_chain", "write_automation",
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation",
 	      "automation_gesture", "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
@@ -8452,7 +8653,10 @@ static const std::vector<Feature>& features ()
 	      "PlayOrder::removeEntry", "MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand",
 	      "MPlayOrderChangeActiveListCommand::size", "MPlayOrderList::name", "CmLinkedList::at", "MPlayRangeTrackEvent::chains",
 	      "MPlayRangeTrackEvent::activeChain", "MPlayRangeListItem::event", "MPlayRangeListItem::repeats", "MPlayRangeListItem::fraction",
-	      "ArrangerImpl::activate", "MEvent::controller", "IValue2::getInt"},
+	      "ArrangerImpl::activate", "MEvent::controller", "IValue2::getInt", "MEvent::controllerCreate",
+	      "PChordTrackAtrributesController::setFollow", "MProject::undoManager", "PTrackController::chordTrackSettings",
+	      "PChordTrackAtrributesController::follower", "PChordTrackParam::voice", "PChordTrackParam::flags", "PChordTrackParam::mode",
+	      "MTrackEvent::chordTrackParam", "GActionNode::previous", "GUndoManager::current"},
 	     [] { timeMap (); }},
 	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
@@ -9324,6 +9528,31 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      addRestore (rec, restoreCall ("locators", {{"left", std::to_string (b.value ("left_locator_time", 0.0)) + "s"},
 		                                                 {"right", std::to_string (b.value ("right_locator_time", 0.0)) + "s"}}));
+	      }}},
+	    {"follow_chord_track", // the transposition when a track starts following is an undo step; the setting is not
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (out.value ("dry_run", false))
+		      {
+			      rec = nullptr;
+			      return;
+		      }
+		      if (!out.contains ("previous"))
+			      return;
+		      json call = restoreCall ("follow_chord_track", {{"tracks", out["previous"]}});
+		      if (rec.value ("kind", "") == "undo" || rec.value ("undo_steps", 0) > 0)
+		      { // a track that still follows when its transposition is undone gets the notes from Cubase's follow reference
+			      // again (after a restart that is the transposed notes): switch it off first, so the undo restores them
+			      json off = json::array ();
+			      for (auto& t : out.value ("tracks", json::array ()))
+				      if (t.value ("undo_steps", 0) > 0)
+					      off.push_back ({{"track", t.value ("track_id", "")}, {"mode", "off"}});
+			      if (!off.empty ())
+				      rec["before_undo"] = json::array ({restoreCall ("follow_chord_track", {{"tracks", off}})});
+			      rec["after_undo"] = json::array ({call});
+		      }
+		      else
+			      addRestore (rec, call);
 	      }}},
 	    {"write_arranger_chain", // the chain edits are undo steps; arranger mode is not in the undo history
 	     {nullptr,
@@ -10655,7 +10884,21 @@ static json revertChanges (const json& a)
 				++e;
 			}
 			std::string why;
-			if (P::undoStepsRecorded () != stepsAtStart)
+			try
+			{ // what has to change before Cubase's undo can restore (a track that follows the chord track: off first)
+				for (size_t m = k; m < e; ++m)
+					if (isUndo (plan[m]))
+						for (auto& c : plan[m].rec->recovery.value ("before_undo", json::array ()))
+							runDirect (c["tool"], c["arguments"]);
+			}
+			catch (const std::exception& ex)
+			{
+				why = std::string ("preparing the undo failed: ") + ex.what ();
+			}
+			if (!why.empty ())
+			{ // keep that reason
+			}
+			else if (P::undoStepsRecorded () != stepsAtStart)
 				why = "reverting put steps of its own into Cubase's undo history; undoing now would take those back";
 			else if (!i.rec->fpAfter.empty () && P::fingerprint (tm) != i.rec->fpAfter)
 				why = "the project is not as this change left it (" + whyNotUndo + ")";
@@ -10681,23 +10924,63 @@ static json revertChanges (const json& a)
 				if (why.empty () && undone < steps)
 					why = "Cubase undid only " + std::to_string (undone) + " of " + std::to_string (steps) + " steps";
 			}
+			// what the undo history does not hold (automation read, follow settings), newest change first. A call whose
+			// arguments list "tracks" by "track" is merged with the same tool's other calls, the oldest value of each
+			// track winning, so no track passes through a newer state on its way back (a track that starts following
+			// again would be transposed)
+			std::map<size_t, std::string> afterUndoFailed;
+			if (why.empty ())
+			{
+				std::vector<std::pair<size_t, json>> calls;
+				std::map<std::string, size_t> merged; // tool -> index in calls
+				for (size_t m = k; m < e; ++m)
+					if (isUndo (plan[m]))
+						for (auto& c : plan[m].rec->recovery.value ("after_undo", json::array ()))
+						{
+							const std::string tool = c.value ("tool", "");
+							const json& a = c.value ("arguments", json::object ());
+							bool byTrack = a.size () == 1 && a.contains ("tracks") && a["tracks"].is_array () &&
+							               std::all_of (a["tracks"].begin (), a["tracks"].end (), [] (const json& x) { return x.is_object () && x.contains ("track"); });
+							auto it = merged.find (tool);
+							if (!byTrack || it == merged.end ())
+							{
+								if (byTrack)
+									merged[tool] = calls.size ();
+								calls.push_back ({m, c});
+								continue;
+							}
+							json& into = calls[it->second].second["arguments"]["tracks"];
+							for (auto& x : a["tracks"])
+							{
+								auto same = std::find_if (into.begin (), into.end (), [&] (const json& y) { return y["track"] == x["track"]; });
+								if (same != into.end ())
+									*same = x; // older wins
+								else
+									into.push_back (x);
+							}
+						}
+				for (auto& [m, c] : calls)
+					try
+					{
+						runDirect (c["tool"], c["arguments"]);
+					}
+					catch (const std::exception& ex)
+					{
+						afterUndoFailed[m] = ex.what ();
+					}
+			}
 			for (size_t m = k; m < e; ++m)
 				if (isUndo (plan[m]))
 				{
 					if (why.empty ())
 					{
 						plan[m].status = "done";
-						try
-						{ // what the undo history does not hold (automation read)
-							for (auto& c : plan[m].rec->recovery.value ("after_undo", json::array ()))
-								runDirect (c["tool"], c["arguments"]);
-							for (auto& c : plan[m].rec->recovery.value ("after_revert", json::array ()))
-								afterRevert.push_back ({m, c});
-						}
-						catch (const std::exception& ex)
+						for (auto& c : plan[m].rec->recovery.value ("after_revert", json::array ()))
+							afterRevert.push_back ({m, c});
+						if (afterUndoFailed.count (m))
 						{
 							plan[m].status = "failed";
-							plan[m].why = std::string ("undone, but: ") + ex.what ();
+							plan[m].why = "undone, but: " + afterUndoFailed[m];
 						}
 						if (plan[m].status == "done")
 							++done;
@@ -11357,7 +11640,8 @@ const char* instructions ()
 	       "project_overview (\"trk_...\"), its 1-based index or its exact name. Note starts and lengths are in beats "
 	       "(quarter notes); pitches are MIDI numbers or names with C3 = 60. Ids (trk_, prt_, note_) stay valid while the "
 	       "objects exist; re-read after undo. Every result of a change carries 'recovery': kind 'undo' = only steps in "
-	       "Cubase's undo history (undo with steps = undo_steps takes it back); 'restore' = not in the undo history (mixer, "
+	       "Cubase's undo history (undo with steps = undo_steps takes it back; run the calls in 'before_undo' first and "
+	       "those in 'after_undo' after it when there are any); 'restore' = not in the undo history (mixer, "
 	       "effects, sends, EQ): run the calls in 'restore' to put the old values back; 'lost' = the settings listed in "
 	       "'lost' cannot be reconstructed; 'unchanged'; 'unknown'. Tools refuse to throw settings away (replacing a "
 	       "plug-in or instrument) unless the call passes discard: true. For a request with several edits, call "

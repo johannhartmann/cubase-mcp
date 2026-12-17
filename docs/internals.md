@@ -456,6 +456,11 @@ after the set's last change and the content fingerprint matches; otherwise it de
 live: a change set, then Undo and Redo from Cubase's Edit menu: the plan switches from "undo (2 steps)" to "delete
 the notes it wrote".
 
+Counting a change's steps from the history itself: `GUndoManager` +0x78 is the current `GActionNode` (it moves back
+on undo and forward on redo), `GActionNode` +0x10 the previous one. `follow_chord_track` notes the current node
+before the change and walks back from the new one to it (at most 64 nodes); Cubase transposes a following track in
+steps of its own that no tool call returns. The pointer is only compared, never followed after the walk.
+
 Exact restores: the recovery reads mixer, send, EQ and plug-in values unrounded (internal `_exact`, not in the
 schemas; EQ bands carry `_normalized` freq/gain/q, applied after the shown numbers), so a restore sets the very value.
 

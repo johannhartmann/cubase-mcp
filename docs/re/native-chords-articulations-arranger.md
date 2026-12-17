@@ -2,7 +2,8 @@
 
 Status (2026-12-17, Cubase 16.0.5.174 arm64):
 - **#67 chord events: verified live** — `write_chords` writes native chord events; see "Results: chord track" below.
-  Follow Chord Track modes are not readable or settable yet (blocker below).
+  Follow Chord Track modes: verified live — `follow_chord_track` reads and sets them; see "Results: Follow Chord
+  Track". Key and scale events are still not written.
 - **#69 arranger: verified live** — `get_arranger` and `write_arranger` read, create and delete native arranger
   events; `write_arranger_chain` creates, edits, renames, deletes and switches chains and arranger mode; `export_mix
   arranger_chain` renders a chain. See "Results: arranger" and "Results: arranger chains".
@@ -103,17 +104,48 @@ Checked in the live suite:
 - undo of the replace and of the whole write, including the chord track.
 
 **Not done:**
-- **Follow Chord Track modes.** `IChordTrackFollower` slot 3 on a MIDI track returns its `PChordTrackParam` (attribute
-  'CTPi', 0x88 bytes, created on first access). The field that matters is a u16 at +0x70, whose bit 2 gates following
-  (slot 4). There are also a u16 at +0xc and +0xe, a byte at +0x72 and a voicing object at +0x50. The meaning of each
-  value could not be mapped. The Inspector's chord section and the part menu that switch the mode can only be
-  reached through a context menu, which needs full-screen control. A write path with undo was not found:
-  `MChordTrackFollowCommand` transposes chord events and does not switch modes. No tool reads or sets the mode
-  until both are verified. A track that follows the chord track is therefore not detected.
 - **Key and scale events** (`MScaleEvent`, host class #202) are not written.
-- **What a follow changes.** Whether displayed MIDI, played MIDI or both change when a track follows depends on
-  the mode. It stays open together with the modes. Revoicing (#53) works on the notes themselves and is not
-  affected.
+
+## Results: Follow Chord Track (#67), verified live 2026-12-17
+
+Procedure: `python3 tests/live_test.py --only=import_audio,chords,chord_follow` in an empty scratch project.
+
+**Where the setting lives.** The track's controller (`MEvent::controllerCreate` 0x1008aa3b0 on the track, +1
+reference) holds at +0xe0 a `PChordTrackAtrributesController` (sic; vtable 0x103e97fe0, string
+"chordtracksettings"). Its +0x28 is the track's `IChordTrackFollower`. The setting itself is the track's
+`PChordTrackParam` at track +0x180 (null until the first use): mode int16 at +0xc, voice int16 at +0xe, flags u16 at
++0x70 with bit 2 = following.
+
+**Mode numbers** (menu jump table 0x103828c80 plus the order of the Inspector menu, which is the order in the
+manual): 0 off, 1 chords, 2 scales, 3 root notes, 4 chords and scales, 5 voicings, 6 single voice. Voices for single
+voice: 0 soprano, 1 alto, 2 tenor, 3 bass. Root notes against chords and the four voices were checked by the notes.
+
+**How it is set.** `PChordTrackAtrributesController::setFollow` 0x1005b378c (this, mode, voice, how) with how 0, the
+path Cubase's chord pads use to assign voices: no dialog, the track follows at once. How 2 goes through a preference
+dialog and is not used.
+
+**What a follow changes** (checked by reading the notes back):
+- Off to a mode: Cubase transposes the stored notes (the displayed MIDI changes) in one undo step, none if no note
+  changes. The setting itself is not in the undo history: undo takes the notes back, the track keeps following.
+- A mode to off: the notes stay as they are, no undo step.
+- One mode to another: the notes are computed again from the reference Cubase took when following started, no undo
+  step. Root notes and chords switch back and forth exactly.
+- Voicings and single voice keep state of their own: switching to or from them and back is not exact (an octave off).
+  cubase-mcp therefore switches off and on again for those transitions (`restarted`). That is one undo step, and undo
+  plus the previous mode gives the notes exactly.
+- Off and on again takes the current notes as the new reference. A track that still follows when its transposition
+  is undone can get the transposed notes back from that reference, so the recovery switches it off first
+  (`before_undo`), undoes, and sets the previous mode (`after_undo`). `revert_changes` does the same and merges the
+  mode restores of a set per track, the oldest value winning, so no track starts following again on the way back.
+- A chord change moves the notes of a track that follows (Am to D: A3 to D3); one undo takes back both.
+
+**Undo steps** are counted from Cubase's own history: `MProject::undoManager` 0x1008c7fd4 gives the `GUndoManager`,
+its +0x78 is the current node (moves back on undo), `GActionNode` +0x10 the previous one (anchor: the undo function
+0x102beceb4). The tool waits until the history and the notes settle before it counts.
+
+**Revoicing (#53).** `create_variations` refuses to revoice a track that follows the chord track: Cubase rewrites
+its notes whenever the chords change, which would undo or double the revoice. `get_chords_and_keys` lists the
+following tracks (`followers`).
 
 ## Results: arranger (#69), verified live 2026-12-17
 

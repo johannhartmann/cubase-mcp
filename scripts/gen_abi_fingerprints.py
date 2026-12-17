@@ -182,6 +182,14 @@ FUNCTIONS = [
     ("VstPresetDropTarget::applyInstrument", 0x101750cbc),
     # the drop of an effect preset onto a track: ({track, slot, medium}) -> first free insert slot of its channel
     ("VstPresetDropTarget::applyEffect", 0x1017401c8),
+    # Follow Chord Track (issue #67). The track's controller, created when missing (+1 reference): the chord pads'
+    # "assign voices" loop calls it for every track before it looks up "chordtracksettings"
+    ("MEvent::controllerCreate", 0x1008aa3b0),
+    # PChordTrackAtrributesController::setFollow (this, int16 mode 0..6, int16 voice, int how): the Inspector's
+    # Follow Chord Track setting for one track; how 0 follows at once (no dialog), as the chord pads call it
+    ("PChordTrackAtrributesController::setFollow", 0x1005b378c),
+    # the project's undo manager (GUndoManager), a getter: ldr x8, [x0, #0x178]; ldr x0, [x8, #0xd0]; ret
+    ("MProject::undoManager", 0x1008c7fd4),
 ]
 
 FUNCTION_VIAS = [
@@ -248,6 +256,20 @@ FIELDS = [
     # sizeof (MMacroCommand): mov w0, #0x48; bl operator new; mov x19, x0; bl MMacroCommand::MMacroCommand.
     # Hundreds of places allocate it this way; all of them must agree on the size (consensus).
     ("MMacroCommand::size", 0x10006a134, 0, 4, 0x48),
+    # Follow Chord Track (issue #67). The track controller's lookup ("chordtracksettings"): ldr x8, [x19, #0xe0]
+    # gives its PChordTrackAtrributesController
+    ("PTrackController::chordTrackSettings", 0x100ed157c, 12, 20, 0xe0),
+    # setFollow: ldr x0, [x0, #0x28] (the track's IChordTrackFollower); strh w22, [x0, #0xe] (the single voice)
+    ("PChordTrackAtrributesController::follower", 0x1005b378c, 5, 16, 0x28),
+    ("PChordTrackParam::voice", 0x1005b378c, 18, 24, 0xe),
+    # the apply step of a follow change: ldrh w8, [x0, #0x70]; orr #4 (following); strh w22, [x0, #0xc] (the mode)
+    ("PChordTrackParam::flags", 0x1005b2a6c, 45, 60, 0x70),
+    ("PChordTrackParam::mode", 0x1005b2a6c, 52, 60, 0xc),
+    # the track's chord track parameters getter: ldr x20, [x0, #0x180] (null until Cubase made them)
+    ("MTrackEvent::chordTrackParam", 0x100fe4b48, 3, 8, 0x180),
+    # GUndoManager's undo of a node: ldr x22, [x21, #0x10] (the node before); ldr x8, [x19, #0x78] (current node)
+    ("GActionNode::previous", 0x102beceb4, 7, 18, 0x10),
+    ("GUndoManager::current", 0x102beceb4, 12, 18, 0x78),
 ]
 
 # Field patterns whose bl at a word must call code matching a function pattern (id, word, callee id),

@@ -7645,4 +7645,155 @@ uint32_t releaseIdentity (FUnknown* ident)
 	return left;
 }
 
+//------------------------------------------------------------------------
+// Follow Chord Track (issue #67)
+//------------------------------------------------------------------------
+namespace {
+
+/** A track's Follow Chord Track setting, read without creating anything: Cubase makes the parameters on first use */
+struct Follow
+{
+	int mode = 0; // 0 off, Cubase's numbers 1..6
+	int voice = 0;
+};
+
+Follow followOf (void* trackTop)
+{
+	Follow f;
+	void* p = fieldOf<void*> (trackTop, "MTrackEvent::chordTrackParam");
+	if (!p)
+		return f;
+	if (fieldOf<uint16> (p, "PChordTrackParam::flags") & 4)
+	{
+		f.mode = fieldOf<int16> (p, "PChordTrackParam::mode");
+		f.voice = fieldOf<int16> (p, "PChordTrackParam::voice");
+	}
+	return f;
+}
+
+/** Cubase's undo history: the node of the newest step that is done (it moves back on undo) */
+void* undoCurrent (void* trackTop)
+{
+	using ProjectOf = void* (*) (void*);
+	using UndoManager = void* (*) (void*);
+	void* project = ((ProjectOf)Abi::function ("projectOf(MTrackEvent)")) (trackTop);
+	void* mgr = project ? ((UndoManager)Abi::function ("MProject::undoManager")) (project) : nullptr;
+	if (!mgr)
+		throw std::runtime_error ("internal: the project's undo history was not found");
+	return fieldOf<void*> (mgr, "GUndoManager::current");
+}
+
+/** steps Cubase added to the history since 'before' (walked back from the current node; -1 if it is not found) */
+int undoStepsSince (void* trackTop, void* before)
+{
+	void* n = undoCurrent (trackTop);
+	for (int k = 0; k <= 64; ++k)
+	{
+		if (n == before)
+			return k;
+		if (!n)
+			break;
+		n = fieldOf<void*> (n, "GActionNode::previous");
+	}
+	return -1;
+}
+
+} // namespace
+
+json chordFollowers ()
+{
+	return run ([&] {
+		Session s;
+		json out = json::array ();
+		for (auto t : s.tracks ())
+		{
+			if (t->type != "midi" && t->type != "instrument")
+				continue;
+			Follow f = followOf (objectTop (t->po));
+			if (f.mode)
+				out.push_back ({{"track", Session::name (t->po)}, {"track_id", idOf ("trk_", t->po)}, {"mode", f.mode}, {"voice", f.voice}});
+		}
+		return json {{"followers", out}};
+	});
+}
+
+json chordFollow (const json& track)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (track);
+		requireMidiTrack (t);
+		Follow f = followOf (objectTop (t.po));
+		return json {{"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}, {"mode", f.mode}, {"voice", f.voice}};
+	});
+}
+
+json undoStepsSinceMark (const json& track, const std::string& mark)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (track);
+		void* before = (void*)(uintptr_t)std::stoull (mark, nullptr, 16); // compared, never followed
+		return json {{"steps", undoStepsSince (objectTop (t.po), before)}};
+	});
+}
+
+void countUndoSteps (int n)
+{
+	if (n > 0)
+		gUndoSteps += n;
+}
+
+json setChordFollow (const json& args)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		requireMidiTrack (t);
+		const int mode = args.value ("mode", -1), voice = args.value ("voice", 0);
+		if (mode < 0 || mode > 6 || voice < 0 || voice > 3)
+			throw std::runtime_error ("internal: follow mode 0..6, voice 0..3");
+		void* top = objectTop (t.po);
+		if (!Introspect::subobject (top, "Steinberg::IChordTrackFollower"))
+			throw std::runtime_error ("track '" + Session::name (t.po) + "' cannot follow the chord track");
+		Follow before = followOf (top);
+
+		// the track's Inspector setting, as Cubase's chord pads reach it: controller -> "chordtracksettings"
+		using Create = void* (*) (void*);
+		auto ctl = (FUnknown*)((Create)Abi::function ("MEvent::controllerCreate")) (top);
+		if (!ctl)
+			throw std::runtime_error ("internal: the track has no controller");
+		struct Release
+		{
+			FUnknown* o;
+			~Release () { o->release (); }
+		} keep {ctl};
+		void* settings = fieldOf<void*> (ctl, "PTrackController::chordTrackSettings");
+		if (!settings || Introspect::className (settings).find ("PChordTrackAtrributesController") == std::string::npos)
+			throw std::runtime_error ("internal: the track's chord track settings were not found");
+		void* follower = fieldOf<void*> (settings, "PChordTrackAtrributesController::follower");
+		if (follower != Introspect::subobject (top, "Steinberg::IChordTrackFollower"))
+			throw std::runtime_error ("internal: the chord track settings belong to another track");
+
+		void* history = undoCurrent (top);
+		using SetFollow = void (*) (void*, int16, int16, int32);
+		auto setFollow = (SetFollow)Abi::function ("PChordTrackAtrributesController::setFollow");
+		// Voicings and single voice keep state of their own: switching to or from them while the track follows is not
+		// undone exactly by switching back. Stopping first makes Cubase start again from the current notes, which is an
+		// undo step: undo gives exactly these notes, and the previous mode then leaves them as they are.
+		const bool restart = before.mode && mode && (before.mode >= 5 || mode >= 5);
+		if (restart)
+			setFollow (settings, 0, 0, 0);
+		setFollow (settings, (int16)mode, (int16)voice, 0);
+		Follow f = followOf (top);
+		return json {{"track", Session::name (t.po)},
+		             {"track_id", idOf ("trk_", t.po)},
+		             {"previous", {{"mode", before.mode}, {"voice", before.voice}}},
+		             {"mode", f.mode},
+		             {"voice", f.voice},
+		             {"restarted", restart},
+		             {"undo_mark", idOf ("", history)}};
+	});
+}
+
 } // namespace CubaseMcp::ProjectApi

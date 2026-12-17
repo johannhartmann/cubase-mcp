@@ -50,7 +50,17 @@ checkout: README, Quick start).
   - Every chord is read back with Cubase's own name (`verified`).
   - `get_chords_and_keys` gives chord ids. The chord track is type `chord` in `project_overview`.
   - The authored-chord reader of revoicing decodes Cubase's chord structure correctly.
-  - Follow Chord Track modes are not read or set yet (docs/re/native-chords-articulations-arranger.md).
+- `follow_chord_track` (#67): reads and sets a MIDI track's Follow Chord Track mode (off, chords, scales, root notes,
+  chords and scales, voicings, single voice with a voice), as Cubase's chord pads do, with a dry run.
+  - Cubase transposes the stored notes when a track starts following (an undo step, counted from Cubase's own
+    history). Switching modes recomputes them without an undo step; off keeps them as they are.
+  - Switching to or from voicings and single voice restarts following (one undo step), because Cubase keeps voicing
+    state of its own and switching back would not be exact.
+  - The setting is not in Cubase's undo history: the recovery switches tracks off before the undo (`before_undo`,
+    new) and sets the previous mode after it. `revert_changes` runs `before_undo` and merges the mode restores of a
+    set per track, so the notes come back exactly.
+  - `get_chords_and_keys` lists the tracks that follow (`followers`). Revoicing (`create_variations`) refuses a track
+    that follows, since Cubase rewrites its notes when the chords change (#53).
 - `get_arranger` and `write_arranger` (#69): native arranger sections on Cubase's arranger track. Before this, they
   could not be created.
   - Sections are added from explicit ranges or from every cycle marker (`from_markers`), or deleted, in one undo

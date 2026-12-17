@@ -4,7 +4,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 
 ## Server instructions
 
-> cubase-mcp edits the project that is open in Cubase, live. Typical loop: project_summary (project_overview in small projects) -> read with get_notes -> change with write_notes / edit_notes / edit_time -> export_mix or analyze_audio the section -> take it back (see recovery) if it is worse. When the user says "this", "these notes" or "here", read get_selection and pass the ids it returns. Formats used by all tools: a position is a bar number (1 = project start, 9.5 = middle of bar 9), "bar.beat.sixteenth.tick" ("5.3.1.0", 120 ticks per sixteenth), seconds ("12.5s") or a marker ("marker:Chorus" = its start, "marker:Chorus@end" = the end of a cycle marker). A track is its id from project_overview ("trk_..."), its 1-based index or its exact name. Note starts and lengths are in beats (quarter notes); pitches are MIDI numbers or names with C3 = 60. Ids (trk_, prt_, note_) stay valid while the objects exist; re-read after undo. Every result of a change carries 'recovery': kind 'undo' = only steps in Cubase's undo history (undo with steps = undo_steps takes it back); 'restore' = not in the undo history (mixer, effects, sends, EQ): run the calls in 'restore' to put the old values back; 'lost' = the settings listed in 'lost' cannot be reconstructed; 'unchanged'; 'unknown'. Tools refuse to throw settings away (replacing a plug-in or instrument) unless the call passes discard: true. For a request with several edits, call begin_changes with the user's words first and end_changes after; revert_changes takes a set back with Cubase's undo only if nothing else happened in between, otherwise selectively, which can be partial and can delete what the user edited inside the set's own notes or tracks: show the user the plan first. A refusal that names the access mode is the user's decision: tell them, do not work around it. The user works in Cubase too: a result's since_your_last_call lists what happened that you did not do (edits by hand, another project opened, a new selection, another client's change); re-read what it names before you change it again. When the user wants to do something in Cubase first, wait_for_event waits for it.
+> cubase-mcp edits the project that is open in Cubase, live. Typical loop: project_summary (project_overview in small projects) -> read with get_notes -> change with write_notes / edit_notes / edit_time -> export_mix or analyze_audio the section -> take it back (see recovery) if it is worse. When the user says "this", "these notes" or "here", read get_selection and pass the ids it returns. Formats used by all tools: a position is a bar number (1 = project start, 9.5 = middle of bar 9), "bar.beat.sixteenth.tick" ("5.3.1.0", 120 ticks per sixteenth), seconds ("12.5s") or a marker ("marker:Chorus" = its start, "marker:Chorus@end" = the end of a cycle marker). A track is its id from project_overview ("trk_..."), its 1-based index or its exact name. Note starts and lengths are in beats (quarter notes); pitches are MIDI numbers or names with C3 = 60. Ids (trk_, prt_, note_) stay valid while the objects exist; re-read after undo. Every result of a change carries 'recovery': kind 'undo' = only steps in Cubase's undo history (undo with steps = undo_steps takes it back; run the calls in 'before_undo' first and those in 'after_undo' after it when there are any); 'restore' = not in the undo history (mixer, effects, sends, EQ): run the calls in 'restore' to put the old values back; 'lost' = the settings listed in 'lost' cannot be reconstructed; 'unchanged'; 'unknown'. Tools refuse to throw settings away (replacing a plug-in or instrument) unless the call passes discard: true. For a request with several edits, call begin_changes with the user's words first and end_changes after; revert_changes takes a set back with Cubase's undo only if nothing else happened in between, otherwise selectively, which can be partial and can delete what the user edited inside the set's own notes or tracks: show the user the plan first. A refusal that names the access mode is the user's decision: tell them, do not work around it. The user works in Cubase too: a result's since_your_last_call lists what happened that you did not do (edits by hand, another project opened, a new selection, another client's change); re-read what it names before you change it again. When the user wants to do something in Cubase first, wait_for_event waits for it.
 
 ## Conventions
 
@@ -32,6 +32,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`write_arranger`](#write_arranger) | Add or delete arranger sections | destructive |
 | [`write_arranger_chain`](#write_arranger_chain) | Build, edit and switch arranger chains | destructive |
 | [`write_chords`](#write_chords) | Write chords on the chord track | destructive |
+| [`follow_chord_track`](#follow_chord_track) | Make tracks follow the chord track | destructive |
 | [`create_part`](#create_part) | Create an empty MIDI part |  |
 | [`write_notes`](#write_notes) | Write MIDI notes | destructive |
 | [`edit_notes`](#edit_notes) | Edit or delete MIDI notes | destructive |
@@ -139,7 +140,7 @@ MIDI notes of a track, optionally only those starting in [from, to). Per note: i
 
 **Read chord and key tracks**
 
-Events of the chord track and the key signature track, optionally in [from, to).
+Events of the chord track and the key signature track, optionally in [from, to), and the MIDI and instrument tracks that follow the chord track (followers: track, mode, voice; follow_chord_track sets it).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -209,6 +210,20 @@ Put chords on Cubase's chord track as native chord events, in one undo step: cho
 | `mode` | `add` \| `replace` |  | default add |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
+
+## follow_chord_track
+
+**Make tracks follow the chord track**
+
+Cubase's Follow Chord Track setting of MIDI and instrument tracks (the Inspector's chord track section): tracks [{track, mode, voice}] with mode off, chords, scales, root_notes (e.g. a bass on the roots), chords_and_scales, voicings or single_voice (voice soprano, alto, tenor or bass of the chord track's voicings). A track that starts following has its notes transposed to the chords at once, and again by Cubase whenever the chords change (the stored MIDI changes, not only playback). Switching between modes recomputes the notes from the ones the track had when it started following (to or from voicings and single_voice the track starts again from its current notes, an undo step); off keeps the notes as they are. Refused when the chord track has no chords. dry_run: each track's setting now and what would happen. Every setting is read back (verified); notes_changed counts the notes Cubase moved. get_chords_and_keys lists the tracks that follow. The setting is not in Cubase's undo history: undo_steps covers the transposition when a track starts following, and the recovery switches the setting back.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `dry_run` | boolean |  | Preview only |
+| `tracks` | array of objects | yes |  |
+| `tracks[].mode` | `off` \| `chords` \| `scales` \| `root_notes` \| `chords_and_scales` \| `voicings` \| `single_voice` | yes | Follow Chord Track mode |
+| `tracks[].track` | string or integer | yes | Track id, index or name |
+| `tracks[].voice` | `soprano` \| `alto` \| `tenor` \| `bass` |  | For single_voice: the voice to follow |
 
 ## create_part
 

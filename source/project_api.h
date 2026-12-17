@@ -135,6 +135,19 @@ nlohmann::json writeArrangerSections (const nlohmann::json& args);
  *  arranger_mode, through the arranger editor's own operations (one undo step each: undo_steps). The tool resolves and
  *  checks everything first; arrangerSections() also lists the chains, the active chain and arranger_mode. */
 nlohmann::json writeArrangerChain (const nlohmann::json& args);
+/** Follow Chord Track (issue #67), Cubase's mode numbers: 0 off, 1 chords, 2 scales, 3 root notes, 4 chords and scales,
+ *  5 voicings, 6 single voice (voice 0..3 soprano, alto, tenor, bass). chordFollowers: every MIDI/instrument track that
+ *  follows ({followers}); chordFollow: one track's setting; both only read (nothing is created). setChordFollow ({track,
+ *  mode, voice}) changes the Inspector setting as Cubase's chord pads do; Cubase transposes the notes when a track
+ *  starts following (an undo step of Cubase's own; the setting itself is not in the history) and when it changes modes
+ *  (recomputed from its reference notes, no undo step). Off keeps the notes as they are. */
+nlohmann::json chordFollowers ();
+nlohmann::json chordFollow (const nlohmann::json& track);
+nlohmann::json setChordFollow (const nlohmann::json& args); // returns undo_mark: Cubase's history before the change
+/** steps Cubase's history gained since an undo_mark (-1: the mark is not behind the current step); countUndoSteps adds
+ *  steps Cubase made on its own for a call to this extension's count */
+nlohmann::json undoStepsSinceMark (const nlohmann::json& track, const std::string& mark);
+void countUndoSteps (int n);
 /** remove chord events by id and add new ones ({t, key, bass, structure}) in one undo step; creates the chord track */
 nlohmann::json writeChords (const nlohmann::json& args);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */
