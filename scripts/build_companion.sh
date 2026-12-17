@@ -5,6 +5,7 @@
 # Builds the optional menu bar companion with swiftc alone (the Command Line Tools are enough; no Xcode project):
 #   <build>/companion/Cubase MCP.app          the app (ad-hoc signed; package_release.sh signs it for release)
 #   <build>/companion/companion-core-test     tests of everything that needs no screen
+#   <build>/companion/companion-player-test   the Auditions player, silent (needs an audio output; not in CI)
 #
 #   scripts/build_companion.sh [build-dir]
 set -euo pipefail
@@ -24,6 +25,9 @@ swiftc "${FLAGS[@]}" -parse-as-library -module-name CompanionCore -emit-library 
 swiftc "${FLAGS[@]}" -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/companion-core-test" "$SRC"/companion-core-test/*.swift
 # against a running Cubase with an empty scratch project (not part of CI)
 swiftc "${FLAGS[@]}" -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/companion-live-test" "$ROOT/companion/Tests/companion_live_test.swift"
+# the Auditions player without a screen, silent; needs an audio output device (not part of CI)
+swiftc "${FLAGS[@]}" -parse-as-library -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/companion-player-test" \
+    "$ROOT/companion/Tests/companion_player_test.swift" "$SRC/CubaseMCPCompanion/TakesPlayer.swift" "$SRC/CubaseMCPCompanion/ABPlayer.swift"
 
 APP="$OUT/Cubase MCP.app"
 rm -rf "$APP"

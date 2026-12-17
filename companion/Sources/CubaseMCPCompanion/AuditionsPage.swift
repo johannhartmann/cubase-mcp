@@ -78,6 +78,10 @@ struct AuditionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("\(au.takes.count) takes\(au.blind ? ", blind" : "") · \(au.id)").bold()
+            if let p = au.passage {
+                Label(p, systemImage: "music.note.list").font(.callout).lineLimit(2).truncationMode(.middle)
+                    .help("What every take renders: project, tracks and range").accessibilityLabel("Passage: \(p)")
+            }
             Text(statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
             if au.blind && au.revealed && au.choice == nil {
                 Label("Your assistant revealed the takes already: this is no longer blind.", systemImage: "eye").font(.caption)

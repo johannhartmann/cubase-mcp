@@ -469,9 +469,11 @@ try:
     # --- issue #51: the companion's pick (audition-choices/<id>.json), reveal only after a choice -----------------
     picks = [render("3010-0", 2.0, tone(440, -9, 0)), render("3011-0", 2.0, tone(550, -9, 0)), render("3012-0", 2.0, tone(660, -9, 0))]
     err, text, au3 = tool("audition_takes", {"action": "prepare", "takes": [{"file": picks[0], "label": "original"},
-                                                                          {"file": picks[1], "label": "var 1", "candidate": "var_1"},
-                                                                          {"file": picks[2], "label": "var 2", "candidate": "var_2"}]})
+                                                                          {"file": picks[1], "label": "var 1", "candidate": "var_1", "proposal_revision": "rev_p1"},
+                                                                          {"file": picks[2], "label": "var 2", "candidate": "var_2", "proposal_revision": "rev_p1"}]})
     aid3 = au3.get("audition", "")
+    report(not any("proposal_revision" in t or "candidate" in t for t in au3.get("takes", [])),
+           "blind prepare: no candidate or proposal revision shown (the original would stand out)", json.dumps(au3.get("takes"))[:200])
     heard3 = au3.get("takes", [])
 
     def py_revision(path):  # the extension's fileRevision, as the companion computes it (renderRevision in Audition.swift)
@@ -486,6 +488,7 @@ try:
     err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aid3})
     report(err and "after the choice" in text, "a blind audition is not revealed before a choice", text[:200])
     err, text, s3 = tool("audition_takes", {"action": "status", "audition": aid3})
+    report(not err and not any("proposal_revision" in t for t in s3.get("takes", [])), "blind status: no proposal revision shown", text[:200])
     report(not err and s3["revealed"] is False and "choice" not in s3 and "Waiting for a choice" in s3.get("next", "") and
            "var 1" not in text, "status before the pick: waiting, still blind", text[:200])
     choices = os.path.join(support, "audition-choices")
@@ -511,6 +514,13 @@ try:
     cand = c3.get("candidate")
     report((cand is None and "not a create_variations candidate" in s3["next"]) or (cand and f"apply: {cand}" in s3["next"]),
            "the result tells how to keep the chosen take", s3.get("next", "")[:200])
+    revealed = s3.get("takes", [])
+    report(all((t.get("proposal_revision") == "rev_p1") == bool(t.get("candidate")) for t in revealed) and len(revealed) == 3 and
+           (("revision: rev_p1" in s3["next"]) if cand else c3.get("proposal_revision") is None),
+           "revealed takes carry the revision of their proposal; a chosen candidate gets the exact call to keep it (#51)",
+           json.dumps([[t.get("candidate"), t.get("proposal_revision")] for t in revealed]) + " " + s3.get("next", "")[:150])
+    err, text, _ = tool("audition_takes", {"action": "prepare", "takes": [{"file": picks[0], "proposal_revision": "rev_p1"}, picks[1]]})
+    report(err and "needs 'candidate'" in text, "a proposal revision without its candidate is refused", text[:160])
     report(sum(1 for v in s3.get("votes", []) if v["take"] == 2 and v["revision"] == chosen["revision"]) == 1,
            "the pick counts as a vote for the exact take heard", json.dumps(s3.get("votes"))[:200])
     write_choice({"take": 1, "revision": next(t["revision"] for t in heard3 if t["take"] == 1)})

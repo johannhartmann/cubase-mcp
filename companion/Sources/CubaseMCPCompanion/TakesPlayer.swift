@@ -34,15 +34,20 @@ final class TakesPlayer: ObservableObject {
     init() {
         // a device change (headphones in or out) stops the engine: reconnect and go on where it was
         configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                let was = self.playing
-                self.stop()
-                self.connect()
-                if was { self.play() }
-            }
+            Task { @MainActor in self?.deviceChanged() }
         }
     }
+
+    /** the output device changed (the engine stopped): reconnect and, if it was playing, go on where it was */
+    func deviceChanged() {
+        let was = playing
+        stop()
+        connect()
+        if was { play() }
+    }
+
+    /** companion-player-test only: play without sound */
+    func silenceOutput() { engine.mainMixerNode.outputVolume = 0 }
 
     /** loads every take of the audition; 'revisions' are the renders as they are now (a changed one is not played) */
     func load(_ au: Audition, revisions: [String: String], key: String) {

@@ -220,7 +220,11 @@ checkout: README, Quick start).
   arrows and space. Only letters and no waveform or metrics until the pick; a missing, unreadable, silent or
   re-rendered take is explained and a re-rendered one is not played. The pick (with an optional ranking and notes)
   is written to `audition-choices/<id>.json`, where `audition_takes` reads it against the exact revision heard;
-  only then the page shows which take was which (issue #51).
+  only then the page shows which take was which (issue #51). It shows the passage every take renders (project,
+  tracks and range, also for a kept audition after a restart). `companion-player-test` checks the player without
+  a screen and silent: takes on one clock, switching, and a device change that goes on where it was.
+- `audition_takes` binds a take to its proposal too (`proposal_revision` with `candidate`), hidden while blind; the
+  chosen candidate's result gives the exact `create_variations` apply call (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the
   compatibility and regression issue forms can be filled in when the extension does not load and `diagnostics`
   cannot run (issue #44).

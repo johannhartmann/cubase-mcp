@@ -116,6 +116,21 @@ public struct Audition: Codable, Identifiable, Equatable {
     public var choice: AuditionChoice?
     public var choicePending: Bool    // written by the companion, not yet read by the extension
     public var choiceRefused: String? // the extension did not accept the choice (why)
+    public var passage: String?       // what every take renders: project · tracks · range (nil: not known to be one passage)
+
+    /** "Song · Bass, Keys · 9.1.1.0 – 17.1.1.0" from audition_takes' passage; nil when it says nothing */
+    public static func passageText(_ p: JSON?) -> String? {
+        guard let p = p else { return nil }
+        var parts: [String] = []
+        if let name = (p["project"] as? JSON)?["name"] as? String, !name.isEmpty { parts.append(name) }
+        if let tracks = p["tracks"] as? [Any], !tracks.isEmpty {
+            parts.append(tracks.map { ($0 as? String) ?? (($0 as? JSON)?["name"] as? String) ?? "\($0)" }.joined(separator: ", "))
+        } else {
+            parts.append("the mix")
+        }
+        if let from = p["from"] as? String, let to = p["to"] as? String { parts.append("\(from) – \(to)") }
+        return parts.count > 1 ? parts.joined(separator: " · ") : nil
+    }
 
     /** from audition_takes prepare (or status) */
     public init(prepared r: JSON) throws {
@@ -133,6 +148,7 @@ public struct Audition: Codable, Identifiable, Equatable {
         }.sorted { $0.number < $1.number }
         levelNote = r["level_match"] as? String ?? ""
         notes = r["notes"] as? [String] ?? []
+        passage = Audition.passageText(r["passage"] as? JSON)
         votes = []
         current = takes.first?.number ?? 1
         choice = nil
@@ -162,6 +178,7 @@ public struct Audition: Codable, Identifiable, Equatable {
         }
         levelNote = r["level_note"] as? String ?? ""
         notes = r["notes"] as? [String] ?? []
+        passage = Audition.passageText(r["passage"] as? JSON)
         votes = (r["votes"] as? [JSON] ?? []).compactMap { v in
             guard let t = v["take"] as? Int else { return nil }
             return AuditionVote(take: t, revision: v["revision"] as? String ?? "", feedback: v["feedback"] as? String ?? "")

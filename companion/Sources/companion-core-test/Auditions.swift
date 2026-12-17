@@ -23,6 +23,19 @@ func runAuditionTests() async {
     check(mock.calls == ["audition_takes"] && au.takes.map(\.number) == [1, 2, 3] && au.takes.allSatisfy { $0.gainDb <= 0 },
           "audition: prepared through audition_takes, in the order heard, gains never above 0")
     check(au.displayName(2) == "B" && au.takes.allSatisfy { $0.label == nil }, "audition: blind shows neutral letters only")
+    // the passage every take renders (#51): project, tracks and range, shown above the player
+    let passage: JSON = ["project": ["id": "prj_1", "name": "Song"], "tracks": ["Bass", "Keys"], "from": "9.1.1.0", "to": "17.1.1.0"]
+    check(Audition.passageText(passage) == "Song · Bass, Keys · 9.1.1.0 – 17.1.1.0", "audition: the passage names project, tracks and range",
+          Audition.passageText(passage) ?? "nil")
+    check(Audition.passageText(["tracks": NSNull(), "from": "1.1.1.0", "to": "5.1.1.0"]) == "the mix · 1.1.1.0 – 5.1.1.0" &&
+          Audition.passageText(nil) == nil && Audition.passageText([:]) == nil,
+          "audition: a mix render is 'the mix'; no passage, no line")
+    var withPassage = prepared
+    withPassage["passage"] = passage
+    check((try? Audition(prepared: withPassage))?.passage == "Song · Bass, Keys · 9.1.1.0 – 17.1.1.0", "audition: prepare carries the passage")
+    let record: JSON = ["id": "aud_2", "takes": [["file": "/r/a.wav", "revision": "rv_a"], ["file": "/r/b.wav", "revision": "rv_b"]],
+                        "order": [1, 0], "passage": passage]
+    check((try? Audition(record: record))?.passage?.hasPrefix("Song") == true, "audition: a kept audition (auditions.json) carries the passage too")
     // keys: numbers choose, arrows step around, space plays
     au.current = 3
     check(au.key("2") == .select(2) && au.key("]") == .select(1) && au.key("[") == .select(2) && au.key(" ") == .playPause && au.key("7") == nil,

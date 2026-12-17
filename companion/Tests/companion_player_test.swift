@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Johann-Peter Hartmann
+// companion-player-test: the Auditions player (TakesPlayer) without a screen, silent. Needs an audio output device,
+// so it is not part of CI: scripts/build_companion.sh builds it, run <build>/companion/companion-player-test.
+// Checks (#51): three takes play on one clock; a device change (the engine stops and is reconnected) goes on where
+// it was; switching takes keeps the position.
+import AVFoundation
+import CompanionCore
+import Foundation
+
+var failures = 0
+func check(_ ok: Bool, _ name: String, _ detail: String = "") {
+    if !ok { failures += 1 }
+    print((ok ? "ok   " : "FAIL ") + name + (detail.isEmpty ? "" : ": " + detail))
+}
+
+func writeTone(_ url: URL, freq: Double, seconds: Double) throws {
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+    let n = AVAudioFrameCount(seconds * 48000)
+    let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n)!
+    b.frameLength = n
+    for c in 0..<2 {
+        for i in 0..<Int(n) { b.floatChannelData![c][i] = Float(0.2 * sin(2 * .pi * freq * Double(i) / 48000)) }
+    }
+    let f = try AVAudioFile(forWriting: url, settings: fmt.settings)
+    try f.write(from: b)
+}
+
+func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+@main
+struct PlayerTest {
+    @MainActor static func main() {
+        // no answer from the audio system (no output device, or a sandbox without access to it): say so, do not hang
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+            print("FAIL no answer from the audio system within 30 s: run it where an audio output is reachable (not in a sandbox)")
+            exit(2)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("companion-player-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var files: [String] = []
+        for (k, f) in [440.0, 550.0, 660.0].enumerated() {
+            let u = dir.appendingPathComponent("render-\(k).wav")
+            do { try writeTone(u, freq: f, seconds: 4) } catch { check(false, "fixture", "\(error)"); exit(1) }
+            files.append(u.path)
+        }
+        var revs: [String: String] = [:]
+        for f in files { revs[f] = renderRevision(f) }
+        let record: JSON = ["id": "aud_t", "blind": true, "order": [2, 0, 1], "gain_db": [0.0, 0.0, 0.0],
+                            "takes": files.map { ["file": $0, "revision": revs[$0]!] as JSON }]
+        guard let au = try? Audition(record: record) else { check(false, "audition from a record"); exit(1) }
+        let p = TakesPlayer()
+        p.load(au, revisions: revs, key: "k")
+        p.silenceOutput()
+        check(p.error == nil && p.length > 3.9 && p.unplayable.isEmpty, "three takes loaded on one clock", "\(p.error ?? "") length \(p.length)")
+        p.play()
+        spin(0.8)
+        let before = p.position
+        check(p.playing && before > 0.3, "playing: the position moves", "\(before)")
+        p.select(3)
+        spin(0.3)
+        check(p.current == 3 && p.position > before, "switching takes keeps the position", "\(before) -> \(p.position)")
+        let atChange = p.position
+        p.deviceChanged()
+        spin(0.6)
+        check(p.playing && p.error == nil && p.position >= atChange - 0.05 && p.position < atChange + 1.5 && p.current == 3,
+              "a device change reconnects and goes on where it was, with the same take", "\(atChange) -> \(p.position)")
+        p.stop()
+        let stopped = p.position
+        p.deviceChanged()
+        spin(0.3)
+        check(!p.playing && abs(p.position - stopped) < 0.01, "a device change while stopped does not start playback", "\(stopped) -> \(p.position)")
+        print("\(failures) failure(s)")
+        exit(failures == 0 ? 0 : 1)
+    }
+}

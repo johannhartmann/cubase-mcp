@@ -2032,6 +2032,7 @@ static json auditionChoiceOut (const json& rec)
 		out["notes"] = c["notes"];
 	const json& t = rec["takes"][(size_t)rec["order"][(size_t)(k - 1)].get<int> ()];
 	out["label"] = t["label"], out["candidate"] = t["candidate"], out["revision"] = t["revision"];
+	out["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
 	return out;
 }
 
@@ -2083,8 +2084,13 @@ static json auditionTakes (const json& a)
 			json m = renderMeta (file);
 			bool metaOk = m.is_object () && m.value ("revision", "") == rev;
 			ranges.push_back (metaOk ? json ({m["project"].is_object () ? m["project"].value ("id", "") : "", m["from_s"], m["to_s"], m["tracks"]}) : json ());
+			json propRev = t.is_object () && t.contains ("proposal_revision") ? t["proposal_revision"] : json (nullptr);
+			if (!propRev.is_null () && (!propRev.is_string () || !t.contains ("candidate")))
+				throw std::runtime_error ("take " + std::to_string (i + 1) + ": proposal_revision is the revision create_variations gave "
+				                          "with the candidate, so it needs 'candidate' too");
 			takes.push_back ({{"label", label},
 			                  {"candidate", t.is_object () && t.contains ("candidate") ? t["candidate"] : json (nullptr)},
+			                  {"proposal_revision", propRev},
 			                  {"file", file},
 			                  {"revision", rev},
 			                  {"metrics", {{"integrated_lufs", an["loudness"]["integrated_lufs"]},
@@ -2119,7 +2125,8 @@ static json auditionTakes (const json& a)
 			json& t = takes[(size_t)order[k]];
 			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"file", t["file"]}, {"revision", t["revision"]}, {"gain_db", matching.gainDb[k]}};
 			if (!blind)
-				h["label"] = t["label"], h["candidate"] = t["candidate"], h["metrics"] = t["metrics"];
+				h["label"] = t["label"], h["candidate"] = t["candidate"], h["metrics"] = t["metrics"],
+				h["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
 			heardList.push_back (h);
 		}
 		json rec = {{"id", "aud_" + hex64 (fnv64 (std::to_string (seed) + nowIso ())).substr (0, 10)},
@@ -2133,17 +2140,19 @@ static json auditionTakes (const json& a)
 		            {"level_note", matching.note},
 		            {"notes", notes},
 		            {"votes", json::array ()}};
+		if (sameRange && !ranges.empty ())
+		{ // the passage every take renders (issue #51): project, tracks and range, shown in the companion too
+			json m = renderMeta (takes[0]["file"].get<std::string> ());
+			rec["passage"] = {{"project", m.value ("project", json ())}, {"tracks", m.value ("tracks", json ())}, {"from", m.value ("from", json ())},
+			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
+		}
 		all.push_back (rec);
 		while (all.size () > kKeepAuditions)
 			all.erase (all.begin ());
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
-		if (sameRange && !ranges.empty ())
-		{ // the passage every take renders (issue #51): project, tracks and range, as positions when that project is open
-			json m = renderMeta (takes[0]["file"].get<std::string> ());
-			out["passage"] = {{"project", m.value ("project", json ())}, {"tracks", m.value ("tracks", json ())}, {"from", m.value ("from", json ())},
-			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
-		}
+		if (rec.contains ("passage"))
+			out["passage"] = rec["passage"];
 		out["how"] = std::string ("Play the takes looped over the same passage on one clock, each at its gain_db (never above 0 dB, so nothing clips that "
 		                          "did not), and switch at the current position. ") +
 		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
@@ -2214,7 +2223,8 @@ static json auditionTakes (const json& a)
 			std::string now = fileRevision (t["file"].get<std::string> ());
 			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"gain_db", rec["gain_db"][k]}, {"current", now == t["revision"]}};
 			if (open)
-				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"];
+				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"],
+				h["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
 			int votes = 0, outdated = 0;
 			for (auto& v : rec["votes"])
 				if (v["take"] == (int)k + 1)
@@ -2236,9 +2246,12 @@ static json auditionTakes (const json& a)
 			std::string what = "The musician chose take " + std::to_string (c["take"].get<int> ()) + " (" + c["letter"].get<std::string> () + ") in " +
 			                   (c["by"] == "companion" || c["by"].get<std::string> ().find ("ompanion") != std::string::npos ? "the companion's player" : c["by"].get<std::string> ()) +
 			                   ": \"" + c["label"].get<std::string> () + "\"" + (rec.value ("blind", true) ? ", revealed only after the choice" : "") + ". ";
+			std::string keepRev = c.value ("proposal_revision", json (nullptr)).is_string ()
+			                          ? "revision: " + c["proposal_revision"].get<std::string> ()
+			                          : std::string ("the revision of its proposal");
 			out["next"] = what + (c["candidate"].is_string ()
-			                          ? "To keep it: create_variations with apply: " + c["candidate"].get<std::string> () +
-			                                " and the revision of its proposal (refused if the part changed since)."
+			                          ? "To keep it: create_variations with apply: " + c["candidate"].get<std::string> () + " and " + keepRev +
+			                                " (refused if the part changed since)."
 			                          : "It is not a create_variations candidate: if it is the original, keeping it needs nothing (auditioning changed "
 			                            "nothing); otherwise make the change it was rendered from.");
 		}
@@ -8218,8 +8231,9 @@ t.push_back ({"list_presets",
 	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status", "list"}, "")},
 	                    {"takes", {{"type", "array"},
 	                               {"items", {{"type", {"object", "string"}},
-	                                          {"description", "a render path, or {file, revision, label, candidate}: label names it (e.g. \"original\"), "
-	                                                          "candidate is a create_variations candidate id"}}},
+	                                          {"description", "a render path, or {file, revision, label, candidate, proposal_revision}: label names it (e.g. "
+	                                                          "\"original\"), candidate is a create_variations candidate id and proposal_revision the "
+	                                                          "revision that proposal gave (to keep the chosen take with create_variations apply)"}}},
 	                               {"description", "prepare: 2 to 8 renders of the same passage"}}},
 	                    {"blind", boolean ("prepare: hide names and metrics until reveal (default true)")},
 	                    {"level_match", boolean ("prepare: match loudness by playback gain (default true)")},
