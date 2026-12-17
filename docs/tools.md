@@ -100,6 +100,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_structure`](#compare_structure) | Compare the song form with a reference | idempotent |
 | [`export_delivery`](#export_delivery) | Export a delivery set of named versions |  |
+| [`map_project_time`](#map_project_time) | Convert many times to bars and beats | read-only, idempotent |
 | [`render_contexts`](#render_contexts) | Render listening views of one passage | idempotent |
 | [`check_delivery`](#check_delivery) | Check delivery files and codec previews | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
@@ -1326,6 +1327,20 @@ Render named versions of the same range (e.g. full mix, instrumental, backing tr
 | `versions[].name` | string | yes | Version name, e.g. "Instrumental"; it becomes the file name |
 | `versions[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
 | `versions[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these |
+
+## map_project_time
+
+**Convert many times to bars and beats**
+
+Convert up to 2000 times (onsets, releases, beat or bar lines from a recording or a clip) against one snapshot of the project's tempo and time signatures, with ramps, a disabled tempo track (fixed tempo) and meter changes as Cubase plays them. unit: seconds (default), samples (with sample_rate), beats (quarter notes from the project start) or position. origin: where time 0 of seconds or samples lies in the project (e.g. the start of a render). An item is a time or a note {start, end}; start and end are converted separately, so the length in beats is right across tempo changes. Each result has seconds, beats and pos (bar.beat.sixteenth.tick), plus beats_after with relative_to (ready for write_notes: start = relative_to, notes[].start = beats_after, length = length_beats). Results keep the input order; a bad item gets its own error. Arranger chain times are refused: map the segment's project range. Read-only: no render, edit or undo step.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `items` | array of any | yes | Times or note pairs, in 'unit' |
+| `origin` | number or string |  | Project position of time 0 for seconds or samples (default the project start) |
+| `relative_to` | number or string |  | A position; each result adds beats_after it |
+| `sample_rate` | number |  | For unit samples: the clip's sample rate |
+| `unit` | `seconds` \| `samples` \| `beats` \| `position` |  | Unit of the items (default seconds) |
 
 ## render_contexts
 
