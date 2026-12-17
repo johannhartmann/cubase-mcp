@@ -229,6 +229,10 @@ checkout: README, Quick start).
   (it read the symbols' descriptions, "audiobook"). `scripts/companion_snapshot_check.sh` (in CI) renders long
   track names, another project's comparison and long revert lists at the popover width and checks what
   VoiceOver reads.
+- `preview_audio` takes `result_mode: "content_only"` with `media: true`: compact text and the audio or image
+  block, no duplicate `structuredContent`, for clients that drop media when structured content is present
+  (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
+  instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
 - `audition_takes` binds a take to its proposal too (`proposal_revision` with `candidate`), hidden while blind; the
   chosen candidate's result gives the exact `create_variations` apply call (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the

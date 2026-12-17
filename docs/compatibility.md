@@ -47,3 +47,34 @@ then add the entry to `kVerified` in
 The live suite and the agent evaluation add tracks, write notes and change the mixer. They run only in a project
 Cubase just created and that holds nothing but what the checks make themselves (`tests/scratch_guard.py`). A song
 whose first bars happen to be silent is refused, because it has other tracks and parts.
+
+## Hearing and seeing renders in an MCP client
+
+`preview_audio` sends audio (WAV) or a picture (PNG) of a render only when asked: `media: true`. What arrives
+depends on the client and the protocol version it agreed:
+
+| Protocol | `result_mode: "mixed"` (default) | `result_mode: "content_only"` |
+| --- | --- | --- |
+| 2025-03-26 and later, 2026-07-28 | text, the audio or image block, `structuredContent` | compact text (the whole answer as one line of JSON) and the block |
+| 2024-11-05 | text, the image block (audio: a note naming the render instead) | the same, without `structuredContent` |
+
+- **Mixed** suits clients that show every content block. It stays the default, so existing clients see no change.
+- **Content only** is for clients that keep either the structured content or the content blocks, and drop the
+  media when structured content is present. For example, Codex's direct MCP path can prefer structured
+  results, see issue #73.
+- In content-only mode the text carries everything `structuredContent` would: the revision, scope, range, bar
+  lines, loudness, peaks and onsets. `preview_audio` declares no output schema, so leaving `structuredContent`
+  out keeps the MCP contract.
+- A client in Code Mode can take the block itself, with `result.content.find(b => b.type === 'audio')`, and needs
+  neither option.
+- The extension never guesses a client from its name. The client, or the assistant following these notes,
+  chooses the mode on each call.
+- Both modes keep the same checks:
+  - the opt-in;
+  - the project and revision checks;
+  - the size limit (`kPreviewMaxBytes`);
+  - cancellation.
+- `result_mode: "content_only"` without `media: true` is refused, because then there is no block to keep.
+
+Whether a client really hands the audio to its model can only be shown in that client. Issue #72 tracks that
+check. A `media.sent: true` in the answer means only that the extension sent the block.

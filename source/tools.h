@@ -24,6 +24,9 @@ struct Result
 	/** further content blocks: {"type": "image"|"audio", "data": base64, "mimeType"}; only on explicit request
 	 *  (preview_audio media: true), never in events, history or diagnostics */
 	std::vector<nlohmann::json> media;
+	/** result_mode "content_only" (issue #73): the transport sends the text and the media blocks and no
+	 *  structuredContent, for clients that read only one of the two; the text then carries everything (compact) */
+	bool contentOnly = false;
 };
 
 /** What the transport offers a running tool call: progress reports and a cancel flag. */

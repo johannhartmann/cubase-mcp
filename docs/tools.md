@@ -1200,6 +1200,7 @@ An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; not
 | `media` | boolean |  | Attach the media as an MCP content block (opt-in: it enters the chat context). Default false: text only |
 | `mono` | boolean |  | Audio: fold the channels to mono (half the size) |
 | `offset_s` | number |  | Start in seconds from the start of the render (default 0) |
+| `result_mode` | `mixed` \| `content_only` |  | How a media answer is sent. mixed (default): text, the media block and structuredContent. content_only: compact text and the media block, no structuredContent, for a client that keeps only one of the two and would drop the media. Needs media: true |
 | `revision` | string |  | The render's revision (from export_mix): refuse if the file was replaced since |
 | `to_bar` | integer |  | Bar the excerpt ends at (exclusive) |
 | `width` | integer |  | Image width in pixels, 64 to 2000 (default 1000) |

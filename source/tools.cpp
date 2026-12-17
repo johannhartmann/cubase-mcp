@@ -374,6 +374,7 @@ static thread_local CallContext* tCall = nullptr;
 static thread_local int tStage = 0, tStages = 1; // renders of a call with several (compare_tracks)
 static thread_local std::vector<std::string> tRendered; // files this call rendered (render.finished reports only these)
 static thread_local std::vector<json> tMedia; // content blocks the call attaches on request (preview_audio media: true)
+static thread_local bool tContentOnly = false; // result_mode "content_only": no structuredContent (issue #73)
 
 /** a stopped call: by the client (cancelled), or by the user pausing Cubase MCP, which the client did not ask for */
 struct Cancelled : std::runtime_error
@@ -1089,6 +1090,15 @@ static json previewAudio (const json& a)
 	const std::string kind = a.value ("kind", std::string ("waveform"));
 	if (kind != "audio" && kind != "waveform" && kind != "spectrogram")
 		throw std::runtime_error ("kind is audio, waveform or spectrogram");
+	// how the answer is sent (issue #73): "mixed" (default) text, media and structuredContent; "content_only" the
+	// text and the media block without structuredContent, for clients that prefer structured content and then drop
+	// the media. Only with media: true, where there is a block to keep.
+	const std::string mode = a.value ("result_mode", std::string ("mixed"));
+	if (mode != "mixed" && mode != "content_only")
+		throw std::runtime_error ("result_mode is mixed (default: text, the media block and structuredContent) or content_only (text and the media block)");
+	if (mode == "content_only" && a.value ("media", false) != true)
+		throw std::runtime_error ("result_mode content_only is for media: true (it keeps the media block where a client would drop it for the "
+		                          "structured content); without media the text answer already is the whole answer. Nothing was sent.");
 	const std::string rev = fileRevision (file);
 	if (a.contains ("revision") && a["revision"] != rev)
 		throw std::runtime_error ("the render at this path was replaced: revision " + a["revision"].dump () + " was asked for, the file is now " + rev +
@@ -1256,6 +1266,14 @@ static json previewAudio (const json& a)
 	            "has the summary above.";
 	out["media"] = m;
 	tMedia.push_back ({{"type", type}, {"data", Audio::base64 (bytes)}, {"mimeType", mime}});
+	if (mode == "content_only")
+	{
+		tContentOnly = true;
+		out["result_mode"] = "content_only";
+		m["note"] = "The " + kind + " follows this text as an MCP " + type + " content block (no structuredContent in this mode: this text is the "
+		            "whole answer).";
+		out["media"] = m;
+	}
 	return out;
 }
 
@@ -8164,6 +8182,10 @@ t.push_back ({"list_presets",
 	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
 	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
 	                    {"media", boolean ("Attach the media as an MCP content block (opt-in: it enters the chat context). Default false: text only")},
+	                    {"result_mode", oneOf ({"mixed", "content_only"},
+	                                           "How a media answer is sent. mixed (default): text, the media block and structuredContent. "
+	                                           "content_only: compact text and the media block, no structuredContent, for a client that "
+	                                           "keeps only one of the two and would drop the media. Needs media: true")},
 	                    {"mono", boolean ("Audio: fold the channels to mono (half the size)")},
 	                    {"width", integer ("Image width in pixels, 64 to 2000 (default 1000)")},
 	                    {"height", integer ("Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram)")}},
@@ -12006,8 +12028,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	Result r;
 	struct Scope
 	{
-		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); tMedia.clear (); }
-		~Scope () { tCall = nullptr; tMedia.clear (); }
+		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); tMedia.clear (); tContentOnly = false; }
+		~Scope () { tCall = nullptr; tMedia.clear (); tContentOnly = false; }
 	} scope (ctx);
 	auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
 	if (it == tools ().end () || (it->debug && !debugEnabled ()))
@@ -12070,6 +12092,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		r.structured = out.is_object () ? out : json {{"result", out}};
 		r.media = std::move (tMedia); // only a successful call attaches media (preview_audio with media: true)
 		tMedia.clear ();
+		r.contentOnly = tContentOnly && !r.media.empty ();
 		if (changes && rec && rec->before)
 		{
 			try
@@ -12094,7 +12117,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			if (!rc.is_null ()) // null: the call only read
 				r.structured["recovery"] = rc;
 		}
-		r.text = r.structured.dump (1);
+		r.text = r.contentOnly ? r.structured.dump () : r.structured.dump (1);
 	}
 	catch (const std::exception& e)
 	{

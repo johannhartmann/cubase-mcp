@@ -195,6 +195,47 @@ try:
     report(not r["isError"] and r["structuredContent"]["media"]["channels"] == 1 and len(base64.b64decode(r["content"][1]["data"])) == 44 + RATE * 2,
            "mono: one channel, half the size")
 
+    # --- result_mode content_only (#73): text and the media block, no structuredContent ---------------------------
+    def wav_check(data):
+        p = os.path.join(home, "excerpt_co.wav")
+        open(p, "wb").write(base64.b64decode(data))
+        with wave.open(p) as w:
+            n, ch, rate = w.getnframes(), w.getnchannels(), w.getframerate()
+            s = struct.unpack(f"<{n * ch}h", w.readframes(n))
+        left = s[0::ch]
+        crossings = sum(1 for i in range(1, len(left)) if (left[i - 1] < 0) != (left[i] < 0))
+        return n == RATE and rate == RATE and 1990 <= crossings <= 2010
+    for name, call in (("legacy", legacy), ("2026-07-28", modern)):
+        r = call("preview_audio", {"file": TONE, "kind": "audio", "from_bar": 6, "to_bar": 7, "media": True, "result_mode": "content_only"})
+        c = r.get("content", [])
+        try:
+            body = json.loads(c[0]["text"])
+        except Exception:
+            body = {}
+        report(not r.get("isError") and "structuredContent" not in r and len(c) == 2 and c[1]["type"] == "audio" and c[1]["mimeType"] == "audio/wav"
+               and wav_check(c[1]["data"]), f"{name}: content_only sends the text and the audio block (1 kHz tone, decoded), no structuredContent",
+               json.dumps({k: v for k, v in r.items() if k != "content"})[:200])
+        report(body.get("result_mode") == "content_only" and body.get("media", {}).get("bytes") == len(base64.b64decode(c[1]["data"])) and
+               body.get("revision") == rev and "\n" not in c[0]["text"] and "data" not in body.get("media", {}),
+               f"{name}: content_only text is the whole answer, compact, without the recording", c[0]["text"][:200] if c else "")
+        r = call("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True})
+        report("structuredContent" in r and len(r["content"]) == 2, f"{name}: the default stays mixed (text, audio, structuredContent)")
+    r = modern("preview_audio", {"file": TONE, "kind": "waveform", "width": 300, "height": 80, "media": True, "result_mode": "content_only"})
+    report(not r.get("isError") and "structuredContent" not in r and [b["type"] for b in r["content"]] == ["text", "image"] and
+           r["content"][1]["mimeType"] == "image/png" and base64.b64decode(r["content"][1]["data"])[:8] == b"\x89PNG\r\n\x1a\n",
+           "content_only waveform: text and a PNG image block", json.dumps([b["type"] for b in r.get("content", [])]))
+    err, text, _ = tool("preview_audio", {"file": TONE, "result_mode": "content_only"})
+    report(err and "media: true" in text and "Nothing was sent" in text, "content_only without media is refused, saying why", text[:160])
+    err, text, _ = tool("preview_audio", {"file": TONE, "media": True, "result_mode": "structured"})
+    report(err and "result_mode is mixed" in text, "an unknown result_mode is refused", text[:160])
+    err, text, _ = tool("preview_audio", {"file": TONE, "kind": "audio", "media": True, "result_mode": "content_only", "revision": "rv_wrong"})
+    report(err and "replaced" in text, "content_only keeps the revision check", text[:120])
+    lst = json.loads(urllib.request.urlopen(urllib.request.Request(URL, json.dumps({"jsonrpc": "2.0", "id": 9, "method": "tools/list"}).encode(),
+                                                                   {"Content-Type": "application/json", "User-Agent": "media-test"}), timeout=30).read())
+    pa = [t for t in lst["result"]["tools"] if t["name"] == "preview_audio"][0]
+    report("outputSchema" not in pa and pa["inputSchema"]["properties"]["result_mode"]["enum"] == ["mixed", "content_only"],
+           "preview_audio declares no output schema (so leaving structuredContent out keeps the contract); result_mode is listed")
+
     # a 2024-11-05 client has no audio content type: it gets the text and a note instead of the block (#62)
     init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "OldClient", "version": "1"}}}
@@ -202,6 +243,12 @@ try:
     r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True}, client="old-client")
     report(not r["isError"] and not any(b["type"] == "audio" for b in r["content"]) and any("no audio content" in b.get("text", "") for b in r["content"]),
            "a 2024-11-05 client gets no audio block, only a note saying why", json.dumps([b["type"] for b in r["content"]]))
+    note = [b["text"] for b in r["content"] if "no audio content" in b.get("text", "")]
+    report(note and "structuredContent" not in note[0] and TONE.split("/")[-1] in note[0],
+           "the 2024-11-05 note names the render itself, not a field that client may not read", (note or [""])[0][:200])
+    r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True, "result_mode": "content_only"}, client="old-client")
+    report(not r["isError"] and "structuredContent" not in r and [b["type"] for b in r["content"]] == ["text", "text"],
+           "2024-11-05 with content_only: the text and the note, no audio, no structuredContent", json.dumps([b["type"] for b in r["content"]]))
 
     # --- media: waveform and spectrogram over the 2026-07-28 path -----------------------------------------------
     r = modern("preview_audio", {"file": TONE, "kind": "waveform", "width": 400, "height": 100, "media": True})
@@ -321,6 +368,9 @@ try:
     direct = legacy("preview_audio", {"file": SILENCE, "kind": "waveform", "width": 300, "height": 60, "media": True})
     via = bridge_call(1, {"file": SILENCE, "kind": "waveform", "width": 300, "height": 60, "media": True})
     report(len(via.get("content", [])) == 2 and via["content"][1] == direct["content"][1], "stdio bridge: the image block arrives unchanged")
+    co = bridge_call(3, {"file": SILENCE, "kind": "waveform", "width": 300, "height": 60, "media": True, "result_mode": "content_only"})
+    report("structuredContent" not in co and [b.get("type") for b in co.get("content", [])] == ["text", "image"] and co["content"][1] == direct["content"][1],
+           "stdio bridge: content_only arrives as text and the same image block, no structuredContent", json.dumps(list(co.keys())))
     text_only = bridge_call(2, {"file": SILENCE})
     txt = text_only.get("content", [{}])[0].get("text", "")
     report(len(text_only.get("content", [])) == 1 and '"silent": true' in txt and "media" in txt,

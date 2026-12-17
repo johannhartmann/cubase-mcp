@@ -154,9 +154,12 @@ static json toolResult (const Tools::Result& r)
 				content.push_back (m);
 			else
 				content.push_back ({{"type", "text"},
-				                    {"text", "(The audio clip is left out: protocol 2024-11-05 has no audio content. structuredContent names its file.)"}});
+				                    {"text", "(The audio clip is left out: protocol 2024-11-05 has no audio content. The excerpt is of the render " +
+				                                 r.structured.value ("file", std::string ("named above")) +
+				                                 "; the text above gives its range, loudness, peaks and onsets. Ask for kind: waveform or "
+				                                 "spectrogram to see it as an image.)"}});
 	json result = {{"content", std::move (content)}, {"isError", r.isError}};
-	if (!r.isError)
+	if (!r.isError && !r.contentOnly) // content_only (issue #73): the text carries it all, no duplicate
 		result["structuredContent"] = r.structured;
 	return result;
 }
