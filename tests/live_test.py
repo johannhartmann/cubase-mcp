@@ -3036,6 +3036,110 @@ def main():
             shutil.rmtree(folder, ignore_errors=True)
     step("export_delivery", delivery)
 
+    # --- issue #75: listening views of one passage (full mix, solo, mix-minus) in the render cache ----------------
+    def contexts():
+        mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+        loc = lambda: {k: v for k, v in tool("locators").items() if k in ("left", "right", "cycle")}  # noqa: E731
+        tool("locators", {"left": 6, "right": 7})
+        loc_before = loc()
+        sets = tool("list_changes", {"limit": 1})["total"]
+        def level(f):
+            r = tool("analyze_audio", {"file": f, "timeline": "none"})
+            return None if r.get("silent") else r["loudness"]["integrated_lufs"]
+        ask = {"views": [{"name": "Full"}, {"name": "Only A", "tracks": [A]}, {"name": "Minus A", "without": [A]}],
+               "from": 2, "to": 3, "pre_roll_s": 1, "tail_s": 0.5}
+        cur = tool("get_events", {"types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("cursor")
+        bad, msg = tool_error("render_contexts", dict(ask, views=[{"name": "Full"}, {"name": "X", "tracks": ["No Such Track 75"]}]))
+        ev = tool("get_events", {"cursor": cur, "types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("events", [])
+        report(bad and "nothing rendered" in msg and "No Such Track 75" in msg and not ev,
+               "render_contexts: a missing track is refused before any render", msg[:200])
+        r = tool("render_contexts", ask, timeout=600)
+        v = {x["name"]: x for x in r["views"]}
+        report(r["renders"] == 3 and r["aligned"] and all(x["status"] == "rendered" and x.get("revision") for x in r["views"]),
+               "render_contexts: three views rendered, each with a revision, sample-aligned", r.get("summary", ""))
+        bar_s = 2.0  # 120 bpm, 4/4
+        report(abs(r["clip"]["passage_at_s"] - 1.0) < 0.01 and abs(r["clip"]["seconds"] - (bar_s + 1.5)) < 0.01,
+               "render_contexts: one range with pre-roll and tail for every view", json.dumps(r["clip"]))
+        only = level(v["Only A"]["file"])
+        report(only is not None and abs(only + 20) <= 0.6 and v["Only A"]["track_ids"] and "solo" in v["Only A"]["route"],
+               "render_contexts: the solo view plays only A (-20 LUFS)", f"{only} LUFS")
+        minus = level(v["Minus A"]["file"])
+        report(A not in v["Minus A"]["plays"] and v["Minus A"]["left_out"] == [A] and "complement" in v["Minus A"]["route"]
+               and (minus is None or minus < (level(v["Full"]["file"]) or 0) - 0.5),
+               "render_contexts: mix-minus leaves A out by soloing the rest (quieter than the full mix or silent)", f"{minus} LUFS")
+        pv = tool("preview_audio", {"file": v["Only A"]["file"], "offset_s": r["clip"]["passage_at_s"], "length_s": 1})
+        report(abs(pv["excerpt"]["offset_s"] - 1.0) < 0.01 and pv.get("revision") == v["Only A"]["revision"],
+               "render_contexts: a view previews directly, from the passage start", json.dumps(pv.get("excerpt"))[:200])
+        report(r["session"]["unchanged"] is True and loc() == loc_before and tool("list_changes", {"limit": 1})["total"] == sets
+               and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before,
+               "render_contexts: content, mutes, solos and locators as before, no change recorded", json.dumps(r["session"]))
+        # a solo that was already on, and a source that was already muted: reported, left as they were
+        tool("set_mixer", {"track": A, "solo": True})
+        try:
+            r2 = tool("render_contexts", {"views": [{"name": "Full"}], "from": 2, "to": 3}, timeout=600)
+            report(any("solo is already on" in w for w in r2["views"][0].get("warnings", [])) and
+                   next(c for c in tool("get_mixer")["channels"] if c.get("track") == A).get("solo") is True,
+                   "render_contexts: a solo already on is reported and kept", json.dumps(r2["views"][0].get("warnings")))
+        finally:
+            tool("set_mixer", {"track": A, "solo": False})
+        tool("set_mixer", {"track": A, "mute": True})
+        try:
+            r3 = tool("render_contexts", {"views": [{"name": "Muted A", "tracks": [A]}], "from": 2, "to": 3}, timeout=600)
+            report(any("muted" in w for w in r3["views"][0].get("warnings", [])) and level(r3["views"][0]["file"]) is None and
+                   next(c for c in tool("get_mixer")["channels"] if c.get("track") == A).get("mute") is True,
+                   "render_contexts: an already muted source is reported, silent, and stays muted", json.dumps(r3["views"][0].get("warnings")))
+        finally:
+            tool("set_mixer", {"track": A, "mute": False})
+        # a shared return: in A's solo view the return follows and carries A's send; the mix-minus keeps the rest
+        RET = PREFIX + "Ret75"
+        fx_with(RET, "StereoDelay")
+        tool("set_send", {"track": A, "slot": 6, "destination": RET, "on": True, "volume_db": 0})
+        try:
+            r4 = tool("render_contexts", ask, timeout=600)
+            v4 = {x["name"]: x for x in r4["views"]}
+            only4, minus4 = level(v4["Only A"]["file"]), level(v4["Minus A"]["file"])
+            report(only4 is not None and only4 > only + 0.5 and (minus4 is None) == (minus is None) and
+                   (minus4 is None or abs(minus4 - minus) < 0.5),
+                   "render_contexts: the shared return follows A's solo and is gone from the mix-minus", f"only {only} -> {only4}, minus {minus} -> {minus4}")
+        finally:
+            tool("set_send", {"track": A, "slot": 6, "destination": None})
+            tool("update_track", {"track": RET, "delete": True})
+            created.remove(RET)
+        # a kick-triggered compressor: the key is not in A's solo view; the view says so
+        K = PREFIX + "Key75"
+        d = os.path.dirname(wav)
+        low = os.path.join(d, "sine-100-loud-75.wav")
+        sine_wav(low, freq=100.0, amp=0.5)
+        tool("import_audio", {"track_name": K, "files": [{"path": low, "pos": 1}]})
+        created.append(K)
+        tool("set_mixer", {"track": K, "output": None})
+        tool("set_insert", {"track": A, "slot": 1, "plugin": "Compressor"})
+        try:
+            tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"index": 0, "value": "-20"}, {"index": 1, "value": "8"}, {"index": 7, "value": "Off"}]})
+            tool("set_sidechain", {"track": A, "slot": 1, "sources": [K]})
+            r5 = tool("render_contexts", {"views": [{"name": "Full"}, {"name": "Only A", "tracks": [A]}, {"name": "A and key", "tracks": [A, K]}],
+                                          "from": 2, "to": 3}, timeout=600)
+            v5 = {x["name"]: x for x in r5["views"]}
+            sc = v5["Only A"].get("sidechains", [])
+            report(sc and sc[0]["key_not_in_view"] == [K] and any("side-chain" in w for w in v5["Only A"].get("warnings", [])) and
+                   v5["A and key"].get("sidechains", [{}])[0].get("key_not_in_view") == [],
+                   "render_contexts: a side-chain key missing from a view is reported, present when soloed with it", json.dumps(sc))
+            print(f"    observed (#75): A ducked by its key - full {level(v5['Full']['file'])}, A solo {level(v5['Only A']['file'])}, "
+                  f"A with key {level(v5['A and key']['file'])} LUFS")
+        finally:
+            tool("set_sidechain", {"track": A, "slot": 1, "active": False})
+            tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+            tool("update_track", {"track": K, "delete": True})
+            created.remove(K)
+        # cancelled in the middle of the batch: views rendered before stay, solo, mutes and locators as before
+        events, final = stream_call("render_contexts", {"views": [{"name": f"V{i}", "tracks": [A]} for i in range(6)], "from": 1, "to": "55s"},
+                                    token="lt-contexts", close_after=4)
+        time.sleep(2)
+        now = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+        report(final == "closed" and {k: now.get(k) for k in mixer_before} == mixer_before and loc() == loc_before,
+               "render_contexts: cancelled mid-batch, mutes, solos and locators as before", json.dumps([loc(), loc_before]))
+    step("render_contexts", contexts)
+
     # --- issue #65: song form against a reference; cycle markers are the project's sections ----------
     def structure():
         ref = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")

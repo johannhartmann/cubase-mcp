@@ -233,4 +233,26 @@ inline std::vector<Version> plan (const std::vector<Track>& tracks, const nlohma
 	return out;
 }
 
+/** The views of render_contexts (issue #75): the same {name, tracks | without} as a delivery version, at most six,
+ *  for listening only (no gain, no file name). Every problem comes back in errors, before anything renders. */
+inline std::vector<Version> contextViews (const std::vector<Track>& tracks, const nlohmann::json& views, std::vector<std::string>& errors)
+{
+	if (!views.is_array () || views.empty () || views.size () > 6)
+	{
+		errors.push_back ("'views': 1 to 6 views, each {name, tracks or without}");
+		return {};
+	}
+	for (auto& v : views)
+		if (v.is_object ())
+			for (auto& [k, _] : v.items ())
+				if (k != "name" && k != "tracks" && k != "without")
+					errors.push_back ("view '" + v.value ("name", std::string ("?")) + "': '" + k + "' is not a view option (name, tracks, without)" +
+					                  (k == "gain_db" ? "; for a level-matched comparison use audition_takes with level_match" : ""));
+	auto out = plan (tracks, views, "", errors);
+	for (auto& v : out)
+		for (auto& e : v.errors)
+			errors.push_back ("view '" + v.name + "': " + e);
+	return out; // warnings (muted sources, MIDI tracks) stay with each view
+}
+
 } // namespace CubaseMcp::Delivery

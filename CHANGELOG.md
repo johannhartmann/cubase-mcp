@@ -233,6 +233,17 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `render_contexts` renders up to six listening views of one passage into the render cache: the whole mix, `tracks`
+  (only these, soloed) and `without` (mix-minus, the rest soloed). Every view uses the same range, pre-roll and tail
+  and comes out sample-aligned. Every view is checked before the first render, and nothing renders when one is
+  wrong. Each view returns:
+  - its file and revision, ready for `preview_audio`;
+  - the tracks it plays, by id;
+  - its route;
+  - warnings: a muted source, solo already on, or a side-chain key that is not in the view.
+  Views are never made by subtracting waveforms. When the project, an edit, a mute or a solo changes between views,
+  the rest of the batch stops. A cancel keeps the views already rendered. Mutes, solos and locators end as they were
+  (issue #75).
 - Codex skills for listening workflows, in `.agents/skills/`. Each has a trigger example and an evaluation case
   in `tests/listening_eval_cases.json`. CI checks that every tool and field a skill names exists in the tool
   reference (issues #81–#92):

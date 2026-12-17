@@ -6461,6 +6461,234 @@ static json exportDelivery (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Listening views of one passage: full mix, solos, mix-minus (issue #75)
+//------------------------------------------------------------------------
+static json renderContexts (const json& a)
+{
+	auto tm = timeMap ();
+	json pb = P::projectBrief ();
+	if (pb.value ("open", json ()) != true)
+		throw std::runtime_error ("no project is open in Cubase");
+	std::string projectId = pb.value ("id", ""), project = pb.value ("name", "");
+	json ov = P::overview (tm);
+	json mixer = muteSoloState ();
+	std::vector<Delivery::Track> tracks;
+	for (auto& t : ov.value ("tracks", json::array ()))
+	{
+		Delivery::Track d {t.value ("id", ""), t.value ("name", ""), t.value ("type", ""), t.value ("index", 0L), false};
+		if (mixer.contains (d.id))
+			d.muted = mixer[d.id].value ("mute", false);
+		tracks.push_back (d);
+	}
+	// --- everything is checked before the first render ---------------------------------------------------------
+	std::vector<std::string> errors;
+	auto views = Delivery::contextViews (tracks, a.value ("views", json ()), errors);
+	double from = 0, to = 0;
+	if (!a.contains ("from") || !a.contains ("to"))
+		errors.push_back ("give 'from' and 'to': the passage every view plays");
+	else
+	{
+		from = tm.parsePosition (a["from"]);
+		to = tm.parsePosition (a["to"]);
+		if (!(to > from))
+			errors.push_back ("'to' must be after 'from'");
+	}
+	double pre = a.value ("pre_roll_s", 0.0), tail = a.value ("tail_s", 0.0);
+	if (pre < 0 || pre > 8)
+		errors.push_back ("pre_roll_s: 0 to 8 seconds before 'from'");
+	if (tail < 0 || tail > 10)
+		errors.push_back ("tail_s: 0 to 10 seconds after 'to'");
+	double start = std::max (0.0, from - pre), end = to + tail;
+	if (errors.empty () && end - start > 60)
+		errors.push_back ("a view is at most 60 seconds with pre-roll and tail (this one is " + std::to_string ((int)std::ceil (end - start)) +
+		                  "); give a shorter passage, or use export_mix / export_delivery for longer renders");
+	if (!errors.empty ())
+	{
+		std::string msg = "nothing rendered: ";
+		for (size_t i = 0; i < errors.size (); ++i)
+			msg += (i ? "; " : "") + errors[i];
+		throw std::runtime_error (msg);
+	}
+	std::vector<std::string> soloOn;
+	for (auto& [id, st] : mixer.items ())
+		if (st.value ("solo", false))
+			for (auto& t : tracks)
+				if (t.id == id)
+					soloOn.push_back (t.name);
+	auto locators = [] () {
+		auto g = cubase ({{"command", "Locators"}, {"action", "Get"}});
+		return json {{"left", g.value ("left_locator_time", 0.0)}, {"right", g.value ("right_locator_time", 0.0)}};
+	};
+	json locBefore = locators ();
+	// side-chains of the tracks the views play: a key that is not audible in a view may be missing from it
+	std::map<std::string, std::vector<std::pair<std::string, std::vector<std::string>>>> keyed; // track id -> (plug-in, key tracks)
+	{
+		std::set<std::string> played;
+		for (auto& v : views)
+			played.insert (v.ids.begin (), v.ids.end ());
+		for (auto& id : played)
+			try
+			{
+				for (auto& i : P::getInserts ({{"track", id}}).value ("inserts", json::array ()))
+					if (i.contains ("sidechain") && i["sidechain"].value ("active", false))
+					{
+						std::vector<std::string> keys;
+						for (auto& s : i["sidechain"].value ("sources", json::array ()))
+							keys.push_back (s.value ("track", ""));
+						keyed[id].push_back ({i.value ("plugin", std::string ("a plug-in")), keys});
+					}
+			}
+			catch (const std::exception&)
+			{ // a track without inserts to read (a group without a channel of its own): nothing to report
+			}
+	}
+	std::string before = P::fingerprint (tm);
+
+	// --- one render per view, all over the same range -----------------------------------------------------------
+	json out = json::array ();
+	std::string stopped; // why the remaining views were not rendered
+	tStages = (int)views.size ();
+	for (size_t i = 0; i < views.size (); ++i)
+	{
+		auto& v = views[i];
+		json r = {{"name", v.name}};
+		if (v.fullMix)
+			r["plays"] = "the whole mix, as it is", r["route"] = "nothing soloed";
+		else
+		{
+			r["plays"] = v.names, r["track_ids"] = v.ids;
+			r["route"] = v.leftOut.empty () ? "solo: only these tracks; the groups and FX channels they feed follow them"
+			                                 : "solo of the complement: every other audio and instrument track is soloed, so what the "
+			                                   "left-out tracks send to a shared return is gone and the return keeps the rest";
+			if (!v.leftOut.empty ())
+				r["left_out"] = v.leftOut;
+		}
+		std::vector<std::string> warn = v.warnings;
+		if (v.fullMix && !soloOn.empty ())
+			warn.push_back ("solo is already on in the mixer (" + soloOn[0] + (soloOn.size () > 1 ? " and others" : "") +
+			                "): this view plays only the soloed tracks");
+		json keys = json::array ();
+		for (size_t k = 0; k < v.ids.size (); ++k)
+			if (keyed.count (v.ids[k]))
+				for (auto& [plugin, sources] : keyed[v.ids[k]])
+				{
+					std::vector<std::string> missing;
+					for (auto& s : sources)
+						if (std::find (v.names.begin (), v.names.end (), s) == v.names.end ())
+							missing.push_back (s);
+					keys.push_back ({{"track", v.names[k]}, {"plugin", plugin}, {"keyed_by", sources}, {"key_not_in_view", missing}});
+					if (!missing.empty ())
+						warn.push_back ("the side-chain of " + plugin + " on " + v.names[k] + " is keyed by " + missing[0] +
+						                (missing.size () > 1 ? " and others" : "") + ", which is not soloed in this view: compare with the "
+						                "full mix before judging " + v.names[k] + "'s dynamics");
+				}
+		if (!keys.empty ())
+			r["sidechains"] = keys;
+		if (!warn.empty ())
+			r["warnings"] = warn;
+		if (!stopped.empty ())
+		{
+			r["status"] = "not rendered: " + stopped;
+			out.push_back (r);
+			continue;
+		}
+		// another project, an edit or a mute/solo change since the start would make the views disagree
+		std::string why;
+		try
+		{
+			if (P::projectBrief ().value ("id", "") != projectId)
+				why = "another project is open now";
+			else if (P::fingerprint (tm) != before)
+				why = "the project changed after the earlier views (an edit by hand?)";
+			else if (muteSoloState () != mixer)
+				why = "mute or solo changed in the mixer after the earlier views";
+		}
+		catch (const std::exception& e)
+		{
+			why = std::string ("the project cannot be read: ") + e.what ();
+		}
+		if (!why.empty ())
+		{
+			stopped = why;
+			r["status"] = "not rendered: " + why;
+			out.push_back (r);
+			continue;
+		}
+		tStage = (int)i;
+		try
+		{
+			json ra = {{"from", seconds (start)}, {"to", seconds (end)}};
+			if (!v.fullMix)
+				ra["tracks"] = v.ids;
+			Render rendered = renderMix (ra, tm, "wav");
+			r["file"] = rendered.file;
+			r["revision"] = rendered.revision;
+			r["status"] = "rendered";
+		}
+		catch (const Cancelled&)
+		{
+			stopped = "cancelled";
+			r["status"] = "cancelled while rendering: no file";
+		}
+		catch (const std::exception& e)
+		{
+			r["status"] = "failed";
+			r["error"] = e.what ();
+		}
+		out.push_back (r);
+	}
+	tStage = 0;
+	tStages = 1;
+	// --- alignment and what the calls left behind ---------------------------------------------------------------
+	std::set<long long> frames;
+	for (auto& r : out)
+		if (r.contains ("file"))
+			try
+			{
+				frames.insert ((long long)Audio::read (r["file"].get<std::string> ()).frames ());
+			}
+			catch (const std::exception&)
+			{
+			}
+	json session;
+	try
+	{
+		json loc = locators ();
+		bool same = P::fingerprint (tm) == before && P::projectBrief ().value ("id", "") == projectId;
+		bool mixSame = muteSoloState () == mixer;
+		bool locSame = std::fabs (loc["left"].get<double> () - locBefore["left"].get<double> ()) < 1e-6 &&
+		               std::fabs (loc["right"].get<double> () - locBefore["right"].get<double> ()) < 1e-6;
+		session = {{"unchanged", same && mixSame && locSame}, {"content_unchanged", same}, {"mute_solo_unchanged", mixSame}, {"locators_unchanged", locSame}};
+	}
+	catch (const std::exception& e)
+	{
+		session = {{"unchanged", nullptr}, {"why", std::string ("cannot be read: ") + e.what ()}};
+	}
+	int rendered = 0;
+	for (auto& r : out)
+		rendered += r.contains ("file");
+	json res = {{"project", project},
+	            {"passage", {{"from", tm.format (from)}, {"to", tm.format (to)}}},
+	            {"clip", {{"from", tm.format (start)}, {"to", tm.format (end)}, {"seconds", round3 (end - start)},
+	                      {"passage_at_s", round3 (from - start)}, {"passage_to_s", round3 (to - start)}}},
+	            {"views", out},
+	            {"renders", rendered},
+	            {"aligned", rendered > 0 && frames.size () == 1},
+	            {"session", session}};
+	res["summary"] = std::to_string (rendered) + " of " + std::to_string (views.size ()) + " views rendered (one render each), " +
+	                 (frames.size () == 1 ? "sample-aligned: the same start and length" : "not all the same length") +
+	                 (stopped.empty () ? "" : "; stopped: " + stopped);
+	res["routing"] = "Views are rendered by Cubase's engine with solo, never by subtracting waveforms. A shared return "
+	                 "carries only what the audible tracks send. A side-chain key from a track that is not soloed in a "
+	                 "view may be missing there (each view lists its side-chains and keys not in it), so a ducking compressor can behave differently than in the full mix. "
+	                 "Solo buttons are restored after each render; mutes, routing and locators are not touched.";
+	res["next"] = "preview_audio with a view's file (media: true to hear it); offset_s = clip.passage_at_s skips the pre-roll";
+	if (stopped == "cancelled")
+		res["cancelled"] = true;
+	return res;
+}
+
+//------------------------------------------------------------------------
 // Opt-in review of a new recording or an edited passage (issue #63)
 //------------------------------------------------------------------------
 struct ArmedReview
@@ -8647,6 +8875,32 @@ t.push_back ({"list_presets",
 	              {false, false, false},
 	              [] (const json& a) { return exportDelivery (a); }});
 
+	t.push_back ({"render_contexts",
+	              "Render listening views of one passage",
+	              "Render up to six views of the same passage to hear them side by side: the whole mix, 'tracks' (only "
+	              "these, soloed) and 'without' (mix-minus: every other audio and instrument track soloed). One project, "
+	              "one range with the same pre-roll and tail for every view, checked before the first render (unknown or "
+	              "ambiguous tracks, MIDI or folder tracks, empty passage, more than 60 s): nothing renders when one view "
+	              "is wrong. One render per view through Cubase's engine, never waveform subtraction. Per view: its file "
+	              "in the render cache and revision (for preview_audio), the tracks it plays by id, the route (solo or "
+	              "solo of the complement), warnings (a muted source, solo already on). If the project, an edit, a mute "
+	              "or a solo changes between views, the remaining views are not rendered and say why; a cancel keeps the "
+	              "views already rendered. clip.passage_at_s is where 'from' starts in each file; aligned says whether "
+	              "every file has the same length; session whether content, mutes, solos and locators are as before.",
+	              obj ({{"views", {{"type", "array"}, {"minItems", 1}, {"maxItems", 6},
+	                               {"items", obj ({{"name", str ("View name, e.g. \"Vocal alone\"")},
+	                                               {"tracks", {{"type", "array"}, {"items", kTrack}, {"description", "Only these tracks (soloed)"}}},
+	                                               {"without", {{"type", "array"}, {"items", kTrack}, {"description", "Every audio and instrument track except these (mix-minus)"}}}},
+	                                              {"name"})},
+	                               {"description", "1 to 6 views; none of tracks/without = the whole mix"}}},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"pre_roll_s", number ("Seconds rendered before 'from' (0..8, default 0), the same for every view")},
+	                    {"tail_s", number ("Seconds rendered after 'to' (0..10, default 0), the same for every view")}},
+	                   {"views", "from", "to"}),
+	              {false, false, true},
+	              [] (const json& a) { return renderContexts (a); }});
+
 	t.push_back ({"check_delivery",
 	              "Check delivery files and codec previews",
 	              "Measure audio files meant for delivery without rendering: per file the sample rate, channels, length "
@@ -9333,7 +9587,7 @@ static const std::vector<Feature>& features ()
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
 	     [] { P::listPresets ({{"limit", 1}}); }},
-	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound", "compare_structure", "export_delivery", "tune_to_target", "review_mix", "try_mix_experiment"}, {},
+	    {"render", "Render and analyze audio", {"export_mix", "analyze_audio", "compare_tracks", "measure_render_variation", "watch_sound", "compare_structure", "export_delivery", "render_contexts", "tune_to_target", "review_mix", "try_mix_experiment"}, {},
 	     [] {
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
@@ -10428,7 +10682,7 @@ static bool changesProject (const Tool& t, const json& a)
 {
 	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
 	                                         "measure_render_variation", "watch_sound", "audition_takes",
-	                                         "compare_structure", "export_delivery", "check_delivery", "review_passage",
+	                                         "compare_structure", "export_delivery", "render_contexts", "check_delivery", "review_passage",
 	                                         "capture_mix_setup", "review_mix",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))

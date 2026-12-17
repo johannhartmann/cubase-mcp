@@ -100,6 +100,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`compare_reference`](#compare_reference) | Compare with a reference track | idempotent |
 | [`compare_structure`](#compare_structure) | Compare the song form with a reference | idempotent |
 | [`export_delivery`](#export_delivery) | Export a delivery set of named versions |  |
+| [`render_contexts`](#render_contexts) | Render listening views of one passage | idempotent |
 | [`check_delivery`](#check_delivery) | Check delivery files and codec previews | idempotent |
 | [`compare_tracks`](#compare_tracks) | Compare tracks by frequency | idempotent |
 | [`review_mix`](#review_mix) | Find places in the mix worth listening to | idempotent |
@@ -1325,6 +1326,24 @@ Render named versions of the same range (e.g. full mix, instrumental, backing tr
 | `versions[].name` | string | yes | Version name, e.g. "Instrumental"; it becomes the file name |
 | `versions[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
 | `versions[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these |
+
+## render_contexts
+
+**Render listening views of one passage**
+
+Render up to six views of the same passage to hear them side by side: the whole mix, 'tracks' (only these, soloed) and 'without' (mix-minus: every other audio and instrument track soloed). One project, one range with the same pre-roll and tail for every view, checked before the first render (unknown or ambiguous tracks, MIDI or folder tracks, empty passage, more than 60 s): nothing renders when one view is wrong. One render per view through Cubase's engine, never waveform subtraction. Per view: its file in the render cache and revision (for preview_audio), the tracks it plays by id, the route (solo or solo of the complement), warnings (a muted source, solo already on). If the project, an edit, a mute or a solo changes between views, the remaining views are not rendered and say why; a cancel keeps the views already rendered. clip.passage_at_s is where 'from' starts in each file; aligned says whether every file has the same length; session whether content, mutes, solos and locators are as before.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `from` | number or string |  | Position (format: see instructions) |
+| `pre_roll_s` | number |  | Seconds rendered before 'from' (0..8, default 0), the same for every view |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `tail_s` | number |  | Seconds rendered after 'to' (0..10, default 0), the same for every view |
+| `to` | number or string |  | Position (format: see instructions) |
+| `views` | array of objects | yes | 1 to 6 views; none of tracks/without = the whole mix |
+| `views[].name` | string | yes | View name, e.g. "Vocal alone" |
+| `views[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
+| `views[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these (mix-minus) |
 
 ## check_delivery
 

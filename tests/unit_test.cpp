@@ -912,6 +912,32 @@ static void delivery ()
 	p = plan (t, json::parse (R"([{"name": "Keys", "tracks": ["Keys", "Band"]}, {"name": "keys"}, {"name": "X", "tracks": ["trk_7"]},
 	                             {"name": "Y", "tracks": ["Drums"], "without": ["Bass"]}, {"name": "Z", "without": ["Reverb"]}])"), "", setErr);
 	check ("delivery: MIDI and folder tracks have no channel to solo", p[0].errors.size () == 2, std::to_string (p[0].errors.size ()));
+	// listening views (issue #75): the same membership, at most six, no gain, every error gathered before rendering
+	{
+		std::vector<std::string> ve;
+		auto v = contextViews (t, json::parse (R"([{"name": "Full"}, {"name": "Vocal alone", "tracks": ["Lead Vocal"]},
+		                                           {"name": "Minus vocal", "without": ["Lead Vocal"]}])"), ve);
+		check ("views: full mix, a solo and a mix-minus resolve by id", ve.empty () && v.size () == 3 && v[0].fullMix &&
+		       v[1].ids == std::vector<std::string> ({"trk_3"}) && v[2].leftOut == std::vector<std::string> ({"Lead Vocal"}) &&
+		       std::find (v[2].ids.begin (), v[2].ids.end (), "trk_3") == v[2].ids.end ());
+		ve.clear ();
+		v = contextViews (t, json::parse (R"([{"name": "A", "tracks": ["Nope"]}, {"name": "B", "gain_db": -6}, {"name": "C", "tracks": ["Vox"]}])"), ve);
+		std::string all;
+		for (auto& e : ve)
+			all += e + " | ";
+		check ("views: a missing track, gain_db and an ambiguous name are all reported, with the view's name",
+		       all.find ("view 'A': tracks: no track named 'Nope'") != std::string::npos && all.find ("'gain_db' is not a view option") != std::string::npos &&
+		           all.find ("view 'C'") != std::string::npos && all.find ("ambiguous") != std::string::npos, all);
+		ve.clear ();
+		contextViews (t, json::parse (R"([{"name":"1"},{"name":"2"},{"name":"3"},{"name":"4"},{"name":"5"},{"name":"6"},{"name":"7"}])"), ve);
+		check ("views: at most six", ve.size () == 1 && ve[0].find ("1 to 6") != std::string::npos);
+		ve.clear ();
+		v = contextViews (t, json::parse (R"([{"name": "Muted", "tracks": ["trk_7"]}])"), ve);
+		check ("views: an already muted source is a warning, not an error", ve.empty () && !v[0].warnings.empty ());
+		ve.clear ();
+		contextViews (t, json::parse (R"([{"name": "Same"}, {"name": "same"}])"), ve);
+		check ("views: two views with the same name are refused", ve.size () == 1, std::to_string (ve.size ()));
+	}
 	check ("delivery: two versions writing the same file are refused", p[1].errors.size () == 1, std::to_string (p[1].errors.size ()));
 	check ("delivery: a muted track is a warning, not an error", p[2].errors.empty () && p[2].warnings.size () == 1);
 	check ("delivery: tracks and without together are refused", !p[3].errors.empty ());
