@@ -67,7 +67,38 @@ enum Snapshots {
                 shot(MainView(fixedPage: page).environmentObject(model(.ready)), dir.appendingPathComponent("page-\(page.rawValue.lowercased())\(dark ? "-dark" : "").png"), dark: dark)
             }
         }
+        // long track names, a Refrain cycle marker and a comparison of another project, at the popover's width (#39)
+        let lm = model(.ready)
+        var lc = lm.comparisons[0]
+        lc.projectId = "prj_other"
+        lc.projectName = "An older song with a rather long project name"
+        lc.tracks = ["Lead Vocal Double Tracked (Left)", "Lead Vocal Double Tracked (Right)", "Backing Vocals Bus"]
+        lm.comparisons = [lc]
+        lm.summary["sections"] = ["known": true, "list": ["count": 1, "items": [["name": "Refrain", "pos": "9.1.1.0", "end": "17.1.1.0", "cycle": true]]]]
+        for dark in [false, true] {
+            shot(MainView(fixedPage: .listen).environmentObject(lm), dir.appendingPathComponent("listen-long\(dark ? "-dark" : "").png"), dark: dark)
+        }
+        // a long revert result at the popover's width: summed up, scrollable, the buttons below still in view (#39)
+        let long = (1...18).map { i in
+            i % 3 == 0 ? "Set volume, pan … track=A track with a very long name for the popover number \(i): conflict, changed again since (kept)"
+                       : "Set channel EQ track=Keys \(i): restored"
+        }
+        shot(RevertLines(lines: long).padding().frame(width: 460), dir.appendingPathComponent("revert-long.png"))
+        shot(RevertLines(lines: Array(long.prefix(3))).padding().frame(width: 460), dir.appendingPathComponent("revert-short.png"))
         print("snapshots in \(dir.path)")
+    }
+
+    /** every element VoiceOver and the keyboard reach, "role: label" per line, from the hosted view's accessibility tree */
+    static func axLines(_ e: Any, _ out: inout [String], depth: Int = 0) {
+        guard depth < 60, let el = e as? NSObject else { return }
+        func attr(_ a: NSAccessibility.Attribute) -> Any? { el.accessibilityAttributeValue(a) }
+        let role = attr(.role) as? String ?? ""
+        let label = attr(.description) as? String ?? ""
+        let title = attr(.title) as? String ?? ""
+        let name = label.isEmpty ? title : label
+        let value = attr(.value).map { "\($0)" } ?? ""
+        if !role.isEmpty, !(name.isEmpty && value.isEmpty) { out.append("\(role): \(name.isEmpty ? value : name)") }
+        for c in attr(.children) as? [Any] ?? [] { axLines(c, &out, depth: depth + 1) }
     }
 
     static func shot<V: View>(_ view: V, _ url: URL, dark: Bool = false) {
@@ -86,5 +117,10 @@ enum Snapshots {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        if !dark { // what assistive technology reaches on this page (#39): next to the picture
+            var lines: [String] = []
+            axLines(host, &lines)
+            try? (lines.joined(separator: "\n") + "\n").write(to: url.deletingPathExtension().appendingPathExtension("ax.txt"), atomically: true, encoding: .utf8)
+        }
     }
 }

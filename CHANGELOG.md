@@ -223,6 +223,12 @@ checkout: README, Quick start).
   only then the page shows which take was which (issue #51). It shows the passage every take renders (project,
   tracks and range, also for a kept audition after a restart). `companion-player-test` checks the player without
   a screen and silent: takes on one clock, switching, and a device change that goes on where it was.
+- Companion, Listen (issue #39): a long revert result is summed up ("18 changes, 6 left as they are") and scrolls,
+  so the buttons stay in reach; the player keys A, B, D and space no longer fire while typing a range or track
+  names; the range and track fields have VoiceOver labels; VoiceOver reads the page switcher as the page names
+  (it read the symbols' descriptions, "audiobook"). `scripts/companion_snapshot_check.sh` (in CI) renders long
+  track names, another project's comparison and long revert lists at the popover width and checks what
+  VoiceOver reads.
 - `audition_takes` binds a take to its proposal too (`proposal_revision` with `candidate`), hidden while blind; the
   chosen candidate's result gives the exact `create_variations` apply call (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the

@@ -63,8 +63,10 @@ struct MainView: View {
             StatusHeader()
             Picker("Page", selection: Binding(get: { page }, set: { page = $0 })) {
                 ForEach(Page.allCases) { p in
-                    Label(p.rawValue, systemImage: p.symbol).labelStyle(.iconOnly).help(p.rawValue).tag(p)
-                        .accessibilityLabel(p.rawValue)
+                    // a segmented control reads its images' descriptions (not .accessibilityLabel): the page name, not
+                    // the symbol's ("audiobook") (#39)
+                    Image(nsImage: NSImage(systemSymbolName: p.symbol, accessibilityDescription: p.rawValue) ?? NSImage())
+                        .help(p.rawValue).tag(p).accessibilityLabel(p.rawValue)
                 }
             }
             .pickerStyle(.segmented)

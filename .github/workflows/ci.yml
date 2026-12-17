@@ -44,6 +44,7 @@ jobs:
           scripts/build_companion.sh build
           mkdir -p test-results
           build/companion/companion-core-test | tee test-results/companion_core_test.log
+          scripts/companion_snapshot_check.sh build test-results/companion-snapshots
 
       - name: Protocol, audio and stdio bridge tests (test host, no Cubase)
         run: scripts/ci_tests.sh build test-results

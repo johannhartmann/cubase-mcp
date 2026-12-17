@@ -18,6 +18,7 @@ struct ListenPage: View {
     @StateObject private var uiConfirmRevert = Box<Bool>(false)
 
     var current: Comparison? { model.comparisons.first { $0.id == uiSelected.v } ?? model.comparisons.first }
+    var typing: Bool { NSApp.keyWindow?.firstResponder is NSTextView }
     var choices: [RangeChoice] { RangeOptions.choices(summary: model.summary, selection: model.selection) }
     var tracks: [String] { uiTracks.v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
     var preview: RenderPreview {
@@ -46,12 +47,13 @@ struct ListenPage: View {
             }
             if uiRange.v == "custom" || !choices.contains(where: { $0.id == uiRange.v }) {
                 HStack {
-                    TextField("From (bar, 9.1.1.0, marker:Name)", text: $uiFrom.v).frame(width: 190)
-                    TextField("To", text: $uiTo.v)
+                    TextField("From (bar, 9.1.1.0, marker:Name)", text: $uiFrom.v).frame(width: 190).accessibilityLabel("Range start")
+                    TextField("To", text: $uiTo.v).accessibilityLabel("Range end")
                 }
                 .textFieldStyle(.roundedBorder)
             }
             TextField("Only these tracks (optional, comma separated)", text: $uiTracks.v).textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Only these tracks, comma separated; empty for the whole mix")
             let p = preview
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.line).font(.callout.bold()).lineLimit(2).truncationMode(.middle).help(p.line)
@@ -101,10 +103,11 @@ struct ListenPage: View {
             Task { await model.refreshRange() }
         }
         .onChange(of: model.summaryProject) { _, _ in presetRange() } // another project: its own choices, flagged by the preview
-        .onKeyPress("a") { player.select(.a); return .handled }
-        .onKeyPress("b") { player.select(.b); return .handled }
-        .onKeyPress("d") { player.select(.difference); return .handled }
-        .onKeyPress(.space) { player.playing ? player.stop() : player.play(); return .handled }
+        // player keys, but never while typing in a field (a track named "Bass" would switch to B)
+        .onKeyPress("a") { typing ? .ignored : { player.select(.a); return .handled }() }
+        .onKeyPress("b") { typing ? .ignored : { player.select(.b); return .handled }() }
+        .onKeyPress("d") { typing ? .ignored : { player.select(.difference); return .handled }() }
+        .onKeyPress(.space) { typing ? .ignored : { player.playing ? player.stop() : player.play(); return .handled }() }
         .onDisappear { player.stop() }
     }
 }
@@ -192,7 +195,7 @@ struct ComparisonView: View {
                 }
             }
             // what a revert did, per change: also after a revert from a failed B, when there is no B to show (#31)
-            ForEach(revertLines, id: \.self) { Text($0).font(.caption) }
+            RevertLines(lines: revertLines)
             HStack {
                 Spacer()
                 Button("Delete comparison") { player.stop(); model.deleteComparison(c.id) }.controlSize(.small)
@@ -278,5 +281,33 @@ struct Waveforms: View {
             }
         }
         .overlay(alignment: .topLeading) { Text(label).font(.caption2.bold()).padding(2) }
+    }
+}
+
+/** what a revert did, one line per change: a short list as it is, a long one summed up and scrollable, so the
+ *  popover keeps its size and the buttons stay reachable (#39) */
+struct RevertLines: View {
+    let lines: [String]
+    static let shown = 6
+
+    var conflicts: Int { lines.filter { $0.localizedCaseInsensitiveContains("conflict") }.count }
+
+    var body: some View {
+        if lines.count <= Self.shown {
+            ForEach(lines, id: \.self) { Text($0).font(.caption).fixedSize(horizontal: false, vertical: true) }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(lines.count) changes\(conflicts > 0 ? ", \(conflicts) left as they are (conflicts)" : "")").font(.caption.bold())
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                            Text(l).font(.caption).lineLimit(3).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .frame(height: 120)
+                .accessibilityLabel("What the revert did, \(lines.count) lines")
+            }
+        }
     }
 }
