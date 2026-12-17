@@ -1785,12 +1785,86 @@ json addTrack (const json& args)
 	});
 }
 
+/** Make one of a track's Track Versions the active one (issue #50): what Cubase's "Switch to Version" does for each
+ *  selected track (MSwitchToVariation), for this track only: the activate command in a macro, run and registered as
+ *  one undo step named "Switch to Version". 'want' is a 1-based index or a version name. Checked by a fresh read. */
+json switchTrackVersion (void* track, const json& want)
+{
+	json versions = trackVersions (track);
+	if (versions.empty ())
+		throw std::runtime_error ("the track has no Track Versions of its own (create them in Cubase: Track Versions > New Version); "
+		                          "project_overview lists a track's versions");
+	int index = -1;
+	if (want.is_number_integer ())
+		index = want.get<int> ();
+	else if (want.is_string ())
+		for (auto& v : versions)
+			if (v["name"] == want)
+			{
+				if (index > 0)
+					throw std::runtime_error ("two versions are named '" + want.get<std::string> () + "': give the index");
+				index = v["index"];
+			}
+	if (index < 1 || index > (int)versions.size ())
+		throw std::runtime_error ("version: 1.." + std::to_string (versions.size ()) + " or a version's name (" + versions.dump () + ")");
+	json out = {{"version", versions[index - 1]}};
+	if (versions[index - 1]["active"] == true)
+	{
+		out["changed"] = false;
+		return out;
+	}
+	using MacroCtor = void* (*) (void*);
+	using CmdCtor = void (*) (void*, void*, int64_t);
+	using Add = bool (*) (void*, void*);
+	using ProjectOf = void* (*) (void*);
+	using ResString = void* (*) (void*);
+	using Register = uint64_t (*) (void*, void*, void*);
+	auto macroCtor = (MacroCtor)Abi::function ("MMacroCommand::MMacroCommand");
+	auto cmdCtor = (CmdCtor)Abi::function ("TrackVersions::activateCommand");
+	auto add = (Add)Abi::function ("MMacroCommand::add");
+	auto projectOf = (ProjectOf)Abi::function ("projectOf(MTrackEvent)");
+	auto resString = (ResString)Abi::function ("ResourceString::get");
+	auto reg = (Register)Abi::function ("CommandManager::registerExecuted");
+	void* undoName = resString (Abi::dataRef ("Switch to Version undo name"));
+	const size_t cmdSize = Abi::field ("TrackVersions::activateSize");
+	void* project = projectOf (track);
+	if (!project)
+		throw std::runtime_error ("internal: the track's project was not found");
+	void* macro = ::operator new (Abi::field ("MMacroCommand::size"));
+	macroCtor (macro);
+	void* cmd = ::operator new (cmdSize);
+	cmdCtor (cmd, track, index - 1);
+	add (macro, cmd); // the macro owns the command now
+	reg (macro, undoName, project); // runs the macro: one undo step, "Switch to Version"
+	++gUndoSteps;
+	((FUnknown*)macro)->release ();
+	json now = trackVersions (track);
+	if (now.size () != versions.size () || now[index - 1]["active"] != true)
+		throw std::runtime_error ("Cubase did not switch to version " + std::to_string (index) + " (now: " + now.dump () + ")");
+	out["changed"] = true;
+	out["versions"] = now;
+	return out;
+}
+
 json updateTrack (const json& args)
 {
 	return run ([&] {
 		Session s;
 		Node& t = s.track (args.value ("track", json ()));
 		std::string before = Session::name (t.po);
+		json switched;
+		if (args.contains ("version"))
+		{
+			if (t.kind != Kind::Track)
+				throw std::runtime_error ("only tracks with events have Track Versions");
+			switched = switchTrackVersion (topOf (t.po), args["version"]);
+			if (!args.contains ("name") && !args.contains ("folder") && !args.value ("delete", false))
+			{
+				switched["id"] = idOf ("trk_", t.po);
+				switched["name"] = before;
+				return switched;
+			}
+		}
 		Edit e (s);
 		if (args.value ("delete", false))
 		{
@@ -1828,6 +1902,8 @@ json updateTrack (const json& args)
 		}
 		e.commit ("MCP: Spur ändern");
 		out["name"] = Session::name (t.po);
+		if (!switched.is_null ())
+			out["version"] = switched["version"], out["version_changed"] = switched["changed"];
 		return out;
 	});
 }

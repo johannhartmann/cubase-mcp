@@ -7390,12 +7390,15 @@ static std::vector<Tool> makeTools ()
 	              [] (const json& a) { return checked (P::addTrack (a)); }});
 
 	t.push_back ({"update_track",
-	              "Rename, move into a folder, or delete a track",
+	              "Rename, move, delete a track or switch its Track Version",
 	              "Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any "
 	              "folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or "
-	              "delete it together with all its parts (delete: true). One undo step.",
+	              "delete it together with all its parts (delete: true). One undo step. version: make one of the track's "
+	              "Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "
+	              "\"Switch to Version\", for this track only, one undo step of its own.",
 	              obj ({{"track", kTrack},
 	                    {"name", str ("New name")},
+	                    {"version", {{"type", {"integer", "string"}}, {"description", "Track Version to activate: index (1 = first) or name"}}},
 	                    {"folder", {{"type", {"string", "integer", "null"}}, {"description", "Folder track to move into; null = top level"}}},
 	                    {"delete", boolean ("Delete the track")}},
 	                   {"track"}),

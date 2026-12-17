@@ -57,7 +57,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`quantize_audio`](#quantize_audio) | Quantize audio (slice at attacks) | destructive |
 | [`humanize_notes`](#humanize_notes) | Humanize notes | destructive |
 | [`add_track`](#add_track) | Add a track |  |
-| [`update_track`](#update_track) | Rename, move into a folder, or delete a track | destructive |
+| [`update_track`](#update_track) | Rename, move, delete a track or switch its Track Version | destructive |
 | [`get_mixer`](#get_mixer) | Read the mixer | read-only, idempotent |
 | [`set_mixer`](#set_mixer) | Set volume, pan, mute, solo, output | destructive, idempotent |
 | [`list_plugins`](#list_plugins) | List available effects or instruments | read-only, idempotent |
@@ -640,9 +640,9 @@ Add an empty track at the end of the track list (one undo step). A group channel
 
 ## update_track
 
-**Rename, move into a folder, or delete a track**
+**Rename, move, delete a track or switch its Track Version**
 
-Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step.
+Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step. version: make one of the track's Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "Switch to Version", for this track only, one undo step of its own.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -650,6 +650,7 @@ Rename a track, move it into a folder track (folder: the folder's name or id; nu
 | `folder` | string or integer or null |  | Folder track to move into; null = top level |
 | `name` | string |  | New name |
 | `track` | string or integer | yes | Track id, index or name |
+| `version` | integer or string |  | Track Version to activate: index (1 = first) or name |
 
 ## get_mixer
 

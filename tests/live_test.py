@@ -1457,6 +1457,8 @@ def main():
         ov50 = {t["name"]: t for t in tool("project_overview")["tracks"]}
         report(V2 in ov50 and "versions" not in ov50[V2],
                "project_overview: a track without Track Versions of its own lists none (#50)", json.dumps(ov50.get(V2))[:200])
+        bad50, err50 = tool_error("update_track", {"track": V2, "version": 2})
+        report(bad50 and "no Track Versions" in err50, "update_track: a version switch on a track without versions is refused with how to make them (#50)", err50[:160])
         ids = [i.get("class_id", "") for i in rec["channels"][0]["inserts"]]
         live_ids = [i.get("class_id", "") for i in tool("get_inserts", {"track": V})["inserts"]]
         report(len(ids) == 2 and all(re.fullmatch(r"[0-9A-F]{32}", x) for x in ids) and ids[0] != ids[1] and ids == live_ids,

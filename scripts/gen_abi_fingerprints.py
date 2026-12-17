@@ -222,6 +222,11 @@ FUNCTIONS = [
     ("TrackVersions::active", 0x10092b964),
     # (track, index) -> the MTrackVariation at index, or null
     ("TrackVersions::at", 0x10092b80c),
+    # (cmd, track, index): the command that makes the track's version at index the active one (what
+    # MSwitchToVariation adds for each track of the selection; 0x30 bytes, see TrackVersions::activateSize)
+    ("TrackVersions::activateCommand", 0x10092dbb0),
+    # MSwitchToVariation's apply (functor, track): only a parent for MMacroCommand::add below, never called
+    ("MSwitchToVariation::apply", 0x101d58964),
 ]
 
 FUNCTION_VIAS = [
@@ -239,6 +244,9 @@ FUNCTION_VIAS = [
     ("ObjectList::destroy", "VstPresetDropTarget::applyInstrument", 21, 16),
     ("MPlayOrderList::name", "PlayOrder::duplicateChain", 8, 3),  # (chain) -> const char16*: ldr x8, [x0, #0x28]!; ...
     ("MEvent::controller", "ArrangerImpl::activate", 4, 5),       # (event) -> its FController (PPlayRangeTrackController)
+    # MMacroCommand::add (macro, command): appends a command, not executed yet (registerExecuted runs the macro);
+    # the bl after TrackVersions::activateCommand in MSwitchToVariation's apply
+    ("MMacroCommand::add", "MSwitchToVariation::apply", 137, 16),
     ("VSTChannel::ofTrack", "VstPresetDropTarget::applyEffect", 16, 16),        # (MTrack*) -> VSTChannel* or null
     ("InsertSlots::firstFree", "VstPresetDropTarget::applyEffect", 21, 16),     # (inserts) -> index or -1
     ("InsertSlots::loadPreset", "VstPresetDropTarget::applyEffect", 29, 16),    # (inserts, index, medium) -> bool
@@ -247,6 +255,8 @@ FUNCTION_VIAS = [
 DATA_REFS = [
     # id, address of the adrp that loads it, number of words before it in the pattern
     ("AddTrack undo name", 0x10171d7e0, 12),
+    # the ResourceString "Switch to Version" the TrackVersions command handler passes as the undo name (issue #50)
+    ("Switch to Version undo name", 0x101c7e900, 12),
 ]
 
 FIELDS = [
@@ -280,6 +290,8 @@ FIELDS = [
     ("MPlayOrderChangeActiveListCommand::size", 0x1016b6a2c, 0, 7, 0x30),
     # sizeof (PAudioStretchCommand), from "Sizing applies time stretch": mov w0, #0x38; bl new; ...; bl ctor
     ("PAudioStretchCommand::size", 0x1000f168c, 0, 12, 0x38),
+    # sizeof the activate-version command: mov w0, #0x30; bl new; ...; bl TrackVersions::activateCommand (MSwitchToVariation)
+    ("TrackVersions::activateSize", 0x101d58b68, 0, 7, 0x30),
     # sizeof (FNPath) and sizeof (VstPresetMedium): mov w0, #size; bl new; ...; bl ctor
     ("FNPath::size", 0x1032b6ce4, 0, 6, 0xe0),
     ("VstPresetMedium::size", 0x101e8a554, 0, 5, 0x48),

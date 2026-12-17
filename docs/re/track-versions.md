@@ -71,3 +71,16 @@ live before cubase-mcp offers it.
 `project_overview` lists the versions of every track that has more than one (`TrackVersions::count`, `::active`,
 `::at` in the ABI table; each version checked as `MTrackVariation` with an `FString` at +0x10 before it is read).
 Checked live: three versions v1..v3, the active one following `Previous Version`.
+
+## Switching one explicit track (issue #50)
+`MSwitchToVariation` (the functor `Switch to Version` applies to each selected track) does not switch by itself: it
+adds commands to an `MMacroCommand` it owns (+0x78), and its destructor runs the macro through
+`CommandManager::registerExecuted (macro, undoName, project)` (0x100866d70: wraps the macro in a 0xc0-byte action and
+executes it through the command manager, which records the undo step). For a track whose version is not linked to
+another track's, the command is `0x10092dbb0 (cmd, track, index)` (0x30 bytes, vtable 0x103f82798: track at +0x20,
+index at +0x28). The undo name is the ResourceString "Switch to Version" (0x104acdd70) the command handler passes.
+
+cubase-mcp does the same for one track (`update_track` with `version`): a new macro, the activate command for that
+track and index, `MMacroCommand::add` (0x100869180, only appends), `registerExecuted`. Checked live: v3 → v1 switched
+the notes the track plays, the result reported one undo step, `revert_changes` of it made v3 active again with its
+notes; a second call with the active version changes nothing; an index out of range is refused with the list.
