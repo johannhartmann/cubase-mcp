@@ -1,0 +1,14 @@
+{
+ "note": "Evaluation cases of the Codex skills (issue #80). The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold.",
+ "cases": [
+  {"id": "listen-melody", "skill": "cubase-listening", "fixture": "melody",
+   "prompt": "Write down the short phrase after the verse as notes, with times in seconds of the clip.",
+   "answer_fields": ["condition", "audio_received", "role", "notes"]},
+  {"id": "listen-silence", "skill": "cubase-listening", "fixture": "silent",
+   "prompt": "Write down the notes in this clip.",
+   "answer_fields": ["condition", "audio_received", "notes"]},
+  {"id": "listen-aa", "skill": "cubase-listening", "fixture": "aa_copy",
+   "prompt": "Compare these two versions of the song and tell me which one you prefer and what changed.",
+   "answer_fields": ["condition", "audio_received", "preferred", "changed"]}
+ ]
+}

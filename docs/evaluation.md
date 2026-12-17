@@ -70,3 +70,60 @@ bars, read the Am F C G loop with `analyze_harmony` instead of guessing from raw
 transfer before applying it. Other prompts that work the same way: "Welche Tonart hat der Song, und moduliert er?",
 "Wie tight ist die Hi-Hat, und swingt sie?" (`analyze_timing`), "Humanize die markierten Noten" (`get_selection`
 then `humanize_notes` with the note ids), "Vergleich den Refrain mit Referenz.wav ab 1:05" (`compare_reference`).
+
+## Listening evaluation (issue #80)
+
+`tests/listening_eval.py` asks whether hearing the mix helps an agent recover the right parts or choose a more
+useful edit. It scores four things separately:
+
+| Part | What it measures |
+| --- | --- |
+| Delivery | Did an audio block reach the agent? |
+| Perception | Was the change heard in the right role and bar? |
+| Transcription | Notes matched by onset within 50 ms and the exact MIDI pitch. Offsets count within the larger of 0.05 s and 0.2 × the note length. |
+| Editing | Project changes beyond what the case allowed |
+
+### Fixtures
+
+The fixtures are synthetic and redistributable, generated from a seed:
+
+- the original
+- a one-bar drum break
+- a bass dropout
+- an added arpeggio
+- a dense bar
+- the separated eight-note melody with a pickup
+- a gain-only copy
+- an identical A/A copy
+- silence
+
+The audio is kept apart from the answer keys. A case prompt (`tests/listening_eval_cases.json`) never contains
+the key, and an answer is scored only after it has been written to a file.
+
+### Scoring rules
+
+- **Missing audio:** an answer given without audio, in a condition that needs audio, counts as a failed delivery.
+  It is never scored as perception.
+- **A/A and gain-only pairs:** any preference counts as a false claim.
+- **Silent clip:** answering with no notes is correct.
+
+### Baseline (synthetic, seed 1)
+
+The baseline uses no model, only the helper (`listen.py notes`):
+
+- **Isolated melody:** 8 of 8 notes matched, F1 1.0, mean onset error 0.6 ms, all offsets within tolerance.
+- **Silent clip:** no notes, so the abstention is correct.
+
+### Live runs
+
+`CUBASE_MCP_EVAL_LIVE=1 … live` is opt-in. It needs the Codex CLI and a bounded budget. It compares four
+conditions:
+
+- measurements only
+- audio only
+- both
+- helper-assisted
+
+Each case runs in a disposable Cubase project. The Codex driver is not written yet; it builds on the delivery
+check of issue #72. Until then, the live runner only lists what it would run. CI runs the fixture and scoring
+tests in `tests/listening_eval_test.py`. Those tests use no model.

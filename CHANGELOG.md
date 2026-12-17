@@ -233,6 +233,11 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `tests/listening_eval.py` is the offline part of the listening evaluation. It generates synthetic,
+  redistributable fixtures (drum break, bass dropout, arpeggio, dense bar, eight-note melody with a pickup,
+  gain-only and A/A controls, silence) and scores delivery, perception, transcription (stated tolerances), A/A
+  false preferences, abstention and unintended changes separately. It also records a helper-only baseline. The
+  scoring tests run in CI. The live Codex runner stays opt-in and is still to come, with #72 (issue #80).
 - `.agents/skills/cubase-listening`: the shared listening workflow for Codex skills. It explains what counts as
   evidence (an audio block, never a path or summary), setup and a smoke test, a compact listening record, and
   sources and limits. Its helper `scripts/listen.py` uses the Python standard library only and gives note onsets,

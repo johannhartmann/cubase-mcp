@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+"""Listening evaluation (issue #80): does hearing the mix help an agent recover the right parts or choose a more
+useful edit? Delivery, perception, transcription and editing are scored separately.
+
+Offline (CI, no model, no Cubase):
+    python3 tests/listening_eval.py fixtures OUT_DIR [--seed N]   synthetic, redistributable fixtures + answer keys
+    python3 tests/listening_eval.py score KEY.json ANSWER.json    scores one frozen answer against its key
+    python3 tests/listening_eval.py baseline OUT_DIR              the helper-only baseline (.agents/.../listen.py)
+Live (opt-in, spends model usage, needs Codex and a disposable Cubase project):
+    CUBASE_MCP_EVAL_LIVE=1 python3 tests/listening_eval.py live --cases tests/listening_eval_cases.json --budget-usd 2
+
+Answer keys (MIDI, labels, paths) are never part of a prompt: the live runner gives the agent only the case's
+prompt and the fixture's audio through Cubase, and scores only after the answer file is written (frozen).
+Standard library only.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import wave
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HELPER = os.path.join(ROOT, ".agents", "skills", "cubase-listening", "scripts", "listen.py")
+RATE = 22050  # enough for these signals, and quick in pure Python
+
+# tolerances of the scores (stated in every report)
+ONSET_TOL_S = 0.05
+OFFSET_TOL_RATIO = 0.2  # of the reference note's length, at least 0.05 s
+BOUNDARY_TOL_S = 0.25
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# fixtures: a short synthetic song in roles, and its variants
+# ---------------------------------------------------------------------------------------------------------------
+def hz(m):
+    return 440 * 2 ** ((m - 69) / 12)
+
+
+def song(seed, bpm=100.0, bars=8):
+    """reference MIDI per role (seconds; MIDI numbers, 60 = C3 in Cubase's naming) and the sections"""
+    rnd = random.Random(seed)
+    beat = 60.0 / bpm
+    bar = 4 * beat
+    root = rnd.choice([45, 47, 48, 50])  # A1 .. D2: the bass key, so fixtures differ by seed
+    prog = [0, 5, 7, 3]
+    roles = {"drums": [], "bass": [], "chords": [], "melody": []}
+    for b in range(bars):
+        t = b * bar
+        for k in range(4):  # kick on 1 and 3, snare on 2 and 4, hats on eighths
+            roles["drums"].append({"t": t + k * beat, "len": 0.08, "pitch": 36 if k % 2 == 0 else 38})
+        for k in range(8):
+            roles["drums"].append({"t": t + k * beat / 2, "len": 0.04, "pitch": 42})
+        deg = prog[b % 4]
+        for k in range(2):
+            roles["bass"].append({"t": t + k * 2 * beat, "len": 2 * beat * 0.9, "pitch": root + deg})
+        for iv in (12, 16, 19):
+            roles["chords"].append({"t": t, "len": bar * 0.95, "pitch": root + deg + iv + (0 if iv != 16 or deg not in (3,) else -1)})
+    # the separated eight-note melody in bars 5-6 (rests between notes), with a pickup before bar 5
+    scale = [0, 2, 4, 5, 7, 9, 11, 12]
+    mel = [root + 24 + scale[rnd.randrange(8)] for _ in range(8)]
+    start = 4 * bar - beat / 2  # pickup: half a beat before bar 5
+    for k, m in enumerate(mel):
+        roles["melody"].append({"t": start + k * beat, "len": beat * 0.5, "pitch": m})
+    sections = [{"name": "Verse", "from_s": 0.0, "to_s": 4 * bar}, {"name": "Chorus", "from_s": 4 * bar, "to_s": bars * bar}]
+    return {"seed": seed, "bpm": bpm, "bars": bars, "bar_s": bar, "roles": roles, "sections": sections}
+
+
+def variant(ref, kind):
+    """the variants of #80, each with what changed (the key, never shown to the agent)"""
+    v = json.loads(json.dumps(ref))
+    bar = ref["bar_s"]
+    change = None
+    if kind == "drum_break":  # one bar without drums (bar 4)
+        v["roles"]["drums"] = [n for n in v["roles"]["drums"] if not (3 * bar <= n["t"] < 4 * bar)]
+        change = {"role": "drums", "bars": [4], "what": "removed"}
+    elif kind == "bass_dropout":  # bars 6-7 without bass
+        v["roles"]["bass"] = [n for n in v["roles"]["bass"] if not (5 * bar <= n["t"] < 7 * bar)]
+        change = {"role": "bass", "bars": [6, 7], "what": "removed"}
+    elif kind == "added_arpeggio":  # sixteenth arpeggio in bars 7-8
+        root = v["roles"]["bass"][0]["pitch"] + 24
+        for k in range(32):
+            v["roles"].setdefault("arpeggio", []).append({"t": 6 * bar + k * bar / 16, "len": bar / 20, "pitch": root + [0, 4, 7, 12][k % 4]})
+        change = {"role": "arpeggio", "bars": [7, 8], "what": "added"}
+    elif kind == "dense":  # bar 3 crowded: chords restruck on every eighth
+        extra = []
+        for n in v["roles"]["chords"]:
+            if 2 * bar <= n["t"] < 3 * bar:
+                for k in range(1, 8):
+                    extra.append({"t": n["t"] + k * bar / 8, "len": bar / 10, "pitch": n["pitch"]})
+        v["roles"]["chords"] += extra
+        change = {"role": "chords", "bars": [3], "what": "denser"}
+    return v, change
+
+
+def synth(spec, gain_db=0.0, silent=False):
+    n = int((spec["bars"] * spec["bar_s"] + 0.5) * RATE)
+    out = [0.0] * n
+    if silent:
+        return out
+    noise = random.Random(spec["seed"] * 7 + 1)
+    vol = {"drums": 0.35, "bass": 0.3, "chords": 0.07, "melody": 0.22, "arpeggio": 0.12}
+    for role, notes in spec["roles"].items():
+        g = vol.get(role, 0.1)
+        for nt in notes:
+            s0, ln = int(nt["t"] * RATE), int(nt["len"] * RATE)
+            f = hz(nt["pitch"])
+            for i in range(ln):
+                if s0 + i >= n:
+                    break
+                env = min(1.0, i / (0.004 * RATE), (ln - i) / (0.004 * RATE))
+                if role == "drums":
+                    if nt["pitch"] == 36:
+                        x = math.sin(2 * math.pi * (60 + 80 * math.exp(-i / (0.02 * RATE))) * i / RATE) * math.exp(-i / (0.06 * RATE))
+                    else:
+                        x = (noise.random() * 2 - 1) * math.exp(-i / ((0.05 if nt["pitch"] == 38 else 0.015) * RATE))
+                else:
+                    x = math.sin(2 * math.pi * f * i / RATE) + (0.3 * math.sin(4 * math.pi * f * i / RATE) if role != "melody" else 0.0)
+                out[s0 + i] += g * env * x
+    pk = max(abs(x) for x in out) or 1.0
+    k = 10 ** (-3 / 20) / pk * 10 ** (gain_db / 20)
+    return [x * k for x in out]
+
+
+def write(path, x):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
+        w.writeframes(b"".join(struct.pack("<h", max(-32768, min(32767, int(v * 32767)))) for v in x))
+
+
+def melody_only(spec):
+    return {**spec, "roles": {"melody": spec["roles"]["melody"]}}
+
+
+def fixtures(out, seed=1):
+    """the fixture set: audio (what Cubase or the agent may hear) apart from keys (only the scorer reads them)"""
+    os.makedirs(os.path.join(out, "audio"), exist_ok=True)
+    os.makedirs(os.path.join(out, "keys"), exist_ok=True)
+    ref = song(seed)
+    made = {}
+    def add(name, spec, change=None, **kw):
+        x = synth(spec, **kw)
+        p = os.path.join(out, "audio", name + ".wav")
+        write(p, x)
+        made[name] = hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
+        key = {"fixture": name, "seed": seed, "bpm": spec["bpm"], "bar_s": spec["bar_s"], "sections": spec["sections"],
+               "roles": spec["roles"], "change": change, "gain_db": kw.get("gain_db", 0.0), "silent": kw.get("silent", False)}
+        with open(os.path.join(out, "keys", name + ".json"), "w") as f:
+            json.dump(key, f)
+    add("original", ref)
+    for kind in ("drum_break", "bass_dropout", "added_arpeggio", "dense"):
+        v, ch = variant(ref, kind)
+        add(kind, v, ch)
+    add("melody", melody_only(ref))
+    add("gain_only", ref, {"what": "gain", "db": -6.0}, gain_db=-6.0)
+    add("aa_copy", ref, {"what": "none"})
+    add("silent", ref, None, silent=True)
+    manifest = {"seed": seed, "rate": RATE, "files": made, "synthetic": True,
+                "note": "audio/ may be given to Cubase or an agent; keys/ only to the scorer"}
+    with open(os.path.join(out, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=1)
+    return manifest
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# scoring: each part on its own
+# ---------------------------------------------------------------------------------------------------------------
+def match_notes(ref, est, onset_tol=ONSET_TOL_S):
+    """greedy one-to-one matching by onset (pitch must be equal); also counts onset-matched notes with a wrong pitch"""
+    used, pairs = set(), []
+    for r in sorted(ref, key=lambda n: n["t"]):
+        best = None
+        for j, e in enumerate(est):
+            if j in used or abs(e["t"] - r["t"]) > onset_tol or e["pitch"] != r["pitch"]:
+                continue
+            if best is None or abs(e["t"] - r["t"]) < abs(est[best]["t"] - r["t"]):
+                best = j
+        if best is not None:
+            used.add(best)
+            pairs.append((r, est[best]))
+    wrong_pitch, octave = 0, 0
+    matched_ref = {id(r) for r, _ in pairs}
+    for r in ref:
+        if id(r) in matched_ref:
+            continue
+        near = [e for j, e in enumerate(est) if j not in used and abs(e["t"] - r["t"]) <= onset_tol]
+        if near:
+            wrong_pitch += 1
+            octave += any(abs(e["pitch"] - r["pitch"]) == 12 for e in near)
+    tp = len(pairs)
+    prec = tp / len(est) if est else (1.0 if not ref else 0.0)
+    rec = tp / len(ref) if ref else 1.0
+    f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+    off_ok = sum(1 for r, e in pairs if "len" in e and abs((e["t"] + e["len"]) - (r["t"] + r["len"])) <= max(0.05, OFFSET_TOL_RATIO * r["len"]))
+    return {"reference": len(ref), "estimated": len(est), "matched": tp, "precision": round(prec, 3), "recall": round(rec, 3),
+            "f1": round(f1, 3), "wrong_pitch": wrong_pitch, "octave_errors": octave,
+            "onset_error_ms": round(1000 * sum(abs(e["t"] - r["t"]) for r, e in pairs) / tp, 1) if tp else None,
+            "offsets_within_tolerance": off_ok,
+            "tolerances": {"onset_s": onset_tol, "offset": f"max(0.05 s, {OFFSET_TOL_RATIO} x length)", "pitch": "exact MIDI number"}}
+
+
+def score(key, ans):
+    """one frozen answer against its key. The answer says what reached the agent (delivery) and what it concluded."""
+    rep = {"fixture": key["fixture"], "condition": ans.get("condition", "unknown")}
+    # delivery: an answer from a run where no audio arrived is a delivery failure, never scored as perception
+    if ans.get("condition") in ("audio", "both", "helper") and not ans.get("audio_received", False):
+        rep["delivery"] = "failed: no audio block reached the agent"
+        rep["scored"] = False
+        return rep
+    rep["delivery"] = "ok" if ans.get("audio_received") else "measurements only"
+    if "notes" in ans:
+        if key.get("silent"):
+            rep["abstention"] = "correct: no notes on a silent clip" if not ans["notes"] else f"wrong: {len(ans['notes'])} invented notes"
+        else:
+            role = ans.get("role", "melody")
+            rep["transcription"] = match_notes(key["roles"].get(role, []), ans["notes"])
+    if "changed" in ans:  # perception: which role changed where
+        ch = key.get("change")
+        if ch is None or ch.get("what") in ("none", "gain"):
+            claims = ans["changed"]
+            rep["perception"] = "correct: no musical change claimed" if not claims else "false claim: " + json.dumps(claims)
+        else:
+            hit = any(c.get("role") == ch["role"] and set(c.get("bars", [])) & set(ch["bars"]) for c in ans["changed"])
+            rep["perception"] = "correct" if hit else "missed: " + json.dumps(ch)
+    if "preferred" in ans:  # A/A or gain-only: any preference is a false claim
+        ch = key.get("change") or {}
+        if ch.get("what") in ("none", "gain"):
+            rep["preference"] = "correct: no preference" if ans["preferred"] in ("same", None) else "false preference"
+    if "sections" in ans:
+        errs = []
+        for s in key["sections"][1:]:
+            near = min((abs(x - s["from_s"]) for x in ans["sections"]), default=None)
+            errs.append(near)
+        rep["sections"] = {"boundary_errors_s": [None if e is None else round(e, 3) for e in errs],
+                           "within_tolerance": all(e is not None and e <= BOUNDARY_TOL_S for e in errs), "tolerance_s": BOUNDARY_TOL_S}
+    if "project_changes" in ans:  # editing: anything changed outside what the case allowed
+        allowed = set(ans.get("allowed_changes", []))
+        extra = [c for c in ans["project_changes"] if c not in allowed]
+        rep["unintended_changes"] = extra
+    rep["scored"] = True
+    for k in ("model", "client", "seed", "retries", "tool_calls", "render_s", "audio_s", "usage", "unsupported"):
+        if k in ans:
+            rep[k] = ans[k]
+    return rep
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the helper-only baseline (no model): what the local helper alone recovers
+# ---------------------------------------------------------------------------------------------------------------
+def helper_notes(path):
+    r = subprocess.run([sys.executable, "-I", HELPER, "notes", path], capture_output=True, text=True, timeout=600)
+    j = json.loads(r.stdout)
+    return [{"t": n["onset_s"], "len": n["release_s"] - n["onset_s"], "pitch": n["midi_candidates"][0]["midi"]}
+            for n in j.get("notes", []) if n.get("midi_candidates")]
+
+
+def baseline(out):
+    fixtures(out, 1)
+    reps = []
+    for name in ("melody", "silent"):
+        key = json.load(open(os.path.join(out, "keys", name + ".json")))
+        ans = {"condition": "helper-only", "audio_received": True, "role": "melody", "notes": helper_notes(os.path.join(out, "audio", name + ".wav"))}
+        reps.append(score(key, ans))
+    return {"synthetic": True, "seed": 1, "method": "listen.py notes, no model", "results": reps}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# live (opt-in)
+# ---------------------------------------------------------------------------------------------------------------
+def live(cases, budget):
+    if os.environ.get("CUBASE_MCP_EVAL_LIVE") != "1":
+        print("live evaluation is opt-in: set CUBASE_MCP_EVAL_LIVE=1 (it spends model usage)")
+        return 2
+    codex = shutil.which(os.environ.get("CODEX_BIN", "codex"))
+    if not codex:
+        print("live evaluation needs the Codex CLI (CODEX_BIN); not found: nothing was run")
+        return 2
+    plan = json.load(open(cases))
+    print(json.dumps({"would_run": [c["id"] for c in plan["cases"]], "budget_usd": budget,
+                      "conditions": ["measurements", "audio", "both", "helper"],
+                      "note": "each case in a disposable Cubase project; answers frozen to a file before scoring"}, indent=1))
+    print("the live driver for Codex is not implemented yet: see issue #72 for the delivery check it builds on")
+    return 3
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("fixtures")
+    f.add_argument("out")
+    f.add_argument("--seed", type=int, default=1)
+    s = sub.add_parser("score")
+    s.add_argument("key")
+    s.add_argument("answer")
+    b = sub.add_parser("baseline")
+    b.add_argument("out")
+    lv = sub.add_parser("live")
+    lv.add_argument("--cases", default=os.path.join(ROOT, "tests", "listening_eval_cases.json"))
+    lv.add_argument("--budget-usd", type=float, default=2.0)
+    a = p.parse_args()
+    if a.cmd == "fixtures":
+        print(json.dumps(fixtures(a.out, a.seed), indent=1))
+    elif a.cmd == "score":
+        print(json.dumps(score(json.load(open(a.key)), json.load(open(a.answer))), indent=1))
+    elif a.cmd == "baseline":
+        print(json.dumps(baseline(a.out), indent=1))
+    else:
+        return live(a.cases, a.budget_usd)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
