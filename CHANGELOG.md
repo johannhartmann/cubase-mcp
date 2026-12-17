@@ -531,6 +531,12 @@ A review of what the tools answer and do (not whether they hold up) found these,
     not offer is skipped (`get_mixer` of one track lists `output_choices`) (#61). Every insert carries its VST3
     class ID (`class_id` in `get_inserts` and in a captured setup), and a setup matches plug-ins by it: a plug-in of
     the same name but another class in the destination slot is a conflict, not the same plug-in (#61).
+  - `apply_mix_setup` reports progress per step, so a client can stop between steps; a stopped apply keeps its
+    applied steps in the change set and `revert_changes` takes them back. Its revert compares each applied step
+    with the part of the channel it changed: a value adjusted since is kept (a conflict), the other steps are taken
+    back, instead of keeping the whole apply (#61).
+  - A call belongs to the change set that was open when it started: `end_changes` arriving while a call still runs
+    (a stopped call finishing its step) no longer moves that call into a change set of its own.
   - `project_overview` lists a track's Track Versions (index, name, id, which one is active), read from the track
     itself without the selection (#50; docs/re/track-versions.md). `update_track` with `version` (index or name)
     makes one of them active: Cubase's own "Switch to Version", for that track only, one undo step, checked by a
@@ -564,6 +570,11 @@ A review of what the tools answer and do (not whether they hold up) found these,
     that share a name (#56).
   - `compare_structure` compares dynamics across each transition too (true peak over loudness, so gain cancels): a
     squashed chorus shows as denser dynamics, not as another arrangement (#65).
+  - `compare_structure` infers keys from the audio (#65): the file's and each section's (a chroma against the
+    Krumhansl-Kessler key profiles; unknown, with the reason, for drums or noise), the key relation of aligned
+    sections (same, relative, parallel, +N semitones), and a modulation only one of the two has as a difference.
+    With an inferred or given tempo, a section with a tempo of its own is listed under `tempo.changes` and the
+    bars are marked as estimates.
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and

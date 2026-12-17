@@ -171,6 +171,20 @@ nlohmann::json variation (const std::vector<nlohmann::json>& analyses, const std
  *   unavailable         the metric is missing in the baseline or in the new measurement. */
 nlohmann::json classify (const nlohmann::json& baseline, const nlohmann::json& analysis);
 
+/** A key inferred from audio: the chroma (spectral energy folded onto the 12 pitch classes) against the
+ *  Krumhansl-Kessler key profiles. Unknown when the material has no clear pitch content (drums, noise, silence). */
+struct SectionKey
+{
+	bool known = false;
+	std::string name, why;      // "A major"; why unknown
+	int tonic = 0;
+	bool minor = false;
+	double score = 0;           // correlation with the key profile
+	bool ambiguous = false;     // a second key fits almost as well
+	std::string second;         // that key
+};
+SectionKey keyOf (const Buffer& b);
+
 /** Song form from audio (issue #65). A file is cut into blocks (bars when the bar lines are known, else 2 s), each
  *  described by gain-independent features: the band balance (each band relative to the block's total), attacks per
  *  second and the stereo width (side to mid). A boundary is where the blocks before and after differ (novelty);
@@ -196,6 +210,8 @@ struct FormSection
 	// inferred
 	std::string group, role;
 	double roleConfidence = 0;
+	SectionKey key;             // from the chroma (measureKeysAndTempo)
+	double bpm = 0, bpmConfidence = 0; // the section's own tempo (inferred tempo only; 0 = not measured)
 };
 struct Form
 {
@@ -206,6 +222,8 @@ struct Form
 	std::string downbeatSource; // "given", "first attack", "project"
 	bool barGrid = false;       // blocks are bars (else 2 s)
 	std::vector<FormSection> sections;
+	SectionKey key;             // of the whole file
+	nlohmann::json tempoChanges = nlohmann::json::array (); // sections whose own tempo differs from the file's
 	nlohmann::json levelChanges = nlohmann::json::array (); // level steps without a change of sound
 	nlohmann::json limits = nlohmann::json::array ();
 	std::function<std::string (double)> position; // seconds in the file -> project position (when known)
@@ -230,6 +248,9 @@ nlohmann::json compareForms (const Form& ref, const Form& mix);
  *  its length (a chorus played twice) is split into those repetitions, so "chorus, chorus" can align with "chorus,
  *  verse, chorus". Only with bar grids on both sides. */
 void matchRepeats (Form& a, Form& b);
+/** Keys of the file and of each section; with an inferred or given tempo also each section's own tempo, listing
+ *  sections that differ from the file's (tempo changes). Run after the sections are final (after matchRepeats). */
+void measureKeysAndTempo (Form& f, const Buffer& b);
 
 /** Delivery checks (issue #66). writeFloatWav writes a 32-bit float WAV (RF64 above 4 GB); throws. */
 void writeFloatWav (const std::string& path, const Buffer& b);

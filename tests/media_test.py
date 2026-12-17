@@ -229,6 +229,40 @@ try:
         report(abs(f - 1000) / 1000 < 0.08 and max(rows[y][20] for y in range(6, h)) == 0,
                "spectrogram: the brightest row of the tone is at 1 kHz, silence is black", f"{f:.0f} Hz")
 
+    # --- a cancelled request (#62): no answer, no media, the server answers the next call ------------------------
+    LONG = render("1002-0", 30.0, lambda t: 0.5 * math.sin(2 * math.pi * (200 + 40 * t) * t))
+    big = {"file": LONG, "kind": "spectrogram", "width": 2000, "height": 800, "media": True}
+    t0 = time.time()
+    legacy("preview_audio", big)
+    full_s = time.time() - t0
+    import threading
+    got = {}
+
+    def slow_call():
+        body = {"jsonrpc": "2.0", "id": "mt-cancel", "method": "tools/call", "params": {"name": "preview_audio", "arguments": big}}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(URL, json.dumps(body).encode(),
+                                                               {"Content-Type": "application/json", "User-Agent": "media-test"}), timeout=60) as r:
+                got["status"], got["body"] = r.status, r.read()
+        except Exception as e:
+            got["error"] = str(e)
+    th = threading.Thread(target=slow_call)
+    t0 = time.time()
+    th.start()
+    time.sleep(min(0.05, full_s / 4))
+    note = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "mt-cancel", "reason": "test"}}
+    with urllib.request.urlopen(urllib.request.Request(URL, json.dumps(note).encode(),
+                                                       {"Content-Type": "application/json", "User-Agent": "media-test"})) as r:
+        note_status = r.status
+    th.join(60)
+    took = time.time() - t0
+    answered = b'"result"' in got.get("body", b"")
+    # cancelled after a quarter of the time the same preview takes: had it finished first, it would carry a result
+    report(note_status == 202 and not th.is_alive() and not answered,
+           "a cancelled preview gets no result and carries no media", f"full {full_s:.2f} s, cancelled after {took:.2f} s, {str(got)[:120]}")
+    err, text, st = tool("preview_audio", {"file": TONE})
+    report(not err and st.get("media", {}).get("sent") is False, "the next call is answered normally", text[:120])
+
     # --- limits and bounds ------------------------------------------------------------------------------------
     for args, want, name in [({"offset_s": 5}, "out of range", "an excerpt starting after the end"),
                              ({"offset_s": 3, "length_s": 2}, "ends after", "an excerpt ending after the end"),

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,9 @@ struct Key
 
 /** All 24 keys, best first (Krumhansl-Kessler profiles against the duration-weighted pitch classes in [from, to)). */
 std::vector<Key> keysIn (const std::vector<Note>& notes, double from, double to);
+
+/** All 24 keys, best first, for a pitch-class profile (12 weights from C; e.g. the chroma of audio, issue #65). */
+std::vector<Key> keysOfProfile (const std::array<double, 12>& pitchClasses);
 
 /** Enough pitched material in [from, to) to say anything about the key? Empty = yes, else the reason. */
 std::string keyEvidence (const std::vector<Note>& notes, double from, double to);

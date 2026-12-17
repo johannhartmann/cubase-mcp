@@ -2490,7 +2490,7 @@ def main():
     step("edit_time", edit_time)
 
     # --- long renders: progress over SSE, cancellation -----------------------------------------------
-    def stream_call(name, args, modern=True, token=None, close_after=None, req_id=1):
+    def stream_call(name, args, modern=True, token=None, close_after=None, req_id=1, close_after_events=None):
         """tools/call that accepts SSE; returns (progress events, final message or 'closed')"""
         import http.client
         import socket
@@ -2525,6 +2525,11 @@ def main():
                 m = json.loads(line[6:])
                 if m.get("method") == "notifications/progress":
                     events.append(m["params"])
+                    if close_after_events and len(events) >= close_after_events:
+                        sock.shutdown(socket.SHUT_RDWR)
+                        sock.close()
+                        r.close()
+                        return events, "closed"
                 else:
                     final = m
 
@@ -2565,6 +2570,54 @@ def main():
                "notifications/cancelled (2025-11-25) cancels a render, no result, solo restored",
                f"status {status}, final {str(final)[:80]}, solo {solo}")
     step("long renders", long_renders)
+
+    # --- #61: an interrupted apply_mix_setup, and a value adjusted after an apply ------------------------------
+    def mix_setup_interrupted():
+        S, D, R = PREFIX + "MsSrc", PREFIX + "MsDst", PREFIX + "MsVerb"
+        fx_with(R, "RoomWorks")
+        ids = [tool("add_track", {"type": "audio", "name": t})["id"] for t in (S, D)]
+        created.extend(ids)
+        tool("set_insert", {"track": S, "slot": 1, "plugin": "Compressor"})
+        tool("set_insert", {"track": S, "slot": 2, "plugin": "DeEsser"})
+        tool("set_send", {"track": S, "slot": 1, "destination": R, "on": True, "volume_db": -12})
+        tool("set_mixer", {"track": S, "volume_db": -3, "pan": -20})
+        tool("capture_mix_setup", {"tracks": [S], "name": "LiveTest interrupted", "overwrite": True})
+        args = {"recipe": "LiveTest interrupted", "mapping": [{"from": S, "to": D}]}
+        n = tool("apply_mix_setup", args)["channels"][0]["summary"]["apply"]
+
+        def mt(name, a=None):  # the same client as stream_call: its change set collects the streamed call
+            return stream_call(name, a or {})[1]["result"]["structuredContent"]
+        cs = mt("begin_changes", {"name": "LiveTest interrupted apply"})["change_set"]
+        events, final = stream_call("apply_mix_setup", dict(args, apply=True), token="lt-ms", close_after_events=2)
+        mt("end_changes")
+        left = tool("apply_mix_setup", args)["channels"][0]["summary"]["apply"]
+        for _ in range(50):  # the cancelled call finishes its step and is recorded after its stream closed
+            rec = next((c for c in tool("list_changes", {"limit": 10})["change_sets"] if c["change_set"] == cs), {})
+            if rec.get("changes"):
+                break
+            time.sleep(0.1)
+        report(final == "closed" and events and "step 1 of" in events[0].get("message", "") and 0 < left < n and rec.get("changes", 0) >= 1,
+               "apply_mix_setup interrupted between steps: progress per step, the first steps applied and recorded, the rest not run",
+               json.dumps({"events": [e.get("message") for e in events], "steps": n, "left": left, "recorded": rec.get("changes")}))
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        again = tool("apply_mix_setup", args)["channels"][0]["summary"]["apply"]
+        report(rv.get("complete") and again == n and tool("get_inserts", {"track": D})["inserts"] == [],
+               "the interrupted apply reverts completely: the destination is as before", json.dumps({"plan": rv.get("plan"), "left": again})[:300])
+        cs2 = mt("begin_changes", {"name": "LiveTest apply, then adjusted"})["change_set"]
+        done = mt("apply_mix_setup", dict(args, apply=True))
+        mt("end_changes")
+        tool("set_mixer", {"track": D, "volume_db": -9})  # adjusted after the apply (here by a call outside the set)
+        rv2 = tool("revert_changes", {"change_set": cs2, "confirm": True})
+        vol = tool("get_mixer", {"track": D})["channels"][0]["volume_db"]
+        conflicts = [x for x in rv2.get("plan", []) if x.get("status") == "conflict"]
+        report(done["applied"] == n and abs(vol + 9) < 0.05 and tool("get_inserts", {"track": D})["inserts"] == [] and not tool("get_sends", {"track": D})["sends"]
+               and rv2.get("complete") is not True and len(conflicts) == 1 and "level, pan" in conflicts[0].get("change", ""),
+               "a value adjusted after the apply is kept by its revert (a conflict), the rest is taken back",
+               json.dumps({"volume_db": vol, "complete": rv2.get("complete"), "plan": [(x.get("change"), x.get("status")) for x in rv2.get("plan", [])]})[:400])
+        for t in ids:
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
+    step("mix_setup_interrupted", mix_setup_interrupted)
 
     # --- issues #62, #54, #64, #51: previews, normal render variation, a watched tweak, blind auditions ----------
     def raw_call(name, args):

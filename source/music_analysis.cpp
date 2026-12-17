@@ -198,7 +198,11 @@ std::string keyEvidence (const std::vector<Note>& notes, double from, double to)
 
 std::vector<Key> keysIn (const std::vector<Note>& notes, double from, double to)
 {
-	Hist h = histogram (notes, from, to);
+	return keysOfProfile (histogram (notes, from, to));
+}
+
+std::vector<Key> keysOfProfile (const std::array<double, 12>& h)
+{
 	std::vector<Key> keys;
 	for (int t = 0; t < 12; ++t)
 	{

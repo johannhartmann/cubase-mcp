@@ -5543,6 +5543,10 @@ static json compareStructure (const json& a)
 	throwIfCancelled ();
 	Audio::Form mf = Audio::form (mix, mo);
 	Audio::matchRepeats (rf, mf);
+	throwIfCancelled ();
+	Audio::measureKeysAndTempo (rf, ref);
+	throwIfCancelled ();
+	Audio::measureKeysAndTempo (mf, mix);
 	if (tm && !mf.sections.empty ())
 	{
 		double bpm = 0; // the project's tempo at the start, for the tempo comparison
@@ -8255,7 +8259,10 @@ t.push_back ({"list_presets",
 	              "(reference_sections, seconds in the file) or inferred: boundaries where the band balance, the attacks per "
 	              "second or the width change (never from loudness alone: a gain or fade is listed under level_changes), each "
 	              "with a confidence and 'ambiguous' for a spread-out change; tempo given (reference_bpm, reference_first_bar "
-	              "for a pickup) or inferred with a confidence; roles (intro, verse, chorus...) inferred and marked as such. "
+	              "for a pickup) or inferred with a confidence, a section with a tempo of its own listed under tempo.changes; "
+	              "roles (intro, verse, chorus...) and keys (of the file and of each section, from the audio's pitch content; "
+	              "unknown for drums or noise) inferred and marked as such; aligned sections give their key relation (same, "
+	              "relative, +N semitones). "
 	              "Measured values (loudness, true peak, low end, top end, attacks per second, side to mid) are kept apart from "
 	              "inferred ones. transitions: per boundary in the reference and its counterpart in the project, the changes "
 	              "in level, low end, top end, rhythm and width, with times and bars, the likely instruments (or unknown) and "
@@ -10011,6 +10018,7 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      return;
 		      }
 		      const json& chans = out.value ("channels", json::array ());
+		      json parts = json::array (); // per applied step, newest first: a revert compares each on its own (#61)
 		      for (auto c = chans.rbegin (); c != chans.rend (); ++c)
 		      {
 			      const json& steps = (*c).value ("steps", json::array ());
@@ -10018,12 +10026,19 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      {
 				      if ((*st).value ("status", std::string ()) != "applied")
 					      continue;
+				      parts.push_back ({{"channel", chans.size () - 1 - (size_t)(c - chans.rbegin ())},
+				                        {"area", (*st).value ("area", std::string ())},
+				                        {"slot", (*st).value ("slot", json ())},
+				                        {"what", (*st).value ("what", std::string ())},
+				                        {"restore", (*st).value ("restore", json::array ())}});
 				      for (auto& r : (*st).value ("restore", json::array ()))
 					      addRestore (rec, r);
 				      for (auto& l : (*st).value ("lost", json::array ()))
 					      addLost (rec, l.get<std::string> ());
 			      }
 		      }
+		      if (!rec.is_null () && !parts.empty ())
+			      rec["parts"] = parts;
 	      }}},
 	    {"create_variations", // a preview writes each candidate and undoes it: only what could not be undone stays
 	     {nullptr,
@@ -10286,7 +10301,8 @@ static json setJson (const ChangeSet& c, bool details)
 }
 
 /** Called for every call that can change the project, after it ran. */
-static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter)
+static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter,
+                                 const std::string& setAtStart = "")
 {
 	ChangeRecord r;
 	r.time = nowIso ();
@@ -10348,7 +10364,13 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	r.seq = ++gSeq;
 	ChangeSet* set = nullptr;
-	if (auto o = gOpenSet.find (r.connection); o != gOpenSet.end ())
+	if (!setAtStart.empty ())
+	{ // the set that was open when the call began, even if it was ended meanwhile
+		set = findSet (setAtStart);
+		if (set && set->project != r.project && !r.project.empty ())
+			set = nullptr;
+	}
+	if (auto o = gOpenSet.find (r.connection); !set && o != gOpenSet.end ())
 	{
 		set = findSet (o->second);
 		if (set && set->project != r.project && !r.project.empty ())
@@ -10748,7 +10770,10 @@ static json applyMixSetup (const json& a)
 	}
 	// run the steps through the setters, each with the recovery its tool gives; stop at a cancellation
 	bool interrupted = false;
-	int applied = 0, failed = 0;
+	int applied = 0, failed = 0, toRun = 0, ran = 0;
+	for (auto& ch : out["channels"])
+		for (auto& st : ch["steps"])
+			toRun += st["status"] == "apply";
 	for (auto& ch : out["channels"])
 	{
 		std::set<std::string> broken; // a failed plug-in load: its parameter and bypass steps are skipped
@@ -10763,6 +10788,10 @@ static json applyMixSetup (const json& a)
 				st["why"] = interrupted ? "interrupted before this step" : "the plug-in it belongs to could not be loaded";
 				continue;
 			}
+			if (tCall && tCall->progress) // progress per step: a client sees how far it got and can stop between steps
+				tCall->progress (ran * 100.0 / std::max (toRun, 1), 100,
+				                 "step " + std::to_string (ran + 1) + " of " + std::to_string (toRun) + ": " + st.value ("what", std::string ()));
+			++ran;
 			try
 			{
 				throwIfCancelled ();
@@ -10884,6 +10913,35 @@ static json comparable (const json& j)
 }
 
 /** whether what a restore-kind change left is still there (nobody changed it again since) */
+/** The piece of a captured channel (apply_mix_setup's before/after: {"channels": [...]}) one applied step touched. */
+static json mixSetupPiece (const json& snap, const json& part)
+{
+	size_t ci = part.value ("channel", (size_t)0);
+	const json& chans = snap.contains ("channels") ? snap["channels"] : json::array ();
+	if (!chans.is_array () || ci >= chans.size ())
+		return nullptr;
+	const json& ch = chans[ci];
+	const std::string area = part.value ("area", std::string ());
+	auto bySlot = [&] (const char* key) -> json {
+		if (ch.contains (key) && ch[key].is_array ())
+			for (auto& e : ch[key])
+				if (e.value ("slot", json ()) == part.value ("slot", json ()))
+					return e;
+		return nullptr;
+	};
+	if (area == "mixer")
+		return ch.value ("mixer", json ());
+	if (area == "insert")
+		return bySlot ("inserts");
+	if (area == "send")
+		return bySlot ("sends");
+	if (area == "eq")
+		return ch.value ("eq", json ());
+	if (area == "strip")
+		return ch.value ("strip", json ());
+	return ch;
+}
+
 static bool stillAsLeft (const ChangeRecord& r)
 {
 	if (!r.hasAfter)
@@ -10986,6 +11044,41 @@ static json revertChanges (const json& a)
 		std::string kind = r.recovery.value ("kind", r.ok ? "unknown" : "failed");
 		if (r.reverted)
 			continue;
+		if (r.tool == "apply_mix_setup" && r.recovery.contains ("parts") && (kind == "restore" || kind == "lost"))
+		{ // step by step: a part of the channel changed since keeps its value, the other steps are taken back (#61)
+			json now;
+			bool haveNow = false;
+			if (r.hasAfter)
+				try
+				{
+					now = recoveries ().at ("apply_mix_setup").before (r.fullArgs);
+					haveNow = true;
+				}
+				catch (const std::exception&)
+				{
+				}
+			for (auto& p : r.recovery["parts"])
+			{
+				Item part {r.seq, item.summary + ": " + p.value ("what", std::string ()), "restore the values before the change", "", "", {}, &r, false};
+				bool same = !r.hasAfter || (haveNow && comparable (mixSetupPiece (now, p)) == comparable (mixSetupPiece (r.afterSnap, p)));
+				if (!same)
+				{
+					part.status = "conflict";
+					part.why = "changed again since (by hand or by another call): the current value is kept";
+				}
+				else
+				{
+					part.status = "will do";
+					for (auto& c : p.value ("restore", json::array ()))
+						part.calls.push_back (c);
+				}
+				plan.push_back (part);
+			}
+			if (kind == "lost")
+				plan.push_back ({r.seq, item.summary, "settings that were discarded", "unsupported",
+				                 "Cubase keeps no copy of them: " + r.recovery.value ("lost", json::array ()).dump (), {}});
+			continue;
+		}
 		if (kind == "restore" || (kind == "lost" && r.recovery.contains ("restore")) || (r.recovery.contains ("restore") && r.undo == 0))
 		{
 			item.action = "restore the values before the change";
@@ -11929,6 +12022,13 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		Events::beforeClientChange (); // an edit the user made just before is recorded as theirs
 	}
 	int stepsBefore = P::undoStepsRecorded ();
+	std::string setAtStart; // the client's open change set when the call began: the call belongs to it even if
+	if (changes)            // end_changes arrives while the call still runs (a cancelled call finishing its step)
+	{
+		std::lock_guard<std::mutex> lock (gHistMutex);
+		if (auto o = gOpenSet.find (clientKey ()); o != gOpenSet.end ())
+			setAtStart = o->second;
+	}
 	const Recovery* rec = nullptr;
 	if (changes)
 		if (auto f = recoveries ().find (name); f != recoveries ().end ())
@@ -12004,7 +12104,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		// a refused call, a dry run, a call that only read or changed nothing are not changes
 		if (!dry && ((!r.isError && !kind.empty () && kind != "unchanged") || (r.isError && steps > 0)))
 		{
-			std::string setId = recordChange (*it, called, r, steps, afterSnap, haveAfter);
+			std::string setId = recordChange (*it, called, r, steps, afterSnap, haveAfter, setAtStart);
 			if ((name == "try_mix_experiment" || (name == "create_variations" && r.structured.contains ("previews"))) && !r.isError)
 			{ // the experiment is decided by its change set: keep it, or revert_changes with this id; a preview that left
 			  // steps in the history names the set they are recorded in (issue #50)

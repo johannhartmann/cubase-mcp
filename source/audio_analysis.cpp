@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "audio_analysis.h"
+#include "music_analysis.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2305,6 +2306,141 @@ Form form (const Buffer& b, const FormOptions& o)
 	return f;
 }
 
+SectionKey keyOf (const Buffer& b)
+{
+	SectionKey k;
+	const double sr = b.sampleRate;
+	if (b.frames () == 0 || sr <= 0)
+	{
+		k.why = "no samples";
+		return k;
+	}
+	// a long window: semitones are only a few Hz apart in the bass (2.9 Hz bins at any rate)
+	size_t n = 4096;
+	while (n < 65536 && n < sr / 3)
+		n <<= 1;
+	std::vector<double> w (n);
+	for (size_t i = 0; i < n; ++i)
+		w[i] = 0.5 - 0.5 * std::cos (2 * M_PI * i / n);
+	std::vector<float> mono (b.frames (), 0.0f);
+	for (auto& ch : b.channels)
+		for (size_t i = 0; i < ch.size () && i < mono.size (); ++i)
+			mono[i] += ch[i] / (float)b.channels.size ();
+	std::array<double, 12> pc {};
+	double total = 0;
+	std::vector<std::complex<double>> a (n);
+	const size_t k0 = (size_t)std::ceil (80.0 * n / sr), k1 = std::min (n / 2, (size_t)(5000.0 * n / sr));
+	for (size_t start = 0; start == 0 || start + n <= mono.size (); start += n / 2)
+	{
+		for (size_t i = 0; i < n; ++i)
+			a[i] = (start + i < mono.size () ? mono[start + i] : 0.0f) * w[i];
+		fft (a);
+		for (size_t q = std::max<size_t> (k0, 1); q <= k1; ++q)
+		{
+			double mag = std::abs (a[q]);
+			double midi = 69 + 12 * std::log2 (q * sr / n / 440.0);
+			double d = midi - std::round (midi);
+			int c = ((int)std::lround (midi) % 12 + 12) % 12;
+			double wt = mag * std::max (0.0, 1 - 2 * std::fabs (d)); // near a semitone counts fully, between two not at all
+			pc[(size_t)c] += wt;
+			total += mag;
+		}
+		if (mono.size () < n)
+			break;
+	}
+	double sum = 0, mx = 0;
+	for (double x : pc)
+		sum += x, mx = std::max (mx, x);
+	if (total <= 1e-9 || sum <= 1e-12)
+	{
+		k.why = "silent";
+		return k;
+	}
+	// pitched material puts its energy on a few pitch classes; noise and drums spread it evenly
+	double peak = mx / (sum / 12);
+	auto keys = Music::keysOfProfile (pc);
+	k.score = keys[0].score;
+	if (peak < 1.6 || keys[0].score < 0.5)
+	{
+		k.why = "no clear pitch content (drums, noise or too short): the best fit " + keys[0].name + " scores only " +
+		        std::to_string ((int)std::lround (keys[0].score * 100)) + "%";
+		return k;
+	}
+	k.known = true;
+	k.name = keys[0].name, k.tonic = keys[0].tonic, k.minor = keys[0].minor;
+	double gap = keys[0].score - keys[1].score;
+	if (gap < 0.05 || (Music::relativeKeys (keys[0], keys[1]) && gap < 0.15))
+		k.ambiguous = true, k.second = keys[1].name;
+	return k;
+}
+
+namespace {
+
+json keyJson (const SectionKey& k)
+{
+	if (!k.known)
+		return {{"known", false}, {"why", k.why}};
+	json j = {{"known", true}, {"key", k.name}, {"score", r2f (k.score)}, {"inferred", true}};
+	if (k.ambiguous)
+		j["ambiguous"] = true, j["or"] = k.second;
+	return j;
+}
+
+/** "same", "relative", or the transposition from a to b ("+2 semitones"); empty when one is unknown. */
+std::string keyRelation (const SectionKey& a, const SectionKey& b)
+{
+	if (!a.known || !b.known)
+		return "";
+	if (a.tonic == b.tonic && a.minor == b.minor)
+		return "same";
+	if (a.minor != b.minor)
+	{
+		Music::Key x {a.name, a.tonic, a.minor, 0}, y {b.name, b.tonic, b.minor, 0};
+		if (Music::relativeKeys (x, y))
+			return "relative (same notes, other tonic)";
+		if (a.tonic == b.tonic)
+			return "parallel (same tonic, other mode)";
+		return "different";
+	}
+	int d = ((b.tonic - a.tonic) % 12 + 12) % 12;
+	if (d > 6)
+		d -= 12;
+	return (d > 0 ? "+" : "") + std::to_string (d) + " semitones";
+}
+
+} // namespace
+
+void measureKeysAndTempo (Form& f, const Buffer& b)
+{
+	f.key = keyOf (b);
+	f.tempoChanges = json::array ();
+	const bool ownTempo = f.tempoSource == "inferred" || f.tempoSource == "given";
+	for (size_t i = 0; i < f.sections.size (); ++i)
+	{
+		auto& s = f.sections[i];
+		Buffer part = slice (b, s.from, s.to);
+		s.key = keyOf (part);
+		s.bpm = s.bpmConfidence = 0;
+		if (!ownTempo || f.bpm <= 0 || s.to - s.from < 8)
+			continue;
+		TempoGuess g = guessTempo (onsets (part, 0.5, 0.05), s.to - s.from);
+		if (g.bpm <= 0 || g.confidence < 0.35)
+			continue;
+		double r = g.bpm / f.bpm; // half or double time is the same tempo, counted differently
+		for (double m : {0.5, 2.0, 1.0 / 3, 3.0, 2.0 / 3, 1.5})
+			if (std::fabs (r / m - 1) < 0.03)
+				r = 1;
+		s.bpm = std::fabs (r - 1) < 0.03 ? f.bpm : g.bpm;
+		s.bpmConfidence = g.confidence;
+		if (std::fabs (s.bpm / f.bpm - 1) >= 0.03)
+			f.tempoChanges.push_back ({{"section", i}, {"from_s", r2f (s.from)}, {"bpm", r1 (s.bpm)}, {"file_bpm", r1 (f.bpm)},
+			                           {"confidence", r2f (g.confidence)}});
+	}
+	if (!f.tempoChanges.empty ())
+		f.limits.push_back ("the tempo changes (see tempo.changes): bars and bar numbers follow the file's main tempo, so "
+		                    "they are estimates in the sections with another tempo; give the sections in seconds to be exact");
+}
+
 json formJson (const Form& f)
 {
 	json tempo = {{"source", f.tempoSource}};
@@ -2339,10 +2475,19 @@ json formJson (const Form& f)
 		json inf = {{"sounds_like", s.group}, {"role", s.role.empty () ? "unknown" : s.role}};
 		if (s.source == "inferred" || s.roleConfidence < 1)
 			inf["confidence"] = s.roleConfidence;
+		if (s.key.known || !s.key.why.empty ())
+			inf["key"] = keyJson (s.key);
+		if (s.bpm > 0)
+			inf["bpm"] = r1 (s.bpm), inf["bpm_confidence"] = r2f (s.bpmConfidence);
 		j["inferred"] = inf;
 		secs.push_back (j);
 	}
-	return {{"seconds", r1 (f.seconds)}, {"tempo", tempo}, {"sections", secs}, {"level_changes", f.levelChanges}, {"limits", f.limits}};
+	if (!f.tempoChanges.empty ())
+		tempo["changes"] = f.tempoChanges;
+	json out = {{"seconds", r1 (f.seconds)}, {"tempo", tempo}, {"sections", secs}, {"level_changes", f.levelChanges}, {"limits", f.limits}};
+	if (f.key.known || !f.key.why.empty ())
+		out["key"] = keyJson (f.key);
+	return out;
 }
 
 void matchRepeats (Form& a, Form& b)
@@ -2455,7 +2600,12 @@ json compareForms (const Form& ref, const Form& mix)
 	{
 		json a = {{"reference", i >= 0 ? where (ref, i) : json (nullptr)}, {"project", j >= 0 ? where (mix, j) : json (nullptr)}};
 		if (i >= 0 && j >= 0)
+		{
 			a["matched_by"] = byName ? "name" : "sound", a["cost"] = r2f (cost (i, j));
+			std::string rel = keyRelation (ref.sections[(size_t)i].key, mix.sections[(size_t)j].key);
+			if (!rel.empty ())
+				a["key"] = {{"reference", ref.sections[(size_t)i].key.name}, {"project", mix.sections[(size_t)j].key.name}, {"relation", rel}};
+		}
 		else
 			a["note"] = i >= 0 ? "the project has no counterpart" : "the reference has no counterpart";
 		align.push_back (a);
@@ -2552,6 +2702,16 @@ json compareForms (const Form& ref, const Form& mix)
 		{
 			snprintf (buf, sizeof buf, "top end: %+.0f dB in the reference, %+.0f dB in the project", dr.top, dm.top);
 			diff.push_back (buf);
+		}
+		{ // a modulation in one of them only
+			std::string kr = keyRelation (ref.sections[i].key, ref.sections[i + 1].key);
+			std::string km = keyRelation (mix.sections[(size_t)a].key, mix.sections[(size_t)b].key);
+			if (!kr.empty () && !km.empty () && (kr == "same") != (km == "same"))
+			{
+				std::string d = "key: the reference goes " + ref.sections[i].key.name + " -> " + ref.sections[i + 1].key.name +
+				                ", the project " + mix.sections[(size_t)a].key.name + " -> " + mix.sections[(size_t)b].key.name;
+				diff.push_back (d);
+			}
 		}
 		if (std::isfinite (dr.dyn) && std::isfinite (dm.dyn) && std::fabs (dr.dyn - dm.dyn) >= 3)
 		{

@@ -359,6 +359,7 @@ song_f = write_f32("form-song.wav", L, R)
 gain_f = write_f32("form-gain.wav", [0.5 * v for v in L], [0.5 * v for v in R])
 r = structure(reference=song_f, file=song_f)
 ref = r["reference"]
+r0_key = ref.get("key", {})
 check("form: tempo inferred", ref["tempo"].get("bpm"), 120.0, 0.6)
 check_true("form: tempo marked as inferred, with a confidence", ref["tempo"]["source"] == "inferred" and ref["tempo"]["confidence"] >= 0.5, json.dumps(ref["tempo"]))
 check_true("form: the six known sections", starts(ref) == [0, 8, 16, 24, 32, 40], str(starts(ref)))
@@ -409,6 +410,76 @@ check_true("... reported as a level change instead", any(abs(x["at_s"] - 12) < 0
 amb = [s for s in ref["sections"] if s["boundary"].get("ambiguous")]
 check_true("a lead fading in over bars: an ambiguous boundary with a range and lower confidence",
            len(amb) == 1 and amb[0]["boundary"]["between_s"][0] <= 16 <= amb[0]["boundary"]["between_s"][1] + 2 and amb[0]["boundary"]["confidence"] < 0.6, json.dumps(amb))
+
+# --- keys and tempo changes (#65): inferred from the audio, marked as inferred -----------------------------
+check_true("key: the generated song (A major pad, bass and lead on A) is in A major",
+           r0_key.get("key") == "A major" or r0_key.get("or") == "A major", json.dumps(r0_key))
+
+
+def chord_song(plan, bpm=120.0, drums=True):
+    """plan: list of (tonic pitch class, minor, bars); I-IV-V-I triads (one per bar) over a root bass, a kick on beats"""
+    beat = 60.0 / bpm
+    barn = int(4 * beat * FRATE)
+    rnd = random.Random(11)
+    hat = [rnd.uniform(-1, 1) for _ in range(int(0.03 * FRATE))]
+    hat = [0.3 * (hat[i] - (hat[i - 1] if i else 0)) * math.exp(-i / FRATE * 120) for i in range(len(hat))]
+    L = []
+    for tonic, minor, bars in plan:
+        third = 3 if minor else 4
+        for k in range(bars):
+            deg = [0, 5, 7, 0][k % 4]
+            root = 57 + (tonic - 9 + deg) % 12  # around A3
+            notes = [root, root + (third if deg != 7 else 4), root + 7, root - 12]
+            fs = [440 * 2 ** ((n - 69) / 12) for n in notes]
+            for i in range(barn):
+                x = i / FRATE
+                v = sum(0.06 * math.sin(2 * math.pi * f * x) for f in fs)
+                if drums:
+                    xb = x % beat
+                    ib = int(round(xb * FRATE))
+                    v += hat[ib] if ib < len(hat) else 0
+                L.append(v)
+    return L, list(L)
+
+
+Lk, Rk = chord_song([(0, False, 8), (0, False, 8)])           # C major throughout
+Lt, Rt = chord_song([(2, False, 8), (2, False, 8)])           # the same, two semitones up (D major)
+Lm, Rm = chord_song([(0, False, 8), (2, False, 8)])           # C major, then a modulation to D major
+c_f, d_f, m_f = write_f32("key-c.wav", Lk, Rk), write_f32("key-d.wav", Lt, Rt), write_f32("key-mod.wav", Lm, Rm)
+halves = [{"from": "0s", "to": "16s", "name": "A"}, {"from": "16s", "to": "32s", "name": "B"}]
+r = structure(reference=c_f, file=d_f, reference_sections=halves, sections=halves)
+check_true("key: C major and the transposed copy in D major, inferred", r["reference"]["key"].get("key") == "C major" and
+           r["project"]["key"].get("key") == "D major" and r["reference"]["key"].get("inferred") is True,
+           json.dumps([r["reference"]["key"], r["project"]["key"]]))
+check_true("key: each aligned section reports the transposition (+2 semitones)",
+           all(a.get("key", {}).get("relation") == "+2 semitones" for a in r["comparison"]["alignment"]), json.dumps([a.get("key") for a in r["comparison"]["alignment"]]))
+r = structure(reference=m_f, file=c_f, reference_sections=halves, sections=halves)
+ks = [s["inferred"]["key"].get("key") for s in r["reference"]["sections"]]
+t = r["comparison"]["transitions"][0]
+check_true("key: a modulation C -> D in the reference, per section", ks == ["C major", "D major"], str(ks))
+check_true("key: ... named as a difference where the project stays in C", any(d.startswith("key:") for d in t.get("differences", [])), json.dumps(t.get("differences")))
+Ln, Rn = chord_song([(9, True, 8)])                            # A minor (i-iv-V-i)
+r = structure(reference=write_f32("key-am.wav", Ln, Rn), file=c_f)
+check_true("key: a minor key (A minor)", r["reference"]["key"].get("key") == "A minor", json.dumps(r["reference"]["key"]))
+nrnd = random.Random(5)
+noise = [0.2 * nrnd.uniform(-1, 1) for _ in range(16 * FRATE)]
+nz = write_f32("key-noise.wav", noise, noise)
+r = structure(reference=nz, file=nz)
+check_true("key: noise has no key, with the reason", r["reference"]["key"].get("known") is False and "pitch" in r["reference"]["key"].get("why", ""),
+           json.dumps(r["reference"]["key"]))
+# a tempo change: 120 BPM, then 150 BPM (the same chords: the sound does not change, given sections)
+La, Ra = chord_song([(0, False, 8)], bpm=120)
+Lb, Rb = chord_song([(0, False, 10)], bpm=150)
+tc_f = write_f32("tempo-change.wav", La + Lb, Ra + Rb)
+secs = [{"from": "0s", "to": "16s", "name": "slow"}, {"from": "16s", "to": "32s", "name": "fast"}]
+r = structure(reference=tc_f, file=c_f, reference_sections=secs)
+tch = r["reference"]["tempo"].get("changes", [])
+bpms = [s["inferred"].get("bpm") for s in r["reference"]["sections"]]
+check_true("tempo change in the reference: listed with the section's own tempo, and the bars are marked as estimates",
+           len(tch) == 1 and any(b and abs(b - 120) < 2 for b in bpms) and any(b and abs(b - 150) < 2 for b in bpms)
+           and any("tempo changes" in x for x in r["reference"]["limits"]), json.dumps({"changes": tch, "bpms": bpms}))
+r = structure(reference=c_f, file=c_f, reference_sections=halves, sections=halves)
+check_true("one tempo: no tempo changes listed", not r["reference"]["tempo"].get("changes"), json.dumps(r["reference"]["tempo"]))
 
 # a missing verse: the project plays chorus, chorus where the reference has chorus, verse, chorus
 L2, R2 = song([("intro", 4, {}), ("verse", 4, {}), ("chorus", 4, {}), ("chorus", 4, {}), ("outro", 4, {})])
