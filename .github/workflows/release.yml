@@ -9,9 +9,14 @@ name: Release
 #   MACOS_CERTIFICATE_PASSWORD   password of the .p12
 #   NOTARY_KEY_P8                base64 of an App Store Connect API key (.p8)
 #   NOTARY_KEY_ID, NOTARY_ISSUER key id and issuer id of that key
+#
+# Run it by hand (Actions > Release > Run workflow, or `gh workflow run release.yml`) for a trial: the same build,
+# signing, notarization and checks, but nothing is published. The signed files are kept as the workflow artifact
+# "trial-release" (to try the downloaded package on a clean Mac). A trial without the secrets fails.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ jobs:
         id: version
         run: |
           v="$(sed -n 's/^project(CubaseMCP VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then echo "version=$v" >> "$GITHUB_OUTPUT"; echo "trial of $v: nothing is published"; exit 0; fi
           test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != project version $v"; exit 1; }
           grep -q "^## \[$v\]" CHANGELOG.md || { echo "CHANGELOG.md has no section [$v]"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
@@ -64,6 +70,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
+          if [ -z "$P12" ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then echo "a trial needs the signing secrets"; exit 1; fi
           if [ -z "$P12" ]; then echo "No signing certificate: ad-hoc signed prerelease"; echo "signed=0" >> "$GITHUB_OUTPUT"; exit 0; fi
           [ -n "$NOTARY_KEY_P8" ] || { echo "MACOS_CERTIFICATE_P12 is set but NOTARY_KEY_P8 is not"; exit 1; }
           kc="$RUNNER_TEMP/signing.keychain-db"; kcpw="$(uuidgen)"
@@ -95,13 +102,22 @@ jobs:
       - name: Installer test (throwaway home folder)
         run: tests/installer_test.sh dist
 
+      - name: Keep the trial's files
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: trial-release
+          path: dist/
+
       - name: Release notes from CHANGELOG.md
+        if: github.event_name != 'workflow_dispatch'
         run: |
           v="${{ steps.version.outputs.version }}"
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md > notes.md
           cat docs/release-install.md >> notes.md
 
       - name: Create GitHub release
+        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -116,6 +132,7 @@ jobs:
             $(ls dist/CubaseMCP-macos-arm64.pkg 2>/dev/null)
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch'
         with:
           name: server-json
           path: dist/server.json
@@ -131,7 +148,7 @@ jobs:
     # repository's GitHub OIDC token: the name io.github.johannhartmann/* belongs to this GitHub account.
     # Only signed and notarized releases are listed.
     needs: release
-    if: needs.release.outputs.signed == '1'
+    if: needs.release.outputs.signed == '1' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
