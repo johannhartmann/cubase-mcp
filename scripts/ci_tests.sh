@@ -42,7 +42,7 @@ check_tool_docs() (
 )
 run tool_docs check_tool_docs
 run protocol_test python3 tests/protocol_test.py "http://127.0.0.1:$PORT/mcp"
-run audio_test python3 tests/audio_test.py "http://127.0.0.1:$PORT/mcp"
+run audio_test python3 tests/audio_test.py "http://127.0.0.1:$PORT/mcp" "$BIN/cubase-mcp-testhost"
 run stdio_test python3 tests/stdio_test.py "$BIN/cubase-mcp-stdio" "$PORT"
 run access_test python3 tests/access_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 1))"
 run events_test python3 tests/events_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 2))"

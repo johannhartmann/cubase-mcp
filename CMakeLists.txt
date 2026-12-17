@@ -71,6 +71,15 @@ set_target_properties(CubaseMCP PROPERTIES
     MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}
 )
 target_compile_definitions(CubaseMCP PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
+# the source identity the verified status is checked against (issue #43); rewritten only when the sources change
+set(CUBASE_MCP_GENERATED ${CMAKE_BINARY_DIR}/generated)
+add_custom_target(cubase-mcp-source-hash ALL
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/source -DOUT=${CUBASE_MCP_GENERATED}/source_hash.h
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_hash.cmake
+    BYPRODUCTS ${CUBASE_MCP_GENERATED}/source_hash.h
+    COMMENT "cubase-mcp source hash")
+add_dependencies(CubaseMCP cubase-mcp-source-hash)
+target_include_directories(CubaseMCP PRIVATE ${CUBASE_MCP_GENERATED})
 
 # stdio bridge for MCP clients that only start local servers as processes (Claude Desktop, .mcpb)
 add_executable(cubase-mcp-stdio source/stdio_bridge.cpp)
@@ -92,7 +101,8 @@ if(CUBASE_MCP_BUILD_TESTHOST)
         source/compat.cpp
         source/abi_resolver.cpp
     )
-    target_include_directories(cubase-mcp-testhost PRIVATE source third_party)
+    target_include_directories(cubase-mcp-testhost PRIVATE source third_party ${CUBASE_MCP_GENERATED})
+    add_dependencies(cubase-mcp-testhost cubase-mcp-source-hash)
     target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces sqlite3 objc "-framework CoreFoundation")
     target_compile_definitions(cubase-mcp-testhost PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 

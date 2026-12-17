@@ -60,6 +60,28 @@ func runFollowupTests() async {
     let switchBeforeWrite = demoMock(overview: { ["tracks": []] }, projectAt: { $0 <= 2 ? "prj_1" : "prj_2" })
     o = await DemoSong.run(with: switchBeforeWrite)
     check(switchBeforeWrite.writes.isEmpty && o.stopped == .projectChanged(DemoSong.changeSetName), "demo: a switch before the first write: zero writes", "\(switchBeforeWrite.writes) \(String(describing: o.stopped))")
+    func flaky(_ failing: Set<Int>) -> MockMCP {
+        MockMCP { tool, _, n in
+            switch tool {
+            case "cubase_status":
+                if failing.contains(n) { throw MCPError.notReachable("Cubase did not answer in time") }
+                return statusFor("prj_1")
+            case "project_overview": return ["tracks": [], "tempo": []]
+            case "list_presets": return ["presets": [["preset": "Some Preset"]]]
+            case "begin_changes": return ["change_set": "cs_7"]
+            default: return [:]
+            }
+        }
+    }
+    let once = flaky([4])
+    o = await DemoSong.run(with: once)
+    check(o.stopped == nil && once.writes.last == "end_changes", "demo: a status that fails once is asked again, the build goes on (#30)",
+          "\(String(describing: o.stopped))")
+    let twice = flaky([4, 5])
+    o = await DemoSong.run(with: twice)
+    if case let .failed(_, why)? = o.stopped {
+        check(why.contains("did not answer"), "demo: a status that keeps failing is said as such, not as another project", why)
+    } else { check(false, "demo: a status that keeps failing is said as such, not as another project", "\(String(describing: o.stopped))") }
     let empty = demoMock(overview: { ["tracks": [], "tempo": []] })
     o = await DemoSong.run(with: empty)
     let expectedWrites = 1 + DemoSong.steps().count + 1 // begin_changes, every step (a preset step loads once), end_changes
@@ -169,6 +191,11 @@ func runFollowupTests() async {
     check(failedOnce && rev.bRevision == 2 && rev.bMetrics == m880 && (try? String(contentsOfFile: rev.bFile ?? "", encoding: .utf8)) == "880 Hz" &&
           !FileManager.default.fileExists(atPath: tmpStore.folder("cmp-rev").appendingPathComponent("B-r3.wav").path),
           "a failed analysis keeps the previous B (file and metrics together)")
+    var failedDecode = false
+    do { try await tmpStore.publishB(&rev, render: r440.path, decode: { _ in throw MCPError.tool("not decodable") }) { _ in m440 } } catch { failedDecode = true }
+    check(failedDecode && rev.bRevision == 2 && rev.bMetrics == m880 &&
+          !FileManager.default.fileExists(atPath: tmpStore.folder("cmp-rev").appendingPathComponent("B-r3.wav").path),
+          "a new B the player cannot decode keeps the previous B playable (#32)")
     try? FileManager.default.removeItem(at: tmpStore.root)
 
     // --- #36 bridge resolver --------------------------------------------------------------------------------------
@@ -282,6 +309,18 @@ func runFollowupTests() async {
     let stays = try? ji.rollback(cubaseRunning: false)
     check(stays?.companionTo == nil && Installation.bundleVersion(ji.userApp) == "1.1.0" && stays?.message.contains("stays at 1.1.0") == true,
           "rollback: without a kept companion it stays newer, compatible by definition (extension >= \(Installation.companionNeedsExtension))", stays?.message ?? "")
+    upgraded()
+    try? FileManager.default.removeItem(at: ji.previousBridge)
+    var noBridge = ""
+    do { _ = try ji.rollback(cubaseRunning: false) } catch Installation.RollbackError.invalid(let why) { noBridge = why } catch {}
+    check(noBridge.contains("no stdio bridge") && state() == atStart.replacingOccurrences(of: "|bridge 1.0.0|", with: "|-|"),
+          "rollback: a kept set without a bridge is refused, nothing moves", noBridge + " " + state())
+    upgraded()
+    try? FileManager.default.removeItem(at: ji.previousApp.appendingPathComponent("Contents/Resources/cubase-mcp.mcpb"))
+    var noMcpb = ""
+    do { _ = try ji.rollback(cubaseRunning: false) } catch Installation.RollbackError.invalid(let why) { noMcpb = why } catch {}
+    check(noMcpb.contains("MCP bundle") && Installation.bundleVersion(ji.userExtension) == "1.1.0",
+          "rollback: a kept companion without its MCP bundle is refused, nothing moves", noMcpb)
     try? FileManager.default.removeItem(at: jh)
 
     // --- #38 assistant activity and effective access --------------------------------------------------------------
@@ -319,6 +358,13 @@ func runFollowupTests() async {
     check(paused.mode == .paused && ConnectionState.ready.advice(access: paused).contains("paused"), "ready while paused says so", paused.summary)
     check(EffectiveAccess(file: nil).mode == .full && EffectiveAccess(file: nil, error: "broken").mode == .observe, "no access.json = full; a broken one = read only")
     check(ConnectionState.noProject.advice(access: paused) == ConnectionState.noProject.advice, "Cubase availability stays separate from access")
+    let own = AccessFile(raw: ["default": "full", "clients": ["claude-code": "observe"]])
+    let forIt = EffectiveAccess(file: own, client: "claude-code 2.1")
+    check(forIt.mode == .observe && !ConnectionState.ready.advice(access: forIt).contains("edit") && forIt.summary.hasPrefix("claude-code 2.1"),
+          "the assistant that connected is shown with its own setting (Observe), not the default (Full)", ConnectionState.ready.advice(access: forIt))
+    check(EffectiveAccess(file: own, client: "other-app").mode == .full, "another assistant without its own setting gets the default")
+    check(EffectiveAccess(file: AccessFile(raw: ["default": "full", "paused": true, "clients": ["claude-code": "full"]]), client: "claude-code").mode == .paused,
+          "a pause wins over the assistant's own setting")
 
     // --- #39 render preview ---------------------------------------------------------------------------------------
     let refrain: JSON = ["sections": ["known": true, "list": ["count": 2, "items": [["id": "m1", "name": "Verse", "pos": "5.1.1.0", "end": "9.1.1.0", "type": "cycle"],
@@ -334,6 +380,10 @@ func runFollowupTests() async {
     let chorusTyped = RenderPreview.make(project: "Song", choice: nil, typedFrom: "marker:Chorus", typedTo: "", tracks: [], summary: refrain)
     check(!chorusTyped.ok && chorusTyped.problems.joined().contains("Refrain"), "range: a missing Chorus marker is explained with the markers there are", chorusTyped.problems.joined(separator: " "))
     let typedRefrain = RenderPreview.make(project: "Song", choice: nil, typedFrom: "marker:refrain", typedTo: "", tracks: [], summary: refrain)
+    let flat: JSON = ["locators": ["left": "5.1.1.0", "right": "5.1.1.0"]]
+    let flatPr = RenderPreview.make(project: "Song", choice: nil, typedFrom: "", typedTo: "", tracks: [], summary: flat)
+    check(RangeOptions.choices(summary: flat, selection: nil).allSatisfy { $0.kind != .locators } && flatPr.problems.first?.contains("Both locators are at 5.1.1.0") == true,
+          "range: locators at one position are not offered and the message says so (#39)", flatPr.problems.joined(separator: " "))
     check(typedRefrain.ok && typedRefrain.to == "17.1.1.0", "range: marker:Name alone means the whole cycle marker", typedRefrain.problems.joined())
     let none = RenderPreview.make(project: "Song", choice: nil, typedFrom: "", typedTo: "", tracks: [], summary: ["sections": ["known": false]])
     check(!none.ok && none.problems.first?.contains("No range is available") == true, "range: no markers, no locators: a clear message, no silent default", none.problems.joined())

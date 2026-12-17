@@ -190,8 +190,9 @@ struct ComparisonView: View {
                         Button("Save B as…") { save(b) }
                     }
                 }
-                ForEach(revertLines, id: \.self) { Text($0).font(.caption) }
             }
+            // what a revert did, per change: also after a revert from a failed B, when there is no B to show (#31)
+            ForEach(revertLines, id: \.self) { Text($0).font(.caption) }
             HStack {
                 Spacer()
                 Button("Delete comparison") { player.stop(); model.deleteComparison(c.id) }.controlSize(.small)

@@ -122,6 +122,12 @@ struct ActivityPage: View {
                 Text("No changes by assistants in this Cubase session yet.").foregroundStyle(.secondary)
             }
             let mine = model.handEdits.recent(in: model.projectId)
+            if let gap = model.handEdits.gapNote {
+                HStack(alignment: .top) {
+                    Text(gap).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    Button("OK") { model.handEdits.acknowledgeGap() }.controlSize(.small)
+                }
+            }
             if !mine.isEmpty {
                 Text("Your edits in Cubase").font(.subheadline.bold())
                 ForEach(Array(mine.enumerated()), id: \.offset) { _, e in

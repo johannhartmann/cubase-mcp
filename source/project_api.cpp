@@ -6,6 +6,7 @@
 #include "abi_resolver.h"
 #include "compat.h"
 #include "automation_shapes.h"
+#include "tools.h"
 
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
@@ -3201,6 +3202,11 @@ json stripJson (Node& t, const Strip& st)
 
 } // namespace
 
+namespace {
+struct MenuEntry;
+std::vector<std::string> outputChoices (void* bus);
+}
+
 json getMixer (const json& args)
 {
 	return run ([&] {
@@ -3217,8 +3223,16 @@ json getMixer (const json& args)
 		{
 			Strip st;
 			if (stripOf (*t, st))
+			{
 				channels.push_back (stripJson (*t, st));
-			else if (t->kind == Kind::Track)
+				// one channel asked for: where its output can go (as set_mixer's 'output' takes it)
+				if (args.contains ("track"))
+					if (void* ctl = channelController (*t))
+						if (void* out = lookupValue (ctl, "outputBus", "VSTBusValue"))
+							channels.back ()["output_choices"] = outputChoices (out);
+				continue;
+			}
+			if (t->kind == Kind::Track)
 				without.push_back (Session::name (t->po));
 		}
 		json out = {{"channels", channels}};
@@ -3477,6 +3491,46 @@ int slotArg (const json& args)
 	return slot;
 }
 
+struct Param { int index; void* value; std::string title, units; bool readOnly = false; int64_t id = -1; int32 steps = 0; };
+std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts");
+
+/** The plug-in's VST3 class ID (32 hex digits, as in Cubase's VST3 cache), or "" (issue #61).
+ *  The plug-in instance (VstCtrlEffect) holds its class as an embedded Steinberg::FUID: the first one in the object
+ *  that is not empty (a second one, later in the object, stays empty). Found by its RTTI, not by an offset; checked
+ *  live on 16.0.5.174 for Steinberg and third-party plug-ins (docs/internals.md). */
+std::string pluginClassId (void* plugin)
+{
+	static std::atomic<uintptr_t> fuidVtable {0};
+	if (!Abi::plausibleObject (plugin, 3))
+		return {};
+	constexpr size_t kScan = 0x800;
+	std::vector<uintptr_t> w (kScan / 8);
+	if (!Introspect::readSafe (plugin, w.data (), kScan))
+		return {};
+	for (size_t i = 1; i + 2 < w.size (); ++i)
+	{
+		if (w[i] < 0x100000000ull)
+			continue;
+		uintptr_t known = fuidVtable.load ();
+		if (known ? w[i] != known : Introspect::className ((const char*)plugin + i * 8) != "Steinberg::FUID")
+			continue;
+		if (!known)
+			fuidVtable = w[i];
+		const unsigned char* b = (const unsigned char*)&w[i + 1];
+		bool empty = true;
+		for (int k = 0; k < 16; ++k)
+			empty = empty && b[k] == 0;
+		if (empty)
+			continue;
+		static const char* hex = "0123456789ABCDEF";
+		std::string out;
+		for (int k = 0; k < 16; ++k)
+			out += hex[b[k] >> 4], out += hex[b[k] & 15];
+		return out;
+	}
+	return {};
+}
+
 json insertsJson (void* ctl)
 {
 	json slots = json::array ();
@@ -3490,6 +3544,28 @@ json insertsJson (void* ctl)
 		json j = {{"slot", n}, {"plugin", valueString (et)}};
 		if (void* b = lookupValue (ctl, "inserts:slot" + std::to_string (n) + ":bypass", nullptr))
 			j["bypass"] = vcall<int32> (b, MixSlot::GetValue) != 0;
+		void* first = nullptr; // one parameter is enough to reach the plug-in instance
+		for (int i = 0; i < 64 && !first; ++i)
+		{
+			void* v = lookupValue (ctl, slotValue ("inserts", n, "param:" + std::to_string (i)), nullptr);
+			if (!v)
+				break;
+			if (Introspect::className (v) == "Steinberg::VstParamValue")
+				first = v;
+		}
+		void* plugin = nullptr;
+		if (first && Abi::read ((const char*)first + Abi::field ("VstParamValue::plugin"), &plugin, sizeof (plugin)))
+		{
+			std::string cid = pluginClassId (plugin);
+			if (!cid.empty ())
+				j["class_id"] = cid;
+			if (Tools::debugEnabled ())
+			{ // reverse engineering only: where the plug-in instance lives
+				char buf[32];
+				snprintf (buf, sizeof (buf), "%p", plugin);
+				j["debug_plugin_object"] = buf;
+			}
+		}
 		slots.push_back (j);
 	}
 	return slots;
@@ -3568,7 +3644,6 @@ bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readO
 	return !title.empty ();
 }
 
-struct Param { int index; void* value; std::string title, units; bool readOnly = false; int64_t id = -1; int32 steps = 0; };
 
 /** A parameter that only changes what the plug-in's window shows, not the sound (the channel EQ's "Show Spectrum"):
  *  writable, so not read-only, but no change of the mix either. Plug-ins mark such parameters only by name. */
@@ -3613,7 +3688,7 @@ void* instrumentParamController (void* ctl)
 	return eff ? Introspect::subobject (eff, "Steinberg::IController") : nullptr;
 }
 
-std::vector<Param> paramsOf (void* ctl, int slot, const char* group = "inserts")
+std::vector<Param> paramsOf (void* ctl, int slot, const char* group)
 {
 	std::vector<Param> out;
 	if (slot == 0 && !(ctl = instrumentParamController (ctl)))
@@ -3816,13 +3891,22 @@ json paramJson (const Param& p)
 
 /** text in a value's own units, parsed by the value itself (fromString), as the normalized value it stands for;
  *  the model is restored, so applying the result with editValue is a real, audible change */
-float parsedNormalized (void* v, const std::string& text)
+float parsedNormalized (void* v, const std::string& text, bool* understood = nullptr)
 {
 	float before = vcall<float> (v, MixSlot::GetNormalized);
 	auto u = utf16 (text);
-	vcall<void> (iface (v, "Steinberg::IValue2"), FxSlot::FromString, u.c_str (), (int32)0);
-	float target = vcall<float> (v, MixSlot::GetNormalized);
+	void* v2 = iface (v, "Steinberg::IValue2");
+	auto parseFrom = [&] (float start) {
+		vcall<void> (v, MixSlot::SetNormalized, start);
+		vcall<void> (v2, FxSlot::FromString, u.c_str (), (int32)0);
+		return vcall<float> (v, MixSlot::GetNormalized);
+	};
+	// text the value cannot read leaves it where it was: parsed from both ends of the range, a value it understood
+	// comes out the same (issue #28), one it did not stays at 0 and at 1
+	float target = parseFrom (0.0f), fromTop = parseFrom (1.0f);
 	vcall<void> (v, MixSlot::SetNormalized, before);
+	if (understood)
+		*understood = std::fabs (target - fromTop) < 1e-6f;
 	return target;
 }
 
@@ -3863,9 +3947,10 @@ json applyParams (const std::vector<Param>& params, const json& changes)
 		float target;
 		if (c.contains ("normalized"))
 		{
-			if (!c["normalized"].is_number ())
-				throw std::runtime_error ("'normalized' of '" + p->title + "' must be a number 0..1. Nothing was changed.");
-			target = (float)std::clamp (c["normalized"].get<double> (), 0.0, 1.0);
+			if (!c["normalized"].is_number () || c["normalized"].get<double> () < 0.0 || c["normalized"].get<double> () > 1.0)
+				throw std::runtime_error ("'normalized' of '" + p->title + "' must be a number from 0 to 1 (got " + c["normalized"].dump () +
+				                          "). Nothing was changed.");
+			target = (float)c["normalized"].get<double> ();
 		}
 		else if (c.contains ("value"))
 		{
@@ -3873,8 +3958,14 @@ json applyParams (const std::vector<Param>& params, const json& changes)
 			std::string lv = lower (v);
 			if (c["value"].is_boolean () || lv == "on" || lv == "off")
 				target = (c["value"].is_boolean () ? c["value"].get<bool> () : lv == "on") ? 1.0f : 0.0f;
-			else // the model only, put back right away (fromString alone never reaches the plug-in)
-				target = parsedNormalized (p->value, v);
+			else
+			{ // the model only, put back right away (fromString alone never reaches the plug-in)
+				bool understood = false;
+				target = parsedNormalized (p->value, v, &understood);
+				if (!understood)
+					throw std::runtime_error ("'" + p->title + "' cannot take the value '" + v + "' (it shows values like '" +
+					                          paramJson (*p).value ("value", std::string ()) + "'; or give 'normalized' 0..1). Nothing was changed.");
+			}
 		}
 		else
 			throw std::runtime_error ("give 'value' (as shown, e.g. \"300 ms\", \"On\") or 'normalized' (0..1) for '" + p->title +
@@ -4832,6 +4923,7 @@ json setChannelStrip (const json& args)
 			for (auto& c : choices)
 				if (lower (c.name) == lower (args["module"].get<std::string> ()))
 					wantName = c.name;
+		int32 moduleBefore = vcall<int32> (et, MixSlot::GetValue); // put back when the rest of the call is refused (#28)
 		if (unload || !wantName.empty ())
 		{
 			int value = 0;
@@ -4858,14 +4950,28 @@ json setChannelStrip (const json& args)
 			}
 		}
 		bool loaded = vcall<int32> (et, MixSlot::GetValue) > 0;
-		if ((args.contains ("bypass") || args.contains ("params")) && !loaded)
-			throw std::runtime_error ("no module loaded in this slot: give 'load' (one of the available modules)");
-		void* bypass = nullptr;
-		if (args.contains ("bypass") && !(bypass = lookupValue (ctl, slotValue ("strips", slot, "bypass"), nullptr)))
-			throw std::runtime_error ("module has no bypass switch");
 		json changedParams;
-		if (args.contains ("params")) // before the bypass: a refused batch leaves the switch as it was (issue #28)
-			changedParams = applyParams (paramsOf (ctl, slot, "strips"), args["params"]);
+		void* bypass = nullptr;
+		try
+		{
+			if ((args.contains ("bypass") || args.contains ("params")) && !loaded)
+				throw std::runtime_error ("no module loaded in this slot: give 'load' (one of the available modules)");
+			if (args.contains ("bypass") && !(bypass = lookupValue (ctl, slotValue ("strips", slot, "bypass"), nullptr)))
+				throw std::runtime_error ("module has no bypass switch");
+			if (args.contains ("params")) // before the bypass: a refused batch leaves the switch as it was (issue #28)
+				changedParams = applyParams (paramsOf (ctl, slot, "strips"), args["params"]);
+		}
+		catch (const std::exception& e)
+		{ // the parameters of a module can only be checked once it is loaded: a module this call loaded goes again
+			if (vcall<int32> (et, MixSlot::GetValue) != moduleBefore)
+			{
+				vcall<void> (iface (et, "Steinberg::IValue2"), FxSlot::SetInt, moduleBefore);
+				bool back = vcall<int32> (et, MixSlot::GetValue) == moduleBefore;
+				throw std::runtime_error (std::string (e.what ()) + (back ? " The module change was taken back too."
+				                                                          : " The module could not be put back: check this strip slot."));
+			}
+			throw;
+		}
 		if (bypass)
 			setSwitch (bypass, args["bypass"].get<bool> ());
 		json mod = stripModuleJson (ctl, slot, choices, false);
@@ -4895,6 +5001,18 @@ std::string sendName (int slot, const char* what) { return "sends:slot" + std::t
 /** Route a bus value (send destination, channel output) to the menu entry named 'dest' (null or "": none).
  *  Names match the entry, its menu path, or the part after "Group - " / "FX - "; Cubase offers only routings
  *  without feedback. */
+/** the destinations a bus menu offers, by name (the part after "<kind> - " as chooseBus matches it) */
+std::vector<std::string> outputChoices (void* bus)
+{
+	std::vector<std::string> out;
+	for (auto& e : menuEntries (bus))
+	{
+		size_t dash = e.name.find (" - ");
+		out.push_back (dash == std::string::npos ? e.name : e.name.substr (dash + 3));
+	}
+	return out;
+}
+
 void chooseBus (void* bus, const json& dest, const std::string& what)
 {
 	int value = 0;
@@ -5631,7 +5749,11 @@ double toNorm (const AutoTarget& a, const json& v)
 			return (v.is_boolean () ? v.get<bool> () : l == "on") ? 1.0 : 0.0;
 		if (t.empty ())
 			throw std::runtime_error ("a plug-in parameter value: the text the plug-in shows, or 'normalized' 0..1");
-		return std::clamp ((double)parsedNormalized (a.plug->value, t), 0.0, 1.0);
+		bool understood = false;
+		double n = parsedNormalized (a.plug->value, t, &understood);
+		if (!understood)
+			throw std::runtime_error ("the plug-in parameter cannot take the value '" + t + "' (give the text it shows, or 'normalized' 0..1)");
+		return std::clamp (n, 0.0, 1.0);
 	}
 	if (!v.is_boolean () && !v.is_number ())
 		throw std::runtime_error ("mute: true or false");

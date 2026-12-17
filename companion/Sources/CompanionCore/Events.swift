@@ -108,6 +108,20 @@ public struct HandEdits: Equatable {
 
     public private(set) var edits: [Edit] = []
     public let keep: Int
+    /** when events were missed (the extension's journal no longer reached back, or Cubase restarted): edits by hand
+     *  from before then may be missing here (#34). Shown until acknowledged. */
+    public private(set) var gapAt: Date?
+
+    public mutating func markGap(at date: Date = Date()) { gapAt = date }
+    public mutating func acknowledgeGap() { gapAt = nil }
+    public var gapNote: String? {
+        gapAt.map { d in
+            let f = DateFormatter()
+            f.timeStyle = .short
+            f.dateStyle = .none
+            return "Some events from Cubase were missed (at \(f.string(from: d))): edits you made by hand before then may be missing from this list and from the change sets' \"edited by hand\" notes."
+        }
+    }
 
     public init(keep: Int = 50) { self.keep = keep }
 

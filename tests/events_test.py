@@ -392,6 +392,37 @@ try:
         b.stdin.close()
         b.wait(timeout=5)
 
+    # issue #33: two instances of one HTTP client with the same User-Agent: the session id handed out with initialize
+    # keeps them apart; a client that never sends it back is keyed by its User-Agent as before
+    def legacy(body, sid=None):
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "SameApp/1.0",
+             "MCP-Protocol-Version": "2025-06-18"}
+        if body.get("method") == "initialize":
+            del h["MCP-Protocol-Version"]
+        if sid:
+            h["Mcp-Session-Id"] = sid
+        r = urllib.request.urlopen(urllib.request.Request(URL, json.dumps(body).encode(), h), timeout=30)
+        return r.headers.get("Mcp-Session-Id"), json.load(r)
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "SameApp", "version": "1"}}}
+    sid1, _ = legacy(init)
+    sid2, _ = legacy(init)
+    report(sid1 and sid2 and sid1 != sid2, "initialize hands each instance its own Mcp-Session-Id", f"{sid1} {sid2}")
+    def lcall(sid, i, name, args):
+        _, m = legacy({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}, sid)
+        return m.get("result", {}).get("structuredContent") or {}
+    h1 = lcall(sid1, 3, "begin_changes", {"name": "Same UA one"})
+    h2 = lcall(sid2, 3, "begin_changes", {"name": "Same UA two"})
+    report(h1.get("change_set") and h2.get("change_set") and h1["change_set"] != h2["change_set"] and "finished_previous" not in h2,
+           "two HTTP instances with one User-Agent: each begins its own set", json.dumps([h1, h2])[:300])
+    x1, x2 = lcall(sid1, 4, "end_changes", {}), lcall(sid2, 4, "end_changes", {})
+    report(x1.get("change_set") == h1.get("change_set") and x2.get("change_set") == h2.get("change_set"),
+           "... and each ends only its own", json.dumps([x1, x2])[:300])
+    lst = tool("list_changes", {"limit": 10})[2].get("change_sets", [])
+    named = {c.get("name"): c.get("client") for c in lst}
+    report(named.get("Same UA one") == "SameApp 1" and named.get("Same UA two") == "SameApp 1",
+           "both keep the name from their initialize", json.dumps(named)[:200])
+
     # issue #63: the review is opt-in per client; without Cubase nothing can be armed, and nothing is reviewed unasked
     err, text, st = tool("review_passage", {"action": "check"}, client="ev-review")
     report(not err and st.get("armed") is False, "review_passage: nothing armed, nothing reviewed (opt-in)", text[:120])

@@ -24,6 +24,8 @@ const Build& build ();
 const Verified* verifiedBuild ();
 /** An entry for the running Cubase build with another extension version, or null. */
 const Verified* verifiedOtherVersion ();
+/** this build's source identity (scripts/source_hash.py) */
+const char* sourceHash ();
 
 /** Build and the resolution state of every internal used so far (for cubase_status). */
 nlohmann::json report ();

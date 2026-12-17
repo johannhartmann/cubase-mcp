@@ -104,6 +104,27 @@ HOME="$T/home2" CUBASE_MCP_TEST_FAIL_MOVE="3 4" bash "$DIST/install.sh" --rollba
 check "a failed undo is reported with what is where and how to recover" \
     bash -c "grep -q 'could not all be put back' '$T/out' && grep -q 'left in the swap folder' '$T/out' && grep -q 'install.sh --from' '$T/out'"
 rm -rf "$T/home2"
+# an incomplete kept set is refused before anything moves (#37): no bridge kept, or a kept companion without its bundle
+ditto "$H" "$T/home3"
+rm -f "$T/home3/Library/Application Support/cubase-mcp/previous/cubase-mcp-stdio"
+HOME="$T/home3" bash "$DIST/install.sh" --rollback >"$T/out" 2>&1
+check "a kept version without a bridge is refused, nothing moves" \
+    bash -c "grep -q 'no stdio bridge' '$T/out' && test \"\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' '$T/home3/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Info.plist')\" = 9.9.9"
+rm -rf "$T/home3"
+if [ -d "$PREV/Cubase MCP.app" ]; then
+    ditto "$H" "$T/home3"
+    rm -f "$T/home3/Library/Application Support/cubase-mcp/previous/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb"
+    HOME="$T/home3" bash "$DIST/install.sh" --rollback >"$T/out" 2>&1
+    check "a kept companion without its MCP bundle is refused" grep -q "no MCP bundle" "$T/out"
+    rm -rf "$T/home3"
+    # no companion kept: the installed one stays (it works with every extension from COMPANION_NEEDS_EXTENSION on)
+    ditto "$H" "$T/home3"
+    rm -rf "$T/home3/Library/Application Support/cubase-mcp/previous/Cubase MCP.app"
+    HOME="$T/home3" bash "$DIST/install.sh" --rollback >"$T/out" 2>&1
+    check "without a kept companion the installed one stays and the extension goes back" \
+        bash -c "grep -q 'companion stays at 9.9.9' '$T/out' && test \"\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' '$T/home3/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Info.plist')\" = '$VERSION'"
+    rm -rf "$T/home3"
+fi
 
 CUBASE_MCP_TEST_CUBASE_RUNNING=1 INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" >"$T/out" 2>&1
 check "while Cubase runs the installer refuses" grep -q "quit it first" "$T/out"

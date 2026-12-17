@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -193,6 +194,31 @@ inline Candidate combine (const Donor& base, const std::vector<Donor>& donors, s
 		double bend = ccAt (at, "pitchbend", 0, 0);
 		if (std::fabs (bend) > 1e-3)
 			flags.push_back ("pitch bend is off centre at the join: the new take's notes start bent");
+		// continuous controllers (expression CC11, modulation CC1, ...): the part keeps its own, so the donor's
+		// notes play at the part's level there; a big difference to what the donor played with is a jump to hear
+		int d = takes.second >= 0 ? takes.second : takes.first;
+		if (d >= 0)
+		{
+			const auto& dc = donors[(size_t)ranges[(size_t)d].donor].controls;
+			std::set<int> ccs;
+			for (auto& c : dc)
+				if (c.type == "cc" && c.controller != 64)
+					ccs.insert (c.controller);
+			for (int cc : ccs)
+			{
+				double donorV = -1, donorAt = -1e18;
+				for (auto& c : dc)
+					if (c.type == "cc" && c.controller == cc && c.start <= at + kEps && c.start >= donorAt)
+						donorV = c.value, donorAt = c.start;
+				if (donorV < 0)
+					continue; // the donor sets it only later: nothing to compare at the join
+				double partV = ccAt (at, "cc", cc, cc == 11 || cc == 7 ? 127 : 0);
+				if (std::fabs (partV - donorV) >= 16)
+					flags.push_back ((cc == 11 ? std::string ("expression (CC11)") : cc == 1 ? std::string ("modulation (CC1)") : "CC" + std::to_string (cc)) +
+					                 " is " + std::to_string ((int)partV) + " here, " + labelOf (d) + " was played with " + std::to_string ((int)donorV) +
+					                 ": the part keeps its controllers, so the level or colour jumps at the join");
+			}
+		}
 		const Bar* b = barAt (bars, at - kEps);
 		const Bar* b2 = barAt (bars, at);
 		double loopFrom = b ? b->start : std::max (0.0, at - 4), loopTo = b2 ? b2->start + b2->length : std::min (partLength, at + 4);

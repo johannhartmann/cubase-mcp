@@ -10,6 +10,7 @@
 #include "mix_setup.h"
 #include "note_selection.h"
 #include "review.h"
+#include "revert_plan.h"
 #include "revoice.h"
 #include "takes.h"
 #include "tune_search.h"
@@ -71,7 +72,11 @@ static void windowChoice ()
 	check ("window: two projects of the same name are ambiguous", WindowChoice::projectWindow (twice, "Song", &why) == 0 && why.find ("two open windows") != std::string::npos, why);
 	auto hidden = w;
 	hidden[2].visible = false;
-	check ("window: a hidden project window is not taken (the Pool is first then)", WindowChoice::projectWindow (hidden, "Song") == 12);
+	why.clear ();
+	check ("window: a hidden project window is not taken, and neither is the Pool or the mixer in its place",
+	       WindowChoice::projectWindow (hidden, "Song", &why) == 0 && why.find ("not shown") != std::string::npos, why);
+	std::vector<Candidate> poolFirst = {{3, "Pool - Song", doc, true}, {4, "MixConsole - Song", doc, true}, {9, "Cubase Pro Project - Song", doc, true}};
+	check ("window: the Pool opened before the project window is still not taken", WindowChoice::projectWindow (poolFirst, "Song") == 9);
 	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", "NSPanel", true}};
 	check ("window: only document windows", WindowChoice::projectWindow (panel, "Song") == 0);
 	check ("window: no project", WindowChoice::projectWindow (w, "", &why) == 0 && why == "no project is open");
@@ -123,16 +128,20 @@ static void trackRefs ()
 static void verifiedBuilds ()
 {
 	const Compat::Verified& v = Compat::kVerified[0];
-	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.extension) == &v);
-	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, "99.0.0") == nullptr);
-	check ("verified: ... but says which version was", Compat::verifiedWithOtherVersion (true, v.uuid, "99.0.0") == &v);
-	check ("verified: another Cubase build", Compat::verifiedFor (true, "00000000-0000-0000-0000-000000000000", v.extension) == nullptr &&
-	                                         Compat::verifiedWithOtherVersion (true, "00000000-0000-0000-0000-000000000000", v.extension) == nullptr);
-	check ("verified: never outside Cubase", Compat::verifiedFor (false, v.uuid, v.extension) == nullptr);
+	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.extension, v.source) == &v &&
+	                                     Compat::verifiedWithOtherVersion (true, v.uuid, v.extension, v.source) == nullptr);
+	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, "99.0.0", v.source) == nullptr);
+	check ("verified: ... but says which version was", Compat::verifiedWithOtherVersion (true, v.uuid, "99.0.0", v.source) == &v);
+	check ("verified: the same version number from changed sources is not verified (#43)",
+	       Compat::verifiedFor (true, v.uuid, v.extension, "000000000000") == nullptr &&
+	           Compat::verifiedWithOtherVersion (true, v.uuid, v.extension, "000000000000") == &v);
+	check ("verified: another Cubase build", Compat::verifiedFor (true, "00000000-0000-0000-0000-000000000000", v.extension, v.source) == nullptr &&
+	                                         Compat::verifiedWithOtherVersion (true, "00000000-0000-0000-0000-000000000000", v.extension, v.source) == nullptr);
+	check ("verified: never outside Cubase", Compat::verifiedFor (false, v.uuid, v.extension, v.source) == nullptr);
 	bool complete = true;
 	for (auto& e : Compat::kVerified)
-		complete &= *e.version && *e.uuid && *e.extension && *e.commit && *e.date && *e.suite;
-	check ("verified: every entry names version, build, extension, commit, date and suite", complete);
+		complete &= *e.version && *e.uuid && *e.extension && *e.commit && *e.date && *e.suite && e.source && std::strlen (e.source) == 12;
+	check ("verified: every entry names version, build, extension, commit, date, suite and source hash", complete);
 }
 
 /** issue #47's fixtures: 4 s mono at 48 kHz, a 1 s 100 Hz sine at 10000/32768 peak with 10 ms fades */
@@ -228,6 +237,35 @@ static void variations ()
 		downbeats += std::fmod (n.start, 4.0) == 0;
 	check ("variations: sparse 1.0 with downbeats locked keeps exactly the downbeat notes", s1.refused.empty () && downbeats == 16 && s1.notes.size () == 16,
 	       std::to_string (s1.notes.size ()));
+
+	{ // #49: a locked position keeps its notes; positions and lengths the part cannot satisfy are refused up front
+		V::Constraints at = c;
+		double p = drums[1].start;
+		at.lockPositions = {p};
+		auto s2 = V::transform (all, drums, bars, at);
+		V::check (s2, drums, bars, at, pos);
+		int kept = 0, there = 0;
+		for (auto& n : drums)
+			there += std::fabs (n.start - p) < 1e-9;
+		for (auto& n : s2.notes)
+			kept += std::fabs (n.start - p) < 1e-9;
+		check ("variations: sparse 1.0 keeps exactly the notes at a locked position", s2.refused.empty () && kept == there && (int)s2.notes.size () == there,
+		       std::to_string (kept) + "/" + std::to_string (there) + " of " + std::to_string (s2.notes.size ()));
+		at.lockPositions = {0.123, 40};
+		auto why = V::impossible (drums, bars, at, pos);
+		check ("variations: a locked position without a note or outside the part is impossible",
+		       why.size () >= 3 && why[0].find ("no note starts") != std::string::npos, why.empty () ? "" : why.back ());
+		V::Constraints len = c;
+		len.minLength = 2, len.maxLength = 1;
+		check ("variations: min_length above max_length is impossible", !V::impossible (drums, bars, len, pos).empty ());
+		len.minLength = 0, len.maxLength = 0.01;
+		auto cand = V::transform (sparse, drums, bars, c);
+		V::check (cand, drums, bars, len, pos);
+		bool lenRefused = false;
+		for (auto& r : cand.refused)
+			lenRefused |= r.find ("longer than allowed") != std::string::npos;
+		check ("variations: a candidate with notes longer than max_length is refused", lenRefused, cand.refused.empty () ? "" : cand.refused[0]);
+	}
 
 	V::Spec ant {"anticipate", 1.0, 1};
 	auto a1 = V::transform (ant, keys, bars, c);
@@ -648,6 +686,17 @@ static void combining ()
 	std::vector<V::Control> pedal = {{14, "cc", 64, 127}};
 	auto kp = V::combine (B, {C}, {{15, 16, 0, "C"}}, bars, 32, pedal, pos);
 	check ("combine: the sustain pedal held across a join is flagged", kp.detail["joins"][0]["check"].dump ().find ("pedal") != std::string::npos);
+	std::vector<V::Control> bent = {{14, "pitchbend", 0, 0.4}};
+	auto kb = V::combine (B, {C}, {{15, 16, 0, "C"}}, bars, 32, bent, pos);
+	check ("combine: pitch bend off centre at a join is flagged", kb.detail["joins"][0]["check"].dump ().find ("pitch bend") != std::string::npos);
+	// expression: the part keeps CC11 at 40, the donor was played at 110: a level jump at the join (#52)
+	V::Donor Cx = C;
+	Cx.controls = {{0, "cc", 11, 110}};
+	auto kx = V::combine (B, {Cx}, {{15, 16, 0, "C"}}, bars, 32, {{0, "cc", 11, 40}}, pos);
+	check ("combine: an expression (CC11) jump at a join is flagged", kx.detail["joins"][0]["check"].dump ().find ("expression (CC11)") != std::string::npos,
+	       kx.detail["joins"][0]["check"].dump ());
+	auto ky = V::combine (B, {Cx}, {{15, 16, 0, "C"}}, bars, 32, {{0, "cc", 11, 105}}, pos);
+	check ("combine: a small CC11 difference is not flagged", ky.detail["joins"][0]["check"].dump ().find ("CC11") == std::string::npos);
 
 	// requests that cannot be combined are explained before anything is made
 	auto bad = V::combine (B, {C}, {{4, 9, 0, "C"}, {8, 12, 0, "C"}, {30, 40, 0, "C"}, {2, 3, 5, "X"}}, bars, 32, {}, pos);
@@ -1292,6 +1341,47 @@ static void mixSetup ()
 	auto sum = M::summary (plan);
 	check ("mix setup: summary counts", sum["skip"] == 2 && sum["conflict"] == 0, sum.dump ());
 
+	{ // #61: plug-ins are the same by class ID where both sides have one, a same-named one of another class is not
+		json withId = src, dst = fresh;
+		withId["inserts"] = json::array ({{{"slot", 1}, {"plugin", "StereoDelay"}, {"class_id", "001DCD3345D14A13B59DAECF75A37536"}, {"params", json::array ()}}});
+		dst["inserts"] = json::array ({{{"slot", 1}, {"plugin", "StereoDelay"}, {"class_id", "001DCD3345D14A13B59DAECF75A37536"}, {"params", json::array ()}}});
+		auto sameId = M::planChannel (withId, dst, "trk", o, env);
+		bool anyInsert = false;
+		for (auto& st : sameId)
+			anyInsert = anyInsert || (st["area"] == "insert" && st["status"] != "same");
+		check ("mix setup: the same class ID in the slot is the same plug-in", !anyInsert, sameId.dump ());
+		dst["inserts"][0]["class_id"] = "5653544E6924517261756D0000000000";
+		auto other = M::planChannel (withId, dst, "trk", o, env);
+		bool conflict = false;
+		for (auto& st : other)
+			conflict = conflict || (st["area"] == "insert" && st["status"] == "conflict" && st.value ("why", "").find ("different plug-in of the same name") != std::string::npos);
+		check ("mix setup: a same-named plug-in of another class is a conflict, not the same", conflict, other.dump ());
+		dst["inserts"][0].erase ("class_id");
+		auto noId = M::planChannel (withId, dst, "trk", o, env);
+		bool same = false;
+		for (auto& st : noId)
+			same = same || (st["area"] == "insert" && st["status"] == "same");
+		check ("mix setup: without a class ID on one side the name decides", same, noId.dump ());
+	}
+
+	{ // #61: an output that is not offered here is skipped, a known one (also as "<kind> - <name>") is routed
+		json elsewhere = src, dst = fresh;
+		elsewhere["mixer"]["output"] = "Group 7";
+		M::Env e2 = env;
+		e2.outputs = {"Stereo Out", "Drums Bus"};
+		json p2 = M::planChannel (elsewhere, dst, "trk_new", o, e2);
+		bool skipped = false;
+		for (auto& st : p2)
+			skipped |= st["area"] == "mixer" && st["status"] == "skip" && st.value ("what", "").find ("Group 7") != std::string::npos;
+		check ("mix setup: an output this project does not offer is skipped, not tried", skipped, p2.dump ().substr (0, 300));
+		elsewhere["mixer"]["output"] = "Group - Drums Bus";
+		p2 = M::planChannel (elsewhere, dst, "trk_new", o, e2);
+		bool routed = false;
+		for (auto& st : p2)
+			routed |= st["area"] == "mixer" && st["status"] == "apply" && st["arguments"].value ("output", "") == "Group - Drums Bus";
+		check ("mix setup: an output named with its kind is found among the choices", routed);
+	}
+
 	json occupied = fresh;
 	occupied["inserts"] = json::parse (R"([{"slot": 1, "plugin": "Chorus", "params": []}])");
 	plan = M::planChannel (src, occupied, "trk_new", o, env);
@@ -1620,8 +1710,110 @@ static void mixReviewKinds ()
 	}
 }
 
+/** the demo song's chorus (issue #40): swung off-beat hi-hats over a straight bass. The groove prompt names no grid,
+ *  so the grid must be one where the bass off-beats find the swung hats */
+static void demoGroove ()
+{
+	using namespace CubaseMcp;
+	Music::BarStart bars = [] (double b) { return std::floor (b / 4) * 4; };
+	const double swing = 1.0 / 6.0, start = 16; // written from bar 5
+	std::vector<Music::Hit> drums;
+	std::vector<double> bass;
+	for (int bar = 0; bar < 12; ++bar)
+		for (int e = 0; e < 8; ++e)
+		{
+			double at = start + bar * 4 + e * 0.5;
+			if (bar < 4) // "in the chorus": source and target are bars 9-17
+				continue;
+			drums.push_back ({at + (e % 2 ? swing : 0), e % 2 ? 70 : 90});
+			bass.push_back (at);
+		}
+	std::sort (drums.begin (), drums.end (), [] (auto& x, auto& y) { return x.beat < y.beat; });
+	auto moves = [&] (const Music::Groove& g, int* noData) {
+		int moved = 0;
+		*noData = 0;
+		for (double b : bass)
+		{
+			double to = Music::grooveTarget (b, g, 1.0, bars);
+			if (std::isnan (to))
+				++*noData;
+			else if (std::fabs (to - b - swing) < 1e-6 && std::fmod (b - start, 1.0) > 0.25)
+				++moved;
+		}
+		return moved;
+	};
+	int noData16 = 0, noData = 0;
+	moves (Music::extractGroove (drums, 0.25, bars), &noData16);
+	auto g = Music::grooveForTargets (drums, bass, bars);
+	int moved = moves (g, &noData);
+	check ("groove: on a 1/16 grid the swung off-beats leave the bass off-beats without groove data", noData16 > 0, std::to_string (noData16));
+	check ("groove: with no grid given the demo chorus is read on 1/8", g.grid == 0.5, std::to_string (g.grid));
+	check ("groove: all 32 chorus bass off-beats move 1/6 beat (80 ticks) later, nothing is left without data",
+	       moved == 32 && noData == 0, std::to_string (moved) + " moved, " + std::to_string (noData) + " without data");
+	std::vector<Music::Hit> straight;
+	for (int i = 0; i < 64; ++i)
+		straight.push_back ({i * 0.25, 90});
+	check ("groove: a straight sixteenth source stays on 1/16", Music::grooveForTargets (straight, {0.25, 0.75, 1.5}, bars).grid == 0.25);
+}
+
+// --- revert planning (issues #22, #25, #46): whether undoing a set's steps undoes exactly them -------------------
+static void revertPlan ()
+{
+	using R = RevertPlan::Rec;
+	auto rec = [] (int seq, const char* set, int undo, const char* tool = "write_notes", const char* kind = "undo", const char* fp = "") {
+		R r;
+		r.seq = seq, r.set = set, r.project = "p1", r.tool = tool, r.recoveryKind = kind, r.undo = undo, r.fpAfter = fp;
+		return r;
+	};
+	// A1, A2 alone: clean, two steps
+	std::vector<R> a = {rec (1, "cs_a", 1, "write_notes", "undo", "f1"), rec (2, "cs_a", 1, "write_notes", "undo", "f2")};
+	auto c = RevertPlan::undoCheck ("cs_a", a, a, "p1");
+	check ("revert plan: the set alone is undone, all its steps", !c.laterUndo && c.undoSteps == 2 && c.fpEnd == "f2" && c.firstUndo == 1 &&
+	                                                               RevertPlan::historyClean (c, 0, false, "f2"));
+	// A1, B, A2: another set's step in between
+	std::vector<R> h = {a[0], rec (2, "cs_b", 1), rec (3, "cs_a", 1, "write_notes", "undo", "f3")};
+	std::vector<R> mine = {h[0], h[2]};
+	c = RevertPlan::undoCheck ("cs_a", mine, h, "p1");
+	check ("revert plan: another set's step between the set's changes makes undo unsafe (#22)", c.laterUndo && c.laterSet == "cs_b" &&
+	                                                                                            !RevertPlan::historyClean (c, 0, false, "f3"));
+	// another client's undo (0 steps of its own) or run_command between: unsafe too
+	for (const char* t : {"undo", "run_command"})
+	{
+		std::vector<R> hu = {a[0], rec (2, "cs_b", 0, t, t == std::string ("undo") ? "restore" : "unknown"), rec (3, "cs_a", 1, "write_notes", "undo", "f3")};
+		c = RevertPlan::undoCheck ("cs_a", {hu[0], hu[2]}, hu, "p1");
+		check ((std::string ("revert plan: another client's ") + t + " between the set's changes makes undo unsafe (#22)").c_str (), c.laterUndo && c.laterSet == "cs_b");
+	}
+	// a later change that only restores values (0 steps, kind restore, not undo) does not move the history
+	std::vector<R> hr = {a[0], rec (2, "cs_b", 0, "set_mixer", "restore")};
+	c = RevertPlan::undoCheck ("cs_a", {a[0]}, hr, "p1");
+	check ("revert plan: a later mixer restore of another set moves no undo step", !c.laterUndo);
+	// what was reverted by undo is out of Cubase's history; changes in another project do not count
+	R undone = rec (2, "cs_b", 1);
+	undone.reverted = true, undone.revertedByUndo = true;
+	R elsewhere = rec (3, "cs_c", 1);
+	elsewhere.project = "p2";
+	c = RevertPlan::undoCheck ("cs_a", {a[0]}, {a[0], undone, elsewhere}, "p1");
+	check ("revert plan: steps already undone and another project's steps are ignored", !c.laterUndo);
+	// the set's own change taken back by deleting what it wrote: its steps are still there
+	R own = rec (2, "cs_a", 1);
+	own.reverted = true;
+	c = RevertPlan::undoCheck ("cs_a", {a[0], own}, {a[0], own}, "p1");
+	check ("revert plan: the set's own change reverted by deletion makes undo unsafe", c.laterUndo && c.laterSet == "cs_a");
+	// a newer restore explains a different fingerprint; a missing record or a hand edit never undoes (#25)
+	R restore = rec (2, "cs_a", 0, "set_tempo", "restore");
+	restore.hasRestore = true;
+	c = RevertPlan::undoCheck ("cs_a", {a[0], restore}, {a[0], restore}, "p1");
+	check ("revert plan: a restore after the last undo step explains another fingerprint", c.restoreNewer && RevertPlan::historyClean (c, 0, false, "other"));
+	c = RevertPlan::undoCheck ("cs_a", a, a, "p1");
+	check ("revert plan: a record the history no longer holds, a hand edit or other content: no undo",
+	       !RevertPlan::historyClean (c, 1, false, "f2") && !RevertPlan::historyClean (c, 0, true, "f2") && !RevertPlan::historyClean (c, 0, false, "f9"));
+	c = RevertPlan::undoCheck ("cs_a", {rec (1, "cs_a", 0, "set_mixer", "restore")}, {}, "p1");
+	check ("revert plan: a set without undo steps has nothing to undo", c.firstUndo == INT_MAX && c.undoSteps == 0 && !RevertPlan::historyClean (c, 0, false, ""));
+}
+
 int main ()
 {
+	demoGroove ();
 	soundDescriptors ();
 	listening ();
 	previews ();
@@ -1642,6 +1834,7 @@ int main ()
 	windowChoice ();
 	noteSelection ();
 	trackRefs ();
+	revertPlan ();
 	printf ("%d failure(s)\n", failures);
 	return failures ? 1 : 0;
 }

@@ -59,11 +59,15 @@ public struct EffectiveAccess: Equatable {
     public var mode: AccessMode   // paused wins
     public var perClient: Int     // assistants with their own setting
     public var error: String?
+    public var client: String?    // the assistant the mode is for (the one seen last), nil: a new one (the default)
 
-    public init(file: AccessFile?, error: String? = nil) {
+    /** 'client': the assistant that last used Cubase MCP; its own setting in access.json is what applies to it, not
+     *  the default (#38) */
+    public init(file: AccessFile?, error: String? = nil, client: String? = nil) {
         self.error = error
+        self.client = client
         if error != nil { mode = .observe } // a broken file: the extension lets clients only read until it is fixed
-        else if let f = file { mode = f.paused ? .paused : f.defaultMode }
+        else if let f = file { mode = client.map { f.mode(for: $0) } ?? (f.paused ? .paused : f.defaultMode) }
         else { mode = .full } // no file: the extension's default
         perClient = (file?.clients ?? []).filter { $0.name != AccessFile.companionClient }.count
     }
@@ -79,15 +83,19 @@ public struct EffectiveAccess: Equatable {
         case .assist: base = "Assist: changes that can be taken back"
         case .full: base = "Full control"
         }
-        return base + (perClient > 0 ? " (\(perClient) assistant(s) with their own setting)" : "") + (error != nil ? " – access.json cannot be read" : "")
+        return (client.map { "\($0): " } ?? "") + base + (perClient > 0 && client == nil ? " (\(perClient) assistant(s) with their own setting)" : "") +
+            (error != nil ? " – access.json cannot be read" : "")
     }
 
     var readySentence: String {
+        let who = client ?? "Assistants"
+        let one = client != nil
         switch mode {
-        case .paused: return "Cubase MCP is paused: assistants can neither read nor change the project until you resume it (Access)."
-        case .observe: return "Assistants can read and listen to the open project; changes are off (Observe, see Access)."
-        case .assist: return "Assistants can read the open project and make changes that can be taken back (Assist)."
-        case .full: return "Assistants can read and edit the open project."
+        case .paused: return one ? "\(who) is paused: it can neither read nor change the project (Access)."
+                                 : "Cubase MCP is paused: assistants can neither read nor change the project until you resume it (Access)."
+        case .observe: return "\(who) can read and listen to the open project; changes are off (Observe, see Access)."
+        case .assist: return "\(who) can read the open project and make changes that can be taken back (Assist)."
+        case .full: return "\(who) can read and edit the open project."
         }
     }
 }

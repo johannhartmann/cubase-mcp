@@ -18,34 +18,38 @@ struct Verified
 	const char* commit;    // the commit the checked build was made from
 	const char* date;
 	const char* suite;     // what was run, with the result
+	const char* source;    // scripts/source_hash.py of that commit: the build's sources (verified_builds.h aside)
 };
 
 inline const Verified kVerified[] = {
     {"16.0.5.174", "650CCC20-0E17-32CD-904B-E153A0F9B983", "1.0.0", "5b3656b", "2026-12-15",
-     "tests/live_test.py: 229 checks, 0 failures; protocol and stdio tests against the extension; companion-live-test: 17 checks, 0 failures"},
+     "tests/live_test.py: 229 checks, 0 failures; protocol and stdio tests against the extension; companion-live-test: 17 checks, 0 failures",
+     "aae3fdc73e39"},
 };
 
-/** The entry for this Cubase build and this extension version, or null (issue #43: a newer extension on the same
- *  Cubase build is not verified by the older version's run). */
-inline const Verified* verifiedFor (bool inCubase, const std::string& uuid, const std::string& extension)
+/** The entry for this Cubase build, this extension version and these sources, or null (issue #43: a newer extension
+ *  on the same Cubase build is not verified by the older one's run, not even under the same version number). */
+inline const Verified* verifiedFor (bool inCubase, const std::string& uuid, const std::string& extension, const std::string& source)
 {
 	if (!inCubase)
 		return nullptr;
 	for (auto& v : kVerified)
-		if (uuid == v.uuid && extension == v.extension)
+		if (uuid == v.uuid && extension == v.extension && source == v.source)
 			return &v;
 	return nullptr;
 }
 
-/** An entry for this Cubase build with another extension version (to say what was verified instead), or null. */
-inline const Verified* verifiedWithOtherVersion (bool inCubase, const std::string& uuid, const std::string& extension)
+/** An entry for this Cubase build with another extension (another version, or the same version from other sources:
+ *  to say what was verified instead), or null. */
+inline const Verified* verifiedWithOtherVersion (bool inCubase, const std::string& uuid, const std::string& extension, const std::string& source)
 {
-	if (!inCubase)
+	if (!inCubase || verifiedFor (inCubase, uuid, extension, source))
 		return nullptr;
+	const Verified* found = nullptr;
 	for (auto& v : kVerified)
-		if (uuid == v.uuid && extension != v.extension)
-			return &v;
-	return nullptr;
+		if (uuid == v.uuid)
+			found = &v; // the latest row
+	return found;
 }
 
 } // namespace Compat

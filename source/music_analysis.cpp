@@ -365,4 +365,19 @@ double grooveTarget (double beat, const Groove& g, double strength, const BarSta
 	return beat + std::clamp (strength, 0.0, 1.0) * ((pos + off) - beat);
 }
 
+Groove grooveForTargets (const std::vector<Hit>& hits, const std::vector<double>& targets, const BarStart& barStart)
+{
+	auto covered = [&] (const Groove& g) {
+		int n = 0;
+		for (double t : targets)
+			n += !std::isnan (grooveTarget (t, g, 1.0, barStart));
+		return n;
+	};
+	Groove g = extractGroove (hits, 0.25, barStart);
+	Groove g8 = extractGroove (hits, 0.5, barStart);
+	if (g8.confidence > 0 && (g.confidence <= 0 || covered (g8) > covered (g)))
+		return g8;
+	return g;
+}
+
 } // namespace CubaseMcp::Music

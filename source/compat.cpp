@@ -1,6 +1,7 @@
 // Build identity (docs/robustness.md, section 2). Informational only: nothing is enabled or disabled by it.
 #include "compat.h"
 #include "abi_resolver.h"
+#include "source_hash.h" // generated: CUBASE_MCP_SOURCE_HASH (cmake/source_hash.cmake)
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <cstring>
@@ -67,13 +68,18 @@ const Build& build ()
 const Verified* verifiedBuild ()
 {
 	const Build& b = build ();
-	return verifiedFor (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR);
+	return verifiedFor (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
 }
 
 const Verified* verifiedOtherVersion ()
 {
 	const Build& b = build ();
-	return verifiedWithOtherVersion (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR);
+	return verifiedWithOtherVersion (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
+}
+
+const char* sourceHash ()
+{
+	return CUBASE_MCP_SOURCE_HASH;
 }
 
 json report ()

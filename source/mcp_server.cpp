@@ -140,12 +140,21 @@ static bool eventsRequest (const json& params, std::string& name, json& args, js
 
 /** A tools/call result: the text first (every client reads it), then media blocks (image, audio) a tool attached
  *  because the client asked for them (preview_audio with media: true), then the structured content. */
+static thread_local std::string tProtocol; // the protocol version of the request being answered (empty: not known)
+static std::map<std::string, std::string> gClientProtocol; // user agent (+ session) -> version agreed at initialize
+
 static json toolResult (const Tools::Result& r)
 {
 	json content = json::array ({{{"type", "text"}, {"text", r.text}}});
+	// audio content blocks came with protocol 2025-03-26: an older client gets the text, and is told why no audio
+	const bool audioKnown = tProtocol != "2024-11-05";
 	if (!r.isError)
 		for (auto& m : r.media)
-			content.push_back (m);
+			if (audioKnown || m.value ("type", "") != "audio")
+				content.push_back (m);
+			else
+				content.push_back ({{"type", "text"},
+				                    {"text", "(The audio clip is left out: protocol 2024-11-05 has no audio content. structuredContent names its file.)"}});
 	json result = {{"content", std::move (content)}, {"isError", r.isError}};
 	if (!r.isError)
 		result["structuredContent"] = r.structured;
@@ -266,6 +275,11 @@ static json handleMessage (const json& msg)
 		{
 			std::lock_guard<std::mutex> l (gClientsMutex);
 			gClientNames[tUserAgent] = clientLabel (client);
+			gClientProtocol[tUserAgent] = supportedVersion (asked) ? asked : kProtocolVersions[0];
+			// also under the plain User-Agent: a client that does not send the session id back is still named
+			if (auto hash = tUserAgent.find (" #"); hash != std::string::npos)
+				gClientNames[tUserAgent.substr (0, hash)] = clientLabel (client),
+				gClientProtocol[tUserAgent.substr (0, hash)] = gClientProtocol[tUserAgent];
 			Tools::setClient (clientLabel (client), tUserAgent);
 		}
 		return rpcResult (id, {{"protocolVersion", supportedVersion (asked) ? asked : kProtocolVersions[0]},
@@ -749,6 +763,25 @@ static void serveConnection (int fd)
 			return true;
 		}, false);
 		tUserAgent = req.header ("user-agent");
+		// two instances of one HTTP client send the same User-Agent: the session id this server hands out with
+		// initialize (Mcp-Session-Id, protocols before 2026-07-28) tells them apart, so each keeps its own name, open
+		// change set, event cursor and cancellations (issue #33). A client that does not send it back is keyed as before.
+		std::string sessionHeader;
+		const bool legacyInitialize = msg.is_object () && msg.value ("method", json ()) == "initialize" && req.header ("mcp-protocol-version").empty () &&
+		                              !(msg.contains ("params") && msg["params"].is_object () && msg["params"].contains ("_meta"));
+		std::string sid = req.header ("mcp-session-id");
+		if (legacyInitialize)
+		{
+			uint32_t r[4];
+			for (auto& x : r)
+				x = arc4random ();
+			char buf[40];
+			snprintf (buf, sizeof buf, "%08x%08x%08x%08x", r[0], r[1], r[2], r[3]);
+			sid = buf;
+			sessionHeader = "Mcp-Session-Id: " + sid + "\r\n";
+		}
+		if (!sid.empty () && sid.size () <= 128)
+			tUserAgent += " #" + sid.substr (0, 12);
 		{
 			std::string label;
 			if (msg.is_object () && msg.contains ("params") && msg["params"].is_object () && msg["params"].contains ("_meta") &&
@@ -764,6 +797,11 @@ static void serveConnection (int fd)
 			Tools::setClient (label, tUserAgent);
 		}
 		std::string headerVersion = req.header ("mcp-protocol-version");
+		{ // what this request speaks: its header (2025-06-18 on), else what its client agreed at initialize
+			std::lock_guard<std::mutex> l (gClientsMutex);
+			auto it = gClientProtocol.find (tUserAgent);
+			tProtocol = !headerVersion.empty () ? headerVersion : it != gClientProtocol.end () ? it->second : std::string ();
+		}
 		std::string metaVersion;
 		if (msg.is_object () && msg.contains ("params") && msg["params"].is_object () && msg["params"].contains ("_meta") &&
 		    msg["params"]["_meta"].is_object () && msg["params"]["_meta"].contains (kMetaVersion) &&
@@ -840,7 +878,8 @@ static void serveConnection (int fd)
 		else if (auto r = handleMessage (msg); r.is_null ())
 			sendResponse (fd, 202);
 		else
-			sendResponse (fd, 200, "application/json", r.dump (-1, ' ', false, json::error_handler_t::replace));
+			sendResponse (fd, 200, "application/json", r.dump (-1, ' ', false, json::error_handler_t::replace),
+			              r.contains ("result") ? sessionHeader : std::string ());
 	}
 }
 

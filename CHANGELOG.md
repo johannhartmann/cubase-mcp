@@ -31,7 +31,8 @@ checkout: README, Quick start).
 - `cubase-mcp-stdio`: a stdio bridge for clients that only start local servers as processes (Claude Desktop).
   It answers on its own while Cubase is not running and announces the tools once the extension is reachable.
 - `cubase-mcp.mcpb`: MCP bundle for Claude Desktop and other MCPB clients (one click to install).
-- Signed and notarized releases are listed in the official MCP Registry as `io.github.johannhartmann/cubase-mcp`.
+- Signed and notarized releases are published to the official MCP Registry as `io.github.johannhartmann/cubase-mcp`
+  (once the first one is out; prereleases are not listed).
 - Release builds are made by GitHub Actions from a version tag. Every file is checked before publication
   (`scripts/verify_release.sh`: checksums, signatures, versions, the `.mcpb` checksum in `server.json`); a public
   release requires Developer ID signing and accepted notarization, otherwise the tag becomes a prerelease.
@@ -384,7 +385,8 @@ A review of what the tools answer and do (not whether they hold up) found these,
   chose (`chords`), else the chord track, else an estimate with the other pitched tracks (parts scope of #48) or the
   part alone; an ambiguous estimate (C6 or Am7/C) leaves its chords as played and lists the readings. Per bar: the
   chord and where it came from (with the estimate where it differs), moved voices, kept outer voices and what could
-  not be satisfied. Chord track events are decoded on an assumption (root, mask, bassNote), shown with the raw event.
+  not be satisfied. Chord track events are decoded as Cubase stores them (root, interval mask, bass; checked live
+  with `write_chords`, #67), shown with the raw event.
 - `create_variations` preview (issue #50): each candidate is written into the part (by its id), rendered through the
   track's own instrument and routing (the track alone or the mix) and undone; per preview the file, its peak, whether
   the part sounded as proposed and how it was restored. A change made by someone else during the render is never
@@ -509,6 +511,55 @@ A review of what the tools answer and do (not whether they hold up) found these,
   use is taken over and shows its setting, which the revert puts back exactly); it changes the whole track, so without `confirm_whole_track` it only
   returns a preview and changes nothing; revert_changes puts the band back, or reports a conflict and keeps a
   later hand edit. Both kinds now also report peak, crest and stereo correlation before and after.
+- Second review against the issues' acceptance criteria:
+  - `revert_changes` never undoes across another client's `undo` or `run_command` between a set's changes: they
+    move Cubase's undo history without recording steps of their own (#22). A confirm applies only the plan that was
+    previewed: when the set grew or the project changed since, nothing is applied and the new plan comes back with
+    `plan_changed` and a `plan_id` to confirm (#24). A track the set added stays when automation or inserts are on
+    it now, not only parts (#23).
+  - Parameter batches: a value text the parameter cannot read and a `normalized` outside 0..1 are refused, not
+    clamped; `set_channel_strip` takes back a module it loaded when the rest of the call is refused (#28).
+  - `run_command in: project` never takes the Pool or the MixConsole for a hidden project window (#29).
+  - `transfer_groove` without a grid reads a swung source on 1/8 when that gives more notes a groove (the demo's
+    chorus moved nothing on 1/16), says which grid and which source parts it used (`source_scope`) (#40, #48);
+    muted parts are counted only inside the analysed range; the `parts` option says it is part mute only (#48).
+  - `compare_tracks` names conflicts by the tracks' Cubase ids (#47). The variation revision includes the project
+    (#49). `combine` flags a controller jump (CC11, CC1, ...) at a join and is tested for pitch bend (#52).
+  - `tune_to_target`: `dry_run` shows the control, range, measurement and render cost before anything is rendered;
+    an automated send or plug-in parameter is refused like the fader (#60).
+  - `capture_mix_setup` and `apply_mix_setup` flag automated lanes on either side; an output the destination does
+    not offer is skipped (`get_mixer` of one track lists `output_choices`) (#61). Every insert carries its VST3
+    class ID (`class_id` in `get_inserts` and in a captured setup), and a setup matches plug-ins by it: a plug-in of
+    the same name but another class in the destination slot is a conflict, not the same plug-in (#61).
+  - `render.finished` of a call that rendered several files (`compare_tracks`) lists all of them in `files`, also in
+    `get_events` and the events every result reports (#35). A transport change the watcher notices late is still
+    the client's whose call caused it, not the user's.
+  - A client that agreed on protocol 2024-11-05 gets no audio content block, only a note (#62). Two instances of one
+    HTTP client with the same User-Agent are told apart by the `Mcp-Session-Id` handed out at `initialize` (#33).
+  - Companion: a new B is decoded before it replaces the one you hear (#32); the per-change lines of a revert show
+    after a failed B too (#31); missed events are said in Activity (#34); a rollback refuses a kept set without a
+    bridge or a kept companion without its MCP bundle, in the app and in `install.sh` (#37); Ready names the
+    assistant that connected and its own access setting (#38); the demo asks again when Cubase MCP does not
+    answer whether the same project is open, and says so instead of "another project was opened" (#30).
+  - Release notes of a prerelease name its tag in the install line (`releases/latest` skips prereleases) (#41).
+  - "Verified" now also needs the same sources: every build carries a hash over `source/` (`diagnostics` reports
+    it as `source_hash`), and a development build under the same version number is untested until checked (#43).
+  - `audition_sounds`: a preview that stays silent is probed with a middle C, so "loading" (nothing sounds at all)
+    and "silent" (it sounds, not with these notes) are told apart; an expression map on the source is listed as
+    not reproduced on the previews (#55). The chord-track decoding of `revoice` is described as checked (#53).
+  - The companion says when both locators are at one position instead of asking to set them (#39).
+  - `review_passage` offers close and open voicing alternatives with the harmony (proposals by `create_variations`,
+    nothing written) (#63). `watch_sound` pins the routing and the phrase too and says when they changed, so a
+    difference is not taken for the sound's (#64). A `create_variations` preview names its change set (`null` when
+    every candidate was undone) next to project and revision (#50).
+  - Whether a revert may undo is decided by a pure function (`source/revert_plan.h`), unit-tested in the portable
+    suite with the cases of #22 and #25 (#46).
+  - `audition_takes` names the passage every take renders: project, tracks and range (#51). A plug-in automation
+    target that names another plug-in than the slot holds is refused (tested, #57).
+  - `find_similar_sounds` drops descriptors measured before a preset changed (`stale_dropped`) and marks presets
+    that share a name (#56).
+  - `compare_structure` compares dynamics across each transition too (true peak over loudness, so gain cancels): a
+    squashed chorus shows as denser dynamics, not as another arrangement (#65).
 
 ### Compatibility and diagnostics
 - `diagnostics`: per feature verified, untested or unavailable on the running Cubase build, with the reason and
@@ -528,7 +579,7 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - Cubase Pro 16.0.5, macOS 27 on Apple silicon.
 - Agent evaluation with Claude Sonnet: 29 musician tasks, 52/52 runs of the first 26 and 3/3 of the musical-context
   tasks solved ([docs/evaluation.md](docs/evaluation.md)).
-- Live suite: 211 checks in Cubase, including events; edits by hand, selection and project open and close checked as
-  events ([docs/compatibility.md](docs/compatibility.md)).
+- Live suite in Cubase, including events; edits by hand, selection and project open and close checked as events.
+  The checked builds, with their check counts, are listed in [docs/compatibility.md](docs/compatibility.md).
 
 [1.0.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v1.0.0

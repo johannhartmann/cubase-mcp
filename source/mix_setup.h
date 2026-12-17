@@ -29,8 +29,8 @@ constexpr const char* kFormat = "cubase-mcp/mix-setup";
 inline json limits ()
 {
 	return json::array ({"no audio, MIDI or automation: only channel settings",
-	                     "plug-ins by name and their exposed parameters (with the plug-in's parameter ids); hidden state (loaded "
-	                     "samples, impulse responses, analysis, a plug-in version) is not captured, so equal parameters are not "
+	                     "plug-ins by their VST3 class ID (and name) and their exposed parameters (with the plug-in's parameter ids); "
+	                     "hidden state (loaded samples, impulse responses, analysis, a plug-in version) is not captured, so equal parameters are not "
 	                     "proof of equal sound",
 	                     "side-chain routing and send destinations depend on other tracks: listed, applied only where the "
 	                     "destination exists by name",
@@ -148,8 +148,12 @@ inline json planChannel (const json& src, const json& dst, const json& track, co
 		if (m.contains ("output") && m["output"] != d.value ("output", json ()))
 		{
 			std::string out = m["output"].is_string () ? m["output"].get<std::string> () : "";
+			// a captured output may read "<kind> - <name>"; the choices are names
+			std::string name = out.find (" - ") == std::string::npos ? out : out.substr (out.find (" - ") + 3);
 			bool known = out.empty () || env.outputs.empty () ||
-			             std::any_of (env.outputs.begin (), env.outputs.end (), [&] (const std::string& x) { return lower (x) == lower (out); });
+			             std::any_of (env.outputs.begin (), env.outputs.end (), [&] (const std::string& x) {
+				             return lower (x) == lower (out) || lower (x) == lower (name);
+			             });
 			if (known)
 				args["output"] = m["output"], diff.push_back ({{"output", {d.value ("output", json ()), m["output"]}}});
 			else
@@ -173,11 +177,17 @@ inline json planChannel (const json& src, const json& dst, const json& track, co
 				add ({{"area", "insert"}, {"slot", slot}, {"status", "skip"}, {"what", what}, {"why", "missing plug-in: '" + plugin + "' is not installed here"}});
 				continue;
 			}
-			bool same = d && lower (d->value ("plugin", std::string ())) == lower (plugin);
+			// the same plug-in: by its class ID where both sides have one (issue #61), else by name; a plug-in of the
+			// same name from another vendor or another generation is not the same
+			const std::string cid = ins.value ("class_id", std::string ()), dcid = d ? d->value ("class_id", std::string ()) : std::string ();
+			const bool sameName = d && lower (d->value ("plugin", std::string ())) == lower (plugin);
+			bool same = sameName && (cid.empty () || dcid.empty () || cid == dcid);
 			if (d && !same && !o.replaceOccupied)
 			{
 				add ({{"area", "insert"}, {"slot", slot}, {"status", "conflict"}, {"what", what},
-				      {"why", "the slot holds '" + d->value ("plugin", std::string ()) + "': not replaced (replace_occupied and discard would replace it)"}});
+				      {"why", sameName ? "the slot holds a different plug-in of the same name '" + plugin + "' (class " + dcid + ", the setup's is " + cid +
+				                             "): not replaced (replace_occupied and discard would replace it)"
+				                       : "the slot holds '" + d->value ("plugin", std::string ()) + "': not replaced (replace_occupied and discard would replace it)"}});
 				continue;
 			}
 			if (!same)

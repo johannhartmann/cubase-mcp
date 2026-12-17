@@ -187,6 +187,11 @@ check(hand.touching("cs_2").count == 1 && hand.touching("cs_9").isEmpty, "events
 check(hand.recent(in: "prj_1").map(\.summary) == ["The user edited Keys"], "events: recent edits per project")
 for _ in 0 ..< 5 { hand.ingest(userEdit) }
 check(hand.edits.count == 3, "events: only the newest are kept")
+check(hand.gapNote == nil, "events: no gap note while nothing was missed")
+hand.markGap()
+check(hand.gapNote?.contains("may be missing") == true && hand.edits.count == 3, "events: a missed stretch of events is said, the edits stay (#34)", hand.gapNote ?? "")
+hand.acknowledgeGap()
+check(hand.gapNote == nil, "events: the gap note goes once acknowledged")
 
 // issue #34: a cursor is kept only once its message was handled; 'active' names the replay start
 do {

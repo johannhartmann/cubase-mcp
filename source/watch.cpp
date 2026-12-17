@@ -490,9 +490,13 @@ static void checkMixer (bool rebase, bool immediate)
 	Events::emit ("mixer.changed", ev, "user");
 }
 
+static long long gTransportReadMs = -1; // when the transport state was last read (Tools::steadyMs)
+
 /** Playing or not. Caller holds gStateMutex. */
 static void checkTransport ()
 {
+	const long long previousRead = gTransportReadMs;
+	gTransportReadMs = Tools::steadyMs ();
 	if (Tools::rendering (1500))
 	{
 		gTransport = -1; // what the render did is not the user's: read it fresh afterwards
@@ -513,7 +517,7 @@ static void checkTransport ()
 	}
 	gTransport = r;
 	std::string clientConnection;
-	std::string client = Tools::transportClient (2000, &clientConnection);
+	std::string client = Tools::transportClient (2000, &clientConnection, previousRead);
 	std::string who = client.empty () ? "The user" : client;
 	json ev = {{"by", client.empty () ? "user" : "client"}, {"summary", who + (r ? " started playback" : " stopped playback")}};
 	if (!client.empty ())

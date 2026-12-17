@@ -195,6 +195,14 @@ try:
     report(not r["isError"] and r["structuredContent"]["media"]["channels"] == 1 and len(base64.b64decode(r["content"][1]["data"])) == 44 + RATE * 2,
            "mono: one channel, half the size")
 
+    # a 2024-11-05 client has no audio content type: it gets the text and a note instead of the block (#62)
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "OldClient", "version": "1"}}}
+    urllib.request.urlopen(urllib.request.Request(URL, json.dumps(init).encode(), {"Content-Type": "application/json", "User-Agent": "old-client"}), timeout=30).read()
+    r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True}, client="old-client")
+    report(not r["isError"] and not any(b["type"] == "audio" for b in r["content"]) and any("no audio content" in b.get("text", "") for b in r["content"]),
+           "a 2024-11-05 client gets no audio block, only a note saying why", json.dumps([b["type"] for b in r["content"]]))
+
     # --- media: waveform and spectrogram over the 2026-07-28 path -----------------------------------------------
     r = modern("preview_audio", {"file": TONE, "kind": "waveform", "width": 400, "height": 100, "media": True})
     ok = not r["isError"] and len(r["content"]) == 2 and r["content"][1]["type"] == "image" and r["content"][1]["mimeType"] == "image/png"

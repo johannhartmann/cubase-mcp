@@ -124,6 +124,9 @@ jobs:
           prerelease=""
           if [ "${{ steps.certs.outputs.signed }}" != 1 ]; then
             prerelease="--prerelease"
+            # releases/latest skips prereleases: the install line must name this release's tag (#41)
+            sed -i.bak "s#releases/latest/download/install.sh | bash#releases/download/$GITHUB_REF_NAME/install.sh | bash -s -- --version $GITHUB_REF_NAME#" notes.md
+            grep -q "releases/download/$GITHUB_REF_NAME/install.sh" notes.md || { echo "install line not rewritten for the prerelease"; exit 1; }
             printf '\n> This release is not notarized. Install it with `install.sh`; macOS blocks a browser-downloaded copy.\n' >> notes.md
           fi
           gh release create "$GITHUB_REF_NAME" --title "Cubase MCP ${{ steps.version.outputs.version }}" \

@@ -508,6 +508,14 @@ name via vtable slot 26 (0xd0). The list contains instruments too: setting an in
 effect menu (IOptionMenu slot 5 → UMenu, filled by VstEffectTypeValue slot 106, flat items via UMenu slot 59,
 title via item slot 4) may be set.
 
+### Plug-in identity (class ID) — verified (issue #61)
+A plug-in instance (`Steinberg::VstCtrlEffect`, reached from any of its parameters through `VstParamValue::plugin`)
+embeds its VST3 class ID as a `Steinberg::FUID` member: vtable pointer, then the 16 bytes of the TUID, at +0x460 on
+16.0.5.174. A second `FUID` member later in the object (+0x998) stays empty. cubase-mcp finds the member by its RTTI
+(the first non-empty embedded `Steinberg::FUID` in the first 0x800 bytes), not by the offset. The 32 hex digits are
+the same as the `cid` in Cubase's VST3 cache (`Cubase Pro VST3 Cache (arm64)/vst3plugins.xml`): checked for Raum and
+Dirt (Native Instruments) and StereoDelay (Steinberg, not in the cache: `001DCD3345D14A13B59DAECF75A37536`).
+
 ### Audio quantize (slicing at attacks) — verified
 
 `quantize_audio` needs nothing new from Cubase: it renders the track on its own (`ExportMix` with the

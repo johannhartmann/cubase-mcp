@@ -99,4 +99,8 @@ double gridPosition (double beat, double grid, const BarStart& barStart, int* sl
  *  position if the groove has one, else the slot's mean offset. NaN when the groove knows nothing about it. */
 double grooveTarget (double beat, const Groove& g, double strength, const BarStart& barStart, bool* exact = nullptr);
 
+/** The groove of 'hits' for notes at 'targets' when no grid is given: 1/16, or 1/8 when that gives more of the
+ *  targets a groove to follow (a swung source's off-beat 8th falls between sixteenths). g.grid says which. */
+Groove grooveForTargets (const std::vector<Hit>& hits, const std::vector<double>& targets, const BarStart& barStart);
+
 } // namespace CubaseMcp::Music

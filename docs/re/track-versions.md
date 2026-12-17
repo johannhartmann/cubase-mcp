@@ -30,3 +30,26 @@ is refused. Overlapping parts are named in `also_playing`.
    the user's selection.
 3. Record the outcome here. Native versions stay unused until a track-selection or version interface is found
    (reverse engineering: the `TrackVersions` command handlers, entry points found from the strings above).
+
+## Reverse engineering, 2026-12-17 (Cubase 16.0.5.174, static)
+The command handler for the `TrackVersions` category (0x101c7df30) shows a way around the selection:
+
+- **`Switch to Version`** takes two attributes, `RefTrack` (an `MTrackEvent`) and `VariationIndex` (int), and calls
+  `0x101d575c8 (helper, track, index, undoName)`. The other commands (New, Duplicate, Next, Previous) first collect
+  the selected tracks into a helper (`MFilteredTrackGroupFromPTrackLists`, vtable 0x1041716c8, filled by 0x101c802c8
+  from the selection), then act on them.
+- The version model, read from 0x10092b80c / 0x10092b8b4 / 0x10092b964:
+  - `MTrackEvent` vslot 0x558: whether the track can have versions;
+  - the track's attribute list at +0x20 holds an `MTrackVariationCollection` (attribute id `'iCVT'`, 0x69435654),
+    with the count in vslot 0xd8 and `at (i)` in vslot 0x110;
+  - a version keeps its event list (`MListNode`) at +0x28 and an id at +0x38 (its class is still to be named live;
+    0x103f738c8 is `MListAccessor`, written in the same constructor); the active version is the one whose list is the track's current one (vslot 600 of the list's owner);
+  - versions with the same id on other tracks are linked (0x10092c060 finds them); `Switch to Version` switches
+    the linked ones together.
+- `MListNode` copies its versions as an array: count at +0xd8, pointers at +0xe0 (0x1008bc060).
+
+What this changes: listing a track's versions and the active one is a read of known objects, without the selection.
+Still open before cubase-mcp uses it: the version's name (not located yet), a live check of the offsets above, and
+whether `Switch to Version` builds an undo step: 0x101d58804 builds an `MSwitchToVariation` (an
+`IFunctor<MTrackEvent>`, vtable 0x104186298) with the undo name, the version id and a mode; the group's vslot 0x30
+applies it to each of its tracks. Applying the functor to one explicit track would switch that track only.

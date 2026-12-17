@@ -122,10 +122,17 @@ if [ "$ROLLBACK" = 1 ]; then
     # validate the kept set before anything moves
     [ "$TO_V" != "?" ] || die "the kept extension has no readable version. Nothing was changed."
     if [ -e "$PREV_DIR/cubase-mcp-stdio" ] && [ ! -x "$PREV_DIR/cubase-mcp-stdio" ]; then die "the kept bridge is not executable. Nothing was changed."; fi
+    # an incomplete kept set would leave the extension without a bridge: the current one would move away, none in its place
+    if [ -e "$BIN_DIR/cubase-mcp-stdio" ] && [ ! -e "$PREV_DIR/cubase-mcp-stdio" ]; then
+        die "the kept version has no stdio bridge ($PREV_DIR/cubase-mcp-stdio): rolling back would leave none. Install that version again with install.sh --version instead. Nothing was changed."
+    fi
     ITEMS=("$VST3_DIR/CubaseMCP.vst3|$PREV_DIR/CubaseMCP.vst3" "$BIN_DIR/cubase-mcp-stdio|$PREV_DIR/cubase-mcp-stdio")
     APP_NOTE=""
     if [ -d "$PREV_DIR/Cubase MCP.app" ]; then
         [ "$(version_of "$PREV_DIR/Cubase MCP.app")" != "?" ] || die "the kept companion has no readable version. Nothing was changed."
+        if [ -e "$APP_DIR/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb" ] && [ ! -s "$PREV_DIR/Cubase MCP.app/Contents/Resources/cubase-mcp.mcpb" ]; then
+            die "the kept companion has no MCP bundle (cubase-mcp.mcpb). Nothing was changed."
+        fi
         ITEMS+=("$APP_DIR/Cubase MCP.app|$PREV_DIR/Cubase MCP.app")
         APP_NOTE=" The companion (with its MCP bundle) goes back with it."
     elif [ -d "$APP_DIR/Cubase MCP.app" ]; then

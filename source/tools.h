@@ -58,7 +58,10 @@ nlohmann::json selectionNow (int maxNotes);
 /** A render runs, or ended less than graceMs ago (it may switch solo buttons and run the engine). */
 bool rendering (int graceMs);
 /** The client whose transport call ended less than withinMs ago, or "" (key: its connection). */
-std::string transportClient (int withinMs, std::string* key = nullptr);
+/** The client whose transport call came within withinMs, or after sinceMs (steadyMs: the watcher's previous read of
+ *  the state, so a change it notices late is still that call's), or "" (the user's). */
+std::string transportClient (int withinMs, std::string* key = nullptr, long long sinceMs = -1);
+long long steadyMs ();
 /** Whether the user paused Cubase MCP (access.json). */
 bool paused ();
 /** Whether this client may do nothing (the user paused Cubase MCP, or set this client to "paused"). */

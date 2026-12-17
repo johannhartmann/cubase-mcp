@@ -15,8 +15,8 @@ struct Candidate
 	bool visible = false;
 };
 
-/** Of the visible document windows whose title is the project name or ends with " - <name>" ("Song" does not match
- *  "Song Alt"), the one created first (the project window opens before the Pool, editors and the mixer; window
+/** Of the visible document windows whose title is the project name or "Cubase... - <name>" ("Song" does not match
+ *  "Song Alt"; the Pool and the MixConsole are never taken), the one created first (the project window opens before the Pool, editors and the mixer; window
  *  numbers grow). Language independent: only the name and the " - " separator are compared. 0 if none, or if two
  *  windows look alike (same text before the name: two open projects of that name); 'why' then says so. */
 inline long projectWindow (const std::vector<Candidate>& windows, const std::string& projectName, std::string* why = nullptr)
@@ -31,6 +31,7 @@ inline long projectWindow (const std::vector<Candidate>& windows, const std::str
 	const std::string suffix = " - " + projectName;
 	struct Match { long number; std::string prefix; };
 	std::vector<Match> m;
+	bool others = false; // windows of the project that are not its project window
 	for (auto& w : windows)
 	{
 		if (!w.visible || w.cls.find ("DocumentWindow") == std::string::npos)
@@ -38,10 +39,19 @@ inline long projectWindow (const std::vector<Candidate>& windows, const std::str
 		if (w.title == projectName)
 			m.push_back ({w.number, ""});
 		else if (w.title.size () > suffix.size () && w.title.compare (w.title.size () - suffix.size (), suffix.size (), suffix) == 0)
-			m.push_back ({w.number, w.title.substr (0, w.title.size () - suffix.size ())});
+		{ // the project window's title starts with the product name in every language ("Cubase Pro-Projekt - ",
+		  // "Cubase Pro Project - "); the Pool ("Pool - ") and the mixer ("MixConsole - ") end the same way
+			std::string prefix = w.title.substr (0, w.title.size () - suffix.size ());
+			if (prefix.rfind ("Cubase", 0) == 0)
+				m.push_back ({w.number, prefix});
+			else
+				others = true;
+		}
 	}
 	if (m.empty ())
-		return say ("the project window of '" + projectName + "' was not found");
+		return say (others ? "the project window of '" + projectName + "' is not shown (only its Pool or MixConsole): open it, or "
+		                     "bring the window to act in to the front and use in: 'focused'"
+		                   : "the project window of '" + projectName + "' was not found");
 	auto first = std::min_element (m.begin (), m.end (), [] (const Match& a, const Match& b) { return a.number < b.number; });
 	for (auto& x : m)
 		if (x.number != first->number && x.prefix == first->prefix)

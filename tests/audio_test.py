@@ -381,6 +381,25 @@ check_true("gain-only copy: the same sections", starts(r["project"]) == starts(r
 check_true("gain-only copy: no transition differences, no proposal",
            all(not t.get("differences") for t in r["comparison"]["transitions"]) and r["comparison"]["proposal"] == [], json.dumps(r["comparison"]))
 check("gain-only copy: transitions measure the same change", r["comparison"]["transitions"][1]["project"]["level_lu"], r["comparison"]["transitions"][1]["reference"]["level_lu"], 0.15)
+check_true("gain-only copy: the dynamics (peak over loudness) of every transition the same",
+           all(t["project"] and t["reference"]["plr_db"] is not None and abs(t["project"]["plr_db"] - t["reference"]["plr_db"]) < 0.3
+               for t in r["comparison"]["transitions"]), json.dumps([(t["reference"]["plr_db"], (t["project"] or {}).get("plr_db")) for t in r["comparison"]["transitions"]]))
+# a squashed chorus (clipped to a third of its peak): the same arrangement, denser dynamics at verse -> chorus (#65)
+peak = max(abs(v) for v in L)
+lim = peak / 3
+
+
+def squash(x, i):
+    return max(-lim, min(lim, x)) * 2.0 if 16 * FRATE <= i < 24 * FRATE or 32 * FRATE <= i < 40 * FRATE else x
+
+
+sq_f = write_f32("form-squashed.wav", [squash(v, i) for i, v in enumerate(L)], [squash(v, i) for i, v in enumerate(R)])
+r = structure(reference=song_f, file=sq_f)
+v2c = next(t for t in r["comparison"]["transitions"] if t["from"].startswith("verse") and t["to"].startswith("chorus"))
+check_true("squashed chorus: verse to chorus differs in dynamics (peak over loudness), not in arrangement",
+           any(d.startswith("dynamics") for d in v2c.get("differences", [])) and v2c["project"]["plr_db"] < v2c["reference"]["plr_db"] - 3 and
+           not any(p["kind"] in ("repeat", "omit") for p in r["comparison"]["proposal"]),
+           json.dumps({"diff": v2c.get("differences"), "ref": v2c["reference"]["plr_db"], "proj": v2c["project"]["plr_db"]}))
 L3, R3 = song([("intro", 4, {}), ("verse", 4, {"gain_from_bar": (2, 2.0)}), ("chorus", 4, {"lead_ramp": 3}), ("verse", 4, {}), ("chorus", 4, {}), ("outro", 4, {})])
 amb_f = write_f32("form-ambiguous.wav", L3, R3)
 r = structure(reference=amb_f, file=song_f)
@@ -435,9 +454,9 @@ except RuntimeError as e:
     check_true("overlapping sections are refused", "overlap" in str(e), str(e)[:80])
 
 # --- check_delivery (issue #66): delivery files and codec previews, decoded and compared -------------------
-def delivery(**args):
+def delivery(url=None, **args):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "check_delivery", "arguments": args}}
-    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(url or URL, json.dumps(body).encode(), {"Content-Type": "application/json"})
     r = json.load(urllib.request.urlopen(req, timeout=600))["result"]
     if r.get("isError"):
         raise RuntimeError(r["content"][0]["text"])
@@ -480,6 +499,30 @@ check_true("delivery: a codec this Mac cannot encode is reported (or measured if
            (mp3["available"] is False and mp3.get("why")) or (mp3["available"] and "loudness_change_lu" in mp3), json.dumps(mp3)[:200])
 check_true("delivery: Opus preview reported (made or unavailable with a reason)", pv["Full"]["opus"]["available"] or pv["Full"]["opus"].get("why"), json.dumps(pv["Full"]["opus"])[:200])
 check_true("delivery: the WAVs are untouched", all(hashlib.sha256(open(f, "rb").read()).hexdigest() == h for f, h in digest.items()))
+# a Mac without the encoder (afconvert missing): every codec is reported unavailable with the reason, the WAV verified
+if len(sys.argv) > 2:
+    import socket
+    import subprocess
+    import time
+    port = int(URL.rsplit(":", 1)[1].split("/")[0]) + 40
+    host = subprocess.Popen([sys.argv[2], str(port)], env=dict(os.environ, CUBASE_MCP_AFCONVERT="/nonexistent/afconvert"),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        r = delivery(url=f"http://127.0.0.1:{port}/mcp", files=[{"name": "Full", "file": full_d}], encode=["aac", "mp3"])
+        prevs = r["versions"][0]["previews"]
+        check_true("delivery: without an encoder every codec is unavailable with the reason, the WAV still verified",
+                   r["versions"][0]["verified"] and len(prevs) == 2 and all(p["available"] is False and p.get("why") for p in prevs),
+                   json.dumps(prevs)[:300])
+        check_true("delivery: ... and the WAVs are untouched", all(hashlib.sha256(open(f, "rb").read()).hexdigest() == h for f, h in digest.items()))
+    finally:
+        host.terminate()
+        host.wait(timeout=10)
 try:
     delivery(files=["relative.wav"])
     check_true("delivery: a relative path is refused", False)

@@ -364,7 +364,7 @@ Estimate chords and key from the MIDI notes of a passage, for projects whose cho
 | `from` | number or string |  | Position (format: see instructions) |
 | `include_unpitched` | boolean |  | Also use tracks that look like drums (default false) |
 | `key_window_bars` | integer |  | Bars per window when looking for modulations (default 4) |
-| `parts` | `unmuted` \| `all` |  | unmuted (default: muted parts do not play and are left out) or all written parts |
+| `parts` | `unmuted` \| `all` |  | unmuted (default: muted parts do not play and are left out) or all written parts. Part mute only: a muted or unsoloed track channel and its routing are not looked at |
 | `resolution` | string or number |  | bar (default), half, beat, or beats per chord |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
@@ -381,7 +381,7 @@ How a MIDI or audio track sits against the grid in [from, to): mean offset and s
 | `from` | number or string |  | Position (format: see instructions) |
 | `grid` | string or number |  | default "1/16" |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
-| `parts` | `unmuted` \| `all` |  | MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given |
+| `parts` | `unmuted` \| `all` |  | MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given. Part mute only, not the channel's mute or solo |
 | `pitches` | array of ['integer', 'string'] |  | Only these pitches (MIDI) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `sensitivity` | number |  | Audio: 0-1, default 0.5 |
@@ -398,13 +398,13 @@ Move the notes of a MIDI track (or only the given note ids, or [from, to)) towar
 |---|---|---|---|
 | `dry_run` | boolean |  | Only show the moves (default false) |
 | `from` | number or string |  | Position (format: see instructions) |
-| `grid` | string or number |  | default "1/16" |
+| `grid` | string or number |  | e.g. "1/16", "1/8". Omitted: 1/16, or 1/8 when a swung source gives more notes a groove there (the result says which) |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `sensitivity` | number |  | Audio source: 0-1, default 0.5 |
 | `source` | string or integer | yes | Track id, index or name |
 | `source_from` | number or string |  | Position (format: see instructions) |
-| `source_parts` | `unmuted` \| `all` |  | Source parts: unmuted (default) or all; the target is not affected |
+| `source_parts` | `unmuted` \| `all` |  | Source parts: unmuted (default) or all; the target is not affected. Part mute only, not the channel's mute or solo |
 | `source_pitches` | array of ['integer', 'string'] |  |  |
 | `source_to` | number or string |  | Position (format: see instructions) |
 | `strength` | number |  | 0-1, default 1 |
@@ -501,12 +501,13 @@ The recent change sets, newest first: name, client, status (open, finished, reve
 
 **Take a change set back**
 
-Take back a change set while keeping what the user did since. First call without confirm: a plan, per change: restore (mixer, sends, EQ, plug-in values: only where the value is still what the set left; a value the user changed since is a conflict and stays), undo (only if nothing else changed since: the project's content is compared with how the set left it, and later cubase-mcp undo steps block it; never a guessed number of steps), or, when the undo history has other edits on top, deleting just the notes, parts and tracks the set created. Discarded plug-in settings cannot come back. confirm: true applies the plan and reports what was done, refused or skipped.
+Take back a change set while keeping what the user did since. First call without confirm: a plan, per change: restore (mixer, sends, EQ, plug-in values: only where the value is still what the set left; a value the user changed since is a conflict and stays), undo (only if nothing else changed since: the project's content is compared with how the set left it, and later cubase-mcp undo steps block it; never a guessed number of steps), or, when the undo history has other edits on top, deleting just the notes, parts and tracks the set created. Discarded plug-in settings cannot come back. confirm: true applies the plan and reports what was done, refused or skipped. A confirm applies only the plan that was previewed: if it changed since (a change joined the set, the project changed), nothing is applied and the new plan comes back (plan_changed) for a fresh decision.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `change_set` | string | yes | Id from begin_changes, a change result or list_changes |
 | `confirm` | boolean |  | Apply the plan (default false: only show it) |
+| `plan_id` | string |  | With confirm: the plan_id of the preview being confirmed (default: the set's last preview) |
 
 ## get_selection
 
@@ -693,7 +694,7 @@ kind effect (default): plug-ins that can be put into an insert slot, as "Categor
 
 **Read a track's insert effects**
 
-Occupied insert slots of a track's channel (audio, instrument, group): slot number, plug-in, bypass, sidechain (active; when active its input and the tracks feeding it, see set_sidechain); for instrument tracks also the loaded instrument.
+Occupied insert slots of a track's channel (audio, instrument, group): slot number, plug-in, class_id (the plug-in's VST3 class ID: the same plug-in on every machine, also when two plug-ins share a name), bypass, sidechain (active; when active its input and the tracks feeding it, see set_sidechain); for instrument tracks also the loaded instrument.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -731,7 +732,7 @@ Search Cubase's preset library (the MediaBay: factory and installed content) and
 
 **Hear a phrase with other sounds**
 
-Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from list_presets, without touching the source's instrument: each preset gets a preview instrument track with a copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then in the mix with the source muted and only that preview playing (context: false skips it); mute states are put back. Results: per preset ready, silent or unavailable, the files and levels, and what a preview does not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that preview and removes the other previews the user did not edit (without keep, all unedited previews go). Cancelling removes the previews made so far.
+Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from list_presets, without touching the source's instrument: each preset gets a preview instrument track with a copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then in the mix with the source muted and only that preview playing (context: false skips it); mute states are put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable, the files and levels, and what a preview does not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that preview and removes the other previews the user did not edit (without keep, all unedited previews go). Cancelling removes the previews made so far.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1391,6 +1392,7 @@ Reach a measured outcome with one gain-like control, within a render budget: e.g
 | `change` | number |  | Change of the measurement from the baseline (LU, or dB for a band), e.g. -2 |
 | `compare_mix` | boolean |  | Render the full mix before and after (two more renders) |
 | `control` | object |  |  |
+| `dry_run` | boolean |  | Only the plan: the control, its range, what is measured and how many renders at most; nothing is rendered or changed |
 | `from` | number or string |  | Position (format: see instructions) |
 | `keep_best` | boolean |  | Keep the closest value when the target is not reached (default: put the control back) |
 | `max_renders` | integer |  | Every render counts (default 6, at most 16) |

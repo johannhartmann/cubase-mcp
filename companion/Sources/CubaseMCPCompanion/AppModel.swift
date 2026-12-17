@@ -4,6 +4,7 @@
 // (events/stream: edits by hand and by assistants refresh at once), keeps access.json, runs connection tests,
 // comparisons, reverts and the demo. Every call goes through the same MCP endpoint assistants use.
 import AppKit
+import AVFoundation
 import CompanionCore
 import Foundation
 
@@ -49,7 +50,7 @@ final class AppModel: ObservableObject {
     var myMode: String { (status["access"] as? JSON)?["mode"] as? String ?? "" }
     var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
     /** what assistants may do, kept apart from whether Cubase answers (#38) */
-    var effectiveAccess: EffectiveAccess { EffectiveAccess(file: access, error: accessError) }
+    var effectiveAccess: EffectiveAccess { EffectiveAccess(file: access, error: accessError, client: activity.lastClient) }
     /** the one stdio bridge for the probe, the shown command and the client settings (#36) */
     var bridgeChoice: Installation.BridgeChoice { install.resolveBridge() }
     private var comparing: Bool { comparisons.contains { [.waitingForEdit, .readyToRenderB, .ready, .bFailed].contains($0.status) } }
@@ -76,8 +77,12 @@ final class AppModel: ObservableObject {
                     self.handEdits.ingest(occ)
                     await self.poll()
                 }
-            }, onConnected: { [weak self] up in
-                Task { @MainActor in self?.eventsConnected = up }
+            }, onConnected: { [weak self, weak s] up in
+                let gap = s?.historyGap ?? false
+                Task { @MainActor in
+                    self?.eventsConnected = up
+                    if gap && self?.handEdits.gapAt == nil { self?.handEdits.markGap() } // #34
+                }
             })
             streams.append(s)
         }
@@ -250,6 +255,11 @@ final class AppModel: ObservableObject {
         for id in ids.reversed() {
             do {
                 let r = try await mcp.call("revert_changes", ["change_set": id, "confirm": true], timeout: 120)
+                if r["plan_changed"] as? Bool == true { // #24: nothing applied; the new plan needs a fresh decision
+                    lines.append("• \(id): the plan changed since it was shown, nothing was reverted. Review it again.")
+                    complete = false
+                    continue
+                }
                 for item in r["plan"] as? [JSON] ?? [] {
                     let st = item["status"] as? String ?? ""
                     let why = (item["why"] as? String).map { " – \($0)" } ?? ""
@@ -384,7 +394,10 @@ final class AppModel: ObservableObject {
                 await poll()
                 guard projectId == c.projectId else { throw MCPError.tool("another project was opened while B was rendering") }
                 let mcp = self.mcp
-                try await store.publishB(&c, render: file) { f in
+                try await store.publishB(&c, render: file, decode: { f in
+                    let af = try AVAudioFile(forReading: URL(fileURLWithPath: f))
+                    guard ABPlayer.read(af) != nil else { throw MCPError.tool("the new B render could not be decoded") }
+                }) { f in
                     Metrics(analysis: try await mcp.call("analyze_audio", ["file": f, "timeline": "none"], timeout: 120))
                 }
                 c.freeze(atStart: start, atEnd: end)

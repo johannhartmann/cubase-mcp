@@ -14,6 +14,7 @@ Standard library only.
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -252,7 +253,14 @@ def main():
         report(solos.get(C) is True and solos.get(A) is False and solos.get(B) is False,
                "analyze_audio tracks: solo buttons restored", str({k: v for k, v in solos.items() if k.startswith(PREFIX)}))
         tool("set_mixer", {"track": C, "solo": False})
+        cur35 = tool("get_events", {"types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("cursor")  # a client is not told its own
         cmp = tool("compare_tracks", {"tracks": [A, B, C], "from": 1, "to": 3})
+        bad35, _ = tool_error("compare_tracks", {"tracks": [A, "No Such Track 35"], "from": 1, "to": 3})
+        ev35 = tool("get_events", {"cursor": cur35, "types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("events", [])
+        files35 = [t.get("file") for t in cmp.get("tracks", []) if t.get("file")]
+        report(bad35 and len(ev35) == 1 and ev35[0].get("tool") == "compare_tracks" and len(files35) == 3 and
+               sorted(ev35[0].get("files", [])) == sorted(files35),
+               "render.finished: a comparison of several tracks names every file; a failed call announces nothing (#35)", json.dumps(ev35)[:300])
         lead = cmp["band_leaders"]
         report(lead.get("mid", {}).get("track") == A and lead.get("bass", {}).get("track") == B,
                "compare_tracks: band leaders", json.dumps({k: v["track"] for k, v in lead.items()}))
@@ -264,6 +272,9 @@ def main():
         ov = (mc.get("overlap") or [{}])[0]
         report(ov.get("overlap_s", 0) > 1.5 and ov.get("strongest_ranges") and ov["strongest_ranges"][0]["from"].startswith("1."),
                "compare_tracks: the conflict says when they sound together, as positions", json.dumps(ov)[:300])
+        ids = {t["name"]: t["id"] for t in tool("project_overview")["tracks"]}
+        report(sorted(ov.get("track_ids", [])) == sorted([ids.get(A), ids.get(C)]) and all(i.startswith("trk_") for i in ov.get("track_ids", [])),
+               "compare_tracks: the conflict names the tracks by their Cubase ids, not by what the call passed", json.dumps(ov.get("track_ids")))
         # issue #47: two bass tones that take turns (bar 5 and bar 7) are not a conflict, they alternate
         t1, t2 = os.path.join(d, "turn-a.wav"), os.path.join(d, "turn-b.wav")
         sine_wav(t1, seconds=2, freq=100.0)
@@ -405,6 +416,11 @@ def main():
         except ToolError:
             report(True, "set_channel_eq refuses gain 40 dB")
 
+        # issue #28: a load with a parameter batch that is refused leaves no module behind
+        _, e = tool_error("set_channel_strip", {"track": A, "module": "gate", "load": "Noise Gate", "params": [{"name": "NoSuchParam", "value": 1}]})
+        gs = tool("get_channel_strip", {"track": A})
+        report("no parameter" in e and not any(m.get("module") == "Noise Gate" for m in gs.get("modules", [])) and "taken back" in e,
+               "set_channel_strip: a refused parameter batch takes the module it loaded back", e[:140])
         g = tool("set_channel_strip", {"track": A, "module": "gate", "load": "Noise Gate"})["module"]
         thr = [p for p in g.get("params", []) if "thresh" in p["name"].lower()]
         report(g.get("module") == "Noise Gate" and thr, "set_channel_strip loads the Noise Gate", json.dumps(g)[:200])
@@ -497,6 +513,10 @@ def main():
         report("read-only" in e and mid() == m0, "a batch with a meter after a valid value changes nothing", f"MidGain {m0} -> {mid()}; {e[:80]}")
         e = refused("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": -6}, {"name": "NoSuchParam", "value": 1}]})
         report("no parameter" in e and mid() == m0, "a batch with an unknown parameter after a valid value changes nothing", e[:80])
+        e = refused("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": -6}, {"name": "MidGain", "value": "banana"}]})
+        report("cannot take the value" in e and mid() == m0, "a value text the parameter cannot read is refused, the batch changes nothing", e[:100])
+        e = refused("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": -6}, {"name": "MidGain", "normalized": 1.5}]})
+        report("from 0 to 1" in e and mid() == m0, "a normalized value outside 0..1 is refused, not clamped", e[:100])
         e = refused("set_insert", {"track": A, "slot": 1, "plugin": "Compressor"})
         report("discard" in e and "DJ-Eq" in json.dumps(tool("get_inserts", {"track": A})),
                "recovery: replacing a plug-in is refused without discard and changes nothing", e[:120])
@@ -847,9 +867,17 @@ def main():
         e7 = tool("end_changes")
         report(not p7["applied"] and p7.get("set_open") and e7["change_set"] == cs7 and e7["changes"] == 2,
                "revert preview of an open set: the set stays open, the next call joins it", json.dumps({k: e7.get(k) for k in ("change_set", "changes")}))
-        r7 = tool("revert_changes", {"change_set": cs7, "confirm": True})
+        c7 = tool("revert_changes", {"change_set": cs7, "confirm": True})
         pitches = sorted(n["pitch"] for p in tool("get_notes", {"track": Y})["parts"] for n in p["notes"])
-        report(r7["complete"] and 67 not in pitches and 69 not in pitches, "then the confirmed revert takes back both", json.dumps(pitches))
+        report(not c7["applied"] and c7.get("plan_changed") and len(c7["plan"]) == 2 and 67 in pitches and 69 in pitches,
+               "a confirm after the set grew past its preview applies nothing and shows the new plan", json.dumps({k: c7.get(k) for k in ("applied", "plan_changed")}))
+        stale = tool("revert_changes", {"change_set": cs7, "confirm": True, "plan_id": p7["plan_id"]})
+        report(not stale["applied"] and stale.get("plan_changed"), "a confirm naming the old preview's plan_id is refused too")
+        r7 = tool("revert_changes", {"change_set": cs7, "confirm": True, "plan_id": c7["plan_id"]})
+        pitches = sorted(n["pitch"] for p in tool("get_notes", {"track": Y})["parts"] for n in p["notes"])
+        report(r7["complete"] and 67 not in pitches and 69 not in pitches, "then the confirmed revert of the new plan takes back both", json.dumps(pitches))
+        st7 = next((c for c in tool("list_changes", {"limit": 50}).get("change_sets", []) if c.get("change_set") == cs7), {})
+        report(st7.get("status") == "reverted", "list_changes: the set is reverted once, after the confirm", json.dumps(st7)[:200])
         # issue #22: another client's undo step between two of the set's (A1, B, A2): no undo, which would take B back
         cs8 = tool("begin_changes", {"name": "LiveTest interleaved"})["change_set"]
         tool("write_notes", {"track": Y, "start": 3, "notes": [{"pitch": 71, "length": 1}]})
@@ -865,6 +893,26 @@ def main():
                json.dumps(pitches))
         for q in tool("get_notes", {"track": Y})["parts"]:  # back to the one note the later checks expect
             ids = [n["id"] for n in q["notes"] if n["pitch"] == 72]
+            if ids:
+                tool("edit_notes", {"delete": ids})
+        # issue #22: another client's undo (it records no undo steps of its own) between A1 and A2 took A1 back, so
+        # Cubase's newest steps are A2 and what came before A1: undoing the set's two steps would take back the
+        # other client's earlier note. No undo; A2 is deleted, the earlier note stays
+        tool("write_notes", {"track": Y, "start": 6, "notes": [{"pitch": 76, "length": 1}]}, client=other)
+        cs9 = tool("begin_changes", {"name": "LiveTest undo between"})["change_set"]
+        tool("write_notes", {"track": Y, "start": 3, "notes": [{"pitch": 71, "length": 1}]})
+        tool("undo", client=other)
+        tool("write_notes", {"track": Y, "start": 4, "notes": [{"pitch": 74, "length": 1}]})
+        tool("end_changes")
+        p9 = tool("revert_changes", {"change_set": cs9})
+        report(not any(p.get("action", "").startswith("undo") and p["status"] == "will do" for p in p9["plan"]),
+               "revert: no undo across another client's undo between the set's changes", json.dumps(p9["plan"])[:300])
+        tool("revert_changes", {"change_set": cs9, "confirm": True})
+        pitches = sorted(n["pitch"] for p in tool("get_notes", {"track": Y})["parts"] for n in p["notes"])
+        report(76 in pitches and 74 not in pitches and 71 not in pitches,
+               "revert: the other client's earlier note survives, the set's note is gone", json.dumps(pitches))
+        for q in tool("get_notes", {"track": Y})["parts"]:
+            ids = [n["id"] for n in q["notes"] if n["pitch"] == 76]
             if ids:
                 tool("edit_notes", {"delete": ids})
         # issue #23: a selective revert deletes only what is still exactly as the set wrote it, and a track it added
@@ -899,7 +947,8 @@ def main():
             if kw.get("extra_note"):
                 ok = ok and any(n["pitch"] == 64 for n in notes)
             if kw.get("cc"):
-                ok = ok and tool("get_controllers", {"track": tr}).get("count", len(tool("get_controllers", {"track": tr}).get("events", []))) >= 1
+                evs = tool("get_controllers", {"track": tr}).get("events", [])
+                ok = ok and any(e.get("controller") == 1 and e.get("value") == 90 for e in evs)  # the other client's CC1, exactly
             report(ok, f"selective revert ({label}): later edits survive with their track, reported as a conflict, not complete",
                    json.dumps({"complete": r["complete"], "conflicts": [c.get("why", "")[:120] for c in conflicts], "notes": [(n["pitch"], n["velocity"]) for n in notes]})[:400])
             if left:
@@ -915,6 +964,20 @@ def main():
             ids = [n["id"] for n in q["notes"] if n["pitch"] == 73]
             if ids:
                 tool("edit_notes", {"delete": ids})
+        # issue #23: a track the set added, empty of parts but with automation another client wrote on it since:
+        # the track stays, with the reason
+        csa = tool("begin_changes", {"name": "LiveTest track with later automation"})["change_set"]
+        ta = tool("add_track", {"type": "audio", "name": PREFIX + "SelAuto"})["id"]
+        created.append(ta)
+        tool("end_changes")
+        tool("write_automation", {"track": ta, "param": "pan", "points": [{"pos": 2, "value": -40}, {"pos": 3, "value": 40}]}, client=other)
+        ra = tool("revert_changes", {"change_set": csa, "confirm": True})
+        still = any(t["id"] == ta for t in tool("project_overview")["tracks"])
+        report(still and not ra["complete"], "selective revert keeps an added track that has automation on it now",
+               json.dumps({"complete": ra["complete"], "plan": ra["plan"], "kept": ra.get("kept")})[:400])
+        if still:
+            tool("update_track", {"track": ta, "delete": True})
+        created.remove(ta)
         # an automation lane a call creates has no undo step of its own: the revert removes it once it is empty,
         # as its own undo step (undo brings the lane back); remove_lane takes a lane with its points
         Z = PREFIX + "Lane"
@@ -1168,6 +1231,11 @@ def main():
         cut = next(p for pl in tg["plugins"] if pl["slot"] == 1 for p in pl["params"] if "freq" in p["name"].lower())
         st = {"kind": "send", "slot": 3, "destination": D}
         pt = {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]}
+        # a target bound to the plug-in by name: another plug-in in the slot is refused, nothing written (#57)
+        swapped, m_sw = tool_error("write_automation", {"track": A, "target": dict(pt, plugin="StereoDelay"),
+                                                        "points": [{"pos": 2, "normalized": 0.5}]})
+        report(swapped and "stale target" in m_sw and "lane" not in tool("get_automation", {"track": A, "target": pt}),
+               "write_automation: a plug-in target naming another plug-in than the slot holds is refused", m_sw[:150])
         base2, _ = lufs(2, 2.75)
         base3, _ = lufs(3, 3.75)
         cs = tool("begin_changes", {"name": "LiveTest send and plug-in lanes"})["change_set"]
@@ -1187,6 +1255,11 @@ def main():
                f"{json.dumps(rs['points'])[:200]} | {json.dumps(rp['points'])[:200]}")
         report(rs.get("read") and any(p.get("automated") for p in tool("get_plugin_params", {"track": A, "slot": 1, "filter": cut["name"]})["params"]),
                "automation read on, the parameter shows as automated", "")
+        bad_s, m_s = tool_error("tune_to_target", {"track": A, "control": {"kind": "send", "slot": 3}, "change": -2, "from": 1, "to": 3})
+        bad_p, m_p = tool_error("tune_to_target", {"track": A, "control": {"kind": "plugin", "slot": 1, "param_id": cut["param_id"]},
+                                                   "change": -2, "from": 1, "to": 3})
+        report(bad_s and "follows its automation" in m_s and bad_p and "follows its automation" in m_p,
+               "tune_to_target refuses an automated send and an automated plug-in parameter (#60)", f"{m_s[:100]} | {m_p[:100]}")
         got2, _ = lufs(2, 2.75)
         got3, _ = lufs(3, 3.75)
         moved = [abs((g if g is not None else -99) - b) for g, b in ((got2, base2), (got3, base3)) if b is not None]
@@ -1262,6 +1335,26 @@ def main():
                "gesture rise: finds the filter cutoff", json.dumps(ri["target"]))
         refused, msg = tool_error("automation_gesture", {"track": D, "gesture": "throw", "from": 6, "to": 7, "level": -6})
         report(refused and "missing effect" in msg, "gesture on a track without a delay send: missing effect", msg[:120])
+        # two delay sends: the gesture asks which one instead of guessing; a named target is taken (#58)
+        D2 = PREFIX + "Echo"  # no delay word in the name: found by the StereoDelay on it
+        fx_with(D2, "StereoDelay")
+        tool("set_send", {"track": A, "slot": 4, "destination": D2, "on": True, "volume_db": "-inf"})
+        amb, m_amb = tool_error("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6})
+        pick = tool("automation_gesture", {"track": A, "gesture": "throw", "from": 6, "to": 6.25, "level": -6,
+                                           "target": {"kind": "send", "slot": 4, "destination": D2}})
+        report(amb and "several targets" in m_amb and D in m_amb and D2 in m_amb and pick["target"].get("slot") == 4 and pick["points"],
+               "gesture throw with two delay sends: both named, nothing guessed; the named one is previewed", f"{m_amb[:200]} | {json.dumps(pick['target'])}")
+        tool("set_send", {"track": A, "slot": 4, "destination": None})
+        # swell: a reverb send, found by the plug-in on the FX channel; the preview rises and falls back
+        RV = PREFIX + "Wash"
+        fx_with(RV, "RoomWorks")
+        tool("set_send", {"track": A, "slot": 4, "destination": RV, "on": True, "volume_db": "-inf"})
+        sw = tool("automation_gesture", {"track": A, "gesture": "swell", "from": 6, "to": 7, "level": -6})
+        vals = [p.get("value") for p in sw.get("points", [])]
+        report(sw["target"]["kind"] == "send" and sw["target"].get("slot") == 4 and sw.get("can_apply") is True and -6.0 in vals and
+               vals and vals[-1] != -6.0,
+               "gesture swell: finds the reverb send by its plug-in, rises to the level and drops back", json.dumps(sw)[:300])
+        tool("set_send", {"track": A, "slot": 4, "destination": None})
         lane0 = tool("get_automation", {"track": A, "param": "volume"})["points"]
         base, _ = lufs(5.25, 5.75)
         cs = tool("begin_changes", {"name": "LiveTest dip"})["change_set"]
@@ -1293,6 +1386,12 @@ def main():
         tool("import_audio", {"track_name": T, "files": [{"path": wav, "pos": 1}]})
         created.append(T)
         tool("set_mixer", {"track": A, "mute": True})
+        sets0 = tool("list_changes", {"limit": 1})["total"]
+        v0 = tool("get_mixer", {"track": T})["channels"][0]["volume_db"]
+        dr = tool("tune_to_target", {"track": T, "change": -2, "from": 1, "to": 3, "max_renders": 4, "dry_run": True})
+        report(dr.get("dry_run") and dr["renders"]["at_most"] == 4 and dr["renders"]["seconds_each"] > 0 and
+               tool("get_mixer", {"track": T})["channels"][0]["volume_db"] == v0 and tool("list_changes", {"limit": 1})["total"] == sets0,
+               "tune_to_target dry_run: the plan and its render cost, nothing rendered or changed", json.dumps(dr)[:300])
         cs = tool("begin_changes", {"name": "LiveTest tune"})["change_set"]
         r = tool("tune_to_target", {"track": T, "change": -2, "tolerance": 0.3, "from": 1, "to": 3, "max_renders": 4,
                                     "repeat_baseline": True})
@@ -1355,6 +1454,10 @@ def main():
         report(cap.get("saved") and rec["channels"][0]["inserts"][0]["plugin"].lower().startswith("compressor") and
                not any(k in text for k in ('"parts"', '"notes"', '"file"')),
                "capture_mix_setup: chain, sends and levels saved, no audio or MIDI", json.dumps(cap)[:300])
+        ids = [i.get("class_id", "") for i in rec["channels"][0]["inserts"]]
+        live_ids = [i.get("class_id", "") for i in tool("get_inserts", {"track": V})["inserts"]]
+        report(len(ids) == 2 and all(re.fullmatch(r"[0-9A-F]{32}", x) for x in ids) and ids[0] != ids[1] and ids == live_ids,
+               "plug-ins carry their VST3 class ID, in get_inserts and in the setup (#61)", json.dumps([ids, live_ids]))
         plan = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
         steps = plan["channels"][0]["steps"]
         report(plan["channels"][0]["summary"]["apply"] >= 4 and tool("get_inserts", {"track": V2})["inserts"] == [],
@@ -1379,6 +1482,16 @@ def main():
         ins3 = tool("get_inserts", {"track": V3})["inserts"]
         report(any(s["status"] == "conflict" for s in p3["channels"][0]["steps"]) and ins3[0]["plugin"].lower().startswith("chorus"),
                "apply_mix_setup: an occupied insert stays (conflict)", json.dumps(ins3))
+        # automation on the destination is flagged in the plan; an output the project does not offer is skipped
+        tool("write_automation", {"track": V3, "param": "pan", "points": [{"pos": 2, "value": -30}, {"pos": 3, "value": 30}]})
+        auto_out = json.loads(json.dumps(rec))
+        auto_out["channels"][0]["mixer"]["output"] = "No Such Bus"
+        pa = tool("apply_mix_setup", {"recipe": auto_out, "mapping": [{"from": V, "to": V3}]})
+        ch3 = pa["channels"][0]
+        report("pan" in ch3.get("automation", {}).get("lanes", []) and
+               any(s["status"] == "skip" and "No Such Bus" in s.get("what", "") for s in ch3["steps"]),
+               "apply_mix_setup plan: the destination's automation is flagged, an unknown output is skipped",
+               json.dumps({"automation": ch3.get("automation"), "steps": [s for s in ch3["steps"] if s["area"] == "mixer"]})[:300])
         bad = json.loads(json.dumps(rec))
         bad["channels"][0]["inserts"][1]["plugin"] = "NoSuchPlugin"
         pb = tool("apply_mix_setup", {"recipe": bad, "mapping": [{"from": V, "to": V2}]})
@@ -1513,12 +1626,22 @@ def main():
         report([(n["pitch"], n["velocity"], n["start"]) for n in notes] == [(62, 90, 0.0), (64, 80, 1.5)],
                "edit_notes transpose / velocity / move", str([(n["pitch"], n["velocity"], n["start"]) for n in notes]))
         # issue #27: a replace without notes needs an explicit positive length; nothing is cleared by a guess
+        parts0 = [(p["id"], p["start"], p["end"]) for p in tool("get_notes", {"track": M})["parts"]]
         before = [n["id"] for p in tool("get_notes", {"track": M})["parts"] for n in p["notes"]]
         errs = [tool_error("write_notes", {"track": M, "start": 1, "mode": "replace", "notes": [], **extra})[1]
                 for extra in ({}, {"length": 0}, {"length": -4})]
+        errs += [tool_error("write_notes", {"track": M, "start": 1, "mode": "replace", "length": -1, "notes": [{"pitch": 70, "start": 0}]})[1]]
         after = [n["id"] for p in tool("get_notes", {"track": M})["parts"] for n in p["notes"]]
-        report(all("length" in e for e in errs) and after == before, "write_notes replace without notes and length: refused, notes kept",
-               json.dumps([e[:60] for e in errs]))
+        parts1 = [(p["id"], p["start"], p["end"]) for p in tool("get_notes", {"track": M})["parts"]]
+        report(all("length" in e for e in errs) and after == before and parts1 == parts0,
+               "write_notes replace with no, zero or negative length: refused, notes and part bounds kept", json.dumps([e[:60] for e in errs]))
+        # the end of an explicit clear is exclusive, also across adjacent parts: a note at the end stays (#27)
+        wn = tool("write_notes", {"track": M, "start": 5, "notes": [{"pitch": 72, "start": 0, "length": 0.5}, {"pitch": 74, "start": 1, "length": 0.5}]})
+        tool("write_notes", {"track": M, "start": 5, "mode": "replace", "length": 1, "notes": []})
+        kept = sorted(n["pitch"] for p in tool("get_notes", {"track": M, "from": 5, "to": 6})["parts"] for n in p["notes"])
+        report(wn.get("added") == 2 and kept == [74], "write_notes clear of one beat: the note on the beat after it stays (the end is exclusive)",
+               str(kept))
+        tool("write_notes", {"track": M, "start": 5, "mode": "replace", "length": 4, "notes": []})
         r = tool("update_track", {"track": M, "name": M + "2"})
         created[created.index(M)] = M + "2"
         report(r.get("name") == M + "2", "update_track rename")
@@ -1909,6 +2032,8 @@ def main():
                "create_variations: downbeats locked, nothing anticipated", json.dumps(locked["candidates"][1].get("remarks")))
         bad, why = tool_error("create_variations", dict(ask, register={"low": "C4", "high": "C2"}))
         report(bad and "cannot be met" in why, "create_variations: impossible constraints refused", why[:120])
+        bad, why = tool_error("create_variations", {"track": VR, "part": "prt_stale0000", "variations": [{"kind": "original"}]})
+        report(bad and "prt_stale0000" in why, "create_variations: a stale part id is refused, by name", why[:120])
         bad, why = tool_error("create_variations", dict(ask, variations=[{"kind": "notes", "notes": [{"pitch": 60, "start": 40}]}],
                                                        apply="var_000000000000", revision=v1["revision"]))
         report(bad and "does not produce" in why, "create_variations: an unknown candidate is refused", why[:120])
@@ -1975,8 +2100,10 @@ def main():
                "preview: the revoiced take was written, rendered and undone", json.dumps(pv[0])[:300])
         report(pv[0].get("peak_db") is not None, "preview: the take sounds through the track's instrument", str(pv[0].get("peak_db")))
         report(pv[1].get("written") is False and pv[1].get("file"), "preview: the original is rendered without writing", json.dumps(pv[1])[:200])
-        report(p.get("recovery", {}).get("kind") == "unchanged" and p.get("all_restored") and p.get("history_steps_left") == 0,
-               "preview: recorded as no change, nothing left in Cubase's history", json.dumps(p.get("recovery")))
+        report(p.get("recovery", {}).get("kind") == "unchanged" and p.get("all_restored") and p.get("history_steps_left") == 0 and
+               "change_set" in p and p["change_set"] is None and p.get("project") and p.get("revision") == v["revision"],
+               "preview: recorded as no change (change_set null), nothing left in Cubase's history; project and revision named",
+               json.dumps({k: p.get(k) for k in ("recovery", "change_set", "project", "revision")}))
         after = tool("get_notes", {"track": RV})["parts"][0]["notes"]
         report([(n["pitch"], n["pos"], n["length"], n["velocity"]) for n in after] == [(n["pitch"], n["pos"], n["length"], n["velocity"]) for n in before]
                and tool("get_controllers", {"track": RV})["events"] == ctl_before, "preview: the part and its controllers are as before")
@@ -2237,6 +2364,21 @@ def main():
         for tid in (ready[0]["track_id"], edited):
             tool("update_track", {"track": tid, "delete": True})
         report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "audition_sounds: no preview left over")
+        # a phrase the piano cannot play (far below its keys): it loads and sounds on a probe note, so "silent", not
+        # "loading"; finishing without keeping removes the unedited preview (#55)
+        tool("write_notes", {"track": S, "start": 43, "notes": [{"pitch": 2, "start": 0, "length": 1, "velocity": 90}]})
+        r2 = tool("audition_sounds", {"track": S, "from": 43, "to": 44, "presets": [lst["presets"][1]["preset"]], "wait_s": 6}, timeout=600)
+        c2 = (r2.get("candidates") or [{}])[0]
+        if c2.get("status") == "ready":  # some presets play even the lowest keys: the silent path is not reached
+            warn("audition_sounds: the silent-versus-loading path was not reached (the preset plays pitch 2)",
+                 json.dumps({k: c2.get(k) for k in ("name", "status")}))
+        else:
+            report(c2.get("status") == "silent" and "sounds" in c2.get("why", ""),
+                   "audition_sounds: a phrase the sound does not play is 'silent' (a probe note sounds), not 'loading'", json.dumps(c2)[:250])
+        f2 = tool("audition_sounds", {"audition": r2["audition"]})
+        report(len(f2.get("removed", [])) == 1 and not f2.get("kept_because_edited") and
+               {t["id"] for t in tool("project_overview")["tracks"]} == before_tracks,
+               "audition_sounds finish: the probed, unedited preview is removed (the probe note left no edit)", json.dumps(f2)[:250])
         # find_similar_sounds: the first audition render as the reference; the same preset should rank first
         ref = ready[0]["solo"]["file"]
         t0 = time.time()
@@ -2251,6 +2393,23 @@ def main():
         # the cache persists across runs: a first search that took under a second was already served from it
         report(all(x.get("cached") for x in fs2.get("ranked", [])) and (warm < cold / 3 or cold < 1), "find_similar_sounds: the second search uses the cache",
                f"cold {cold:.1f} s, warm {warm:.1f} s")
+        # a stale entry (the same preset measured before it changed) is dropped; duplicate names are marked (#56)
+        cpath = os.path.expanduser("~/Library/Caches/cubase-mcp/sound-descriptors.json")
+        cache = json.load(open(cpath))
+        p0 = fs2["ranked"][0]["preset"]
+        live_key = next(k for k in cache if k.startswith(p0 + "|"))
+        method = live_key.split("|")[-1]
+        stale = f"{p0}|1|1|{method}"
+        cache[stale] = cache[live_key]
+        json.dump(cache, open(cpath, "w"))
+        fs3 = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4}, timeout=900)
+        after = json.load(open(cpath))
+        e0 = next((x for x in fs3.get("ranked", []) if x["preset"] == p0), {})
+        names = [x["name"] for x in fs3.get("ranked", []) + fs3.get("unmeasured", [])]
+        dup_ok = all(("duplicate_name" in x) == (names.count(x["name"]) > 1) for x in fs3.get("ranked", []))
+        report(stale not in after and live_key in after and e0.get("stale_dropped") and e0.get("cached") and dup_ok,
+               "find_similar_sounds: a stale cache entry of a changed preset is dropped, the current one kept; duplicate names marked",
+               json.dumps(e0)[:250])
         report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "find_similar_sounds: the probe tracks are gone")
     step("sound audition", sound_audition)
 
@@ -2528,7 +2687,13 @@ def main():
             for rc in r["recovery"]["restore"]:
                 tool(rc["tool"], rc["arguments"])
             c = tool("watch_sound", {"action": "check", "pin": pin})
-            report(c["parameters"].get("count") == 0, "after the restore: no change against the pin", json.dumps(c["parameters"])[:200])
+            report(c["parameters"].get("count") == 0 and "not_the_sound" not in c, "after the restore: no change against the pin", json.dumps(c)[:200])
+            # the phrase changes: the comparison says the material changed, not only the sound (#64)
+            w = tool("write_notes", {"track": tid, "start": 2, "notes": [{"pitch": "G3", "start": 0, "length": 1, "velocity": 100}]})
+            c = tool("watch_sound", {"action": "check", "pin": pin})
+            report(any("notes in the pinned range" in x for x in c.get("not_the_sound", {}).get("changes", [])),
+                   "watch_sound: a changed phrase in the range is reported as not the sound", json.dumps(c.get("not_the_sound"))[:200])
+            tool("edit_notes", {"delete": w["note_ids"]})
         finally:
             if pin:
                 tool("watch_sound", {"action": "stop", "pin": pin})
@@ -2548,6 +2713,9 @@ def main():
             gains = sorted(t["gain_db"] for t in au["takes"])
             report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -2,  # DJ-Eq's mid band at -6 dB takes about 2.5 dB off a 1 kHz sine
                    "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au.get("takes"))[:400])
+            ps = au.get("passage", {})
+            report((ps.get("project") or {}).get("id") and A in json.dumps(ps.get("tracks")) and str(ps.get("from", "")).startswith("1.1") and
+                   str(ps.get("to", "")).startswith("3.1"), "audition_takes: the passage names project, track and range (#51)", json.dumps(ps)[:250])
             tool("audition_takes", {"action": "vote", "audition": au["audition"], "take": 1, "feedback": "live test"})
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au["audition"]})[1],
                    "a vote does not reveal: only the musician's pick in the companion does")
@@ -2590,6 +2758,24 @@ def main():
         report(r2["state"] == "idle" and not r2.get("fresh_parts"), "review_passage: nothing to review twice", json.dumps(r2)[:200])
         report(tool("review_passage", {"action": "disarm"}).get("armed") is False and
                tool("review_passage", {"action": "check"}).get("armed") is False, "review_passage disarm: watching stops")
+        # the ready path: a change the user made (stood in for by a debug event naming the track after a content
+        # change) is reviewed; harmony comes with voicing alternatives, proposals only (#63 via #53)
+        if tool("cubase_status").get("debug_tools") or tool("diagnostics").get("debug_tools"):
+            tid = next(t["id"] for t in tool("project_overview")["tracks"] if t["name"] == RV)
+            tool("review_passage", {"action": "arm", "track": RV, "from": 9, "to": 13, "analyses": ["harmony"], "settle_s": 0.5})
+            tool("write_notes", {"track": RV, "start": 10, "notes": [{"pitch": p, "start": 0, "length": 4, "velocity": 80} for p in (40, 47, 52, 55, 60)]})
+            tool("debug_event", {"name": "project.edited", "data": {"tracks": [{"id": tid, "change": "edited"}], "summary": "hand edit (test)"},
+                                 "origin": "user"})
+            notes_before = tool("get_notes", {"track": RV})["parts"]
+            r3 = tool("review_passage", {"action": "check", "wait_s": 8}, timeout=180)
+            vo = r3.get("analyses", {}).get("harmony", {}).get("voicings", {})
+            alts = vo.get("alternatives", []) if isinstance(vo, dict) else []
+            report(r3.get("state") == "ready" and len(alts) == 2 and {a["voicing"] for a in alts} == {"close", "open"} and vo.get("revision") and
+                   tool("get_notes", {"track": RV})["parts"] == notes_before,
+                   "review_passage ready: harmony with close and open voicing alternatives, nothing written", json.dumps(r3.get("analyses"))[:400])
+            tool("review_passage", {"action": "disarm"})
+        else:
+            report(True, "review_passage ready path: needs debug tools (CUBASE_MCP_DEBUG=1), skipped")
     step("review_passage", review)
 
     # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
@@ -2598,6 +2784,9 @@ def main():
         import shutil
         folder = tempfile.mkdtemp(prefix="cubase-mcp-delivery-")
         mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+        loc = lambda: {k: v for k, v in tool("locators").items() if k in ("left", "right", "cycle")}
+        tool("locators", {"left": 6, "right": 7})
+        loc_before = loc()
         sets = tool("list_changes", {"limit": 1})["total"]
         ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
                             {"name": "Full -6", "gain_db": -6}],
@@ -2622,19 +2811,33 @@ def main():
             report(aac and aac[0]["available"] and abs(aac[0]["delay_samples"]) <= 1 and aac[0]["length_difference_samples"] == 0,
                    "export_delivery: AAC preview decoded and aligned with its WAV", json.dumps(aac)[:300])
             report(r["session"]["unchanged"] is True and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before
-                   and tool("list_changes", {"limit": 1})["total"] == sets, "export_delivery: content, mutes and solos as before, no change recorded",
-                   json.dumps(r["session"]))
+                   and tool("list_changes", {"limit": 1})["total"] == sets and loc() == loc_before,
+                   "export_delivery: content, mutes, solos and locators as before, no change recorded", json.dumps([r["session"], loc(), loc_before]))
             report(os.path.exists(r["manifest"]) and not r["folder"].startswith(os.path.expanduser("~/Library/Caches")),
                    "export_delivery: outside the render cache, with a manifest", r["manifest"])
             again = tool("export_delivery", ask)
             report(any("exists" in e for x in again["versions"] for e in x.get("errors", [])), "export_delivery: existing files are refused before export")
+            # a shared return: A also feeds an FX channel; leaving A out leaves out what it sends there, the return stays (#66)
+            RET = PREFIX + "Ret"
+            fx_with(RET, "StereoDelay")
+            tool("set_send", {"track": A, "slot": 5, "destination": RET, "on": True, "volume_db": 0})
+            try:
+                sr = tool("export_delivery", {"versions": [{"name": "Shared full"}, {"name": "Shared without A", "without": [A]}],
+                                              "from": 1, "to": 3, "tail_s": 1, "folder": os.path.join(folder, "shared"), "confirm": True}, timeout=900)
+                sv = {x["name"]: x for x in sr["versions"]}
+                wo = sv["Shared without A"]
+                report(sv["Shared full"]["verified"] and (wo.get("integrated_lufs") is None or any("silent" in p for p in wo.get("problems", []))),
+                       "export_delivery: without A, A's signal through the shared return is gone too", json.dumps(wo)[:250])
+            finally:
+                tool("set_send", {"track": A, "slot": 5, "destination": None})
             # cancellation in the middle of a set: files written before stay, solo restored
             events, final = stream_call("export_delivery", dict(ask, folder=os.path.join(folder, "cancel"), confirm=True, to="400s", tail_s=0,
                                                                 versions=[{"name": "One", "tracks": [A]}, {"name": "Two"}]),
                                         token="lt-delivery", close_after=4)
             time.sleep(2)
-            report(final == "closed" and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before,
-                   "export_delivery: cancelled mid-set, mutes and solos as before")
+            now = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
+            report(final == "closed" and {k: now.get(k) for k in mixer_before} == mixer_before
+                   and loc() == loc_before, "export_delivery: cancelled mid-set, mutes, solos and locators as before", json.dumps([loc(), loc_before]))
             man = glob.glob(os.path.join(folder, "cancel", "*delivery.json"))
             report(bool(man) and all(x["status"] != "written and verified" or os.path.exists(x["file"]) for x in json.load(open(man[0]))["versions"]),
                    "export_delivery: the manifest lists what a cancelled set wrote", man[0] if man else "no manifest")
@@ -2688,10 +2891,23 @@ def main():
         st = tool("cubase_status")
         fd = {f["id"]: f["status"] for f in d["features"]}
         fs = {f["id"]: f["status"] for f in st.get("features", [])} if isinstance(st.get("features"), list) else st.get("features", {})
-        report(fd and all(fs.get(k, v) == v for k, v in fd.items()), "diagnostics and cubase_status agree on every feature", json.dumps([fd, fs])[:300])
+        report(fd and set(fs) == set(fd) and all(fs[k] == v for k, v in fd.items()), "diagnostics and cubase_status agree on every feature (the same set)",
+               json.dumps([fd, fs])[:300])
         vw = d["cubase"].get("verified_with")
-        report((vw is None) or (vw.get("extension") == d["cubase_mcp"] and vw.get("commit")),
-               "a verified build names the tested extension version and commit, and it is this version", json.dumps(d["cubase"])[:300])
+        src = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "source_hash.py")],
+                             capture_output=True, text=True).stdout.strip()
+        binary = os.path.expanduser("~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/MacOS/CubaseMCP")
+        sh = d.get("source_hash") or ""
+        report(len(sh) == 12 and os.path.exists(binary) and sh.encode() in open(binary, "rb").read(),
+               "diagnostics reports the source hash built into the installed extension (#43)", sh)
+        if sh != src:  # the sources were edited after this build was installed
+            warn("the installed build is not the working tree's sources (edited after the build)", f"{sh} vs {src}")
+        report((vw is None) or (vw.get("extension") == d["cubase_mcp"] and vw.get("commit") and vw.get("source") == d.get("source_hash")),
+               "a verified build names the tested extension version, commit and sources, and they are this build's", json.dumps(d["cubase"])[:300])
+        if vw is None:
+            reasons = [f.get("reason", "") for f in d["features"] if f["status"] == "untested"]
+            report(reasons and all("sources" in r or "has not been" in r for r in reasons),
+                   "an unchecked build says which build was checked, with its sources, or that none was", (reasons or [""])[0][:250])
     step("verified_status", verified_status)
 
     # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
@@ -2751,7 +2967,7 @@ def main():
     user_edits, cur = [], events_start
     for _ in range(50):  # every page since the start of the suite
         page = tool("get_events", {"cursor": cur, "limit": 200, "types": ["project.edited", "mixer.changed", "transport.started", "transport.stopped"]})
-        user_edits += [x for x in page["events"] if x["by"] == "user"]
+        user_edits += [x for x in page["events"] if x["by"] == "user" and x.get("summary") != "hand edit (test)"]  # #63 injects that one
         cur = page["cursor"]
         if not page.get("more"):
             break

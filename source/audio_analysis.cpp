@@ -2334,7 +2334,8 @@ json formJson (const Form& f)
 		j["boundary"] = bnd;
 		j["measured"] = {{"loudness_lufs", numOrNull (s.loudness)}, {"true_peak_dbtp", numOrNull (s.peak)},
 		                 {"low_end_db", r1 (s.lowEndDb)}, {"top_end_db", r1 (s.highDb)}, {"attacks_per_s", r2f (s.density)},
-		                 {"side_to_mid_db", numOrNull (s.widthDb)}};
+		                 {"side_to_mid_db", numOrNull (s.widthDb)},
+		                 {"plr_db", std::isfinite (s.peak) && std::isfinite (s.loudness) ? json (r1 (s.peak - s.loudness)) : json (nullptr)}};
 		json inf = {{"sounds_like", s.group}, {"role", s.role.empty () ? "unknown" : s.role}};
 		if (s.source == "inferred" || s.roleConfidence < 1)
 			inf["confidence"] = s.roleConfidence;
@@ -2466,12 +2467,15 @@ json compareForms (const Form& ref, const Form& mix)
 	// --- transitions ------------------------------------------------------------------------------------------
 	auto loud = [] (const FormSection& s) { return std::isnan (s.loudness) ? -70.0 : s.loudness; };
 	auto wid = [] (const FormSection& s) { return std::isnan (s.widthDb) ? -30.0 : s.widthDb; };
+	// dynamics: true peak over loudness (PLR), a difference of two levels, so a gain change cancels
+	auto plr = [] (const FormSection& s) { return std::isfinite (s.peak) && std::isfinite (s.loudness) ? s.peak - s.loudness : NAN; };
 	struct Delta
 	{
-		double level, low, top, dens, width;
+		double level, low, top, dens, width, dyn; // dyn: NAN when a side is silent
 	};
 	auto delta = [&] (const FormSection& a, const FormSection& b) {
-		return Delta {loud (b) - loud (a), b.lowEndDb - a.lowEndDb, b.highDb - a.highDb, std::log2 ((b.density + 0.5) / (a.density + 0.5)), wid (b) - wid (a)};
+		return Delta {loud (b) - loud (a), b.lowEndDb - a.lowEndDb, b.highDb - a.highDb, std::log2 ((b.density + 0.5) / (a.density + 0.5)), wid (b) - wid (a),
+		              plr (b) - plr (a)};
 	};
 	auto roles = [] (const Delta& d, const FormSection& b) {
 		json r = json::array ();
@@ -2487,6 +2491,10 @@ json compareForms (const Form& ref, const Form& mix)
 			r.push_back ("top end enters (cymbals, hats or bright parts)");
 		if (d.width >= 4)
 			r.push_back ("wider (doubled or stereo parts likely)");
+		if (d.dyn <= -3)
+			r.push_back ("denser dynamics (less peak above the loudness: more parts or more compression)");
+		else if (d.dyn >= 3)
+			r.push_back ("more open dynamics (more peak above the loudness: fewer parts or sharper hits)");
 		if (r.empty ())
 			r.push_back ("unknown: no band, rhythm or width change large enough to attribute");
 		return r;
@@ -2494,7 +2502,8 @@ json compareForms (const Form& ref, const Form& mix)
 	auto deltaJson = [&] (const Form& f, size_t a, size_t b) {
 		Delta d = delta (f.sections[a], f.sections[b]);
 		json j = {{"at_s", r2f (f.sections[b].from)}, {"level_lu", r1 (d.level)}, {"low_end_db", r1 (d.low)}, {"top_end_db", r1 (d.top)},
-		          {"attack_rate_x", r2f (std::pow (2.0, d.dens))}, {"width_db", r1 (d.width)}, {"likely", roles (d, f.sections[b])}};
+		          {"attack_rate_x", r2f (std::pow (2.0, d.dens))}, {"width_db", r1 (d.width)},
+		          {"plr_db", std::isfinite (d.dyn) ? json (r1 (d.dyn)) : json (nullptr)}, {"likely", roles (d, f.sections[b])}};
 		if (f.position)
 			j["pos"] = f.position (f.sections[b].from);
 		if (f.barGrid)
@@ -2542,6 +2551,11 @@ json compareForms (const Form& ref, const Form& mix)
 		if (std::fabs (dr.top - dm.top) >= 6)
 		{
 			snprintf (buf, sizeof buf, "top end: %+.0f dB in the reference, %+.0f dB in the project", dr.top, dm.top);
+			diff.push_back (buf);
+		}
+		if (std::isfinite (dr.dyn) && std::isfinite (dm.dyn) && std::fabs (dr.dyn - dm.dyn) >= 3)
+		{
+			snprintf (buf, sizeof buf, "dynamics: peak over loudness changes by %+.1f dB in the reference, %+.1f dB in the project", dr.dyn, dm.dyn);
 			diff.push_back (buf);
 		}
 		t["differences"] = diff;

@@ -166,7 +166,20 @@ public enum DemoSong {
         }
         var out = Outcome(log: [], changeSet: nil, projectId: projectId, stopped: nil, wrote: false)
         func sameProject(before step: String) async -> Bool {
-            if case let .success(p) = openProject((try? await mcp.call("cubase_status", [:], timeout: 10)) ?? [:]), p.id == projectId { return true }
+            // a status that could not be read is not another project (#30): asked once more, then said as it is
+            var status: JSON?
+            var why = ""
+            for attempt in 0 ..< 2 where status == nil {
+                do { status = try await mcp.call("cubase_status", [:], timeout: 10) } catch {
+                    why = "\(error)"
+                    if attempt == 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+                }
+            }
+            guard let status else {
+                out.stopped = .failed(step, "Cubase MCP did not answer whether the same project is open (\(why)); the demo stopped to be safe")
+                return false
+            }
+            if case let .success(p) = openProject(status), p.id == projectId { return true }
             out.stopped = .projectChanged(step)
             return false
         }

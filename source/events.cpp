@@ -216,6 +216,7 @@ static const json& types ()
 		        {{"client", {{"type", "string"}}},
 		         {"tool", {{"type", "string"}}},
 		         {"file", {{"type", "string"}}},
+		         {"files", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Every file, when the call rendered several (compare_tracks)"}}},
 		         {"from", {{"type", "string"}}},
 		         {"to", {{"type", "string"}}},
 		         {"summary", summary}}},

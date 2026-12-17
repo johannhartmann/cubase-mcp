@@ -14,6 +14,7 @@
 #include "variations.h"
 #include "tune_search.h"
 #include "mix_setup.h"
+#include "revert_plan.h"
 #include "mix_review.h"
 #include "automation_shapes.h"
 #include "host_bridge.h"
@@ -789,6 +790,8 @@ struct TrackSegments
 
 /** compare_tracks: each track rendered on its own, bands, leaders, conflicts with when they overlap (issue #47).
  *  With 'segs' and 'perTrackSegs', each render is also measured per segment (seconds from the render start). */
+static json findTrack (const json& ref, const P::TimeMap& tm);
+
 static json compareTracks (const json& a, const std::vector<Audio::Segment>* segs = nullptr, std::vector<TrackSegments>* perTrackSegs = nullptr)
 {
 	auto tm = timeMap ();
@@ -802,8 +805,17 @@ static json compareTracks (const json& a, const std::vector<Audio::Segment>* seg
 	tStage = 0;
 	std::vector<Audio::BandFrames> frames; // per track, from the same renders (issue #47: when they overlap)
 	double fromS = 0;
+	std::vector<json> resolved; // the tracks' Cubase ids, whatever the caller named them by (issue #47)
 	for (auto& id : a["tracks"])
 	{
+			              try
+			              {
+				              resolved.push_back (findTrack (id, tm).value ("id", json (id)));
+			              }
+			              catch (...)
+			              {
+				              resolved.push_back (id); // the render below says what is wrong with it
+			              }
 			              json one = a;
 			              one["tracks"] = json::array ({id});
 			              auto r = renderMix (one, tm, "wav");
@@ -827,6 +839,7 @@ static json compareTracks (const json& a, const std::vector<Audio::Segment>* seg
 				              }
 			              }
 			              perTrack.push_back ({{"track", r.tracks.empty () ? id : r.tracks[0]},
+			                                   {"track_id", resolved.back ()},
 			                                   {"file", r.file},
 			                                   {"integrated_lufs", res["loudness"]["integrated_lufs"]},
 			                                   {"peak_dbfs", res["level"]["peak_dbfs"]},
@@ -928,7 +941,7 @@ static json compareTracks (const json& a, const std::vector<Audio::Segment>* seg
 							              ranges.push_back ({{"from", tm.format (fromS + rg.from)}, {"to", tm.format (fromS + rg.to)},
 							                                 {"seconds", std::round ((rg.to - rg.from) * 100) / 100}, {"level_db", rg.strengthDb}});
 						              pairs.push_back ({{"tracks", {perTrack[members[x]]["track"], perTrack[members[y]]["track"]}},
-						                                {"track_ids", {a["tracks"][members[x]], a["tracks"][members[y]]}},
+						                                {"track_ids", {resolved[members[x]], resolved[members[y]]}},
 						                                {"overlap_s", o.seconds},
 						                                {"active_s", o.activeSeconds},
 						                                {"overlap_fraction", o.fraction},
@@ -1592,9 +1605,55 @@ struct SoundPin
 	std::vector<Listening::Param> params;
 	double from = 0, to = 0;
 	std::string fileA, revA, baseline;
+	json routing;      // output and sends when pinned (issue #64)
+	std::string phrase; // the notes in the range when pinned (MIDI and instrument tracks), as a fingerprint
 	json captures = json::array ();
 };
 static std::mutex gPinMutex;
+
+/** what besides the sound shapes the pinned render: the track's output and sends */
+static json pinRouting (const json& track)
+{
+	json out = json::object ();
+	try
+	{
+		json m = checked (P::getMixer ({{"track", track}}));
+		out["output"] = m["channels"].at (0).value ("output", json ());
+	}
+	catch (const std::exception&)
+	{
+	}
+	try
+	{
+		json sends = json::array ();
+		for (auto& x : checked (P::getSends ({{"track", track}})).value ("sends", json::array ()))
+			sends.push_back ({{"slot", x.value ("slot", 0)}, {"destination", x.value ("destination", json ())}, {"on", x.value ("on", true)}});
+		out["sends"] = sends;
+	}
+	catch (const std::exception&)
+	{
+	}
+	return out;
+}
+
+/** the notes the pinned range plays, as a fingerprint ("" for audio tracks or when they cannot be read) */
+static std::string pinPhrase (const json& track, const std::string& from, const std::string& to, const P::TimeMap& tm)
+{
+	try
+	{
+		json n = P::getNotes ({{"track", track}, {"from", from}, {"to", to}}, tm);
+		std::string acc;
+		for (auto& part : n.value ("parts", json::array ()))
+			for (auto& x : part.value ("notes", json::array ()))
+				acc += x.value ("pos", json ()).dump () + x.value ("pitch", json ()).dump () + x.value ("length", json ()).dump () +
+				       x.value ("velocity", json ()).dump () + ";";
+		return acc.empty () ? "" : hex64 (fnv64 (acc));
+	}
+	catch (const std::exception&)
+	{
+		return "";
+	}
+}
 static std::map<std::string, SoundPin> gPins;
 static constexpr size_t kMaxPins = 8;
 
@@ -1681,6 +1740,8 @@ static json watchSound (const json& a)
 		p.from = r.from, p.to = r.to;
 		p.trackName = r.tracks.is_array () && !r.tracks.empty () ? r.tracks[0].get<std::string> () : "";
 		p.fileA = r.file, p.revA = r.revision;
+		p.routing = pinRouting (p.track);
+		p.phrase = pinPhrase (p.track, secs (p.from), secs (p.to), tm);
 		p.created = nowIso (), p.client = tClient;
 		p.id = "snd_" + hex64 (fnv64 (p.fileA + p.created)).substr (0, 10);
 		{
@@ -1697,6 +1758,7 @@ static json watchSound (const json& a)
 		            {"track", p.trackName},
 		            {"range", {{"from", tm.format (p.from)}, {"to", tm.format (p.to)}}},
 		            {"before", {{"file", p.fileA}, {"revision", p.revA}}},
+		            {"pinned", {{"routing", p.routing}, {"phrase", p.phrase.empty () ? json ("audio track or no notes in the range") : json ("the notes in the range")}}},
 		            {"observable", kObservable}};
 		if (p.slot)
 			out["plugin"] = {{"slot", pinSlot (p.slot)}, {"name", p.plugin}, {"params_watched", p.params.size ()}, {"values", watched}};
@@ -1781,6 +1843,21 @@ static json watchSound (const json& a)
 	else
 		paramsOut = "no plug-in is watched for this pin: parameter changes are unknown, the audio is compared by capture";
 	out["parameters"] = paramsOut;
+	{ // the material and routing the comparison assumes unchanged (issue #64): a change there is not the sound's
+		json other = json::array ();
+		json routing = pinRouting (p.track);
+		if (routing.value ("output", json ()) != p.routing.value ("output", json ()))
+			other.push_back ("the output changed: " + p.routing.value ("output", json ()).dump () + " -> " + routing.value ("output", json ()).dump ());
+		if (routing.value ("sends", json ()) != p.routing.value ("sends", json ()))
+			other.push_back ("the sends changed (destination or on/off)");
+		auto tmNow = timeMap ();
+		if (pinPhrase (p.track, secs (p.from), secs (p.to), tmNow) != p.phrase)
+			other.push_back ("the notes in the pinned range changed: the renders do not play the same phrase");
+		if (!other.empty ())
+			out["not_the_sound"] = {{"changes", other},
+			                        {"note", "Besides the sound, these changed since the pin: a difference in the audio may come from them, not "
+			                                 "from the sound. Pin again for a clean comparison."}};
+	}
 	if (action == "check")
 	{
 		bool settled = paramsOut.is_object () && paramsOut.value ("settled", false) && paramsOut.value ("count", 0) > 0;
@@ -2061,6 +2138,12 @@ static json auditionTakes (const json& a)
 			all.erase (all.begin ());
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
+		if (sameRange && !ranges.empty ())
+		{ // the passage every take renders (issue #51): project, tracks and range, as positions when that project is open
+			json m = renderMeta (takes[0]["file"].get<std::string> ());
+			out["passage"] = {{"project", m.value ("project", json ())}, {"tracks", m.value ("tracks", json ())}, {"from", m.value ("from", json ())},
+			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
+		}
 		out["how"] = std::string ("Play the takes looped over the same passage on one clock, each at its gain_db (never above 0 dB, so nothing clips that "
 		                          "did not), and switch at the current position. ") +
 		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
@@ -2180,7 +2263,18 @@ struct TrackNotes
 	std::string id, name;
 	std::vector<Music::Note> notes; // beats from the project start
 	std::vector<std::string> noteIds;
-	int mutedParts = 0, mutedNotes = 0; // left out because their part is muted (issue #48)
+	std::vector<std::pair<int, Music::Note>> muted; // left out because their part is muted (issue #48): part, note
+
+	/** muted parts and their notes that lie in [fromB, toB) (toB < 0: to the end): a muted part elsewhere on the
+	 *  track is not "left out" of an analysis of this range */
+	void mutedIn (double fromB, double toB, int& parts, int& notes) const
+	{
+		std::set<int> ps;
+		for (auto& [part, n] : muted)
+			if (n.end > fromB && (toB < 0 || n.start < toB))
+				ps.insert (part), ++notes;
+		parts += (int)ps.size ();
+	}
 };
 
 /** Which parts an analysis reads (issue #48): "unmuted" (default: what plays) or "all" (every written part). Part
@@ -2222,12 +2316,17 @@ static std::vector<TrackNotes> midiNotes (const json& a, const P::TimeMap& tm)
 		TrackNotes tn;
 		tn.id = r.value ("track_id", r.value ("id", w.is_string () ? w.get<std::string> () : w.dump ()));
 		tn.name = r.value ("track", "");
+		int partIndex = 0;
 		for (auto& p : r.value ("parts", json::array ()))
 		{
+			++partIndex;
 			if (!all && p.value ("muted", false))
 			{
-				++tn.mutedParts;
-				tn.mutedNotes += (int)p.value ("notes", json::array ()).size ();
+				for (auto& n : p.value ("notes", json::array ()))
+				{
+					double st = n.value ("start", 0.0);
+					tn.muted.push_back ({partIndex, {n.value ("pitch", 60), st, st + n.value ("length", 0.0), n.value ("velocity", 100), n.value ("channel", 1)}});
+				}
 				continue;
 			}
 			for (auto& n : p.value ("notes", json::array ()))
@@ -2273,8 +2372,7 @@ static json analyzeHarmony (const json& a)
 	int mutedParts = 0, mutedNotes = 0;
 	for (auto& t : midiNotes (a, tm))
 	{
-		mutedParts += t.mutedParts;
-		mutedNotes += t.mutedNotes;
+		t.mutedIn (fromB, toB, mutedParts, mutedNotes);
 		std::vector<Music::Note> inRange;
 		for (auto& n : t.notes)
 			if (n.end > fromB && (toB < 0 || n.start < toB))
@@ -2493,8 +2591,13 @@ static std::vector<Music::Hit> trackHits (const json& trackRef, const json& a, c
 	{
 		if (skipMuted && p.value ("muted", false))
 		{
-			if (mutedLeftOut)
-				*mutedLeftOut += (int)p.value ("notes", json::array ()).size ();
+			if (mutedLeftOut) // only what lies in the range: a muted part elsewhere is not left out of this one
+				for (auto& n : p.value ("notes", json::array ()))
+				{
+					double st = n.value ("beat_exact", n.value ("start", 0.0));
+					if (st >= fromB - 1e-9 && st < toB - 1e-9) // as NoteSelection::select reads the range
+						++*mutedLeftOut;
+				}
 			continue;
 		}
 		for (auto& n : p.value ("notes", json::array ()))
@@ -2591,6 +2694,7 @@ static json transferGroove (const json& a)
 {
 	auto tm = timeMap ();
 	Music::BarStart bars = [&tm] (double b) { return tm.barStartBeats (b); };
+	const bool gridGiven = a.contains ("grid");
 	double grid = P::gridBeats (a.value ("grid", json ("1/16")));
 	double strength = std::clamp (a.value ("strength", 1.0), 0.0, 1.0);
 	bool vel = a.value ("velocity", false);
@@ -2606,9 +2710,6 @@ static json transferGroove (const json& a)
 	readAllParts (src);
 	int sourceMuted = 0;
 	auto hits = trackHits (a.value ("source", json ()), src, "from", "to", tm, &kind, nullptr, &sourceMuted);
-	auto g = Music::extractGroove (hits, grid, bars);
-	if (g.confidence <= 0)
-		throw std::runtime_error ("the source has no usable groove here (" + (g.why.empty () ? std::string ("too few hits") : g.why) + "). Nothing was changed.");
 	// the target is never narrowed by the source's scope: its notes in every part, or exactly the given ones
 	json tgt = a.contains ("notes") ? json {{"notes", a["notes"]}} : json {{"parts", "all"}};
 	if (a.contains ("from"))
@@ -2619,6 +2720,15 @@ static json transferGroove (const json& a)
 	auto targets = trackHits (a.value ("track", json ()), tgt, "from", "to", tm, &tkind, &ids);
 	if (tkind != "midi notes")
 		throw std::runtime_error ("the target must be a MIDI or instrument track");
+	// no grid given: a swung source lands between sixteenths, so the eighth grid is taken when it gives more of the
+	// target's notes a groove to follow (issue #40)
+	std::vector<double> targetBeats;
+	for (auto& t : targets)
+		targetBeats.push_back (t.beat);
+	auto g = gridGiven ? Music::extractGroove (hits, grid, bars) : Music::grooveForTargets (hits, targetBeats, bars);
+	grid = g.grid;
+	if (g.confidence <= 0)
+		throw std::runtime_error ("the source has no usable groove here (" + (g.why.empty () ? std::string ("too few hits") : g.why) + "). Nothing was changed.");
 	double meanVel = 0;
 	int nv = 0;
 	for (auto& s : g.slots)
@@ -2662,9 +2772,21 @@ static json transferGroove (const json& a)
 		}
 	}
 	json out = {{"source", kind}, {"groove", grooveJson (g, tm, tm.barStartBeats (hits.front ().beat + 1e-9))}, {"notes", targets.size ()},
-	            {"changed", changes.size ()}, {"matched_source_hits", exactHits}, {"strength", strength}};
+	            {"changed", changes.size ()}, {"matched_source_hits", exactHits}, {"strength", strength},
+	            {"grid", !gridGiven && grid == 0.5 ? json ("1/8") : a.value ("grid", json ("1/16"))}};
+	if (!gridGiven && grid == 0.5)
+		out["grid_chosen"] = "1/8: the source's off-beats are swung, so on a 1/16 grid fewer of the notes had a groove to follow";
+	// which of the source's parts the groove came from (issue #48); the target always takes every part
+	out["source_scope"] = {{"parts", readAllParts (src) ? "all" : "unmuted"}};
+	if (sourceMuted)
+		out["source_scope"]["muted_notes_left_out"] = sourceMuted;
 	if (noData)
+	{
 		out["unchanged_no_groove_data"] = noData; // grid steps the source never plays
+		if (grid < 0.49)
+			out["hint"] = "some notes sit on grid steps the source never plays: a swung or triplet source often needs a coarser grid "
+			              "(grid: \"1/8\")";
+	}
 	out["preview"] = preview;
 	if (a.value ("dry_run", false) || changes.empty ())
 	{
@@ -3406,7 +3528,8 @@ static Harmony harmonyFor (const json& a, const json& t, const std::vector<Varia
 	{
 		if (tn.id == t.value ("id", ""))
 			continue;
-		mutedParts += tn.mutedParts;
+		int mutedNotes = 0;
+		tn.mutedIn (b0, b1, mutedParts, mutedNotes);
 		std::vector<Music::Note> in;
 		for (auto& n : tn.notes)
 			if (n.end > b0 && n.start < b1)
@@ -3457,8 +3580,9 @@ static Harmony harmonyFor (const json& a, const json& t, const std::vector<Varia
 	if (!excluded.empty ())
 		h.report["unpitched_left_out"] = excluded;
 	if (decoded)
-		h.report["chord_track_decoding"] = "assumed: root and bassNote are pitch classes (0 = C), mask has one bit per chord tone; "
-		                                   "the raw events are shown. Check a known chord before relying on it";
+		h.report["chord_track_decoding"] = "keyNote is the root's pitch class (0 = C), bassNote 24 + the bass's pitch class, mask bit k the "
+		                                   "interval k+1 above the root (checked against Cubase's own chord names, issue #67); the raw "
+		                                   "events are shown";
 	h.report["precedence"] = "chosen (chords) before the chord track before the estimate; an ambiguous estimate is left as played";
 	return h;
 }
@@ -3618,7 +3742,9 @@ static json createVariations (const json& a)
 		if (meter.empty () || std::fabs (meter.back ()["bar_beats"].get<double> () - br.length) > 1e-6 || std::fabs (meter.back ()["beat"].get<double> () - br.beat) > 1e-6)
 			meter.push_back ({{"from", pos (br.start)}, {"bar_beats", br.length}, {"beat", br.beat}});
 	json ctlEvents = ctl.value ("events", json::array ());
-	std::string revSrc = t.value ("id", "") + "|" + part.value ("id", "") + "|" + std::to_string (std::lround (ps * 1000)) + "|" +
+	// the project too: a part of the same id and content in another project (or the same one reopened) is not this
+	// revision (issue #49); tempo is in it through the part's seconds next to its length in ticks
+	std::string revSrc = P::projectId () + "|" + t.value ("id", "") + "|" + part.value ("id", "") + "|" + std::to_string (std::lround (ps * 1000)) + "|" +
 	                     std::to_string (std::lround (pe * 1000)) + "|" + V::canonical (src) + "|" + ctlEvents.dump () + "|" + meter.dump () + "|" +
 	                     tm.format (ps) + "|" + std::to_string (std::lround (tm.secondsToBeats (pe) * 480));
 	const std::string revision = "rev_" + V::hex (V::fnv (revSrc));
@@ -4234,6 +4360,15 @@ static json auditionSounds (const json& a)
 	}
 	else
 		differences.push_back ("the source is a MIDI track: its external or other-track instrument is not compared in context");
+	try
+	{ // an expression map turns note attributes and directions into key switches the previews' instruments do not get
+		json em = P::trackExpressionMap (srcId);
+		if (em.value ("map", json ()).is_string () && !em["map"].get<std::string> ().empty ())
+			differences.push_back ("expression map '" + em["map"].get<std::string> () + "' is not on the previews: articulations play as plain notes");
+	}
+	catch (const std::exception&)
+	{ // no map, or not readable: nothing to say
+	}
 	std::string output;
 	try
 	{
@@ -4345,10 +4480,29 @@ static json auditionSounds (const json& a)
 			}
 			++tStage;
 			if (!std::isfinite (lufs))
-			{
-				c["status"] = "silent";
-				c["why"] = "still silent after " + std::to_string (waitS) + " s: the sound may still be loading (render again later) or "
-				           "it plays nothing in this range (a pad with a slow attack, a key range that misses the notes)";
+			{ // still loading, or loaded and silent with these notes? A middle C on the preview track tells them apart
+				// (issue #55); the probe note is deleted again, the track is the audition's own
+				bool probeSounds = false;
+				try
+				{
+					json w = checked (P::writeNotes ({{"track", tid}, {"start", a["from"]}, {"mode", "add"},
+					                                   {"notes", json::array ({{{"pitch", 60}, {"start", 0}, {"length", 1}, {"velocity", 110}}})}},
+					                                  tm));
+					json rs = reach;
+					rs["tracks"] = json::array ({tid});
+					json pr = Audio::analyze (Audio::read (renderMix (rs, tm, "wav").file));
+					probeSounds = pr["level"]["peak_dbfs"].is_number () && pr["level"]["peak_dbfs"].get<double> () > -80;
+					if (w.contains ("note_ids"))
+						checked (P::editNotes ({{"delete", w["note_ids"]}}, tm));
+				}
+				catch (...)
+				{
+				}
+				c["status"] = probeSounds ? "silent" : "loading";
+				c["why"] = probeSounds ? "the sound plays (a middle C on its own sounds) but not with these notes in this range: a key range "
+				                         "that misses them, or an attack too slow for the phrase"
+				                       : "nothing sounds after " + std::to_string (waitS) + " s, not even a middle C on its own: the sound is "
+				                         "probably still loading (render again later, or give a longer wait_s), or the instrument is broken";
 			}
 			else
 				c["status"] = "ready";
@@ -4581,6 +4735,17 @@ static json findSimilarSounds (const json& a)
 		json entry = {{"preset", preset}, {"name", name}};
 		if (pr.contains ("category"))
 			entry["category"] = pr["category"];
+		{ // a changed preset (another size or time): descriptors measured before the change are stale and go (#56)
+			const std::string prefix = preset + "|", suffix = "|" + method;
+			for (auto it = cache.begin (); it != cache.end ();)
+			{
+				const std::string& k = it.key ();
+				if (k != key && k.rfind (prefix, 0) == 0 && k.size () >= suffix.size () && k.compare (k.size () - suffix.size (), suffix.size (), suffix) == 0)
+					it = cache.erase (it), entry["stale_dropped"] = "descriptors from before the preset changed were dropped";
+				else
+					++it;
+			}
+		}
 		Audio::SoundDescriptors d;
 		if (cache.contains (key))
 		{
@@ -4655,6 +4820,17 @@ static json findSimilarSounds (const json& a)
 			f << cache.dump ();
 	}
 	std::stable_sort (ranked.begin (), ranked.end (), [] (const json& x, const json& y) { return x["distance"].get<double> () < y["distance"].get<double> (); });
+	{ // two presets with one name (other folders or plug-ins): the path tells them apart (#56)
+		std::map<std::string, int> names;
+		for (auto& e : ranked)
+			++names[e.value ("name", "")];
+		for (auto& e : unmeasured)
+			++names[e.value ("name", "")];
+		for (auto* l : {&ranked, &unmeasured})
+			for (auto& e : *l)
+				if (names[e.value ("name", "")] > 1)
+					e["duplicate_name"] = "another preset has this name: tell them apart by 'preset' (the file)";
+	}
 	json out = {{"reference", {{"file", ref}, {"measured", measured}, {"target", descriptorsJson (target)}}},
 	            {"ranked", ranked},
 	            {"method", method + "; level does not count (attack, decay, brightness and low end are measured relative to the sound "
@@ -4841,6 +5017,26 @@ static TuneControl tuneControl (const json& a)
 	}
 	else
 		throw std::runtime_error ("control.kind: volume, send or plugin");
+	if (c.kind != "volume")
+	{ // a send or plug-in parameter that automation drives would be moved back on playback, like the fader (issue #60)
+		json at = checked (P::automationTargets ({{"track", c.track}, {"limit", 1000}}));
+		int points = 0;
+		if (c.kind == "send")
+		{
+			for (auto& e : at.value ("sends", json::array ()))
+				if (e["target"].value ("slot", 0) == c.slot)
+					points = e.value ("points", 0);
+		}
+		else
+			for (auto& pl : at.value ("plugins", json::array ()))
+				if (pl.value ("slot", 0) == c.slot)
+					for (auto& e : pl.value ("params", json::array ()))
+						if (e.value ("index", -1) == c.param.value ("index", -2))
+							points = e.value ("points", 0);
+		if (points > 0 && at.value ("read", false))
+			throw std::runtime_error (c.label + " follows its automation (" + std::to_string (points) + " points, read on): a static change "
+			                          "would be overridden. Nothing was changed. Switch automation read off first, or tune another control.");
+	}
 	return c;
 }
 
@@ -4947,6 +5143,23 @@ static json tuneToTarget (const json& a)
 	if (!plan.error.empty ())
 		throw std::runtime_error (plan.error);
 	const int fixed = fixedBase + plan.renders;
+	if (a.value ("dry_run", false))
+	{ // the plan before anything is rendered or written (issue #60): what is written, what is measured, what it costs
+		json out = {{"dry_run", true},
+		            {"control", {{"label", c.label}, {"kind", c.kind}, {"unit", c.unit}, {"now", v0}, {"range", {lo, hi}}}},
+		            {"writes", "only " + c.label + ", within the range; put back on a stop that is not kept (a hand move since is left alone)"},
+		            {"metric", metric},
+		            {"measured_on", measure == "track" ? "the track on its own (its stem, with its sends and groups)" : "the full mix"},
+		            {"passage", rangeLabel},
+		            {"renders", {{"at_most", budget},
+		                         {"planned", {{"baseline", 1}, {"render_spread", plan.renders}, {"mix", mixCompare ? 2 : 0}, {"trials", budget - fixed}}},
+		                         {"seconds_each", std::round ((rTo - rFrom) * 10) / 10},
+		                         {"audio_seconds_at_most", std::round (budget * (rTo - rFrom) * 10) / 10}}},
+		            {"render_spread", storedSpread ? json ({{"from", "a stored baseline"}, {"value", std::round (*storedSpread * 100) / 100}})
+		                                           : json ({{"from", plan.renders ? "a repeat render" : "none"}})},
+		            {"note", "Nothing was rendered or changed. Call again without dry_run to run it."}};
+		return out;
+	}
 	auto measureOf = [&] (const Audio::Buffer& buf, json* full = nullptr) -> std::optional<double> {
 		json r = Audio::analyze (buf);
 		if (full)
@@ -6314,7 +6527,34 @@ static json reviewPassage (const json& a)
 			res["harmony"] = {{"status", h.value ("status", "")}, {"key", h.value ("key", json ())}, {"chords", chords}};
 			if (h.contains ("why"))
 				res["harmony"]["why"] = h["why"];
-			res["harmony"]["voicings"] = "alternative voicings are not generated yet; chords come with their alternatives";
+			// alternative voicings (issue #63 via #53): close and open revoicings of the passage, proposals only
+			try
+			{
+				json v = createVariations ({{"track", snap.trackId},
+				                            {"from", seconds (from)},
+				                            {"to", seconds (to)},
+				                            {"variations", json::array ({{{"kind", "revoice"}, {"label", "close"}},
+				                                                         {{"kind", "revoice"}, {"label", "open"}, {"voicing", "open"}}})}});
+				json alts = json::array ();
+				for (auto& c : v.value ("candidates", json::array ()))
+				{
+					json d = c.value ("detail", json::object ());
+					alts.push_back ({{"id", c.value ("id", json ())},
+					                 {"voicing", c.value ("label", json ())},
+					                 {"usable", c.value ("usable", false)},
+					                 {"voices_moved", d.value ("voices_moved", json ())},
+					                 {"why", c.contains ("why") ? c["why"] : json (nullptr)}});
+				}
+				res["harmony"]["voicings"] = {{"alternatives", alts},
+				                              {"revision", v.value ("revision", json ())},
+				                              {"harmony_from", v.value ("harmony", json::object ()).value ("estimated_with", json ())},
+				                              {"next", "nothing was written: create_variations with the same track, range and variations "
+				                                       "and preview: [ids] renders them; apply: <id> with this revision keeps one"}};
+			}
+			catch (const std::exception& e)
+			{
+				res["harmony"]["voicings"] = {{"status", "unavailable"}, {"why", e.what ()}};
+			}
 		}
 		catch (const std::exception& e)
 		{
@@ -6800,7 +7040,7 @@ static std::vector<Tool> makeTools ()
 	                    {"from", kPos},
 	                    {"to", kPos},
 	                    {"resolution", {{"type", {"string", "number"}}, {"description", "bar (default), half, beat, or beats per chord"}}},
-	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "unmuted (default: muted parts do not play and are left out) or all written parts"}}},
+	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "unmuted (default: muted parts do not play and are left out) or all written parts. Part mute only: a muted or unsoloed track channel and its routing are not looked at"}}},
 	                    {"key_window_bars", integer ("Bars per window when looking for modulations (default 4)")},
 	                    {"include_unpitched", boolean ("Also use tracks that look like drums (default false)")}}),
 	              {true, false, true},
@@ -6819,7 +7059,7 @@ static std::vector<Tool> makeTools ()
 	                    {"grid", {{"type", {"string", "number"}}, {"description", "default \"1/16\""}}},
 	                    {"pitches", {{"type", "array"}, {"items", kPitch}, {"description", "Only these pitches (MIDI)"}}},
 	                    {"notes", kNoteIds},
-	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given"}}},
+	                    {"parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given. Part mute only, not the channel's mute or solo"}}},
 	                    {"sensitivity", number ("Audio: 0-1, default 0.5")}},
 	                   {"track"}),
 	              {true, false, true},
@@ -6840,9 +7080,10 @@ static std::vector<Tool> makeTools ()
 	                    {"source_from", kPos},
 	                    {"source_to", kPos},
 	                    {"source_pitches", {{"type", "array"}, {"items", kPitch}}},
-	                    {"source_parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "Source parts: unmuted (default) or all; the target is not affected"}}},
+	                    {"source_parts", {{"type", "string"}, {"enum", {"unmuted", "all"}}, {"description", "Source parts: unmuted (default) or all; the target is not affected. Part mute only, not the channel's mute or solo"}}},
 	                    {"notes", kNoteIds},
-	                    {"grid", {{"type", {"string", "number"}}, {"description", "default \"1/16\""}}},
+	                    {"grid", {{"type", {"string", "number"}}, {"description", "e.g. \"1/16\", \"1/8\". Omitted: 1/16, or 1/8 when a swung "
+				                                                                            "source gives more notes a groove there (the result says which)"}}},
 	                    {"strength", number ("0-1, default 1")},
 	                    {"velocity", boolean ("Also follow the source's accents (default false)")},
 	                    {"sensitivity", number ("Audio source: 0-1, default 0.5")},
@@ -6958,8 +7199,11 @@ static std::vector<Tool> makeTools ()
 	              "since: the project's content is compared with how the set left it, and later cubase-mcp undo steps "
 	              "block it; never a guessed number of steps), or, when the undo history has other edits on top, "
 	              "deleting just the notes, parts and tracks the set created. Discarded plug-in settings cannot come "
-	              "back. confirm: true applies the plan and reports what was done, refused or skipped.",
-	              obj ({{"change_set", str ("Id from begin_changes, a change result or list_changes")}, {"confirm", boolean ("Apply the plan (default false: only show it)")}},
+	              "back. confirm: true applies the plan and reports what was done, refused or skipped. A confirm applies "
+	              "only the plan that was previewed: if it changed since (a change joined the set, the project changed), "
+	              "nothing is applied and the new plan comes back (plan_changed) for a fresh decision.",
+	              obj ({{"change_set", str ("Id from begin_changes, a change result or list_changes")}, {"confirm", boolean ("Apply the plan (default false: only show it)")},
+	                    {"plan_id", str ("With confirm: the plan_id of the preview being confirmed (default: the set's last preview)")}},
 	                   {"change_set"}),
 	              {false, true, false},
 	              [] (const json& a) { return revertChanges (a); }});
@@ -7209,7 +7453,8 @@ static std::vector<Tool> makeTools ()
 
 	t.push_back ({"get_inserts",
 	              "Read a track's insert effects",
-	              "Occupied insert slots of a track's channel (audio, instrument, group): slot number, plug-in, bypass, "
+	              "Occupied insert slots of a track's channel (audio, instrument, group): slot number, plug-in, class_id (the "
+	              "plug-in's VST3 class ID: the same plug-in on every machine, also when two plug-ins share a name), bypass, "
 	              "sidechain (active; when active its input and the tracks feeding it, see set_sidechain); for "
 	              "instrument tracks also the loaded instrument.",
 	              obj ({{"track", kTrack}}, {"track"}),
@@ -7253,7 +7498,7 @@ t.push_back ({"list_presets",
 	              "copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, "
 	              "at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then "
 	              "in the mix with the source muted and only that preview playing (context: false skips it); mute states are "
-	              "put back. Results: per preset ready, silent or unavailable, the files and levels, and what a preview does "
+	              "put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable, the files and levels, and what a preview does "
 	              "not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that "
 	              "preview and removes the other previews the user did not edit (without keep, all unedited previews go). "
 	              "Cancelling removes the previews made so far.",
@@ -8176,6 +8421,7 @@ t.push_back ({"list_presets",
 	              "what the trial wrote; a hand move is never overwritten. Not an undo step: the recovery puts the old "
 	              "value back (revert_changes rejects the result).",
 	              obj ({{"track", kTrack},
+	                    {"dry_run", boolean ("Only the plan: the control, its range, what is measured and how many renders at most; nothing is rendered or changed")},
 	                    {"control", obj ({{"kind", oneOf ({"volume", "send", "plugin"}, "default volume (the fader)")},
 	                                      {"slot", integer ("send 1-8 or insert slot 1-16")},
 	                                      {"param", str ("plugin: parameter name")},
@@ -8682,7 +8928,7 @@ static json withMarkers (const Tool& t, json a)
 //------------------------------------------------------------------------
 // Features: what works with the running Cubase build (issue #5). Each feature names its tools, the Cubase
 // internals they need and a read-only probe. Status:
-//   verified     this Cubase build passed the live suite with this extension version (Compat::verifiedBuild)
+//   verified     this Cubase build passed the live suite with this extension build: version and sources (Compat::verifiedBuild)
 //   untested     what the feature needs was found, but this build was not checked with the live suite
 //   unavailable  something it needs is missing in this build (its tools refuse to run; the others work)
 //------------------------------------------------------------------------
@@ -8832,7 +9078,8 @@ static json featureReport ()
 		{ // the same Cubase build, checked with another version of the extension: not this one (issue #43)
 			e["status"] = "untested";
 			e["reason"] = "Everything this feature needs was found. This Cubase build (" + b.version + ") passed the live suite with "
-			              "cubase-mcp " + other->extension + " (" + other->date + "), not with this version (" CUBASE_MCP_VERSION_STR ").";
+			              "cubase-mcp " + other->extension + " from sources " + other->source + " (" + other->commit + ", " + other->date +
+			              "), not with this build (" CUBASE_MCP_VERSION_STR ", sources " + Compat::sourceHash () + ").";
 		}
 		else
 		{
@@ -8889,8 +9136,9 @@ static json diagnostics ()
 	for (auto& f : feats)
 		summary[f["id"].get<std::string> ()] = f["status"];
 	return {{"cubase_mcp", CUBASE_MCP_VERSION_STR},
+	        {"source_hash", Compat::sourceHash ()},
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"verified_build", v != nullptr},
-	                      {"verified_with", v ? json ({{"extension", v->extension}, {"commit", v->commit}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
+	                      {"verified_with", v ? json ({{"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 	        {"macos", macosVersion ()},
 	        {"connected", HostBridge::instance ().hasHost ()},
 	        {"debug_tools", debugEnabled ()},
@@ -9918,6 +10166,7 @@ struct ChangeSet
 	std::string connection; // which instance of the client owns it while open (issue #33)
 	bool named = false;
 	std::vector<int> records; // seqs
+	std::string previewedPlan; // the plan the last revert preview showed (issue #24): a confirm of another plan is refused
 };
 
 static std::mutex gHistMutex;
@@ -10251,6 +10500,8 @@ static json captureChannel (const json& track)
 	for (auto& i : ins.value ("inserts", json::array ()))
 	{
 		json e = {{"slot", i["slot"]}, {"plugin", i.value ("plugin", json ())}, {"bypass", i.value ("bypass", false)}};
+		if (i.contains ("class_id"))
+			e["class_id"] = i["class_id"]; // the plug-in's identity (issue #61)
 		json ps = json::array ();
 		for (auto& p : checked (P::getPluginParams ({{"track", track}, {"slot", i["slot"]}, {"_exact", true}})).value ("params", json::array ()))
 			if (!p.value ("read_only", false))
@@ -10299,6 +10550,30 @@ static std::filesystem::path recipeDir ()
 	return std::filesystem::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp/recipes";
 }
 
+/** the lanes of a channel that have automation points: volume, pan, mute, "send 2", "StereoDelay: Mix" (#61) */
+static std::vector<std::string> automatedLanes (const json& track)
+{
+	std::vector<std::string> out;
+	try
+	{
+		json at = runDirect ("list_automation_targets", {{"track", track}, {"limit", 500}});
+		for (auto& l : at.value ("lanes", json::array ()))
+			if (l.value ("points", 0) > 0)
+				out.push_back (l["target"].value ("kind", std::string ("lane")));
+		for (auto& l : at.value ("sends", json::array ()))
+			if (l.value ("points", 0) > 0)
+				out.push_back ("send " + l["target"].value ("slot", json (0)).dump ());
+		for (auto& pl : at.value ("plugins", json::array ()))
+			for (auto& pp : pl.value ("params", json::array ()))
+				if (pp.value ("points", 0) > 0)
+					out.push_back (pl.value ("plugin", std::string ()) + ": " + pp.value ("name", std::string ()));
+	}
+	catch (...)
+	{ // not readable: nothing said
+	}
+	return out;
+}
+
 static json captureMixSetup (const json& a)
 {
 	if (!a.contains ("tracks") || !a["tracks"].is_array () || a["tracks"].empty () || a["tracks"].size () > 32)
@@ -10308,6 +10583,9 @@ static json captureMixSetup (const json& a)
 	for (auto& t : a["tracks"])
 	{
 		json ch = captureChannel (t);
+		auto automated = automatedLanes (ch["id"]);
+		if (!automated.empty ()) // the recipe keeps the values at the playhead, not the automation that moves them
+			ch["automated"] = automated;
 		if (!keys.insert (ch["key"].get<std::string> ()).second)
 			ch["key"] = ch["key"].get<std::string> () + " (" + ch["id"].get<std::string> () + ")"; // two tracks of one name stay apart
 		channels.push_back (ch);
@@ -10333,8 +10611,13 @@ static json captureMixSetup (const json& a)
 		ch.erase ("id"); // project ids mean nothing elsewhere
 	json brief = json::array ();
 	for (auto& ch : channels)
+	{
 		brief.push_back ({{"key", ch["key"]}, {"track_id", ch["id"]}, {"inserts", ch["inserts"].size ()}, {"sends", ch["sends"].size ()},
 		                  {"strip_modules", std::count_if (ch["strip"].begin (), ch["strip"].end (), [] (const json& m) { return m["module"].is_string (); })}});
+		if (ch.contains ("automated"))
+			brief.back ()["automated"] = {{"lanes", ch["automated"]},
+			                              {"note", "automation is not part of the setup: these values are where the automation stands now"}};
+	}
 	json out = {{"channels", brief}, {"depends_on", recipe["depends_on"]}, {"limits", recipe["limits"]}};
 	if (!name.empty ())
 	{
@@ -10423,8 +10706,26 @@ static json mixSetupPlan (const json& a, json& recipe, std::vector<json>& destId
 		if (!seen.insert (id).second)
 			throw std::runtime_error ("two mappings go to the same track '" + dst["key"].get<std::string> () + "'");
 		destIds.push_back (id);
+		// the outputs this channel offers: a recipe's output that is not among them is skipped, not tried (#61)
+		env.outputs.clear ();
+		try
+		{
+			json mx = checked (P::getMixer ({{"track", id}}));
+			for (auto& c : mx.value ("channels", json::array ()))
+				for (auto& x : c.value ("output_choices", json::array ()))
+					env.outputs.push_back (x.get<std::string> ());
+		}
+		catch (...)
+		{ // not read: not checked (empty)
+		}
 		json steps = MixSetup::planChannel (*src, dst, id, o, env);
 		plans.push_back ({{"from", from}, {"to", {{"track", dst["key"]}, {"id", id}}}, {"steps", steps}, {"summary", MixSetup::summary (steps)}});
+		auto automated = automatedLanes (id);
+		if (!automated.empty ()) // a value set where automation reads is moved again by it on playback
+			plans.back ()["automation"] = {{"lanes", automated},
+			                               {"note", "these are automated on the destination: while automation reads, it overrides the values set here"}};
+		if (src->contains ("automated"))
+			plans.back ()["source_automation"] = {{"lanes", (*src)["automated"]}, {"note", "automated in the source: not copied, only the value it had"}};
 	}
 	return plans;
 }
@@ -10604,11 +10905,9 @@ static json revertChanges (const json& a)
 	std::string projectNow = P::projectId ();
 	std::string fpNow = P::fingerprint (tm);
 	std::vector<ChangeRecord> recs;
-	bool laterUndo = false;
-	std::string laterSet;
-	int firstUndo = std::numeric_limits<int>::max ();
 	bool setOpen = false;
 	size_t missing = 0, recorded = 0; // records of the set the history no longer holds (issue #25)
+	RevertPlan::UndoCheck uc;
 	{
 		std::lock_guard<std::mutex> lock (gHistMutex);
 		ChangeSet* c = findSet (id);
@@ -10620,66 +10919,39 @@ static json revertChanges (const json& a)
 			throw std::runtime_error ("change set " + id + " was made in another project (or this one was closed and opened "
 			                          "again): nothing was changed. Its edits can only be taken back in that project.");
 		setOpen = c->status == "open";
-		if (c->status == "open" && confirm)
-		{ // only a confirmed revert closes the set: a preview changes nothing, so the client can keep adding to it
-		  // (issue #24); the plan is computed again from the history right here when it is confirmed
-			c->status = "finished";
-			c->finished = nowIso ();
-			gOpenSet.erase (c->connection);
-		}
 		recorded = c->records.size ();
 		for (int seq : c->records)
 			if (auto r = findRecord (seq))
 				recs.push_back (*r);
 			else
 				++missing;
-		// Cubase undoes the newest steps of its history: undoing this set's steps is only right if every undo step
-		// from its first undo-kind change on is this set's own. A step of another call in between (A1, B, A2)
-		// would be undone instead of A1 (issue #22), so the whole segment is checked, not just what came after.
+		// whether undoing this set's steps undoes exactly them (issue #22: also across another client's undo or
+		// run_command between its changes); pure, in revert_plan.h
+		auto plain = [] (const ChangeRecord& r) {
+			RevertPlan::Rec x;
+			x.seq = r.seq, x.set = r.set, x.project = r.project, x.tool = r.tool, x.recoveryKind = r.recovery.value ("kind", "");
+			x.undo = r.undo, x.reverted = r.reverted, x.revertedByUndo = r.revertedByUndo, x.hasRestore = r.recovery.contains ("restore");
+			x.fpAfter = r.fpAfter, x.handEdits = r.handEdits;
+			return x;
+		};
+		std::vector<RevertPlan::Rec> mine, all;
 		for (auto& r : recs)
-			if (!r.reverted && r.undo > 0)
-				firstUndo = std::min (firstUndo, r.seq);
+			mine.push_back (plain (r));
 		for (auto& r : gHistory)
-			if (r.seq > firstUndo && r.undo > 0 && !(r.reverted && r.revertedByUndo) && r.project == projectNow)
-			{
-				if (r.set != id)
-					laterUndo = true, laterSet = r.set;
-				else if (r.reverted)
-					laterUndo = true, laterSet = id; // taken back by deletion: its steps and the deletion's are still there
-			}
+			all.push_back (plain (r));
+		uc = RevertPlan::undoCheck (id, mine, all, projectNow);
 	}
-	int undoSteps = 0;
-	std::string fpEnd;
-	unsigned long long handEditsStart = 0; // after the set's first undo-kind change
-	for (auto& r : recs)
-		if (!r.reverted)
-		{
-			undoSteps += r.undo;
-			if (!r.fpAfter.empty ())
-				fpEnd = r.fpAfter;
-			if (r.seq == firstUndo)
-				handEditsStart = r.handEdits;
-		}
+	const bool laterUndo = uc.laterUndo;
+	const std::string laterSet = uc.laterSet;
+	const int firstUndo = uc.firstUndo;
+	int undoSteps = uc.undoSteps;
+	const std::string fpEnd = uc.fpEnd;
 	// an edit by hand since the set's first undo step is in the undo history even when it left the content as it
 	// was (moved and moved back, an undo and a redo in Cubase), also between two of the set's changes (issue #22):
 	// undoing would take it back instead of one of this set's steps
-	const bool handEdited = firstUndo != std::numeric_limits<int>::max () && Watch::handEdits (true) > handEditsStart;
-	// restores newer than the last undo-kind change can explain a different fingerprint (a fixed tempo moves parts
-	// in seconds); they run first, and every undo is checked again right before it runs
-	bool restoreNewer = false;
-	{
-		bool seenUndo = false;
-		for (auto it = recs.rbegin (); it != recs.rend (); ++it)
-			if (!it->reverted)
-			{
-				if (it->undo > 0)
-					seenUndo = true;
-				else if (!seenUndo && it->recovery.contains ("restore"))
-					restoreNewer = true;
-			}
-	}
+	const bool handEdited = firstUndo != INT_MAX && Watch::handEdits (true) > uc.handEditsStart;
 	// a gap (records evicted from the history) hides what those changes did to the undo history: never undo across it
-	const bool historyClean = !missing && !laterUndo && !handEdited && !fpEnd.empty () && (fpEnd == fpNow || restoreNewer);
+	const bool historyClean = RevertPlan::historyClean (uc, missing, handEdited, fpNow);
 	std::string whyNotUndo = missing ? std::to_string (missing) + " of this set's changes are no longer in cubase-mcp's history, so what is "
 	                                   "in Cubase's undo history cannot be checked"
 	                         : laterUndo ? (laterSet == id ? std::string ("a change of this set was already taken back by deleting what it wrote, so "
@@ -10835,6 +11107,43 @@ static json revertChanges (const json& a)
 		doable += i.status == "will do";
 	}
 	json out = {{"change_set", id}, {"plan", items}};
+	// what the plan is, to tell a confirm of what was previewed from one of a plan that changed since (issue #24):
+	// a change joined the open set, another client or a hand edit turned an undo into a conflict
+	std::string planKey;
+	for (auto& i : plan)
+		planKey += std::to_string (i.seq) + "|" + i.action + "|" + i.status + ";";
+	planKey = std::to_string (std::hash<std::string> {}(planKey));
+	out["plan_id"] = planKey;
+	{
+		std::lock_guard<std::mutex> lock (gHistMutex);
+		ChangeSet* c = findSet (id);
+		std::string expected = a.contains ("plan_id") && a["plan_id"].is_string () ? a["plan_id"].get<std::string> ()
+		                       : c ? c->previewedPlan : std::string ();
+		if (confirm && !expected.empty () && expected != planKey)
+		{ // nothing applied, the set stays as it is: the client decides again on the plan as it is now
+			if (c)
+				c->previewedPlan = planKey;
+			out["applied"] = false;
+			out["plan_changed"] = true;
+			if (setOpen)
+				out["set_open"] = true;
+			out["note"] = "The plan changed since it was previewed (a change joined the set, or the project or its history changed): "
+			              "nothing was applied. This is the plan now; confirm again (with this plan_id) to apply it.";
+			return out;
+		}
+		if (c && !confirm)
+			c->previewedPlan = planKey;
+		if (c && confirm)
+		{
+			c->previewedPlan.clear ();
+			if (c->status == "open")
+			{ // only a confirmed revert closes the set: a preview changes nothing, so the client can keep adding to it
+				c->status = "finished";
+				c->finished = nowIso ();
+				gOpenSet.erase (c->connection);
+			}
+		}
+	}
 	if (!confirm)
 	{
 		out["applied"] = false;
@@ -10943,6 +11252,42 @@ static json revertChanges (const json& a)
 						theirs += !createdParts.count (p.value ("id", ""));
 					kept.push_back ("the track it added stays: " + std::to_string (parts.size ()) + " part" + (parts.size () == 1 ? "" : "s") +
 					                " still on it" + (theirs ? " (" + std::to_string (theirs) + " not made by this change set)" : std::string (" with material in them")));
+					continue;
+				}
+				// no parts, but work may be on its channel: automation written or inserts loaded since (issue #23)
+				std::vector<std::string> onIt;
+				try
+				{
+					json at = runDirect ("list_automation_targets", {{"track", args["track"]}, {"limit", 200}});
+					int lanes = 0;
+					for (auto& l : at.value ("lanes", json::array ()))
+						lanes += l.value ("points", 0) > 0;
+					for (auto& l : at.value ("sends", json::array ()))
+						lanes += l.value ("points", 0) > 0;
+					for (auto& pl : at.value ("plugins", json::array ()))
+						for (auto& pp : pl.value ("params", json::array ()))
+							lanes += pp.value ("points", 0) > 0;
+					if (lanes)
+						onIt.push_back (std::to_string (lanes) + " automation lane" + (lanes == 1 ? "" : "s") + " with points");
+				}
+				catch (...)
+				{
+				}
+				try
+				{
+					size_t inserts = runDirect ("get_inserts", {{"track", args["track"]}}).value ("inserts", json::array ()).size ();
+					if (inserts)
+						onIt.push_back (std::to_string (inserts) + " insert effect" + (inserts == 1 ? "" : "s"));
+				}
+				catch (...)
+				{ // a MIDI track has no insert slots of its own here
+				}
+				if (!onIt.empty ())
+				{
+					std::string what;
+					for (auto& w : onIt)
+						what += (what.empty () ? "" : " and ") + w;
+					kept.push_back ("the track it added stays: it has " + what + " on it now");
 					continue;
 				}
 				runDirect ("update_track", {{"track", args["track"]}, {"delete", true}});
@@ -11355,7 +11700,7 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 static json eventBrief (const Events::Event& e)
 {
 	json j = {{"type", e.name}, {"time", e.time}, {"by", e.origin}, {"summary", e.data.value ("summary", "")}};
-	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "client", "tool"})
+	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "files", "from", "to", "client", "tool"})
 		if (e.data.contains (k))
 			j[k] = e.data[k];
 	return j;
@@ -11476,9 +11821,12 @@ std::mutex& changeMutex () { return gChangeMutex; }
 
 bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRenderEndMs < graceMs; }
 
-std::string transportClient (int withinMs, std::string* key)
+long long steadyMs () { return steadyNowMs (); }
+
+std::string transportClient (int withinMs, std::string* key, long long sinceMs)
 {
-	if (steadyNowMs () - gTransportCallMs > withinMs)
+	const long long call = gTransportCallMs;
+	if (call == 0 || (steadyNowMs () - call > withinMs && !(sinceMs >= 0 && call >= sinceMs)))
 		return "";
 	std::lock_guard<std::mutex> l (gTransportClientMutex);
 	if (key)
@@ -11653,11 +12001,17 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		if (!dry && ((!r.isError && !kind.empty () && kind != "unchanged") || (r.isError && steps > 0)))
 		{
 			std::string setId = recordChange (*it, called, r, steps, afterSnap, haveAfter);
-			if (name == "try_mix_experiment" && !r.isError)
-			{ // the experiment is decided by its change set: keep it, or revert_changes with this id
+			if ((name == "try_mix_experiment" || (name == "create_variations" && r.structured.contains ("previews"))) && !r.isError)
+			{ // the experiment is decided by its change set: keep it, or revert_changes with this id; a preview that left
+			  // steps in the history names the set they are recorded in (issue #50)
 				r.structured["change_set"] = setId;
 				r.text = r.structured.dump (1);
 			}
+		}
+		if (name == "create_variations" && !r.isError && r.structured.contains ("previews") && !r.structured.contains ("change_set"))
+		{ // every candidate was undone: no change was recorded, and the preview says so
+			r.structured["change_set"] = nullptr;
+			r.text = r.structured.dump (1);
 		}
 	}
 	if (changes)

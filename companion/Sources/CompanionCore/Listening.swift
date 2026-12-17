@@ -314,13 +314,15 @@ public struct ComparisonStore {
         return dest.path
     }
 
-    /** a new B (#32): copied to its own file B-r<N>.wav and analyzed; only when both worked do file, analysis and
+    /** a new B (#32): copied to its own file B-r<N>.wav, decoded and analyzed; only when all worked do file, analysis and
      *  revision change together. A failure removes the new copy and leaves the comparison (and the B you hear) as it was. */
-    public func publishB(_ c: inout Comparison, render: String, at date: Date = Date(), analyze: (String) async throws -> Metrics) async throws {
+    public func publishB(_ c: inout Comparison, render: String, at date: Date = Date(), decode: (String) throws -> Void = { _ in },
+                         analyze: (String) async throws -> Metrics) async throws {
         let rev = (c.bRevision ?? 0) + 1
         let file = try keep(render: render, as: "B-r\(rev)", in: c.id)
         let metrics: Metrics
-        do { metrics = try await analyze(file) } catch {
+        // the player must be able to decode it too, before it replaces the B that plays (#32)
+        do { try decode(file); metrics = try await analyze(file) } catch {
             try? FileManager.default.removeItem(atPath: file)
             throw error
         }
@@ -479,9 +481,15 @@ public struct RenderPreview: Equatable {
             from = c.from
             to = c.to
         } else if typedFrom.trimmingCharacters(in: .whitespaces).isEmpty && typedTo.trimmingCharacters(in: .whitespaces).isEmpty {
-            problems.append(RangeOptions.markers(summary).isEmpty && summary["locators"] == nil
-                ? "No range is available: set the locators or cycle markers in Cubase, select parts, or type From and To."
-                : "Choose a range or type From and To.")
+            let loc = summary["locators"] as? JSON
+            if let l = loc, let a = l["left"] as? String, a == l["right"] as? String, RangeOptions.markers(summary).isEmpty {
+                // locators that span nothing are not offered: say why, not "set the locators" (#39)
+                problems.append("Both locators are at \(a), so they span nothing: move the right locator in Cubase, select parts, or type From and To.")
+            } else {
+                problems.append(RangeOptions.markers(summary).isEmpty && loc == nil
+                    ? "No range is available: set the locators or cycle markers in Cubase, select parts, or type From and To."
+                    : "Choose a range or type From and To.")
+            }
         } else {
             switch RangeOptions.resolve(typedFrom, summary: summary) {
             case let .success(p): from = p

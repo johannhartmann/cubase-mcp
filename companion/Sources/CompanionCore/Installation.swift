@@ -166,8 +166,17 @@ public struct Installation {
         if fm.fileExists(atPath: previousBridge.path) && !fm.isExecutableFile(atPath: previousBridge.path) {
             throw RollbackError.invalid("the kept bridge is not executable")
         }
+        if fm.fileExists(atPath: userBridge.path) && !fm.fileExists(atPath: previousBridge.path) {
+            // the current bridge would move away and none would take its place (#37)
+            throw RollbackError.invalid("the kept version has no stdio bridge, so rolling back would leave none; install that version again instead")
+        }
         let swapApp = fm.fileExists(atPath: previousApp.path)
         if swapApp && Self.bundleVersion(previousApp) == nil { throw RollbackError.invalid("the kept companion has no readable version") }
+        let bundle = "Contents/Resources/cubase-mcp.mcpb"
+        if swapApp && fm.fileExists(atPath: userApp.appendingPathComponent(bundle).path)
+            && ((try? fm.attributesOfItem(atPath: previousApp.appendingPathComponent(bundle).path)[.size] as? Int) ?? 0) == 0 {
+            throw RollbackError.invalid("the kept companion has no MCP bundle (cubase-mcp.mcpb)")
+        }
         if !swapApp && isNewer(Self.companionNeedsExtension, than: to) {
             throw RollbackError.invalid("this companion needs extension \(Self.companionNeedsExtension) or later, the kept one is \(to)")
         }
