@@ -16,7 +16,17 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
 3. Add a section `## [x.y.z] - date` to `CHANGELOG.md`; it becomes the release notes, followed by
    [release-install.md](release-install.md).
 4. Regenerate `docs/tools.md` if tools changed (see the README).
-5. Commit, then tag and push:
+5. Before the first signed release, and when packaging changed: run the workflow by hand (Actions > Release > Run
+   workflow, or `gh workflow run release.yml`). It builds, signs and notarizes exactly as a release would but
+   publishes nothing; its artifact `trial-release` holds the files. On a Mac without Cubase MCP (a clean macOS user
+   account will do), download `CubaseMCP-macos-arm64.pkg` from it with a browser and check:
+   - `spctl --assess --type install -vv CubaseMCP-macos-arm64.pkg` says `accepted`, `source=Notarized Developer ID`
+   - double-click installs it without a Gatekeeper warning
+   - Cubase lists and activates **Cubase MCP**, and a client gets an answer:
+     `claude mcp add --transport http cubase-mcp http://127.0.0.1:7720/mcp`, then ask for the project overview
+   - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
+     shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
+6. Commit, then tag and push:
 
    ```bash
    git tag -a vx.y.z -m "Cubase MCP x.y.z"
@@ -29,8 +39,9 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
 The workflow checks that the tag matches the version and that the changelog has the section (a mismatch stops it
 before anything is published), builds, runs the tests (`scripts/ci_tests.sh`), packages
 (`scripts/package_release.sh`), checks the files (`scripts/verify_release.sh`: checksums, zip contents, signatures,
-versions of bundle, bridge, `.mcpb` and `server.json`, the `.mcpb` checksum in `server.json`) and creates the GitHub
-release.
+versions of bundle, bridge, `.mcpb` and `server.json`, the `.mcpb` checksum in `server.json`; in the `.pkg` no
+relocated bundle, no version check so an older release installs over a newer one, the `postinstall`) and creates the
+GitHub release.
 
 - **With the signing secrets** (below) the files are signed and notarized; a rejected notarization stops the
   release. After the GitHub release exists, the job `mcp-registry` downloads the published `.mcpb`, compares it
@@ -53,7 +64,7 @@ signed build).
 | `install.sh` | copy of `packaging/install.sh` | `curl … | bash` (always the latest release) |
 | `cubase-mcp.mcpb` | `packaging/mcpb/manifest.json.in` + bridge | Claude Desktop and other MCPB clients |
 | `server.json` | `packaging/server.json.in` + the `.mcpb` checksum | MCP Registry |
-| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate | installs for all users in `/Library` |
+| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`; its `postinstall` (`packaging/pkg-scripts`) moves a per-user installation of the installing user to the Trash |
 | `SHA256SUMS` | | `install.sh` verifies the zip against it |
 
 The asset names carry no version, so `releases/latest/download/<name>` always points at the newest release.

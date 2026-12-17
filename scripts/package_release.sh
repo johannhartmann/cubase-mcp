@@ -165,8 +165,9 @@ fi
 # zip for install.sh and manual installs
 (cd "$STAGE/zip" && ditto -c -k --norsrc --noextattr --noqtn . "$DIST/CubaseMCP-macos-arm64.zip")
 
-# installer package (Developer ID Installer only: an unsigned package is blocked by Gatekeeper)
-if [ -n "${INSTALLER_IDENTITY:-}" ]; then
+# installer package (Developer ID Installer only: an unsigned package is blocked by Gatekeeper; UNSIGNED_PKG=1 builds
+# one anyway, for the tests of its layout and install scripts, never for a release)
+if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
     mkdir -p "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin"
     ditto "$STAGE/zip/CubaseMCP.vst3" "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
     ditto "$STAGE/zip/cubase-mcp-stdio" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
@@ -175,8 +176,21 @@ if [ -n "${INSTALLER_IDENTITY:-}" ]; then
         mkdir -p "$STAGE/pkgroot/Applications"
         ditto "$STAGE/zip/Cubase MCP.app" "$STAGE/pkgroot/Applications/Cubase MCP.app"
     fi
-    pkgbuild --root "$STAGE/pkgroot" --identifier io.github.johannhartmann.cubase-mcp --version "$VERSION" \
-        --install-location / --sign "$INSTALLER_IDENTITY" --timestamp "$DIST/CubaseMCP-macos-arm64.pkg"
+    # the bundles go exactly where the package says (not "relocated" to a copy elsewhere, such as the companion in
+    # ~/Applications or a build folder) and an older version can be installed over a newer one (rollback)
+    pkgbuild --analyze --root "$STAGE/pkgroot" "$STAGE/components.plist" >/dev/null
+    n="$(plutil -convert json -o - "$STAGE/components.plist" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+    for ((i = 0; i < n; i++)); do
+        plutil -replace "$i.BundleIsRelocatable" -bool NO "$STAGE/components.plist"
+        plutil -replace "$i.BundleIsVersionChecked" -bool NO "$STAGE/components.plist"
+        plutil -replace "$i.BundleOverwriteAction" -string upgrade "$STAGE/components.plist"
+    done
+    # postinstall: per-user copies from install.sh go to the user's Trash (no extension loaded twice)
+    sign=()
+    [ -n "${INSTALLER_IDENTITY:-}" ] && sign=(--sign "$INSTALLER_IDENTITY" --timestamp)
+    pkgbuild --root "$STAGE/pkgroot" --component-plist "$STAGE/components.plist" --scripts "$ROOT/packaging/pkg-scripts" \
+        --identifier io.github.johannhartmann.cubase-mcp --version "$VERSION" \
+        --install-location / ${sign[@]+"${sign[@]}"} "$DIST/CubaseMCP-macos-arm64.pkg"
     if [ "$NOTARIZED" = 1 ]; then
         notarize "$DIST/CubaseMCP-macos-arm64.pkg"
         xcrun stapler staple "$DIST/CubaseMCP-macos-arm64.pkg"

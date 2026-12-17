@@ -13,6 +13,14 @@ checkout: README, Quick start).
 - Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
   VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;
   `verify_release.sh` fails on a missing or empty text (issue #45).
+- The signed `.pkg` (#3) replaces a per-user installation: its `postinstall` moves that user's extension and
+  companion to the Trash (no extension loaded twice) and links the per-user bridge path to the installed bridge, so
+  client configurations keep working. Its bundles are no longer relocatable (the Installer could update a copy in
+  `~/Applications` or a build folder instead of `/Applications`) and not version-checked, so an earlier release's
+  `.pkg` rolls back. The extension now has a bundle identifier (`io.github.johannhartmann.cubase-mcp.extension`).
+  `verify_release.sh` checks all of this; CI builds an unsigned `.pkg` to test it and checks that packaging stops
+  without notarization credentials when notarization is required. The install notes and `docs/release.md` describe
+  both installations, uninstalling and rolling back the `.pkg`, and the trial run on a clean Mac.
 - Rollback, in the companion and in `install.sh`, swaps extension, bridge and companion with its MCP bundle as one
   set, undoes completed moves when a later one fails, and otherwise reports exactly what is installed and how to
   recover; an upgrade keeps the previous companion for that (issue #37).

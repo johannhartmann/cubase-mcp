@@ -172,9 +172,19 @@ The installer checks the archive against `SHA256SUMS` and installs for the curre
 - the license texts (the project's and those of JSON for Modern C++ and the VST 3 SDK) to
   `~/Library/Application Support/cubase-mcp/licenses/`
 
-The signed `.pkg`, when a release has one, installs for all users instead: the extension to
-`/Library/Audio/Plug-Ins/VST3/`, the bridge and the license texts to `/Library/Application Support/cubase-mcp/`, the
-companion to `/Applications/`. The companion finds the bridge of either installation.
+The signed `.pkg`, when a release has one, installs for all users instead (double-click it; macOS asks for an
+administrator): the extension to `/Library/Audio/Plug-Ins/VST3/`, the bridge and the license texts to
+`/Library/Application Support/cubase-mcp/`, the companion to `/Applications/`. The companion finds the bridge of
+either installation. Installed over a per-user installation, it moves that user's extension and companion to the
+Trash (Cubase would otherwise load the extension twice) and turns
+`~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into a link to the installed bridge, so clients
+configured with either path keep working; settings stay. To go back to an earlier version, install that release's
+`.pkg`. To uninstall it (needs an administrator):
+
+```bash
+sudo rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Library/Application Support/cubase-mcp" "/Applications/Cubase MCP.app"
+sudo pkgutil --forget io.github.johannhartmann.cubase-mcp
+```
 
 It replaces nothing while Cubase runs (quit Cubase first), and refuses when the `.pkg` already installed Cubase MCP
 for all users. The version it replaces (extension, bridge, and the companion with its MCP bundle) is kept for

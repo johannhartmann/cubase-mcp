@@ -1,0 +1,77 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+#
+# Runs after the .pkg has installed Cubase MCP for all users (issue #3). A copy that install.sh put in the home folder
+# of the user who runs the installer would load the same extension twice, so it goes to that user's Trash:
+#   ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 (and FlowMCPBridge.vst3 from versions before 0.6.0)
+#   ~/Applications/Cubase MCP.app (the menu bar companion; the .pkg installs it to /Applications)
+#   ~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio: replaced by a link to the installed bridge, so MCP
+#     clients configured with that path keep working.
+# Settings (access.json), comparisons and the versions install.sh kept for --rollback stay where they are.
+# Never fails the installation: what it cannot move is reported in the install log.
+#
+# For tests/installer_test.sh: CUBASE_MCP_PKG_HOME (the user's home folder, otherwise the console user's) and
+# CUBASE_MCP_PKG_ROOT (where the package installed, otherwise $3, the target volume).
+set -u
+
+ROOT="${CUBASE_MCP_PKG_ROOT:-${3:-/}}"
+ROOT="${ROOT%/}"
+SYSTEM_BRIDGE="$ROOT/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
+APP_ID="io.github.johannhartmann.cubase-mcp.companion"
+
+say() { printf 'cubase-mcp postinstall: %s\n' "$*"; }
+
+if [ -n "${CUBASE_MCP_PKG_HOME:-}" ]; then
+    HOME_DIR="$CUBASE_MCP_PKG_HOME"
+    USER_NAME="$(id -un)"
+else
+    USER_NAME="$(/usr/bin/stat -f%Su /dev/console 2>/dev/null || true)"
+    case "$USER_NAME" in "" | root | loginwindow | _mbsetupuser)
+        say "no user logged in at the console: per-user copies (install.sh) are left as they are"
+        exit 0 ;;
+    esac
+    HOME_DIR="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    [ -d "$HOME_DIR" ] || { say "no home folder for $USER_NAME"; exit 0; }
+fi
+
+as_user() { # run as the user who owns the home folder (the installer runs this script as root)
+    if [ "$(id -un)" = "$USER_NAME" ]; then "$@"; else /usr/bin/sudo -u "$USER_NAME" "$@"; fi
+}
+
+trash() { # into the user's Trash, never deleted
+    local target="$1" name dest
+    name="$(basename "$target")"
+    dest="$HOME_DIR/.Trash/$name"
+    [ -e "$dest" ] && dest="$HOME_DIR/.Trash/$name $(date +%Y%m%d-%H%M%S)"
+    as_user mkdir -p "$HOME_DIR/.Trash" && as_user mv "$target" "$dest" && say "moved $target to the Trash"
+}
+
+for f in CubaseMCP.vst3 FlowMCPBridge.vst3; do
+    p="$HOME_DIR/Library/Audio/Plug-Ins/VST3/$f"
+    [ -e "$p" ] && { trash "$p" || say "could not move $p: remove it, or Cubase loads two copies"; }
+done
+
+APP="$HOME_DIR/Applications/Cubase MCP.app"
+if [ -e "$APP" ]; then
+    was_running=0
+    if [ -z "${CUBASE_MCP_PKG_HOME:-}" ] && /usr/bin/pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1; then
+        was_running=1
+        uid="$(id -u "$USER_NAME")"
+        /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$USER_NAME" /usr/bin/osascript \
+            -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    trash "$APP" || say "could not move $APP"
+    if [ "$was_running" = 1 ] && [ -d "$ROOT/Applications/Cubase MCP.app" ]; then
+        /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$USER_NAME" /usr/bin/open "$ROOT/Applications/Cubase MCP.app" || true
+    fi
+fi
+
+BRIDGE="$HOME_DIR/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
+if [ -e "$BRIDGE" ] && [ ! -L "$BRIDGE" ] && [ -x "$SYSTEM_BRIDGE" ]; then
+    if trash "$BRIDGE"; then
+        as_user ln -s "$SYSTEM_BRIDGE" "$BRIDGE" && say "$BRIDGE now links to $SYSTEM_BRIDGE"
+    fi
+fi
+exit 0

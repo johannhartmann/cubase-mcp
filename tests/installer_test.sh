@@ -129,6 +129,33 @@ INSTALL --from "$T/broken.zip" >"$T/out" 2>&1
 check "a broken archive is refused" grep -q "does not contain" "$T/out"
 check "... and changes nothing" versions_are 9.9.9 9.9.9
 
+# the .pkg after a per-user installation (#3): its postinstall moves the per-user copies to the Trash (no extension
+# loaded twice), links the per-user bridge to the installed one (client configurations keep working) and keeps the
+# settings. The script from the .pkg when there is one (signed, or UNSIGNED_PKG=1), otherwise the source.
+POST="$ROOT/packaging/pkg-scripts/postinstall"
+if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
+    pkgutil --expand "$DIST/CubaseMCP-macos-arm64.pkg" "$T/pkgx" >/dev/null 2>&1
+    POST="$(find "$T/pkgx" -path '*Scripts/postinstall' | head -1)"
+fi
+H3="$T/home3"
+mkdir -p "$H3/.Trash"
+HOME="$H3" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" >/dev/null 2>&1
+mkdir -p "$H3/Library/Audio/Plug-Ins/VST3/FlowMCPBridge.vst3"
+echo '{}' >"$H3/Library/Application Support/cubase-mcp/access.json"
+SYS="$T/sysroot"
+mkdir -p "$SYS/Library/Application Support/cubase-mcp/bin"
+cp "$T/rel/cubase-mcp-stdio" "$SYS/Library/Application Support/cubase-mcp/bin/"
+CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" bash "$POST" >"$T/out" 2>&1
+check "pkg postinstall succeeds" test $? -eq 0
+check "... the per-user extension (and the old FlowMCPBridge) are in the Trash" bash -c "test ! -e '$H3/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3' && test ! -e '$H3/Library/Audio/Plug-Ins/VST3/FlowMCPBridge.vst3' && test -d '$H3/.Trash/CubaseMCP.vst3' && test -d '$H3/.Trash/FlowMCPBridge.vst3'"
+if [ -d "$T/rel/Cubase MCP.app" ]; then
+    check "... the per-user companion is in the Trash" bash -c "test ! -e '$H3/Applications/Cubase MCP.app' && test -d '$H3/.Trash/Cubase MCP.app'"
+fi
+check "... the per-user bridge path links to the installed bridge and runs" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && test \"\$('$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' --version)\" = '$VERSION'"
+check "... settings are kept" test -f "$H3/Library/Application Support/cubase-mcp/access.json"
+CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" bash "$POST" >"$T/out" 2>&1
+check "pkg postinstall a second time (reinstall) changes nothing and succeeds" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && ! grep -q 'moved' '$T/out'"
+
 check "uninstall" INSTALL --uninstall
 check "nothing left in place (extension, bridge, companion, kept version, licenses)" bash -c "test ! -e '$VST3' && test ! -e '$BRIDGE' && test ! -e '$APP' && test ! -e '$PREV/CubaseMCP.vst3' && test ! -e '$PREV/Cubase MCP.app' && test ! -e '$LIC'"
 

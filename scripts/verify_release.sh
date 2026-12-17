@@ -10,6 +10,8 @@
 #
 #   scripts/verify_release.sh [dist-dir] [--signed]
 #
+# The .pkg must install exactly where it says (no relocation), allow an older version over a newer one (rollback) and
+# carry the postinstall script that moves per-user copies aside.
 # --signed also requires Developer ID signatures, a stapled notarization ticket on the extension, a Gatekeeper
 # assessment that accepts it, and a signed, notarized .pkg. Exits non-zero on the first failed check.
 set -euo pipefail
@@ -29,7 +31,7 @@ ok() { echo "ok    $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS + 1)); }
 check() { # check "label" command...  (the command's output is shown when it fails)
     local label="$1" out; shift
-    if out="$("$@" 2>&1)"; then ok "$label"; else fail "$label"; [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      /' | tail -20; fi
+    if out="$("$@" 2>&1)"; then ok "$label"; else fail "$label"; [ -z "$out" ] || printf '%s\n' "$out" | sed 's/^/      /' | tail -20; fi
 }
 
 echo "Verifying $DIST for version $VERSION"
@@ -146,6 +148,25 @@ if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
         if [ -d "$PAYLOAD/Applications/Cubase MCP.app" ]; then
             texts "pkg: companion" "$PAYLOAD/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
         fi
+        INFO="$(find "$WORK/pkg" -name PackageInfo | head -1)"
+        # installed where the package says (a relocatable bundle would update a copy elsewhere, e.g. ~/Applications);
+        # an older version installs over a newer one (rollback with the earlier release's .pkg)
+        pkginfo() { python3 - "$INFO" "$1" <<'PY'
+import sys, xml.etree.ElementTree as ET
+r = ET.parse(sys.argv[1]).getroot()
+what = sys.argv[2]
+if what == "relocate":
+    sys.exit(1 if r.findall("relocate/bundle") else 0)
+if what == "version":
+    sys.exit(1 if r.findall("bundle-version/bundle") else 0)
+if what == "ids":
+    sys.exit(1 if any(not b.get("id") for b in r.findall("bundle")) else 0)
+PY
+        }
+        check "pkg: no bundle is relocated" pkginfo relocate
+        check "pkg: no bundle version check (rollback)" pkginfo version
+        check "pkg: every bundle has an identifier" pkginfo ids
+        check "pkg: postinstall moves per-user copies aside" test -x "$(find "$WORK/pkg" -path '*Scripts/postinstall' | head -1)"
     else
         fail "pkg: payload could not be expanded"
     fi

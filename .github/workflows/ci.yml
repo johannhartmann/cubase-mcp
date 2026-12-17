@@ -58,8 +58,16 @@ jobs:
           done
           tail -60 test-results/testhost.log || true
 
-      - name: Package (ad-hoc signed)
-        run: scripts/package_release.sh build
+      - name: A release that is not notarized is never packaged
+        run: |
+          # the release workflow sets REQUIRE_NOTARIZATION=1 with a certificate: missing credentials stop packaging
+          if REQUIRE_NOTARIZATION=1 CODESIGN_IDENTITY=x INSTALLER_IDENTITY=y scripts/package_release.sh build 2>err.txt; then
+            echo "package_release.sh packaged without notarization credentials"; exit 1
+          fi
+          grep -q "REQUIRE_NOTARIZATION: no notarization credentials" err.txt && test ! -e dist/SHA256SUMS
+
+      - name: Package (ad-hoc signed; an unsigned .pkg to test its layout and install scripts)
+        run: UNSIGNED_PKG=1 scripts/package_release.sh build
 
       - name: Verify release files
         run: scripts/verify_release.sh dist | tee -a test-results/verify_release.log

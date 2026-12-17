@@ -84,6 +84,11 @@ if [ "$UNINSTALL" = 1 ]; then
     for f in CubaseMCP.vst3 cubase-mcp-stdio "Cubase MCP.app"; do [ -e "$PREV_DIR/$f" ] && trash "$PREV_DIR/$f"; done
     [ -e "$LICENSE_DIR" ] && trash "$LICENSE_DIR"
     rmdir "$PREV_DIR" "$BIN_DIR" 2>/dev/null || true
+    if [ -e "$SYSTEM_VST3" ]; then
+        say "Cubase MCP is also installed for all users (the .pkg); removing that copy needs an administrator:"
+        say "  sudo rm -rf \"$SYSTEM_VST3\" \"/Library/Application Support/cubase-mcp\" \"/Applications/Cubase MCP.app\""
+        say "  sudo pkgutil --forget io.github.johannhartmann.cubase-mcp"
+    fi
     say "Your settings (access.json) and comparisons stay in $SUPPORT_DIR."
     say "Cubase MCP is uninstalled. Remove it from your MCP clients too, for example: claude mcp remove cubase-mcp"
     cubase_running && say "Cubase is running: it unloads the extension at its next start."
