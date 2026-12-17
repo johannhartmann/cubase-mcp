@@ -268,7 +268,10 @@ checkout: README, Quick start).
   redistributable fixtures (drum break, bass dropout, arpeggio, dense bar, eight-note melody with a pickup,
   gain-only and A/A controls, silence) and scores delivery, perception, transcription (stated tolerances), A/A
   false preferences, abstention and unintended changes separately. It also records a helper-only baseline. The
-  scoring tests run in CI. The live Codex runner stays opt-in and is still to come, with #72 (issue #80).
+  scoring tests run in CI. The live runner is opt-in. It gives each run a folder with only the clip, hashes the answer file
+  before scoring it, scores it under the run's real condition and stops at a budget. It drives `codex exec`, or
+  any command in `CUBASE_MCP_EVAL_AGENT`; CI tests it with a stand-in agent. Real Codex runs wait on #72
+  (issue #80).
 - `.agents/skills/cubase-listening`: the shared listening workflow for Codex skills. It explains what counts as
   evidence (an audio block, never a path or summary), setup and a smoke test, a compact listening record, and
   sources and limits. Its helper `scripts/listen.py` uses the Python standard library only and gives note onsets,

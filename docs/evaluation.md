@@ -124,9 +124,18 @@ conditions:
 - both
 - helper-assisted
 
-Each case runs in a disposable Cubase project. The Codex driver is not written yet; it builds on the delivery
-check of issue #72. Until then, the live runner only lists what it would run. CI runs the fixture and scoring
-tests in `tests/listening_eval_test.py`. Those tests use no model.
+Each run gets a fresh folder that holds only the clip, never its key. In the measurements condition it holds no
+audio at all, and the prompt carries the helper's measurements instead. The agent writes `answer.json` there. The
+runner hashes that file before it scores it, and scores it under the condition the run really had, whatever the
+agent claims. Runs stop at the budget (`--budget-usd`, priced by `CUBASE_MCP_EVAL_USD_PER_RUN`); the skipped
+runs are listed in the report. The agent is `codex exec` by default. `CUBASE_MCP_EVAL_AGENT` takes any other
+command as a JSON list with `{dir}` and `{prompt}`. `--only`, `--conditions` and `--out` narrow a run and keep
+the report.
+
+CI runs the fixture and scoring tests in `tests/listening_eval_test.py`, with no model. They also drive the live
+runner with a stand-in agent that uses the helper: every case under each condition, scoring against the hidden
+key, no audio in the measurements condition, the budget stop, and opt-in only. Real Codex runs still wait on
+issue #72.
 
 ## Time mapping (issue #78)
 

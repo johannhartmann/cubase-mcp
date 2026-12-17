@@ -5,11 +5,13 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import listening_eval as le  # noqa: E402
+EVAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "listening_eval.py")
 
 failures = 0
 
@@ -121,6 +123,36 @@ try:
            str(set(os.listdir(skills_dir)) - {c["skill"] for c in cases["cases"]}))
     report(all("answer" not in json.dumps(c["prompt"]).lower() and "pitch" not in c["prompt"].lower() for c in cases["cases"]),
            "case prompts carry no answer key")
+    # live runner with a stand-in agent: it hears the clip only when it is there, and writes answer.json
+    fake = os.path.join(tmp, "fake_agent.py")
+    open(fake, "w").write(
+        "import json, os, subprocess, sys\n"
+        "d = sys.argv[1]; clip = os.path.join(d, 'clip.wav'); heard = os.path.exists(clip)\n"
+        "j = json.loads(subprocess.run([sys.executable, '-I', sys.argv[2], 'notes', clip], capture_output=True, text=True).stdout or '{}') if heard else {}\n"
+        "notes = [{'t': n['onset_s'], 'len': n['release_s'] - n['onset_s'], 'pitch': n['midi_candidates'][0]['midi']} for n in j.get('notes', []) if n.get('midi_candidates')]\n"
+        "json.dump({'condition': 'x', 'audio_received': heard, 'role': 'melody', 'notes': notes}, open(os.path.join(d, 'answer.json'), 'w'))\n")
+    env = dict(os.environ, CUBASE_MCP_EVAL_LIVE="1",
+               CUBASE_MCP_EVAL_AGENT=json.dumps([sys.executable, "-I", fake, "{dir}", le.HELPER]))
+    rep_path = os.path.join(tmp, "live.json")
+    r = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody,listen-silence",
+                        "--conditions", "audio,measurements", "--out", rep_path], env=env, capture_output=True, text=True, timeout=900)
+    live_rep = json.load(open(rep_path)) if os.path.exists(rep_path) else {}
+    runs = {(x["case"], x["condition"]): x for x in live_rep.get("results", [])}
+    report(r.returncode == 0 and len(runs) == 4, "live runner: each case under each condition", r.stderr[-400:])
+    mel = runs.get(("listen-melody", "audio"), {}).get("score", {})
+    report(json.dumps(mel).find('"f1": 1.0') >= 0 or (mel.get("transcription", {}) or {}).get("f1", 0) >= 0.9,
+           "live runner: the frozen answer is scored against the hidden key", json.dumps(mel)[:300])
+    meas = runs.get(("listen-melody", "measurements"), {})
+    report(meas.get("score", {}).get("delivery") == "measurements only" and len(meas.get("answer_sha256", "")) == 16,
+           "live runner: no audio in the measurements condition, answer hashed", json.dumps(meas)[:300])
+    env2 = dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="1")
+    r2 = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody", "--budget-usd", "2"], env=env2,
+                        capture_output=True, text=True, timeout=900)
+    b = json.loads(r2.stdout) if r2.returncode == 0 else {}
+    report(b.get("runs") == 2 and len(b.get("skipped_for_budget", [])) == 2, "live runner: stops at the budget", r2.stdout[-300:])
+    r3 = subprocess.run([sys.executable, EVAL, "live"], env={k: v for k, v in env.items() if k != "CUBASE_MCP_EVAL_LIVE"},
+                        capture_output=True, text=True, timeout=60)
+    report(r3.returncode == 2, "live runner: opt-in only")
 finally:
     shutil.rmtree(tmp)
 print(f"{failures} failure(s)")

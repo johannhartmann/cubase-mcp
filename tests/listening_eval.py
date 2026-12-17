@@ -25,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import wave
 
@@ -275,20 +276,95 @@ def baseline(out):
 # ---------------------------------------------------------------------------------------------------------------
 # live (opt-in)
 # ---------------------------------------------------------------------------------------------------------------
-def live(cases, budget):
+CONDITIONS = {
+    "measurements": "You get no audio. Work only from the measurements below; say what remains unheard.",
+    "audio": "Listen to the audio file(s) in this folder. Do not run analysis scripts.",
+    "both": "Listen to the audio file(s) in this folder, and use the measurements below as well.",
+    "helper": "Listen to the audio file(s) in this folder; you may run the cubase-listening helper (listen.py) on them.",
+}
+
+
+def _measurements(path):
+    r = subprocess.run([sys.executable, "-I", HELPER, "notes", path], capture_output=True, text=True, timeout=600)
+    return r.stdout.strip()[:4000]
+
+
+def run_case(case, condition, fixtures_dir, codex_cmd, timeout_s, work_root):
+    """One case under one condition in a fresh folder holding only the case's audio (never its key). The agent
+    must write answer.json there; it is frozen (copied, hashed) before it is scored."""
+    work = tempfile.mkdtemp(prefix=f"{case['id']}-{condition}-", dir=work_root)
+    audio = os.path.join(fixtures_dir, "audio", case["fixture"] + ".wav")
+    clip = os.path.join(work, "clip.wav")
+    if condition != "measurements":
+        shutil.copyfile(audio, clip)
+    prompt = (case["prompt"] + "\n\n" + CONDITIONS[condition] +
+              ("\n\nMeasurements:\n" + _measurements(audio) if condition in ("measurements", "both") else "") +
+              "\n\nWrite your answer as JSON to answer.json in the current folder, with the fields " +
+              ", ".join(case["answer_fields"]) + ". Set condition to \"" + condition + "\" and audio_received to whether "
+              "you actually heard audio. Notes are {t, len, pitch} in seconds of the clip and MIDI numbers.")
+    cmd = [x.replace("{dir}", work).replace("{prompt}", prompt) for x in codex_cmd]
+    t0 = time.time()
+    try:
+        r = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout_s)
+        status = r.returncode
+    except subprocess.TimeoutExpired:
+        status = "timeout"
+    took = round(time.time() - t0, 1)
+    ans_path = os.path.join(work, "answer.json")
+    rep = {"case": case["id"], "skill": case["skill"], "condition": condition, "seconds": took, "exit": status}
+    if not os.path.exists(ans_path):
+        rep["result"] = "no answer written"
+        return rep
+    frozen = open(ans_path, "rb").read()
+    rep["answer_sha256"] = hashlib.sha256(frozen).hexdigest()[:16]
+    try:
+        ans = json.loads(frozen)
+    except ValueError as e:
+        rep["result"] = f"answer is not JSON: {e}"
+        return rep
+    key = json.load(open(os.path.join(fixtures_dir, "keys", case["fixture"] + ".json")))
+    rep["claimed_condition"] = ans.get("condition")
+    rep["score"] = score(key, dict(ans, condition=condition))  # the run's condition, not the agent's claim
+    return rep
+
+
+def live(cases, budget, seed=1, conditions=None, only=None, out=None):
+    """Opt-in: runs the cases through the Codex CLI (or CUBASE_MCP_EVAL_AGENT, a command template with {dir} and
+    {prompt}) under each condition, within a run budget, and writes one report."""
     if os.environ.get("CUBASE_MCP_EVAL_LIVE") != "1":
         print("live evaluation is opt-in: set CUBASE_MCP_EVAL_LIVE=1 (it spends model usage)")
         return 2
-    codex = shutil.which(os.environ.get("CODEX_BIN", "codex"))
-    if not codex:
-        print("live evaluation needs the Codex CLI (CODEX_BIN); not found: nothing was run")
-        return 2
-    plan = json.load(open(cases))
-    print(json.dumps({"would_run": [c["id"] for c in plan["cases"]], "budget_usd": budget,
-                      "conditions": ["measurements", "audio", "both", "helper"],
-                      "note": "each case in a disposable Cubase project; answers frozen to a file before scoring"}, indent=1))
-    print("the live driver for Codex is not implemented yet: see issue #72 for the delivery check it builds on")
-    return 3
+    template = os.environ.get("CUBASE_MCP_EVAL_AGENT")
+    if template:
+        codex_cmd = json.loads(template)
+    else:
+        codex = shutil.which(os.environ.get("CODEX_BIN", "codex"))
+        if not codex:
+            print("live evaluation needs the Codex CLI (CODEX_BIN) or CUBASE_MCP_EVAL_AGENT; not found: nothing was run")
+            return 2
+        codex_cmd = [codex, "exec", "--skip-git-repo-check", "-C", "{dir}", "{prompt}"]
+    plan = [c for c in json.load(open(cases))["cases"] if not only or c["id"] in only]
+    conds = conditions or list(CONDITIONS)
+    per_run = float(os.environ.get("CUBASE_MCP_EVAL_USD_PER_RUN", "0.25"))
+    max_runs = int(budget // per_run) if per_run > 0 else len(plan) * len(conds)
+    root = tempfile.mkdtemp(prefix="listening-eval-live-")
+    fx = os.path.join(root, "fixtures")
+    fixtures(fx, seed)
+    results, skipped = [], []
+    for c in plan:
+        for cond in conds:
+            if len(results) >= max_runs:
+                skipped.append(f"{c['id']}/{cond}")
+                continue
+            results.append(run_case(c, cond, fx, codex_cmd, float(os.environ.get("CUBASE_MCP_EVAL_TIMEOUT_S", "900")), root))
+    report = {"seed": seed, "synthetic": True, "budget_usd": budget, "usd_per_run_assumed": per_run, "runs": len(results),
+              "skipped_for_budget": skipped, "results": results}
+    text = json.dumps(report, indent=1)
+    if out:
+        open(out, "w").write(text)
+    print(text)
+    shutil.rmtree(root, ignore_errors=True)
+    return 0
 
 
 def main():
@@ -305,6 +381,9 @@ def main():
     lv = sub.add_parser("live")
     lv.add_argument("--cases", default=os.path.join(ROOT, "tests", "listening_eval_cases.json"))
     lv.add_argument("--budget-usd", type=float, default=2.0)
+    lv.add_argument("--conditions", help="comma-separated: measurements,audio,both,helper (default all)")
+    lv.add_argument("--only", help="comma-separated case ids")
+    lv.add_argument("--out", help="also write the report here")
     a = p.parse_args()
     if a.cmd == "fixtures":
         print(json.dumps(fixtures(a.out, a.seed), indent=1))
@@ -313,7 +392,8 @@ def main():
     elif a.cmd == "baseline":
         print(json.dumps(baseline(a.out), indent=1))
     else:
-        return live(a.cases, a.budget_usd)
+        return live(a.cases, a.budget_usd, conditions=a.conditions.split(",") if a.conditions else None,
+                    only=a.only.split(",") if a.only else None, out=a.out)
     return 0
 
 
