@@ -1980,10 +1980,25 @@ def main():
         report(c.get("verified") and c["active_chain"] == ch and c["arranger_mode"] is True and
                c.get("recovery", {}).get("after_undo", [{}])[0].get("arguments") == {"arranger_mode": before[1]},
                "write_arranger_chain switches the active chain and arranger mode (recovery restores the mode)", json.dumps(c)[:260])
+        cur74 = tool("get_events", {"types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("cursor")
         r = tool("export_mix", {"arranger_chain": ""})
+        ev74 = tool("get_events", {"cursor": cur74, "types": ["render.finished"]}, client="cubase-mcp live test (watching)").get("events", [])
+        report(len(ev74) == 1 and ev74[0].get("file") == r.get("file") and os.path.exists(ev74[0].get("file", "")),
+               "render.finished names the chain file that stays, not the deleted linear render (#74)", json.dumps(ev74)[:200])
         tl = [(x["name"], x["pass"]) for x in r.get("timeline", [])]
         report(tl == [(V, 1), (C, 1), (C, 2)] and abs(r["length_s"] - r["timeline"][-1]["to_s"]) < 0.01 and os.path.exists(r["file"]),
                "export_mix arranger_chain renders the chain in play order with repeats", json.dumps(r)[:240])
+        # issue #74: the chain file has its own revision and record, so it previews in the open project; the second C
+        # (pass 2) is addressable on its own and maps to C's project seconds again
+        tlx = r.get("timeline", [])
+        report(r.get("revision", "").startswith("rv_") and [x.get("occurrence") for x in tlx] == [1, 1, 2] and
+               [x.get("segment") for x in tlx] == [1, 2, 3] and tlx[1]["source_from_s"] == tlx[2]["source_from_s"] and
+               os.path.exists(r["file"] + ".json"), "export_mix arranger_chain: revision, record and segments with occurrences (#74)", json.dumps(tlx)[:240])
+        pv = tool("preview_audio", {"file": r["file"], "revision": r.get("revision"), "kind": "audio", "segment": 3, "length_s": 1, "media": True})
+        segs = pv.get("excerpt", {}).get("segments", [])
+        report(pv.get("media", {}).get("sent") is True and pv.get("media", {}).get("type") == "audio" and segs and segs[0]["segment"] == 3 and
+               segs[0]["occurrence"] == 2 and abs(segs[0]["project_from_s"] - tlx[2]["source_from_s"]) < 0.01,
+               "preview_audio plays the second occurrence of a chain render in the open project (#74)", json.dumps(pv)[:300])
         e = tool("write_arranger_chain", {"chain": ch + "2", "copy_from": ch})
         steps += e["undo_steps"]
         f = tool("write_arranger_chain", {"chain": ch + "2", "rename": ch + "3"})

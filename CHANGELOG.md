@@ -233,6 +233,17 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `audition_takes` prepare takes `anonymous: true` (blind): the answer names takes only by number and letter,
+  with no file, revision, gain or metrics, and status, votes and errors stay as quiet until the musician's pick.
+  `preview_audio` with `audition` and `take` (number or letter) plays a take as the musician hears it: the render
+  is pinned at prepare and the matched gain is applied once before encoding (none with `level_match: false`). A
+  take re-rendered at the same path is refused, naming only its letter (issue #76).
+- `export_mix` with `arranger_chain` gives the chain file its own revision and record (project, tracks, sample
+  rate, segments), so `preview_audio` takes it in the open project. Each segment of the timeline names its chain
+  entry, section, occurrence (the second A of A-B-A), pass, whether it is cut short, and the project seconds it
+  plays. `preview_audio` takes `segment` (offset and bars count inside it); an excerpt across a jump lists each
+  side with its own project seconds, and project time is never shown running on across a jump. The montage
+  still uses hard cuts (issue #74).
 - `audition_takes` binds a take to its proposal too (`proposal_revision` with `candidate`), hidden while blind; the
   chosen candidate's result gives the exact `create_variations` apply call (issue #51).
 - The README quick start starts from a source checkout while no release is published (issue #41); the

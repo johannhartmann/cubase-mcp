@@ -1192,7 +1192,8 @@ An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; not
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `file` | string | yes | A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders) |
+| `audition` | string |  | Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it (the render pinned at prepare, at its matched level). While blind nothing names its source |
+| `file` | string |  | A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders) |
 | `from_bar` | integer |  | First bar (instead of offset_s), when the render's bars are known |
 | `height` | integer |  | Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram) |
 | `kind` | `audio` \| `waveform` \| `spectrogram` |  | default waveform |
@@ -1202,6 +1203,8 @@ An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; not
 | `offset_s` | number |  | Start in seconds from the start of the render (default 0) |
 | `result_mode` | `mixed` \| `content_only` |  | How a media answer is sent. mixed (default): text, the media block and structuredContent. content_only: compact text and the media block, no structuredContent, for a client that keeps only one of the two and would drop the media. Needs media: true |
 | `revision` | string |  | The render's revision (from export_mix): refuse if the file was replaced since |
+| `segment` | integer |  | Arranger chain render: the timeline number of one piece (e.g. the second A of A-B-A); offset_s and from_bar / to_bar then count inside it |
+| `take` | any |  | With audition: the take heard, a number (1 ...) or letter (A ...) |
 | `to_bar` | integer |  | Bar the excerpt ends at (exclusive) |
 | `width` | integer |  | Image width in pixels, 64 to 2000 (default 1000) |
 
@@ -1248,6 +1251,7 @@ Compare 2 to 8 existing renders of one passage (the original and alternatives) b
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `prepare` \| `vote` \| `reveal` \| `status` \| `list` | yes |  |
+| `anonymous` | boolean |  | prepare, blind: the answer names takes only by number and letter (no file, revision, gain or metrics); preview_audio with audition and take plays one as the musician hears it |
 | `audition` | string |  | vote, reveal, status: the audition id |
 | `blind` | boolean |  | prepare: hide names and metrics until reveal (default true) |
 | `feedback` | string |  | vote: optional words about the choice |

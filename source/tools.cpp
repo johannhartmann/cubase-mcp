@@ -274,6 +274,8 @@ static json editArrangement (const json& a)
 //------------------------------------------------------------------------
 static json obj (json props, json required = json::array ())
 {
+	if (!required.is_array ()) // {} braces to null: no required properties is an empty list, never null (invalid schema)
+		required = json::array ();
 	return {{"type", "object"}, {"properties", std::move (props)}, {"required", std::move (required)}, {"additionalProperties", false}};
 }
 static json str (const std::string& d) { return {{"type", "string"}, {"description", d}}; }
@@ -1084,7 +1086,22 @@ static std::string cachedRender (const json& v, const char* what)
 static constexpr double kPreviewAudioMaxS = 30, kPreviewImageMaxS = 600;
 static constexpr size_t kPreviewMaxBytes = 4u << 20; // encoded file, before base64 (about 5.6 MB as base64)
 
+static json previewAudioCore (const json& a, double gainDb);
+static json auditionPreview (const json& a);
+
 static json previewAudio (const json& a)
+{
+	if (a.contains ("audition"))
+		return auditionPreview (a);
+	if (a.contains ("take"))
+		throw std::runtime_error ("take is for an audition: give audition too (or file for a render)");
+	if (!a.contains ("file"))
+		throw std::runtime_error ("give file (a render from export_mix, analyze_audio or compare_tracks), or audition and take");
+	return previewAudioCore (a, 0.0);
+}
+
+/** gainDb: the playback gain an audition applies (issue #76), once, before the summary and the encoding */
+static json previewAudioCore (const json& a, double gainDb)
 {
 	const std::string file = cachedRender (a.value ("file", json ()), "file");
 	const std::string kind = a.value ("kind", std::string ("waveform"));
@@ -1131,8 +1148,35 @@ static json previewAudio (const json& a)
 	const double total = buf.seconds ();
 	const bool image = kind != "audio";
 	const double maxLen = image ? kPreviewImageMaxS : kPreviewAudioMaxS;
+	// an arranger chain render (issue #74): its segments map file seconds to project seconds one by one, and its bar
+	// labels repeat (A-B-A plays bar 1 twice), so bars are counted inside one segment
+	const json segments = metaOk && meta.contains ("segments") && meta["segments"].is_array () ? meta["segments"] : json ();
+	const json* segment = nullptr;
+	if (a.contains ("segment"))
+	{
+		if (segments.is_null ())
+			throw std::runtime_error ("segment is for an arranger chain render (export_mix with arranger_chain): this render plays the project "
+		                              "linearly, use offset_s or from_bar");
+		if (!a["segment"].is_number_integer ())
+			throw std::runtime_error ("segment is a number from the chain render's timeline");
+		for (auto& g : segments)
+			if (g.value ("segment", 0) == a["segment"].get<int> ())
+				segment = &g;
+		if (!segment)
+			throw std::runtime_error ("segment " + a["segment"].dump () + " is not in this chain render (it has 1 to " + std::to_string (segments.size ()) + ")");
+	}
 	// the range: seconds into the render, or bars (when the render's bar lines are known)
 	json bars = metaOk && meta["bars"].is_array () ? meta["bars"] : json::array ();
+	if (!segments.is_null ())
+	{
+		bars = json::array ();
+		for (auto& b : meta.value ("chain_bars", json::array ()))
+			if (!segment || b.value ("segment", 0) == (*segment)["segment"].get<int> ())
+				bars.push_back (b);
+		if ((a.contains ("from_bar") || a.contains ("to_bar")) && !segment)
+			throw std::runtime_error ("a chain render plays bars more than once (each repeat, each occurrence): give segment (its timeline "
+			                          "number) with from_bar / to_bar, or offset_s / length_s");
+	}
 	auto barAt = [&] (const json& n, bool end) -> double {
 		if (!n.is_number_integer ())
 			throw std::runtime_error ("from_bar and to_bar are bar numbers");
@@ -1144,7 +1188,7 @@ static json previewAudio (const json& a)
 				return b.value ("at_s", 0.0);
 		int last = atoi (bars.back ().value ("label", std::string ("0")).c_str ());
 		if (end && want == last + 1)
-			return total;
+			return segment ? (*segment)["to_s"].get<double> () : total;
 		throw std::runtime_error ("bar " + std::to_string (want) + " is not in this render (it covers bars " + bars[0].value ("label", std::string ("?")) +
 		                          " to " + bars.back ().value ("label", std::string ("?")) + ")");
 	};
@@ -1156,6 +1200,12 @@ static json previewAudio (const json& a)
 		off = a.contains ("from_bar") ? barAt (a["from_bar"], false) : 0.0;
 		double end = a.contains ("to_bar") ? barAt (a["to_bar"], true) : std::min (total, off + (image ? std::min (total, maxLen) : 10.0));
 		len = end - off;
+	}
+	else if (segment)
+	{ // offset_s counts from the segment's start; the default length is the segment (up to the limit)
+		const double sf = (*segment)["from_s"].get<double> (), st = std::min (total, (*segment)["to_s"].get<double> ());
+		off = sf + num (a.value ("offset_s", json (0)), 0);
+		len = a.contains ("length_s") ? num (a["length_s"], 0) : std::min (st - off, image ? maxLen : 10.0);
 	}
 	else
 	{
@@ -1175,6 +1225,13 @@ static json previewAudio (const json& a)
 		throw std::runtime_error (std::string ("out of range: ") + range + " ends after the render. Nothing was sent.");
 	len = std::min (len, total - off);
 	Audio::Buffer ex = Audio::slice (buf, off, off + len);
+	if (gainDb != 0.0)
+	{
+		const float g = (float)std::pow (10.0, gainDb / 20.0);
+		for (auto& ch : ex.channels)
+			for (auto& v : ch)
+				v *= g;
+	}
 	throwIfCancelled ();
 
 	json out = {{"file", file}, {"revision", rev}, {"kind", kind}};
@@ -1183,6 +1240,24 @@ static json previewAudio (const json& a)
 	json excerpt = {{"offset_s", round3 (off)}, {"length_s", round3 (len)}, {"sample_rate", buf.sampleRate}, {"channels", buf.channels.size ()}};
 	if (metaOk && meta["from_s"].is_number ())
 		excerpt["project_from_s"] = round3 (meta["from_s"].get<double> () + off), excerpt["project_to_s"] = round3 (meta["from_s"].get<double> () + off + len);
+	if (!segments.is_null ())
+	{ // per segment heard: which piece of the chain, and the project seconds it plays (no project_from_s: time jumps)
+		json heard = json::array ();
+		for (auto& g : segments)
+		{
+			double f = g["from_s"].get<double> (), t = g["to_s"].get<double> ();
+			double a0 = std::max (f, off), a1 = std::min (t, off + len);
+			if (a1 - a0 <= 1e-6)
+				continue;
+			double sf = g["source_from_s"].get<double> ();
+			heard.push_back ({{"segment", g["segment"]}, {"name", g["name"]}, {"section", g["section"]}, {"occurrence", g["occurrence"]},
+			                  {"pass", g["pass"]}, {"partial", g["partial"]}, {"excerpt_from_s", round3 (a0 - off)}, {"excerpt_to_s", round3 (a1 - off)},
+			                  {"project_from_s", round3 (sf + a0 - f)}, {"project_to_s", round3 (sf + a1 - f)}});
+		}
+		excerpt["segments"] = heard;
+		excerpt["note"] = "an arranger chain render: project time restarts at each segment (a jump), hard cuts between them";
+		out["arranger_chain"] = meta.value ("arranger_chain", json ());
+	}
 	out["excerpt"] = excerpt;
 	std::vector<Audio::Marker> marks;
 	json inside = json::array ();
@@ -2072,7 +2147,9 @@ static json auditionTakes (const json& a)
 	{
 		if (!a.contains ("takes") || !a["takes"].is_array () || a["takes"].size () < 2 || a["takes"].size () > 8)
 			throw std::runtime_error ("'takes' lists 2 to 8 renders (3 or more for an audition beyond A/B)");
-		const bool blind = a.value ("blind", true), match = a.value ("level_match", true);
+		const bool blind = a.value ("blind", true), match = a.value ("level_match", true), anonymous = a.value ("anonymous", false);
+		if (anonymous && !blind)
+			throw std::runtime_error ("anonymous is a blind audition whose takes the assistant hears by handle: leave blind on");
 		json takes = json::array ();
 		std::vector<Listening::Take> lt;
 		std::set<std::string> seen;
@@ -2138,19 +2215,27 @@ static json auditionTakes (const json& a)
 		if (!sameRange)
 			notes.push_back ("The takes are not known to be renders of the same project, range and tracks: they are compared as given.");
 		json heardList = json::array ();
+		const std::string audId = "aud_" + hex64 (fnv64 (std::to_string (seed) + nowIso ())).substr (0, 10);
 		for (size_t k = 0; k < order.size (); ++k)
 		{
 			json& t = takes[(size_t)order[k]];
+			if (anonymous)
+			{ // issue #76: only the letter and a handle; file, revision, gain and metrics stay in the record (the companion reads them)
+				heardList.push_back ({{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}});
+				continue;
+			}
 			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"file", t["file"]}, {"revision", t["revision"]}, {"gain_db", matching.gainDb[k]}};
 			if (!blind)
 				h["label"] = t["label"], h["candidate"] = t["candidate"], h["metrics"] = t["metrics"],
 				h["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
 			heardList.push_back (h);
 		}
-		json rec = {{"id", "aud_" + hex64 (fnv64 (std::to_string (seed) + nowIso ())).substr (0, 10)},
+		json rec = {{"id", audId},
 		            {"created", nowIso ()},
 		            {"client", tClient},
 		            {"blind", blind},
+		            {"anonymous", anonymous},
+		            {"level_matched", match},
 		            {"revealed", !blind},
 		            {"takes", takes},
 		            {"order", order},
@@ -2169,6 +2254,15 @@ static json auditionTakes (const json& a)
 			all.erase (all.begin ());
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
+		if (anonymous)
+		{
+			out["anonymous"] = true;
+			out["level_match"] = match ? "level matched: each take plays at the gain the companion uses (not shown, it would tell the takes apart)"
+			                           : "not level matched (level_match off): each take plays as rendered";
+			out["hear"] = "preview_audio with audition: " + audId + " and take: 1 to " + std::to_string (order.size ()) +
+			              " (or the letter) plays a take as the musician hears it, at its matched level, with media: true as usual. "
+			              "Nothing names the source of a take until the musician's pick reveals it.";
+		}
 		if (rec.contains ("passage"))
 			out["passage"] = rec["passage"];
 		out["how"] = std::string ("Play the takes looped over the same passage on one clock, each at its gain_db (never above 0 dB, so nothing clips that "
@@ -2179,6 +2273,10 @@ static json auditionTakes (const json& a)
 		             "The companion's Auditions page plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
 		             "status then shows the choice. vote records a choice against the exact audio heard; " +
 		             (blind ? std::string ("reveal shows what each take was, after the musician's pick in the companion. ") : std::string ()) + "Nothing in the project changes.";
+		if (anonymous)
+			out["how"] = "The companion's Auditions page plays the takes looped on one clock at their matched levels and saves the musician's "
+			             "pick; only that pick reveals what each take is. vote records the assistant's impression against the exact audio, "
+			             "without revealing. Nothing in the project changes.";
 		return out;
 	}
 	if (action == "vote")
@@ -2189,16 +2287,19 @@ static json auditionTakes (const json& a)
 			throw std::runtime_error ("'take' is the number heard, 1 to " + std::to_string (rec["order"].size ()));
 		json& t = rec["takes"][(size_t)rec["order"][(size_t)(k - 1)].get<int> ()];
 		std::string now = fileRevision (t["file"].get<std::string> ());
+		const bool hide = rec.value ("anonymous", false) && !rec.value ("revealed", false);
 		if (now != t["revision"])
-			throw std::runtime_error ("take " + std::to_string (k) + " was re-rendered or removed since this audition was prepared (revision " +
-			                          t["revision"].get<std::string> () + ", now " + (now.empty () ? std::string ("missing") : now) +
-			                          "): a vote would not match what was heard. Prepare a new audition.");
+			throw std::runtime_error ("take " + std::to_string (k) + " was re-rendered or removed since this audition was prepared" +
+			                          (hide ? std::string () : " (revision " + t["revision"].get<std::string> () + ", now " + (now.empty () ? std::string ("missing") : now) + ")") +
+			                          ": a vote would not match what was heard. Prepare a new audition.");
 		std::string fb = a.value ("feedback", std::string ());
 		if (fb.size () > 2000)
 			fb = utf8Prefix (fb, 2000);
 		rec["votes"].push_back ({{"take", k}, {"file", t["file"]}, {"revision", t["revision"]}, {"feedback", fb}, {"client", tClient}, {"at", nowIso ()}});
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"recorded", {{"take", k}, {"revision", t["revision"]}}}};
+		if (rec.value ("anonymous", false) && !rec.value ("revealed", false))
+			out["recorded"].erase ("revision"); // issue #76: pinned in the record, not shown
 		if (!rec.value ("revealed", false))
 			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until the musician picks in "
 			              "the companion (a vote does not reveal).";
@@ -2240,6 +2341,8 @@ static json auditionTakes (const json& a)
 			const json& t = rec["takes"][(size_t)rec["order"][k].get<int> ()];
 			std::string now = fileRevision (t["file"].get<std::string> ());
 			json h = {{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}, {"gain_db", rec["gain_db"][k]}, {"current", now == t["revision"]}};
+			if (rec.value ("anonymous", false) && !open)
+				h.erase ("gain_db"); // issue #76: the gain tells the takes apart
 			if (open)
 				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"],
 				h["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
@@ -2281,6 +2384,71 @@ static json auditionTakes (const json& a)
 		return out;
 	}
 	throw std::runtime_error ("action is prepare, vote, reveal, status or list");
+}
+
+/** preview_audio of an audition's take (issue #76): the file and revision pinned at prepare, the matched gain applied
+ *  once; while the audition is hidden nothing in the answer or an error names the source (file, revision, gain). */
+static json auditionPreview (const json& a)
+{
+	if (a.contains ("file") || a.contains ("revision"))
+		throw std::runtime_error ("give audition and take, or file: an audition's take is pinned to the render prepared");
+	std::string file, rev, letter;
+	double gain = 0;
+	bool hide = false;
+	int k = 0;
+	std::string audId = a["audition"].is_string () ? a["audition"].get<std::string> () : "";
+	{
+		std::lock_guard<std::mutex> l (gAuditionMutex);
+		json all = loadAuditions ();
+		if (mergeAuditionChoices (all))
+			saveAuditions (all);
+		const json* rec = nullptr;
+		for (auto& x : all)
+			if (x.value ("id", "") == audId)
+				rec = &x;
+		if (!rec)
+			throw std::runtime_error ("unknown audition '" + audId + "' (the newest " + std::to_string (kKeepAuditions) + " are kept): nothing was sent");
+		const int n = (int)(*rec)["order"].size ();
+		const json& tk = a.value ("take", json ());
+		if (tk.is_number_integer ())
+			k = tk.get<int> ();
+		else if (tk.is_string ())
+			for (int i = 1; i <= n; ++i)
+				if (takeLetter (i) == tk.get<std::string> ())
+					k = i;
+		if (k < 1 || k > n)
+			throw std::runtime_error ("take is the number (1 to " + std::to_string (n) + ") or letter (A to " + takeLetter (n) + ") heard");
+		const json& t = (*rec)["takes"][(size_t)(*rec)["order"][(size_t)(k - 1)].get<int> ()];
+		file = t["file"], rev = t["revision"], letter = takeLetter (k);
+		gain = (*rec)["gain_db"][(size_t)(k - 1)].get<double> ();
+		hide = (*rec).value ("blind", true) && !(*rec).value ("revealed", false);
+	}
+	if (fileRevision (file) != rev)
+		throw std::runtime_error ("take " + letter + " was re-rendered or removed since the audition was prepared: it is no longer the audio "
+		                          "the musician hears. Prepare a new audition. Nothing was sent.");
+	json b = a;
+	b.erase ("audition"), b.erase ("take");
+	b["file"] = file, b["revision"] = rev;
+	json out;
+	try
+	{
+		out = previewAudioCore (b, gain);
+	}
+	catch (const std::exception& e)
+	{ // the core's errors may name the file: not while the audition is hidden
+		std::string m = e.what ();
+		for (size_t p; hide && (p = m.find (file)) != std::string::npos;)
+			m.replace (p, file.size (), "take " + letter);
+		throw std::runtime_error (m);
+	}
+	json res = {{"audition", audId}, {"take", k}, {"letter", letter}};
+	for (auto& [key, v] : out.items ())
+		if (!hide || (key != "file" && key != "revision"))
+			res[key] = v;
+	res["level"] = gain != 0.0 ? "played at its matched level, as in the companion" : "played as rendered";
+	if (!hide)
+		res["gain_db"] = gain;
+	return res;
 }
 
 //------------------------------------------------------------------------
@@ -3070,9 +3238,16 @@ static json renderArrangerChain (const json& a)
 	out.channelMask = in.channelMask;
 	out.channels.resize (in.channels.size ());
 	const double sr = in.sampleRate;
-	json timeline = json::array ();
+	// every piece of the chain as it plays (issue #74): its own number (segment), the chain entry, the section, which
+	// time this section plays in the chain (occurrence, so both A's of A-B-A are addressable), the repeat pass and
+	// whether it is cut short; the file's seconds and the project's seconds it came from. Project time does not run
+	// on across a jump: each segment maps on its own.
+	json timeline = json::array (), chainBars = json::array ();
+	std::map<std::string, int> occurrences;
+	int entryNo = 0;
 	for (auto& p : pieces)
 	{
+		++entryNo;
 		size_t s0 = (size_t)std::llround ((p.start - lo) * sr), s1 = std::min ((size_t)std::llround ((p.end - lo) * sr), in.frames ());
 		const int whole = (int)std::floor (p.repeats);
 		const double frac = p.repeats - whole;
@@ -3084,8 +3259,24 @@ static json renderArrangerChain (const json& a)
 			double at = out.frames () / sr;
 			for (size_t c = 0; c < in.channels.size (); ++c)
 				out.channels[c].insert (out.channels[c].end (), in.channels[c].begin () + s0, in.channels[c].begin () + e1);
-			timeline.push_back ({{"section", p.id}, {"name", p.name}, {"pass", k + 1}, {"from_s", std::round (at * 1000) / 1000},
-			                     {"to_s", std::round (out.frames () / sr * 1000) / 1000}});
+			const double srcFrom = lo + s0 / sr, srcTo = lo + e1 / sr, end = out.frames () / sr;
+			const int seg = (int)timeline.size () + 1;
+			json t = {{"segment", seg}, {"entry", entryNo}, {"section", p.id}, {"name", p.name}, {"occurrence", ++occurrences[p.id]},
+			          {"pass", k + 1}, {"partial", k == whole}, {"from_s", round3 (at)}, {"to_s", round3 (end)},
+			          {"source_from_s", round3 (srcFrom)}, {"source_to_s", round3 (srcTo)}, {"source_from", tm.format (srcFrom)},
+			          {"source_to", tm.format (srcTo)}};
+			timeline.push_back (t);
+			// the bar lines inside this segment, in the file's seconds (a meter change shows in their spacing)
+			double b = tm.barStartBeats (std::round (tm.secondsToBeats (srcFrom) * 480.0) / 480.0);
+			for (int guard = 0; guard < 4000; ++guard)
+			{
+				double bs = tm.beatsToSeconds (b);
+				if (bs >= srcTo - 1e-6)
+					break;
+				if (bs >= srcFrom - 1e-6)
+					chainBars.push_back ({{"at_s", round3 (at + bs - srcFrom)}, {"label", tm.format (bs)}, {"segment", seg}});
+				b += tm.barLengthBeats (b);
+			}
 		}
 	}
 	std::string file = r.file;
@@ -3095,10 +3286,27 @@ static json renderArrangerChain (const json& a)
 	std::error_code ec;
 	fs::remove (r.file, ec); // the linear render was only the material
 	fs::remove (r.file + ".json", ec);
-	json res = {{"file", file}, {"format", "WAV"}, {"length_s", std::round (out.seconds () * 1000.0) / 1000.0},
+	// the final file's own record (issue #74): revision, project, scope and the segments, so preview_audio takes it
+	// like any render of the open project and can address each segment
+	const std::string revision = fileRevision (file);
+	json project = nullptr;
+	try
+	{
+		json pb = P::projectBrief ();
+		if (pb.value ("open", json ()) == true)
+			project = {{"id", pb["id"]}, {"name", pb["name"]}};
+	}
+	catch (const std::exception&)
+	{
+	}
+	json meta = {{"revision", revision}, {"project", project}, {"tracks", r.tracks}, {"rendered_at", nowIso ()}, {"arranger_chain", (*chain)["name"]},
+	             {"sample_rate", sr}, {"length_s", round3 (out.seconds ())}, {"segments", timeline}, {"chain_bars", chainBars}};
+	std::ofstream (file + ".json") << meta.dump ();
+	json res = {{"file", file}, {"revision", revision}, {"format", "WAV"}, {"length_s", round3 (out.seconds ())}, {"sample_rate", sr},
 	            {"arranger_chain", (*chain)["name"]}, {"timeline", timeline},
 	            {"note", "assembled from one render of the sections in play order with the repeats; jumps are hard cuts, so "
-	                     "tails that would ring over a jump (reverb, delay) end there"}};
+	                     "tails that would ring over a jump (reverb, delay) end there: a preview of the form, not of the real-time "
+	                     "transition. preview_audio takes 'segment' (a timeline number) to hear one piece, e.g. the second A."}};
 	if (!r.tracks.is_null ())
 		res["tracks"] = r.tracks;
 	return res;
@@ -8181,6 +8389,11 @@ t.push_back ({"list_presets",
 	                    {"length_s", number ("Length in seconds (default: 10 s of audio, the whole render up to 600 s for images)")},
 	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
 	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
+	                    {"audition", str ("Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it "
+	                                      "(the render pinned at prepare, at its matched level). While blind nothing names its source")},
+	                    {"take", {{"description", "With audition: the take heard, a number (1 ...) or letter (A ...)"}}},
+	                    {"segment", integer ("Arranger chain render: the timeline number of one piece (e.g. the second A of A-B-A); offset_s "
+	                                         "and from_bar / to_bar then count inside it")},
 	                    {"media", boolean ("Attach the media as an MCP content block (opt-in: it enters the chat context). Default false: text only")},
 	                    {"result_mode", oneOf ({"mixed", "content_only"},
 	                                           "How a media answer is sent. mixed (default): text, the media block and structuredContent. "
@@ -8189,7 +8402,7 @@ t.push_back ({"list_presets",
 	                    {"mono", boolean ("Audio: fold the channels to mono (half the size)")},
 	                    {"width", integer ("Image width in pixels, 64 to 2000 (default 1000)")},
 	                    {"height", integer ("Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram)")}},
-	                   {"file"}),
+	                   {}),
 	              {true, false, true},
 	              [] (const json& a) { return previewAudio (a); }});
 
@@ -8259,6 +8472,8 @@ t.push_back ({"list_presets",
 	                               {"description", "prepare: 2 to 8 renders of the same passage"}}},
 	                    {"blind", boolean ("prepare: hide names and metrics until reveal (default true)")},
 	                    {"level_match", boolean ("prepare: match loudness by playback gain (default true)")},
+	                    {"anonymous", boolean ("prepare, blind: the answer names takes only by number and letter (no file, revision, "
+	                                           "gain or metrics); preview_audio with audition and take plays one as the musician hears it")},
 	                    {"audition", str ("vote, reveal, status: the audition id")},
 	                    {"take", integer ("vote: the number of the take heard")},
 	                    {"feedback", str ("vote: optional words about the choice")}},

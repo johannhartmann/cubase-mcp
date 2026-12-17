@@ -10,6 +10,7 @@ touches the user's real files.
 The test host has no Cubase: nothing is rendered here. The renders are fixtures (a tone with a sharp onset, silence),
 which is exactly the situation preview_audio is for: an existing render, reused without rendering again."""
 import base64
+import hashlib
 import json
 import math
 import os
@@ -378,6 +379,52 @@ try:
     br.stdin.close()
     br.wait(timeout=5)
 
+    # --- issue #74: an arranger chain render (A-B-A): segments, occurrences, bars inside one segment ----------------
+    def abA(t):
+        f = 500 if t < 1.0 or t >= 2.0 else 1000
+        return 0.5 * math.sin(2 * math.pi * f * t)
+    CH = render("3000-0-chain", 3.0, abA)
+    _, _, cst = tool("preview_audio", {"file": CH})
+    crev = cst.get("revision", "")
+    def seg(n, name, occ, f, t, sf):
+        return {"segment": n, "entry": n, "section": "sec_" + name, "name": name, "occurrence": occ, "pass": 1, "partial": False,
+                "from_s": f, "to_s": t, "source_from_s": sf, "source_to_s": sf + 1.0, "source_from": "?", "source_to": "?"}
+    segs = [seg(1, "A", 1, 0.0, 1.0, 20.0), seg(2, "B", 1, 1.0, 2.0, 30.0), seg(3, "A", 2, 2.0, 3.0, 20.0)]
+    cbars = [{"at_s": float(k), "label": ("11.1.1.0" if k != 1 else "16.1.1.0"), "segment": k + 1} for k in range(3)]
+    with open(CH + ".json", "w") as f:
+        json.dump({"revision": crev, "project": None, "tracks": None, "rendered_at": "2026-12-17T12:00:00", "arranger_chain": "ABA",
+                   "sample_rate": RATE, "length_s": 3.0, "segments": segs, "chain_bars": cbars}, f)
+    r = legacy("preview_audio", {"file": CH, "kind": "audio", "segment": 3, "media": True, "revision": crev})
+    st3 = r.get("structuredContent", {})
+    ok = not r.get("isError") and len(r["content"]) == 2
+    if ok:
+        p3 = os.path.join(home, "seg3.wav")
+        open(p3, "wb").write(base64.b64decode(r["content"][1]["data"]))
+        with wave.open(p3) as w:
+            n, ch = w.getnframes(), w.getnchannels()
+            smp = struct.unpack(f"<{n * ch}h", w.readframes(n))[0::ch]
+        cross = sum(1 for i in range(1, len(smp)) if (smp[i - 1] < 0) != (smp[i] < 0))
+        ok = n == RATE and 990 <= cross <= 1010
+    ex = st3.get("excerpt", {})
+    report(ok and ex.get("offset_s") == 2.0 and [(g["name"], g["occurrence"], g["project_from_s"]) for g in ex.get("segments", [])] == [("A", 2, 20.0)]
+           and "project_from_s" not in ex and st3.get("arranger_chain") == "ABA",
+           "chain: segment 3 is the second A (its audio, occurrence 2, project seconds of A, no continuous project time)", json.dumps(ex)[:300])
+    _, _, sj = tool("preview_audio", {"file": CH, "offset_s": 0.5, "length_s": 1.0})
+    report([(g["name"], g["excerpt_from_s"], g["project_from_s"], g["project_to_s"]) for g in sj["excerpt"].get("segments", [])] ==
+           [("A", 0.0, 20.5, 21.0), ("B", 0.5, 30.0, 30.5)], "chain: an excerpt across a jump maps each side to its own project seconds",
+           json.dumps(sj["excerpt"])[:300])
+    err, text, _ = tool("preview_audio", {"file": CH, "from_bar": 11, "to_bar": 12})
+    report(err and "segment" in text, "chain: from_bar without segment is refused (bar 11 plays twice)", text[:160])
+    _, _, sb = tool("preview_audio", {"file": CH, "segment": 3, "from_bar": 11, "to_bar": 12})
+    report(sb.get("excerpt", {}).get("offset_s") == 2.0 and sb["excerpt"]["length_s"] == 1.0, "chain: from_bar counts inside the segment",
+           json.dumps(sb.get("excerpt"))[:200])
+    err, text, _ = tool("preview_audio", {"file": CH, "segment": 4})
+    report(err and "1 to 3" in text, "chain: an unknown segment is refused with the range", text[:120])
+    err, text, _ = tool("preview_audio", {"file": TONE, "segment": 1})
+    report(err and "linearly" in text, "segment on a linear render is refused", text[:120])
+    r = modern("preview_audio", {"file": CH, "kind": "waveform", "width": 300, "height": 80, "media": True, "result_mode": "content_only"})
+    report(not r.get("isError") and [b["type"] for b in r["content"]] == ["text", "image"], "chain: a waveform across the jumps as an image")
+
     # --- issue #54: render variation from files -------------------------------------------------------------------
     same = [render(f"2000-{k}", 3.0, tone(440, -10, 0)) for k in range(3)]
     louder = render("2001-0", 3.0, tone(440, -9, 0))
@@ -578,6 +625,73 @@ try:
     mine = next((x for x in s3b.get("auditions", []) if x["audition"] == aid3), {})
     report(not err and mine.get("chosen") == "B" and s3b["auditions"][0]["audition"] == aid3 and
            not os.path.exists(os.path.join(choices, aid3 + ".json")), "list: newest first; a second pick is not taken", text[:300])
+
+    # --- issue #76: anonymous auditions, heard through preview_audio at the companion's gain ------------------------
+    def rms_db(data):
+        p = os.path.join(home, "anon.wav")
+        open(p, "wb").write(base64.b64decode(data))
+        with wave.open(p) as w:
+            n, ch = w.getnframes(), w.getnchannels()
+            smp = struct.unpack(f"<{n * ch}h", w.readframes(n))
+        return 20 * math.log10(max(1e-9, math.sqrt(sum(x * x for x in smp) / len(smp)) / 32768)), base64.b64decode(data)
+    an = [render("3100-0", 2.0, tone(440, -6, 0)), render("3101-0", 2.0, tone(440, -12, 0)),   # gain-only duplicates
+          render("3102-0", 2.0, tone(550, -9, 0)), render("3103-0", 2.0, tone(550, -9, 0)), SILENCE]  # identical A/A, silence
+    err, text, aa = tool("audition_takes", {"action": "prepare", "anonymous": True,
+                                            "takes": [{"file": f, "label": f"src{i}", "candidate": f"var_{i}"} for i, f in enumerate(an)]})
+    aida = aa.get("audition", "")
+    leaks = [w for w in ("render-", "rv_", "gain_db", "src", "var_", "lufs", "Library") if w in text]
+    report(not err and [sorted(t.keys()) for t in aa["takes"]] == [["letter", "take"]] * 5 and not leaks and aa.get("anonymous") is True,
+           "anonymous prepare: only numbers and letters, no file, revision, gain, label or metrics", f"{leaks} {text[:200]}")
+    seen = {}
+    for k in range(1, 6):
+        r = legacy("preview_audio", {"audition": aida, "take": k, "kind": "audio", "length_s": 1, "media": True})
+        body = r.get("structuredContent", {})
+        txt = r["content"][0]["text"] if r.get("content") else ""
+        bad = [w for w in ("render-", "rv_", "gain_db", "src", "var_") if w in txt]
+        if r.get("isError") or bad or "file" in body or "revision" in body:
+            seen[k] = ("leak", bad, txt[:120])
+            continue
+        seen[k] = (body.get("summary", {}).get("silent"), *rms_db(r["content"][1]["data"]))
+    report(all(v[0] != "leak" for v in seen.values()), "anonymous previews name no file, revision or gain",
+           json.dumps({k: v[:3] for k, v in seen.items() if v[0] == "leak"})[:300])
+    ok_vals = {k: v for k, v in seen.items() if v[0] != "leak"}
+    levels = sorted(round(v[1], 1) for v in ok_vals.values() if v[0] is False)
+    report(len(levels) == 4 and levels[-1] - levels[0] < 0.3, "the four sounding takes reach the client at one matched level (gain applied once)", json.dumps(levels))
+    same = [v[2] for v in ok_vals.values() if v[0] is False]
+    report(len(same) == 4 and len({hashlib.sha256(b).hexdigest() for b in same}) == 3,
+           "identical A/A takes give identical audio; the gain-only duplicates differ only by the gain undone", str(len({hashlib.sha256(b).hexdigest() for b in same})))
+    report(sum(1 for v in ok_vals.values() if v[0] is True) == 1, "the silent take plays silent (no gain makes it louder)")
+    r = legacy("preview_audio", {"audition": aida, "take": "C", "kind": "waveform", "width": 200, "height": 60, "media": True})
+    report(not r.get("isError") and r["content"][1]["mimeType"] == "image/png" and r["structuredContent"]["letter"] == "C", "a take by letter, as an image")
+    err, text, st = tool("audition_takes", {"action": "status", "audition": aida})
+    report(not err and not any("gain_db" in t or "file" in t for t in st["takes"]) and "rv_" not in text, "anonymous status: no gain or file before the pick", text[:200])
+    err, text, vt = tool("audition_takes", {"action": "vote", "audition": aida, "take": 1, "feedback": "model: brighter"})
+    report(not err and "revision" not in vt["recorded"] and "rv_" not in text, "a model vote is recorded without showing the revision", text[:200])
+    err, text, _ = tool("audition_takes", {"action": "status", "audition": aida})
+    report("choice" not in json.loads(text) if not err else False, "a model vote is no choice: the audition stays hidden")
+    err, text, _ = tool("preview_audio", {"audition": aida, "take": 1, "file": an[0]})
+    report(err and "pinned" in text, "audition and file together are refused")
+    err, text, _ = tool("preview_audio", {"audition": aida, "take": 9})
+    report(err and "1 to 5" in text, "an unknown take is refused", text[:120])
+    err, text, _ = tool("preview_audio", {"audition": "aud_gone", "take": 1})
+    report(err and "unknown audition" in text, "an expired or unknown audition is refused", text[:120])
+    err, text, _ = tool("audition_takes", {"action": "prepare", "anonymous": True, "blind": False, "takes": an[:2]})
+    report(err and "blind" in text, "anonymous needs blind", text[:120])
+    err, text, nm = tool("audition_takes", {"action": "prepare", "anonymous": True, "level_match": False, "takes": an[:2]})
+    raw = []
+    for k in (1, 2):
+        r = legacy("preview_audio", {"audition": nm.get("audition"), "take": k, "kind": "audio", "length_s": 1, "media": True})
+        raw.append(round(rms_db(r["content"][1]["data"])[0], 1) if not r.get("isError") else None)
+    report(None not in raw and abs(abs(raw[0] - raw[1]) - 6.0) < 0.3, "level_match off: the takes play as rendered (6 dB apart)", json.dumps(raw))
+    time.sleep(0.02)
+    render("3103-0", 2.0, tone(550, -3, 0))  # re-rendered at the same path
+    errs = []
+    for k in range(1, 6):
+        err, text, _ = tool("preview_audio", {"audition": aida, "take": k, "kind": "audio", "length_s": 1})
+        if err:
+            errs.append(text)
+    report(len(errs) == 1 and "re-rendered" in errs[0] and "render-" not in errs[0] and "rv_" not in errs[0],
+           "a take re-rendered at the same path is refused, naming only its letter", (errs or [""])[0][:160])
 finally:
     host.terminate()
     try:
