@@ -5,6 +5,7 @@
 import AppKit
 import CompanionCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ListenPage: View {
     @EnvironmentObject var model: AppModel
@@ -82,6 +83,7 @@ struct ListenPage: View {
                     ForEach(model.comparisons) { c in Text("\(c.projectName) \(c.from)–\(c.to) · \(c.status.rawValue)").lineLimit(1).tag(c.id) }
                 }
             }
+            ReferencesSection()
             ForEach(model.demoLog, id: \.self) { Text($0).font(.caption) }
             if model.comparisons.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -309,5 +311,61 @@ struct RevertLines: View {
                 .accessibilityLabel("What the revert did, \(lines.count) lines")
             }
         }
+    }
+}
+
+/** a reference recording the assistant may hear excerpts of (issue #77): chosen here, for the open project, revocable */
+struct ReferencesSection: View {
+    @EnvironmentObject var model: AppModel
+    @StateObject private var uiList = Box<[ReferenceEntry]>([])
+    @StateObject private var uiError = Box<String?>(nil)
+    let files = ReferenceFiles()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Reference for your assistant").font(.subheadline)
+                Spacer()
+                Button("Choose…") { choose() }.disabled(model.projectId.isEmpty)
+                    .help("A WAV or AIFF file your assistant may hear excerpts of while this project is open")
+            }
+            Text("Your assistant gets an id, not the file: with it, it can ask for excerpts of up to 30 s as audio it hears "
+                 + "(only when it asks with media), while \(model.projectName.isEmpty ? "this project" : model.projectName) is open. "
+                 + "Nothing is imported into the project. Remove it to revoke; a replaced file is refused.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(uiList.v, id: \.id) { r in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(r.label).font(.callout).lineLimit(1).truncationMode(.middle)
+                        Text("\(r.id) · \(r.projectName)\(r.current ? "" : " · file replaced: choose it again")")
+                            .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button("Remove") { revoke(r.id) }.controlSize(.small).accessibilityLabel("Revoke reference \(r.label)")
+                }
+            }
+            if let e = uiError.v { Text(e).font(.caption) }
+        }
+        .onAppear { if !model.simulated { uiList.v = files.load() } } // snapshots read no user files
+    }
+
+    func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.wav, .aiff]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a reference your assistant may hear excerpts of while \(model.projectName) is open"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try files.add(path: url.path, projectId: model.projectId, projectName: model.projectName)
+            uiError.v = nil
+        } catch {
+            uiError.v = "\(error)"
+        }
+        uiList.v = files.load()
+    }
+
+    func revoke(_ id: String) {
+        do { try files.revoke(id) } catch { uiError.v = "\(error)" }
+        uiList.v = files.load()
     }
 }

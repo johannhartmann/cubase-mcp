@@ -626,6 +626,26 @@ try:
     report(not err and mine.get("chosen") == "B" and s3b["auditions"][0]["audition"] == aid3 and
            not os.path.exists(os.path.join(choices, aid3 + ".json")), "list: newest first; a second pick is not taken", text[:300])
 
+    # --- issue #77: a reference the musician approved (the extension side; the excerpt itself is in the live test) ---
+    refdir = os.path.join(home, "Music")
+    os.makedirs(refdir, exist_ok=True)
+    REF = write_wav(os.path.join(refdir, "Secret Reference.wav"), 3.0, tone(330, -6, 0))
+    def refs(entries):
+        with open(os.path.join(support, "references.json"), "w") as f:
+            json.dump({"version": 1, "references": entries}, f)
+    refs([{"id": "ref_0011223344556677", "label": "Secret Reference", "path": REF, "revision": "rv_x", "project": {"id": "prj_1", "name": "Song"}}])
+    for args, want, what in (({"reference": "ref_nope"}, "unknown reference", "an unknown handle"),
+                             ({"reference": "ref_0011223344556677", "kind": "audio", "media": True}, "no project is open", "no open project"),
+                             ({"reference": "ref_0011223344556677", "from_bar": 1, "to_bar": 2}, "no project bars", "bars of an external recording"),
+                             ({"reference": "ref_0011223344556677", "file": TONE}, "leave out file", "a path next to the handle")):
+        err, text, _ = tool("preview_audio", args)
+        report(err and want in text and REF not in text and "Music" not in text, f"reference: {what} is refused without naming the path", text[:160])
+    refs([{"id": "ref_0011223344556677", "label": "Secret Reference", "path": REF, "revision": "rv_x", "project": {"id": "prj_1", "name": "Song"},
+           "revoked": True}])
+    err, text, _ = tool("preview_audio", {"reference": "ref_0011223344556677", "kind": "audio", "media": True})
+    report(err and "revoked" in text, "reference: a revoked handle is refused", text[:160])
+    os.remove(os.path.join(support, "references.json"))
+
     # --- issue #76: anonymous auditions, heard through preview_audio at the companion's gain ------------------------
     def rms_db(data):
         p = os.path.join(home, "anon.wav")

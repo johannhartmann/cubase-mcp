@@ -23,6 +23,31 @@ func runAuditionTests() async {
     check(mock.calls == ["audition_takes"] && au.takes.map(\.number) == [1, 2, 3] && au.takes.allSatisfy { $0.gainDb <= 0 },
           "audition: prepared through audition_takes, in the order heard, gains never above 0")
     check(au.displayName(2) == "B" && au.takes.allSatisfy { $0.label == nil }, "audition: blind shows neutral letters only")
+    // reference recordings approved for one project (#77): opaque ids, revocable, a replaced file is no longer current
+    do {
+        let tmpR = FileManager.default.temporaryDirectory.appendingPathComponent("companion-refs-\(getpid())")
+        try? FileManager.default.createDirectory(at: tmpR, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpR) }
+        let wav = tmpR.appendingPathComponent("My Reference.wav")
+        try? Data(repeating: 0, count: 64).write(to: wav)
+        let rf = ReferenceFiles(root: tmpR)
+        let e1 = try? rf.add(path: wav.path, projectId: "prj_1", projectName: "Song")
+        let e2 = try? rf.add(path: wav.path, projectId: "prj_1", projectName: "Song")
+        let stored = (try? Data(contentsOf: rf.file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? JSON }
+        let first = (stored?["references"] as? [JSON])?.first
+        check(e1 != nil && e2 != nil && e1!.id != e2!.id && e1!.id.hasPrefix("ref_") && e1!.id.count == 20 && e1!.label == "My Reference" &&
+              e1!.revision == renderRevision(wav.path) && (first?["project"] as? JSON)?["id"] as? String == "prj_1",
+              "reference: approved for the open project with an opaque id and the file's revision")
+        check((try? rf.add(path: wav.path, projectId: "", projectName: "")) == nil, "reference: no project open, nothing approved")
+        let mp3 = tmpR.appendingPathComponent("x.mp3")
+        try? Data(repeating: 0, count: 8).write(to: mp3)
+        check((try? rf.add(path: mp3.path, projectId: "prj_1", projectName: "Song")) == nil, "reference: only WAV or AIFF (what the extension reads)")
+        try? rf.revoke(e1?.id ?? "")
+        check(rf.load().map(\.id) == [e2?.id ?? "?"], "reference: revoking removes only that id")
+        Thread.sleep(forTimeInterval: 0.01)
+        try? Data(repeating: 1, count: 96).write(to: wav)
+        check(rf.load().first?.current == false, "reference: a replaced file is no longer the approved one")
+    }
     // the passage every take renders (#51): project, tracks and range, shown above the player
     let passage: JSON = ["project": ["id": "prj_1", "name": "Song"], "tracks": ["Bass", "Keys"], "from": "9.1.1.0", "to": "17.1.1.0"]
     check(Audition.passageText(passage) == "Song · Bass, Keys · 9.1.1.0 – 17.1.1.0", "audition: the passage names project, tracks and range",

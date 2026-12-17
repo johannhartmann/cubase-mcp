@@ -233,6 +233,11 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `preview_audio` takes `reference: <id>`, a recording the musician approved for the open project in the
+  companion (Listen page, Reference for your assistant). It sends excerpts of up to 30 s in the recording's own
+  seconds, with no project bars, and media still needs `media: true`. A reference for another project, a replaced
+  file, a revoked approval or paused access sends nothing. The path never leaves the extension, in errors either
+  (issue #77).
 - `audition_takes` prepare takes `anonymous: true` (blind): the answer names takes only by number and letter,
   with no file, revision, gain or metrics, and status, votes and errors stay as quiet until the musician's pick.
   `preview_audio` with `audition` and `take` (number or letter) plays a take as the musician hears it: the render

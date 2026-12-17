@@ -90,6 +90,34 @@ A blind audition is revealed only after your pick in the companion, so the names
 The companion never writes `auditions.json`; the extension never writes the choice files except to remove one it
 has read.
 
+## A reference your assistant may hear
+
+Choose a reference recording (WAV or AIFF) on the Listen page, under **Reference for your assistant**. This approves
+the file for the open project and gives it an opaque id, for example `ref_3f09a1c2d4e5b6a7`. Tell your assistant that
+id, or let it read the id from you.
+
+With `preview_audio` and `reference: <id>`, the assistant can ask for excerpts:
+
+- An excerpt is at most 30 s of audio, or a waveform or spectrogram. Times are in the recording's own seconds;
+  there are no project bars, because the recording is not part of the project.
+- Media is sent only when the assistant asks for it with `media: true`. Without it, the assistant gets only
+  numbers: loudness, peaks, the loudest band and onsets.
+
+No excerpt is sent in these cases:
+
+- The approval was for another project.
+- No project is open.
+- The file was replaced since you chose it.
+- You removed the approval.
+- Access is paused.
+
+Nothing is imported into the project. The assistant never sees the file's path. `compare_reference` still compares
+a file by path, on this Mac only.
+
+You don't need this when the assistant runs on this Mac and can read the file itself. That includes Claude Code,
+Codex and other local clients with file access. An assistant elsewhere can't, so this is how it hears your
+reference.
+
 ## The demo song
 
 **Demo song…** on the Listen page builds a 16-bar song in A minor at 96 BPM in an **empty** project (File > New

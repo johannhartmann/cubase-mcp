@@ -2678,6 +2678,80 @@ def main():
         created.remove(tid)
     step("preview_interrupted", preview_interrupted)
 
+    # issue #77: a reference recording approved for the open project (as the companion writes references.json), heard
+    # as an exact excerpt; revoked, replaced or another project's: nothing sent. The entry is removed afterwards.
+    def reference_excerpt():
+        import base64, wave
+        support = os.path.expanduser("~/Library/Application Support/cubase-mcp")
+        store = os.path.join(support, "references.json")
+        saved = open(store, "rb").read() if os.path.exists(store) else None
+        d = tempfile.mkdtemp(prefix="cubase-mcp-ref-")
+        path = os.path.join(d, "Live Reference.wav")
+        rate = 48000
+        def write(freqs):  # one second per frequency, mono 16-bit
+            with wave.open(path, "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+                w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * f * i / rate))) for f in freqs for i in range(rate)))
+        def revision():
+            st = os.stat(path)
+            key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}"
+            h = 1469598103934665603
+            for c in key.encode():
+                h = ((h ^ c) * 1099511628211) & (2**64 - 1)
+            return "rv_" + f"{h:016x}"[:12]
+        pb = tool("cubase_status").get("project", {})
+        def approve(project_id, revoked=False):
+            entries = json.loads(saved).get("references", []) if saved else []
+            entries = [e for e in entries if e.get("id") != "ref_live77"] + [
+                {"id": "ref_live77", "label": "Live Reference", "path": path, "revision": revision(),
+                 "project": {"id": project_id, "name": pb.get("name")}, "revoked": revoked}]
+            with open(store, "w") as f:
+                json.dump({"version": 1, "references": entries}, f)
+        try:
+            write([200, 400, 800])
+            approve(pb.get("id"))
+            before = tool("list_changes", {}).get("change_sets", [])
+            r = tool("preview_audio", {"reference": "ref_live77", "kind": "audio", "offset_s": 1.25, "length_s": 0.5, "media": True})
+            ex = r.get("excerpt", {})
+            report(r.get("media", {}).get("sent") is True and ex.get("offset_s") == 1.25 and ex.get("length_s") == 0.5 and "file" not in r and
+                   path not in json.dumps(r) and r.get("reference") == "ref_live77", "reference: an exact excerpt is sent, the path is not (#77)", json.dumps(r)[:240])
+            raw = urllib.request.urlopen(urllib.request.Request(URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "preview_audio", "arguments": {"reference": "ref_live77", "kind": "audio", "offset_s": 1.25, "length_s": 0.5, "media": True}}}).encode(),
+                {"Content-Type": "application/json"}), timeout=60).read()
+            blk = [b for b in json.loads(raw)["result"]["content"] if b.get("type") == "audio"]
+            ok = False
+            if blk:
+                p2 = os.path.join(d, "got.wav")
+                open(p2, "wb").write(base64.b64decode(blk[0]["data"]))
+                with wave.open(p2) as w:
+                    n, ch = w.getnframes(), w.getnchannels()
+                    smp = struct.unpack(f"<{n * ch}h", w.readframes(n))[0::ch]
+                cross = sum(1 for i in range(1, len(smp)) if (smp[i - 1] < 0) != (smp[i] < 0))
+                ok = n == rate // 2 and 390 <= cross <= 410  # half a second of the 400 Hz second
+            report(ok, "reference: the excerpt is exactly 0.5 s of the second second (400 Hz)")
+            report(tool("list_changes", {}).get("change_sets", []) == before, "reference: no project change")
+            approve("prj_other")
+            bad, msg = tool_error("preview_audio", {"reference": "ref_live77", "kind": "audio", "length_s": 0.5, "media": True})
+            report(bad and "not for the open one" in msg and path not in msg, "reference: another project's approval sends nothing", msg[:160])
+            approve(pb.get("id"))
+            time.sleep(0.02)
+            write([200, 400, 900])
+            bad, msg = tool_error("preview_audio", {"reference": "ref_live77", "kind": "audio", "length_s": 0.5, "media": True})
+            report(bad and "replaced" in msg and path not in msg, "reference: a replaced file sends nothing", msg[:160])
+            approve(pb.get("id"), revoked=True)
+            bad, msg = tool_error("preview_audio", {"reference": "ref_live77", "kind": "audio", "length_s": 0.5, "media": True})
+            report(bad and "revoked" in msg, "reference: a revoked approval sends nothing", msg[:160])
+        finally:
+            if saved is None:
+                if os.path.exists(store):
+                    os.remove(store)
+            else:
+                open(store, "wb").write(saved)
+            for f in os.listdir(d):
+                os.remove(os.path.join(d, f))
+            os.rmdir(d)
+    step("reference_excerpt", reference_excerpt)
+
     # --- issues #62, #54, #64, #51: previews, normal render variation, a watched tweak, blind auditions ----------
     def raw_call(name, args):
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}

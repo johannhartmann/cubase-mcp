@@ -1086,24 +1086,29 @@ static std::string cachedRender (const json& v, const char* what)
 static constexpr double kPreviewAudioMaxS = 30, kPreviewImageMaxS = 600;
 static constexpr size_t kPreviewMaxBytes = 4u << 20; // encoded file, before base64 (about 5.6 MB as base64)
 
-static json previewAudioCore (const json& a, double gainDb);
+static json previewAudioCore (const json& a, double gainDb, bool external = false);
 static json auditionPreview (const json& a);
+static json referencePreview (const json& a);
 
 static json previewAudio (const json& a)
 {
 	if (a.contains ("audition"))
 		return auditionPreview (a);
+	if (a.contains ("reference"))
+		return referencePreview (a);
 	if (a.contains ("take"))
 		throw std::runtime_error ("take is for an audition: give audition too (or file for a render)");
 	if (!a.contains ("file"))
-		throw std::runtime_error ("give file (a render from export_mix, analyze_audio or compare_tracks), or audition and take");
+		throw std::runtime_error ("give file (a render from export_mix, analyze_audio or compare_tracks), audition and take, or reference");
 	return previewAudioCore (a, 0.0);
 }
 
 /** gainDb: the playback gain an audition applies (issue #76), once, before the summary and the encoding */
-static json previewAudioCore (const json& a, double gainDb)
+static json previewAudioCore (const json& a, double gainDb, bool external)
 {
-	const std::string file = cachedRender (a.value ("file", json ()), "file");
+	// external: a reference the musician selected in the companion (issue #77), checked by referencePreview; no render
+	// record, no project bars
+	const std::string file = external ? a["file"].get<std::string> () : cachedRender (a.value ("file", json ()), "file");
 	const std::string kind = a.value ("kind", std::string ("waveform"));
 	if (kind != "audio" && kind != "waveform" && kind != "spectrogram")
 		throw std::runtime_error ("kind is audio, waveform or spectrogram");
@@ -1120,7 +1125,7 @@ static json previewAudioCore (const json& a, double gainDb)
 	if (a.contains ("revision") && a["revision"] != rev)
 		throw std::runtime_error ("the render at this path was replaced: revision " + a["revision"].dump () + " was asked for, the file is now " + rev +
 		                          ". Nothing was sent: preview the current revision or render again.");
-	json meta = renderMeta (file);
+	json meta = external ? json () : renderMeta (file);
 	const bool metaOk = meta.is_object () && meta.value ("revision", "") == rev;
 	// project scope: a render of another project is not sent (nor one whose project cannot be confirmed)
 	std::string open; // the open project ("" when none is open, or it cannot be read)
@@ -1133,7 +1138,7 @@ static json previewAudioCore (const json& a, double gainDb)
 	}
 	// media (audio or pictures entering the chat) of a render whose project is not recorded (rendered before 1.0) is
 	// not sent while a project is open: it may be another project's. Text and numbers are still given.
-	if ((!metaOk || !meta["project"].is_object ()) && !open.empty () && a.value ("media", false) == true)
+	if (!external && (!metaOk || !meta["project"].is_object ()) && !open.empty () && a.value ("media", false) == true)
 		throw std::runtime_error ("the project this render belongs to is not known (rendered before 1.0, or its record is missing), so it "
 		                          "may not be the open project's: no media was sent. Render it again with export_mix, or ask without "
 		                          "media for the numbers.");
@@ -2384,6 +2389,76 @@ static json auditionTakes (const json& a)
 		return out;
 	}
 	throw std::runtime_error ("action is prepare, vote, reveal, status or list");
+}
+
+/** A reference the musician selected in the companion for one project (issue #77): references.json, written only by
+ *  the companion; an entry removed there is revoked. Its path never leaves the extension. */
+static std::string referencesPath ()
+{
+	const char* home = getenv ("HOME");
+	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/references.json";
+}
+
+static json referencePreview (const json& a)
+{
+	for (const char* k : {"file", "audition", "take", "segment", "revision"})
+		if (a.contains (k))
+			throw std::runtime_error (std::string ("reference is a source of its own: leave out ") + k);
+	if (a.contains ("from_bar") || a.contains ("to_bar"))
+		throw std::runtime_error ("a reference is an external recording: it has no project bars. Give offset_s and length_s in its own seconds.");
+	const std::string id = a["reference"].is_string () ? a["reference"].get<std::string> () : "";
+	json entry;
+	{
+		std::ifstream in (referencesPath ());
+		json all = in ? json::parse (in, nullptr, false) : json ();
+		if (all.is_object () && all["references"].is_array ())
+			for (auto& r : all["references"])
+				if (r.is_object () && r.value ("id", "") == id && !r.value ("revoked", false))
+					entry = r;
+	}
+	if (!entry.is_object () || !entry["path"].is_string ())
+		throw std::runtime_error ("unknown reference '" + id + "': it was never selected or the musician revoked it (companion, Listen page). "
+		                          "Nothing was sent.");
+	std::string open, openName;
+	try
+	{
+		json pb = P::projectBrief ();
+		if (pb.value ("open", json ()) == true)
+			open = pb.value ("id", ""), openName = pb.value ("name", "");
+	}
+	catch (const std::exception&)
+	{
+	}
+	const json proj = entry.value ("project", json ());
+	if (!proj.is_object () || open.empty () || proj.value ("id", "") != open)
+		throw std::runtime_error ("reference '" + id + "' was selected for the project '" + (proj.is_object () ? proj.value ("name", std::string ("?")) : std::string ("?")) +
+		                          "', " + (open.empty () ? std::string ("and no project is open") : "not for the open one") +
+		                          ": the musician selects it again for this project in the companion. Nothing was sent.");
+	const std::string path = entry["path"];
+	if (fileRevision (path) != entry.value ("revision", ""))
+		throw std::runtime_error ("reference '" + id + "' was replaced or removed since the musician selected it: it is not the recording they "
+		                          "approved. They select it again in the companion. Nothing was sent.");
+	json b = a;
+	b.erase ("reference");
+	b["file"] = path;
+	json out;
+	try
+	{
+		out = previewAudioCore (b, 0.0, true);
+	}
+	catch (const std::exception& e)
+	{
+		std::string m = e.what ();
+		for (size_t p; (p = m.find (path)) != std::string::npos;)
+			m.replace (p, path.size (), "the reference");
+		throw std::runtime_error (m);
+	}
+	json res = {{"reference", id}, {"label", entry.value ("label", std::string ())}, {"project", {{"id", open}, {"name", openName}}}};
+	for (auto& [key, v] : out.items ())
+		if (key != "file" && key != "revision" && key != "project" && key != "scope" && key != "bars")
+			res[key] = v;
+	res["scope"] = "an external recording the musician approved; times are seconds of the recording, no project bars";
+	return res;
 }
 
 /** preview_audio of an audition's take (issue #76): the file and revision pinned at prepare, the matched gain applied
@@ -8389,6 +8464,8 @@ t.push_back ({"list_presets",
 	                    {"length_s", number ("Length in seconds (default: 10 s of audio, the whole render up to 600 s for images)")},
 	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
 	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
+	                    {"reference", str ("Instead of file: a reference recording the musician selected for the open project in the "
+	                                       "companion (Listen page), as its reference_id; offset_s / length_s in its own seconds, never bars")},
 	                    {"audition", str ("Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it "
 	                                      "(the render pinned at prepare, at its matched level). While blind nothing names its source")},
 	                    {"take", {{"description", "With audition: the take heard, a number (1 ...) or letter (A ...)"}}},
