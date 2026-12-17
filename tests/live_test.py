@@ -2266,6 +2266,9 @@ def main():
                str(g.get("time_signature")))
         a = tool("analyze_audio", {"from": 3, "to": 4, "timeline": "none"})
         report(abs(a.get("length_s", 0) - 3 * 60 / bpm) < 0.01, "3/4 bar lasts three beats", str(a.get("length_s")))
+        mp = tool("map_project_time", {"items": [3, 4, "4.3.1.0"], "unit": "position"})["items"]
+        report(abs(mp[1]["seconds"] - mp[0]["seconds"] - 3 * 60 / bpm) < 1e-4 and mp[2]["beats"] == 8 + 3 + 2 and mp[2]["pos"] == "4.3.1.0",
+               "map_project_time: the 3/4 bar is three beats long, positions round-trip", json.dumps(mp))
         tool("undo")
         report(len(tool("project_overview")["time_signature"]) == 1, "undo of set_time_signature")
         # a ramp: Cubase moves the parts (kept in PPQ) by its own conversion; ours must find them at their bars, and
@@ -2280,6 +2283,24 @@ def main():
         want = [-1920 / bpm * math.log(0.75), -1920 / bpm * math.log(0.5)]  # bar 3 (beat 8) and bar 5 (beat 16)
         report(len(secs) == 2 and all(abs(x - w) < 0.002 for x, w in zip(secs, want)),
                "ramp: Cubase's own seconds are a tempo linear over the beats", f"{secs} (want {[round(w, 3) for w in want]}, a jump would give {[480 / bpm, 960 / bpm]})")
+        # issue #78: one batch against the same map Cubase plays: its own seconds of bars 3 and 5, a round trip at the
+        # boundaries and inside the ramp, a note inside the ramp, and nothing changed by it
+        sets78 = tool("list_changes", {"limit": 1})["total"]
+        mp = tool("map_project_time", {"items": [{"start": 3, "end": 5}], "unit": "position", "relative_to": 3})
+        pair = mp["items"][0]
+        report(len(secs) == 2 and abs(pair["start"]["seconds"] - secs[0]) < 0.002 and abs(pair["end"]["seconds"] - secs[1]) < 0.002
+               and pair["length_beats"] == 8 and pair["start"]["beats_after"] == 0 and mp["time_map"]["ramps"] == 1,
+               "map_project_time: bars 3 and 5 at Cubase's own seconds across the ramp", json.dumps(pair))
+        back = tool("map_project_time", {"items": secs})["items"]
+        report([x["pos"] for x in back] == ["3.1.1.0", "5.1.1.0"], "map_project_time: Cubase's seconds map back to bars 3 and 5", json.dumps(back))
+        inside = tool("map_project_time", {"items": [2, 9.25, 13.5], "unit": "beats"})["items"]
+        again = tool("map_project_time", {"items": [x["seconds"] for x in inside]})["items"]
+        report(all(abs(x["beats"] - y) < 1 / 480 for x, y in zip(again, [2, 9.25, 13.5])),
+               "map_project_time: beats inside the ramp round-trip within a tick", json.dumps([x["beats"] for x in again]))
+        clip = tool("map_project_time", {"items": [0, 44100], "unit": "samples", "sample_rate": 44100, "origin": 3})["items"]
+        report(abs(clip[0]["seconds"] - secs[0]) < 0.002 and clip[0]["pos"] == "3.1.1.0" and clip[1]["seconds"] > clip[0]["seconds"],
+               "map_project_time: samples of a clip that starts at bar 3", json.dumps(clip))
+        report(tool("list_changes", {"limit": 1})["total"] == sets78, "map_project_time: no change set, no edit")
         tool("undo")
         report(len(tool("project_overview")["tempo"]) == 1, "undo of the ramp")
     step("tempo", tempo)

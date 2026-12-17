@@ -13,6 +13,7 @@
 #include "revert_plan.h"
 #include "revoice.h"
 #include "takes.h"
+#include "time_batch.h"
 #include "tune_search.h"
 #include "variations.h"
 #include "verified_builds.h"
@@ -1837,8 +1838,71 @@ static void revertPlan ()
 	check ("revert plan: a set without undo steps has nothing to undo", c.firstUndo == INT_MAX && c.undoSteps == 0 && !RevertPlan::historyClean (c, 0, false, ""));
 }
 
+/** map_project_time (issue #78): a fake map at 120 bpm 4/4 with a jump to 60 bpm at 8 s (bar 5) */
+struct FakeMap
+{
+	double secondsToBeats (double s) const { return s <= 8 ? s * 2 : 16 + (s - 8); }
+	double beatsToSeconds (double b) const { return b <= 16 ? b / 2 : 8 + (b - 16); }
+	std::string format (double s) const
+	{
+		double b = secondsToBeats (s);
+		long ticks = std::lround (b * 480);
+		long bar = ticks / 1920, rest = ticks % 1920;
+		return std::to_string (bar + 1) + "." + std::to_string (rest / 480 + 1) + "." + std::to_string (rest % 480 / 120 + 1) + "." + std::to_string (rest % 120);
+	}
+	double parsePosition (const nlohmann::json& v) const
+	{
+		if (v.is_number ())
+			return beatsToSeconds ((v.get<double> () - 1) * 4);
+		std::string t = v.get<std::string> ();
+		if (!t.empty () && t.back () == 's')
+			return std::stod (t);
+		throw std::runtime_error ("bad position '" + t + "'");
+	}
+};
+
+static void timeBatch ()
+{
+	using nlohmann::json;
+	FakeMap m;
+	auto r = TimeBatch::map (m, json::parse (R"({"items": [0, 1.5, {"start": 7.5, "end": 9.0}, "x", -1, 12], "relative_to": 3})"));
+	auto& it = r["items"];
+	check ("time batch: input order kept, bad items get their own error", it.size () == 6 && it[3].contains ("error") && it[4].contains ("error") &&
+	       r["errors"] == 2 && it[5]["pos"] == "6.1.1.0", r.dump ());
+	check ("time batch: seconds to beats and bar.beat.sixteenth.tick", it[1]["beats"] == 3.0 && it[1]["pos"] == "1.4.1.0", it[1].dump ());
+	check ("time batch: a note across a tempo change: start and end converted separately",
+	       it[2]["start"]["beats"] == 15.0 && it[2]["end"]["beats"] == 17.0 && it[2]["length_beats"] == 2.0 && it[2]["length_s"] == 1.5, it[2].dump ());
+	check ("time batch: beats_after relative_to (bar 3 = beat 8), ready for write_notes", it[2]["start"]["beats_after"] == 7.0, it[2].dump ());
+	r = TimeBatch::map (m, json::parse (R"({"items": [48000, {"start": 0, "end": 24000}], "unit": "samples", "sample_rate": 48000, "origin": "2s"})"));
+	check ("time batch: samples from an origin", r["items"][0]["seconds"] == 3.0 && r["items"][1]["start"]["seconds"] == 2.0 &&
+	       r["items"][1]["end"]["beats"] == 5.0 && r["origin"] == "2.1.1.0", r.dump ());
+	r = TimeBatch::map (m, json::parse (R"({"items": [5, "2s", {"segment": 2, "start": 1, "end": 2}], "unit": "position"})"));
+	check ("time batch: positions, and arranger chain items refused",
+	       r["items"][0]["seconds"] == 8.0 && r["items"][1]["pos"] == "2.1.1.0" && r["items"][2]["error"].get<std::string> ().find ("arranger") != std::string::npos,
+	       r.dump ());
+	auto refused = [&] (const char* a) {
+		try
+		{
+			TimeBatch::map (m, json::parse (a));
+			return false;
+		}
+		catch (const std::exception&)
+		{
+			return true;
+		}
+	};
+	check ("time batch: samples need a sample rate, origin only for seconds or samples, unknown units and empty lists refused",
+	       refused (R"({"items": [1], "unit": "samples"})") && refused (R"({"items": [1], "unit": "beats", "origin": 2})") &&
+	           refused (R"({"items": [1], "unit": "ticks"})") && refused (R"({"items": []})") && refused (R"({"items": [1], "sample_rate": 44100})"));
+	json many = {{"items", json::array ()}};
+	for (int i = 0; i < 2001; ++i)
+		many["items"].push_back (i * 0.01);
+	check ("time batch: at most 2000 items", refused (many.dump ().c_str ()));
+}
+
 int main ()
 {
+	timeBatch ();
 	demoGroove ();
 	soundDescriptors ();
 	listening ();

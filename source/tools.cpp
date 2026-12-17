@@ -6,6 +6,7 @@
 #include "abi_resolver.h"
 #include "audio_analysis.h"
 #include "delivery.h"
+#include "time_batch.h"
 #include "review.h"
 #include "music_analysis.h"
 #include "note_selection.h"
@@ -6461,6 +6462,32 @@ static json exportDelivery (const json& a)
 }
 
 //------------------------------------------------------------------------
+// Many times against one tempo and signature snapshot (issue #78)
+//------------------------------------------------------------------------
+static json mapProjectTime (const json& a)
+{
+	auto tm = timeMap (); // one snapshot for the whole batch
+	json r = TimeBatch::map (tm, a);
+	json d = tm.describe ();
+	int ramps = 0;
+	for (auto& t : d.value ("tempo", json::array ()))
+		ramps += t.value ("ramp", false);
+	r["time_map"] = {{"tempo_events", d.value ("tempo", json::array ()).size ()}, {"ramps", ramps},
+	                 {"signatures", d.value ("time_signature", json::array ()).size ()},
+	                 {"tempo_track", P::fixedTempo () ? "off (fixed tempo)" : "on"}};
+	try
+	{
+		json pb = P::projectBrief ();
+		if (pb.value ("open", json ()) == true)
+			r["project"] = {{"id", pb["id"]}, {"name", pb["name"]}};
+	}
+	catch (const std::exception&)
+	{
+	}
+	return r;
+}
+
+//------------------------------------------------------------------------
 // Listening views of one passage: full mix, solos, mix-minus (issue #75)
 //------------------------------------------------------------------------
 static json renderContexts (const json& a)
@@ -8875,6 +8902,29 @@ t.push_back ({"list_presets",
 	              {false, false, false},
 	              [] (const json& a) { return exportDelivery (a); }});
 
+	t.push_back ({"map_project_time",
+	              "Convert many times to bars and beats",
+	              "Convert up to 2000 times (onsets, releases, beat or bar lines from a recording or a clip) against one "
+	              "snapshot of the project's tempo and time signatures, with ramps, a disabled tempo track (fixed tempo) "
+	              "and meter changes as Cubase plays them. unit: seconds (default), samples (with sample_rate), beats "
+	              "(quarter notes from the project start) or position. origin: where time 0 of seconds or samples lies "
+	              "in the project (e.g. the start of a render). An item is a time or a note {start, end}; start and end "
+	              "are converted separately, so the length in beats is right across tempo changes. Each result has "
+	              "seconds, beats and pos (bar.beat.sixteenth.tick), plus beats_after with relative_to (ready for "
+	              "write_notes: start = relative_to, notes[].start = beats_after, length = length_beats). Results keep "
+	              "the input order; a bad item gets its own error. Arranger chain times are refused: map the segment's "
+	              "project range. Read-only: no render, edit or undo step.",
+	              obj ({{"items", {{"type", "array"}, {"minItems", 1}, {"maxItems", 2000},
+	                               {"items", json::object ({{"description", "A time (number, or a position string with unit position), or {start, end}"}})},
+	                               {"description", "Times or note pairs, in 'unit'"}}},
+	                    {"unit", {{"type", "string"}, {"enum", {"seconds", "samples", "beats", "position"}}, {"description", "Unit of the items (default seconds)"}}},
+	                    {"origin", {{"type", {"number", "string"}}, {"description", "Project position of time 0 for seconds or samples (default the project start)"}}},
+	                    {"sample_rate", number ("For unit samples: the clip's sample rate")},
+	                    {"relative_to", {{"type", {"number", "string"}}, {"description", "A position; each result adds beats_after it"}}}},
+	                   {"items"}),
+	              {true, false, true},
+	              [] (const json& a) { return mapProjectTime (a); }});
+
 	t.push_back ({"render_contexts",
 	              "Render listening views of one passage",
 	              "Render up to six views of the same passage to hear them side by side: the whole mix, 'tracks' (only "
@@ -9558,7 +9608,7 @@ static const std::vector<Feature>& features ()
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
-	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation",
+	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation", "map_project_time",
 	      "automation_gesture", "import_audio", "quantize_audio"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",

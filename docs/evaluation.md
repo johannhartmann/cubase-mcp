@@ -127,3 +127,23 @@ conditions:
 Each case runs in a disposable Cubase project. The Codex driver is not written yet; it builds on the delivery
 check of issue #72. Until then, the live runner only lists what it would run. CI runs the fixture and scoring
 tests in `tests/listening_eval_test.py`. Those tests use no model.
+
+## Time mapping (issue #78)
+
+The question: is client-side conversion with the tempo map good enough to place a transcription (onsets and
+releases in seconds) at its bars? Or should the server convert?
+
+| | Client converts with `project_overview`'s tempo list | `map_project_time` |
+| --- | --- | --- |
+| Calls for 64 notes | 1 read, then the conversion in the client | 1 |
+| Tempo ramp | The client must rebuild Cubase's ramp: linear in beats, so seconds grow logarithmically. A step-wise guess is off by up to half the ramp's tempo difference times its length. | Converted by the same map Cubase plays |
+| Tempo track off | The client must know that the fixed tempo overrides the tempo list | Read with the snapshot (`time_map.tempo_track`) |
+| Meter change | The client counts bars per signature | Done for it |
+| Note lengths across a change | Converted separately by the client, or wrong | Start and end separately, `length_beats` |
+| Payload | Tempo and signature lists | About 120 bytes per time, 2000 at most |
+
+Client-side conversion is exact only when the client reimplements the ramp formula and the fixed-tempo rule. So
+the server converts. The live suite checks the result against Cubase's own readback: the part positions of bars
+3 and 5 across a ramp (within 2 ms), a round trip back to the bars, beats inside the ramp (within one tick) and a
+3/4 bar. It also checks that no change set or undo step is made. Beat estimation and aligning a reference stay
+with the client.

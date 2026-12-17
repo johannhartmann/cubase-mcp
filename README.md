@@ -113,6 +113,7 @@ the UI, needs no MIDI Remote scripts and opens no dialogs.
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem) to a file to listen to |
+| `map_project_time` | Many times (onsets, releases from a recording) to bars and beats against the tempo map, ramps included |
 | `render_contexts` | The same passage as full mix, solo and mix-minus views, sample-aligned, ready to preview |
 | `analyze_audio` | Render and measure a range: loudness (LUFS, range), true peak, RMS, frequency bands, stereo image, per-bar timeline; A/B comparison with an earlier render |
 | `compare_tracks` | Render each of several tracks alone and compare them per frequency band: who leads which band, where tracks mask each other |

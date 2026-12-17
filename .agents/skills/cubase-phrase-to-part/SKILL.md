@@ -37,12 +37,18 @@ Follow `cubase-listening` for listening, evidence and records.
 
 ## 4. Into the project
 
-Convert **onsets and releases separately** with the project's tempo map. Keep three time bases apart:
+Convert **onsets and releases separately** with `map_project_time`. Pass the onset/release pairs in seconds
+or samples, with `origin` set to where the clip starts in the project, and `relative_to` set to the bar where the
+phrase goes. Each pair comes back with `beats_after` and `length_beats`. Pass those straight to `write_notes`:
+`start` = that bar, `notes[].start` = `beats_after`, `notes[].length` = `length_beats`. Ramps and meter changes
+are handled the way Cubase plays them.
+
+Keep three time bases apart:
 
 | time base | where it is used |
 | --- | --- |
 | absolute project time (seconds or `9.1.1.0`) | positions in the project |
-| beats for `write_notes` (`start` in beats from the project start) | writing notes |
+| beats after `start` (`notes[].start`), or an absolute `pos` | `write_notes` |
 | beats from the part start | `create_variations` |
 
 - Use explicit MIDI numbers. Cubase names MIDI 60 **C3**.
