@@ -148,6 +148,21 @@ nlohmann::json setChordFollow (const nlohmann::json& args); // returns undo_mark
  *  steps Cubase made on its own for a call to this extension's count */
 nlohmann::json undoStepsSinceMark (const nlohmann::json& track, const std::string& mark);
 void countUndoSteps (int n);
+
+/** Expression maps and articulations (issue #68). expressionMaps: the project's maps ({maps: [{name, articulations}],
+ *  tracks: [{track, track_id, map}]}); trackExpressionMap: one track's map with its articulations ({name, kind attribute
+ *  or direction, group, short}). setExpressionMap ({track, map name or null}): the Inspector's choice, not an undo step
+ *  (previous, changed, verified); with from_instrument it first makes a map from the articulations the track's
+ *  instrument offers (as the Inspector's "create from instrument", not an undo step; map then names it, created).
+ *  deleteExpressionMap ({map}): takes a map no track uses out of the pool (not an undo step). getArticulations ({track, from, to}): notes with attributes and the directions of
+ *  the track. setArticulations ({track, notes [{note, articulations}], directions [{pos, articulation}],
+ *  remove_directions [ids]}): one undo step. Names are the map's (description or short text, any case). */
+nlohmann::json expressionMaps ();
+nlohmann::json trackExpressionMap (const nlohmann::json& track);
+nlohmann::json setExpressionMap (const nlohmann::json& args);
+nlohmann::json deleteExpressionMap (const nlohmann::json& args);
+nlohmann::json getArticulations (const nlohmann::json& args, const TimeMap& tm);
+nlohmann::json setArticulations (const nlohmann::json& args, const TimeMap& tm);
 /** remove chord events by id and add new ones ({t, key, bass, structure}) in one undo step; creates the chord track */
 nlohmann::json writeChords (const nlohmann::json& args);
 /** Range of a marker by name (case-insensitive): cycle marker -> [start, end), position marker -> start == end. */

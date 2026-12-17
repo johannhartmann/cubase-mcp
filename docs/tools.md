@@ -33,6 +33,11 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`write_arranger_chain`](#write_arranger_chain) | Build, edit and switch arranger chains | destructive |
 | [`write_chords`](#write_chords) | Write chords on the chord track | destructive |
 | [`follow_chord_track`](#follow_chord_track) | Make tracks follow the chord track | destructive |
+| [`get_expression_maps`](#get_expression_maps) | Read expression maps | read-only, idempotent |
+| [`set_expression_map`](#set_expression_map) | Assign an expression map to a track |  |
+| [`delete_expression_map`](#delete_expression_map) | Delete an expression map | destructive |
+| [`get_articulations`](#get_articulations) | Read articulations | read-only, idempotent |
+| [`set_articulations`](#set_articulations) | Set articulations | destructive |
 | [`create_part`](#create_part) | Create an empty MIDI part |  |
 | [`write_notes`](#write_notes) | Write MIDI notes | destructive |
 | [`edit_notes`](#edit_notes) | Edit or delete MIDI notes | destructive |
@@ -224,6 +229,68 @@ Cubase's Follow Chord Track setting of MIDI and instrument tracks (the Inspector
 | `tracks[].mode` | `off` \| `chords` \| `scales` \| `root_notes` \| `chords_and_scales` \| `voicings` \| `single_voice` | yes | Follow Chord Track mode |
 | `tracks[].track` | string or integer | yes | Track id, index or name |
 | `tracks[].voice` | `soprano` \| `alto` \| `tenor` \| `bass` |  | For single_voice: the voice to follow |
+
+## get_expression_maps
+
+**Read expression maps**
+
+The project's expression maps (the pool) with their articulations, and which MIDI or instrument track uses which map (track given: that track's map only). Per articulation: name, short (the text Cubase shows, when it differs), kind and group. kind attribute: Cubase plays it for single notes that carry it; kind direction: it applies from its position on until the next direction of the same group. Cubase sends the keyswitches or other remotes of the map's sound slots itself when it plays them.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `track` | string or integer |  | Track id, index or name |
+
+## set_expression_map
+
+**Assign an expression map to a track**
+
+Choose the expression map of a MIDI or instrument track (the Inspector's Expression Map setting): map is the name of one of the project's maps (get_expression_maps lists them), or null for none. from_instrument: true makes a new map first from the articulations the track's instrument offers for its program (as the Inspector's create-from-instrument; HALion Sonic presets with articulations have them) and assigns it; map then names it (default: the track's name, made unique; created gives the name). Articulations stay with the notes; they play again when the track gets a map that has them. Not in Cubase's undo history: the recovery sets the previous map again (and deletes a created map). Read back (verified).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `from_instrument` | boolean |  | Make a new map from the instrument's articulations and assign it |
+| `map` | string or null |  | Name of an expression map of the project, or null for none; with from_instrument the new map's name |
+| `track` | string or integer | yes | Track id, index or name |
+
+## delete_expression_map
+
+**Delete an expression map**
+
+Take an expression map out of the project (the Expression Map Setup's remove): refused while a track uses it (set_expression_map gives those tracks another map or none first). Articulations stay with the notes. Not in Cubase's undo history, and a deleted map cannot be restored by this extension (one made with from_instrument can be made again).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `map` | string | yes | Name of an expression map of the project |
+
+## get_articulations
+
+**Read articulations**
+
+The articulations on a MIDI or instrument track, as its expression map names them, optionally only in [from, to): notes [{note, pitch, name, pos, articulations}] (only notes that carry one) and directions [{id, pos, articulation}]. A note without an attribute plays with the direction in effect at its position (or the map's first sound slot). other_symbols counts score symbols that are not articulations of the map.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `from` | number or string |  | Position (format: see instructions) |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer | yes | Track id, index or name |
+
+## set_articulations
+
+**Set articulations**
+
+Set articulations of the track's expression map, by name, as one undo step. notes [{note, articulations}]: the attribute articulations of these notes (note ids from get_notes or get_articulations); the list replaces the note's articulations of this map ([] removes them), at most one per group. directions [{pos, articulation}]: add direction articulations at positions inside parts of the track (they apply until the next direction of their group). remove_directions: ids from get_articulations. A name that the map does not have, a direction given for a note or an attribute given as a direction is refused before anything changes. Cubase plays the articulations through the map: they are never written as keyswitch notes.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `directions` | array of objects |  |  |
+| `directions[].articulation` | string | yes | Name of a direction articulation |
+| `directions[].pos` | number or string | yes | Position (format: see instructions) |
+| `notes` | array of objects |  |  |
+| `notes[].articulations` | array of string | yes | Names of attribute articulations ([] removes them) |
+| `notes[].note` | string | yes | Note id |
+| `remove_directions` | array of string |  | Direction ids from get_articulations |
+| `track` | string or integer | yes | Track id, index or name |
 
 ## create_part
 

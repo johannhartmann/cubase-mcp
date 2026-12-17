@@ -7796,4 +7796,565 @@ json setChordFollow (const json& args)
 	});
 }
 
+//------------------------------------------------------------------------
+// Expression maps and articulations (issue #68)
+//------------------------------------------------------------------------
+namespace {
+
+constexpr uint32 kPoolAttribute = 0x494D706C;        // "IMpl" in memory order (code: movk 0x494d, 0x706c): the expression map pool, on the MRoot
+constexpr uint32 kArticulationAttribute = 0x53634172; // 'ScAr': the articulations of a note or score event
+
+/** an attribute a CmObject stores under a four-character id, or null (nothing is created) */
+void* findAttribute (void* obj, uint32 id)
+{
+	using Find = void* (*) (void* attributes, uint32 id, void* type);
+	return obj ? ((Find)Abi::function ("CmAttributes::find")) ((char*)obj + Abi::field ("CmObject::attributes"), id, nullptr) : nullptr;
+}
+
+/** Steinberg::String (VST SDK base library: vtable, buffer, 30-bit length, wide flag) */
+std::string sdkString (const void* str)
+{
+	void* buf = nullptr;
+	uint32 bits = 0;
+	if (!Introspect::readSafe ((const char*)str + 8, &buf, sizeof (buf)) || !Introspect::readSafe ((const char*)str + 16, &bits, sizeof (bits)) || !buf)
+		return {};
+	uint32 len = std::min<uint32> (bits & 0x3FFFFFFF, 512);
+	if (bits & 0x40000000)
+	{
+		std::u16string u (len, u'\0');
+		if (!Introspect::readSafe (buf, u.data (), 2 * len))
+			return {};
+		return utf8 (u.c_str ());
+	}
+	std::string a (len, '\0');
+	return Introspect::readSafe (buf, a.data (), len) ? a : std::string ();
+}
+
+/** the elements of a CmArray (count, items) */
+std::vector<void*> cmArray (const void* arr)
+{
+	std::vector<void*> v;
+	int32 n = fieldOf<int32> (arr, "CmArray::count");
+	void** items = fieldOf<void**> (arr, "CmArray::items");
+	for (int32 i = 0; items && i < std::min<int32> (n, 4096); ++i)
+	{
+		void* e = nullptr;
+		if (Introspect::readSafe (items + i, &e, sizeof (e)) && e)
+			v.push_back (e);
+	}
+	return v;
+}
+
+/** the MMidiTrack (or MInstrumentTrack) behind a MIDI or instrument track */
+void* midiTrackOf (Node& t)
+{
+	requireMidiTrack (t);
+	void* mt = fieldOf<void*> (objectTop (t.po), "MTrackEvent::track");
+	std::string c = mt ? Introspect::className (mt) : "";
+	if (c.find ("MidiTrack") == std::string::npos && c.find ("InstrumentTrack") == std::string::npos)
+		throw std::runtime_error ("internal: track '" + Session::name (t.po) + "' has no MIDI track object");
+	return mt;
+}
+
+void* deviceOf (void* mt) { return fieldOf<void*> (mt, "MMidiTrack::expressionDevice"); }
+void* mapOf (void* mt)
+{
+	void* d = deviceOf (mt);
+	return d ? fieldOf<void*> (d, "PExpressionMapDevice::map") : nullptr;
+}
+std::string mapName (void* map) { return sdkString ((char*)map + Abi::field ("ExpressionMap::name")); }
+
+/** the project's expression maps (the pool), read through any MIDI track; empty when there is no pool yet */
+std::vector<void*> poolMaps (void* mt)
+{
+	std::vector<void*> v;
+	void* pool = findAttribute (fieldOf<void*> (mt, "MTrack::root"), kPoolAttribute);
+	if (!pool)
+		return v;
+	if (Introspect::className (pool).find ("ExpressionMapPool") == std::string::npos)
+		throw std::runtime_error ("internal: the expression map pool is not where it was expected");
+	int32 n = fieldOf<int32> (pool, "ExpressionMapPool::count");
+	void** maps = fieldOf<void**> (pool, "ExpressionMapPool::maps");
+	for (int32 i = 0; maps && i < std::min<int32> (n, 4096); ++i)
+	{
+		void* m = nullptr;
+		if (Introspect::readSafe (maps + i, &m, sizeof (m)) && m)
+			v.push_back (m);
+	}
+	return v;
+}
+
+struct Artic
+{
+	int index = 0;
+	void* visual = nullptr;
+	std::string name, text;
+	bool direction = false;
+	int group = 0;
+};
+
+std::vector<Artic> articulationsOf (void* map)
+{
+	std::vector<Artic> v;
+	if (!map)
+		return v;
+	using At = void* (*) (void* arr, int32 index);
+	auto at = (At)Abi::function ("ExpressionMap::articulationAt");
+	void* arr = (char*)map + Abi::field ("ExpressionMap::articulations");
+	int32 n = std::min<int32> (fieldOf<int32> (arr, "CmArray::count"), 4096);
+	for (int32 i = 0; i < n; ++i)
+	{
+		void* vis = at (arr, i);
+		if (!vis)
+			continue;
+		Artic a;
+		a.index = i;
+		a.visual = vis;
+		a.text = sdkString ((char*)vis + Abi::field ("USlotVisuals::text"));
+		a.name = sdkString ((char*)vis + Abi::field ("USlotVisuals::description"));
+		if (a.name.empty ())
+			a.name = a.text;
+		a.direction = fieldOf<uint16> (vis, "USlotVisuals::kind") == 1;
+		a.group = fieldOf<int16> (vis, "USlotVisuals::group");
+		v.push_back (a);
+	}
+	return v;
+}
+
+json articJson (const Artic& a)
+{
+	json j = {{"name", a.name}, {"kind", a.direction ? "direction" : "attribute"}, {"group", a.group + 1}};
+	if (!a.text.empty () && a.text != a.name)
+		j["short"] = a.text;
+	return j;
+}
+
+/** the score attributes ('ScAr') an event carries */
+std::vector<void*> attributesOf (void* eventTop)
+{
+	void* coll = findAttribute (eventTop, kArticulationAttribute);
+	return coll ? cmArray (coll) : std::vector<void*> {};
+}
+
+/** which of the map's articulations a stored attribute is (as playback decides it), or -1 */
+const Artic* matchOf (const std::vector<Artic>& arts, void* attribute, bool onNote)
+{
+	using Matches = bool (*) (void* visual, void* attribute, bool onNote, bool any);
+	auto matches = (Matches)Abi::function ("USlotVisuals::matches");
+	for (auto& a : arts)
+		if (a.direction != onNote && matches (a.visual, attribute, onNote, true))
+			return &a;
+	return nullptr;
+}
+
+/** an articulation by name (its description or its short text, case does not matter) */
+const Artic& articByName (const std::vector<Artic>& arts, const std::string& want, const std::string& map)
+{
+	auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+	const Artic* hit = nullptr;
+	for (auto& a : arts)
+		if (lower (a.name) == lower (want) || (!a.text.empty () && lower (a.text) == lower (want)))
+		{
+			if (hit && hit != &a)
+				throw std::runtime_error ("articulation '" + want + "' is ambiguous in the expression map '" + map + "'");
+			hit = &a;
+		}
+	if (!hit)
+	{
+		std::string names;
+		for (auto& a : arts)
+			names += (names.empty () ? "" : ", ") + a.name;
+		throw std::runtime_error ("the expression map '" + map + "' has no articulation '" + want + "' (it has: " + names + ")");
+	}
+	return *hit;
+}
+
+bool isScoreEvent (FUnknown* po)
+{
+	std::string c = Introspect::className (po);
+	return c.size () >= 11 && c.compare (c.size () - 11, 11, "MScoreEvent") == 0;
+}
+
+json trackMapJson (Session&, Node& t)
+{
+	void* map = mapOf (midiTrackOf (t));
+	json j = {{"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}, {"map", map ? json (mapName (map)) : json ()}};
+	if (map)
+	{
+		json arts = json::array ();
+		for (auto& a : articulationsOf (map))
+			arts.push_back (articJson (a));
+		j["articulations"] = arts;
+	}
+	return j;
+}
+
+} // namespace
+
+json expressionMaps ()
+{
+	return run ([&] {
+		Session s;
+		json tracks = json::array (), maps = json::array ();
+		void* anyTrack = nullptr;
+		for (auto t : s.tracks ())
+		{
+			if (t->type != "midi" && t->type != "instrument")
+				continue;
+			void* mt = midiTrackOf (*t);
+			anyTrack = anyTrack ? anyTrack : mt;
+			void* map = mapOf (mt);
+			tracks.push_back ({{"track", Session::name (t->po)}, {"track_id", idOf ("trk_", t->po)}, {"map", map ? json (mapName (map)) : json ()}});
+		}
+		if (anyTrack)
+			for (void* m : poolMaps (anyTrack))
+			{
+				json arts = json::array ();
+				for (auto& a : articulationsOf (m))
+					arts.push_back (articJson (a));
+				maps.push_back ({{"name", mapName (m)}, {"articulations", arts}});
+			}
+		return json {{"maps", maps}, {"tracks", tracks}};
+	});
+}
+
+json trackExpressionMap (const json& track)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (track);
+		return trackMapJson (s, t);
+	});
+}
+
+json setExpressionMap (const json& args)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		void* mt = midiTrackOf (t);
+		void* before = mapOf (mt);
+		void* want = nullptr;
+		json m = args.value ("map", json ());
+		std::string created;
+		if (args.value ("from_instrument", false))
+		{ // as the Inspector's "create from instrument": a new map with the articulations the instrument offers
+			if (!m.is_null () && (!m.is_string () || m.get<std::string> ().empty ()))
+				throw std::runtime_error ("map: with from_instrument, the name of the new map (default: the track's)");
+			std::string name = m.is_string () ? m.get<std::string> () : std::string ();
+			using Get = void* (*) (void* root);
+			using Create = void* (*) (void* pool, void* track, const std::string* name);
+			void* pool = ((Get)Abi::function ("ExpressionMapPool::get")) (fieldOf<void*> (mt, "MTrack::root"));
+			if (!pool || Introspect::className (pool).find ("ExpressionMapPool") == std::string::npos)
+				throw std::runtime_error ("internal: the expression map pool is not where it was expected");
+			want = ((Create)Abi::function ("ExpressionMapPool::createFromTrack")) (pool, mt, &name);
+			if (!want)
+				throw std::runtime_error ("the instrument of track '" + Session::name (t.po) +
+				                          "' offers no articulations for its program (a map can be made from instruments such as "
+				                          "HALion Sonic with a preset that has them); nothing was changed");
+			created = mapName (want); // the pool makes the name unique ("Strings 2")
+		}
+		else if (!m.is_null ())
+		{
+			if (!m.is_string () || m.get<std::string> ().empty ())
+				throw std::runtime_error ("map: the name of an expression map of the project, or null for none");
+			auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+			std::string names;
+			for (void* p : poolMaps (mt))
+			{
+				std::string n = mapName (p);
+				names += (names.empty () ? "" : ", ") + n;
+				if (lower (n) == lower (m.get<std::string> ()))
+				{
+					if (want)
+						throw std::runtime_error ("two expression maps are called '" + n + "'");
+					want = p;
+				}
+			}
+			if (!want)
+				throw std::runtime_error ("the project has no expression map '" + m.get<std::string> () + "'" +
+				                          (names.empty () ? std::string (" (it has none)") : " (it has: " + names + ")"));
+		}
+		if (want != before)
+		{
+			using Set = void (*) (void* track, void* map);
+			((Set)Abi::function ("MMidiTrack::setExpressionMap")) (mt, want);
+		}
+		json j = trackMapJson (s, t);
+		j["previous"] = before ? json (mapName (before)) : json ();
+		j["changed"] = want != before;
+		j["verified"] = mapOf (mt) == want;
+		if (!created.empty ())
+			j["created"] = created;
+		return j;
+	});
+}
+
+json deleteExpressionMap (const json& args)
+{
+	return run ([&] {
+		Session s;
+		json m = args.value ("map", json ());
+		if (!m.is_string () || m.get<std::string> ().empty ())
+			throw std::runtime_error ("map: the name of an expression map of the project");
+		auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+		void* anyTrack = nullptr;
+		std::map<void*, std::vector<std::string>> users;
+		for (auto t : s.tracks ())
+			if (t->type == "midi" || t->type == "instrument")
+			{
+				void* mt = midiTrackOf (*t);
+				anyTrack = anyTrack ? anyTrack : mt;
+				if (void* used = mapOf (mt))
+					users[used].push_back (Session::name (t->po));
+			}
+		void* hit = nullptr;
+		std::string names;
+		for (void* p : anyTrack ? poolMaps (anyTrack) : std::vector<void*> {})
+		{
+			std::string n = mapName (p);
+			names += (names.empty () ? "" : ", ") + n;
+			if (lower (n) == lower (m.get<std::string> ()))
+			{
+				if (hit)
+					throw std::runtime_error ("two expression maps are called '" + n + "'");
+				hit = p;
+			}
+		}
+		if (!hit)
+			throw std::runtime_error ("the project has no expression map '" + m.get<std::string> () + "'" +
+			                          (names.empty () ? std::string (" (it has none)") : " (it has: " + names + ")"));
+		if (users.count (hit))
+		{
+			std::string list;
+			for (auto& n : users[hit])
+				list += (list.empty () ? "'" : ", '") + n + "'";
+			throw std::runtime_error ("the expression map '" + mapName (hit) + "' is in use by " + list +
+			                          " (set_expression_map gives those tracks another map or none first); nothing was changed");
+		}
+		json out = {{"deleted", mapName (hit)}, {"articulations", (int)articulationsOf (hit).size ()}};
+		using Get = void* (*) (void* root);
+		using Remove = void (*) (void* pool, void* map);
+		void* pool = ((Get)Abi::function ("ExpressionMapPool::get")) (fieldOf<void*> (anyTrack, "MTrack::root"));
+		((Remove)Abi::function ("ExpressionMapPool::remove")) (pool, hit); // drops the pool's reference: hit is gone
+		bool still = false;
+		for (void* p : poolMaps (anyTrack))
+			still = still || p == hit;
+		out["verified"] = !still;
+		return out;
+	});
+}
+
+json getArticulations (const json& args, const TimeMap& tm)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		void* map = mapOf (midiTrackOf (t));
+		if (!map)
+			throw std::runtime_error ("track '" + Session::name (t.po) + "' has no expression map (set_expression_map assigns one)");
+		auto arts = articulationsOf (map);
+		double from = args.contains ("from") ? tm.parsePosition (args["from"]) : -1e18;
+		double to = args.contains ("to") ? tm.parsePosition (args["to"]) : 1e18;
+		json notes = json::array (), directions = json::array ();
+		int other = 0;
+		for (auto p : midiParts (t))
+		{
+			auto pctx = partCtx (s, p->po);
+			for (auto c : Session::children (p->po))
+			{
+				bool note = evType (c) == Ev::Note;
+				if (!note && !isScoreEvent (c))
+					continue;
+				double st = Session::start (c, pctx.ctx);
+				if (st < from - 1e-9 || st >= to - 1e-9)
+					continue;
+				json names = json::array ();
+				for (void* a : attributesOf (objectTop (c)))
+				{
+					const Artic* hit = matchOf (arts, a, note);
+					if (hit)
+						names.push_back (hit->name);
+					else
+						++other;
+				}
+				if (names.empty ())
+					continue;
+				if (note)
+				{
+					auto d = readNote (c, pctx);
+					notes.push_back ({{"note", idOf ("note_", c)}, {"pitch", d.pitch}, {"name", noteName (d.pitch)}, {"pos", tm.format (d.start)}, {"articulations", names}});
+				}
+				else
+					for (auto& n : names)
+						directions.push_back ({{"id", idOf ("art_", c)}, {"pos", tm.format (st)}, {"articulation", n}});
+			}
+		}
+		json j = {{"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}, {"map", mapName (map)}, {"notes", notes}, {"directions", directions}};
+		if (other)
+			j["other_symbols"] = other;
+		return j;
+	});
+}
+
+json setArticulations (const json& args, const TimeMap& tm)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		void* mt = midiTrackOf (t);
+		void* map = mapOf (mt);
+		if (!map)
+			throw std::runtime_error ("track '" + Session::name (t.po) + "' has no expression map (set_expression_map assigns one)");
+		const std::string mname = mapName (map);
+		auto arts = articulationsOf (map);
+
+		// every note and direction of the track, by id
+		struct Ev2 { FUnknown* po; FUnknown* part; };
+		std::map<std::string, Ev2> notes, dirs;
+		for (auto p : midiParts (t))
+			for (auto c : Session::children (p->po))
+			{
+				if (evType (c) == Ev::Note)
+					notes[idOf ("note_", c)] = {c, p->po};
+				else if (isScoreEvent (c))
+					dirs[idOf ("art_", c)] = {c, p->po};
+			}
+
+		// everything is checked before Cubase changes anything
+		struct NoteWant { Ev2 ev; std::vector<const Artic*> want; };
+		std::vector<NoteWant> noteWants;
+		std::set<std::string> seen;
+		for (auto& n : args.value ("notes", json::array ()))
+		{
+			std::string id = n.value ("note", "");
+			if (!notes.count (id))
+				throw std::runtime_error ("note '" + id + "' is not on track '" + Session::name (t.po) + "' (read get_notes or get_articulations again); nothing was changed");
+			if (!seen.insert (id).second)
+				throw std::runtime_error ("note '" + id + "' is given twice; nothing was changed");
+			if (!n.contains ("articulations") || !n["articulations"].is_array ())
+				throw std::runtime_error ("note '" + id + "': articulations is a list of names ([] removes them)");
+			NoteWant w {notes[id], {}};
+			std::set<int> groups;
+			for (auto& a : n["articulations"])
+			{
+				const Artic& art = articByName (arts, a.is_string () ? a.get<std::string> () : a.dump (), mname);
+				if (art.direction)
+					throw std::runtime_error ("'" + art.name + "' is a direction in the map '" + mname + "': it applies from a position on, so place it with 'directions' (not on a note); nothing was changed");
+				if (!groups.insert (art.group).second)
+					throw std::runtime_error ("note '" + id + "': two articulations of group " + std::to_string (art.group + 1) + " (a note takes one per group); nothing was changed");
+				w.want.push_back (&art);
+			}
+			noteWants.push_back (w);
+		}
+		struct DirAdd { const Artic* art; double pos; FUnknown* part; };
+		std::vector<DirAdd> dirAdds;
+		auto tctx = s.context (t.po);
+		for (auto& d : args.value ("directions", json::array ()))
+		{
+			const Artic& art = articByName (arts, d.value ("articulation", ""), mname);
+			if (!art.direction)
+				throw std::runtime_error ("'" + art.name + "' is an attribute in the map '" + mname + "': it belongs to single notes, so give it with 'notes'; nothing was changed");
+			if (!d.contains ("pos"))
+				throw std::runtime_error ("directions: every entry needs pos and articulation");
+			double pos = tm.parsePosition (d["pos"]);
+			FUnknown* part = nullptr;
+			for (auto p : midiParts (t))
+				if (Session::start (p->po, tctx) <= pos + 1e-9 && pos < Session::end (p->po, tctx) - 1e-9)
+					part = p->po;
+			if (!part)
+				throw std::runtime_error ("a direction at " + tm.format (pos) + " is in no part of track '" + Session::name (t.po) + "'; nothing was changed");
+			dirAdds.push_back ({&art, pos, part});
+		}
+		std::vector<Ev2> dirRemoves;
+		for (auto& id : args.value ("remove_directions", json::array ()))
+		{
+			std::string k = id.is_string () ? id.get<std::string> () : id.dump ();
+			if (!dirs.count (k))
+				throw std::runtime_error ("direction '" + k + "' is not on track '" + Session::name (t.po) + "' (read get_articulations again); nothing was changed");
+			dirRemoves.push_back (dirs[k]);
+		}
+		if (noteWants.empty () && dirAdds.empty () && dirRemoves.empty ())
+			throw std::runtime_error ("give notes, directions or remove_directions");
+
+		using Make = void* (*) (void* visual);
+		using Cmd = void* (*) (void* self, void* event, void* part, void* attribute);
+		using Add = void (*) (void* edit, void* command);
+		using Direction = void* (*) (void* device, int32 index);
+		auto make = (Make)Abi::function ("USlotVisuals::makeAttribute");
+		auto addData = (Cmd)Abi::function ("MAddData::MAddData");
+		auto removeData = (Cmd)Abi::function ("MRemoveData::MRemoveData");
+		auto addCommand = (Add)Abi::function ("ProjectEdit::addCommand");
+		auto direction = (Direction)Abi::function ("PExpressionMapDevice::directionEvent");
+		const size_t addSize = Abi::field ("MAddData::size"), removeSize = Abi::field ("MRemoveData::size");
+
+		Edit e (s);
+		void* edit = objectTop (e.e);
+		int added = 0, removed = 0;
+		for (auto& w : noteWants)
+		{
+			void* note = objectTop (w.ev.po);
+			void* partNode = vcall<void*> (topOf (w.ev.part), NodeSlot::PartNode);
+			if (!partNode)
+				throw std::runtime_error ("internal: MIDI part without content node");
+			std::set<int> have;
+			for (void* a : attributesOf (note))
+			{
+				const Artic* hit = matchOf (arts, a, true);
+				if (!hit)
+					continue; // a symbol that is not one of the map's articulations stays
+				bool keep = std::find (w.want.begin (), w.want.end (), hit) != w.want.end () && !have.count (hit->index);
+				if (keep)
+				{
+					have.insert (hit->index);
+					continue;
+				}
+				void* cmd = ::operator new (removeSize);
+				removeData (cmd, note, partNode, a);
+				addCommand (edit, cmd);
+				++e.changes;
+				++removed;
+			}
+			for (auto* art : w.want)
+			{
+				if (have.count (art->index))
+					continue;
+				auto attr = (FUnknown*)make (art->visual);
+				if (!attr)
+					throw std::runtime_error ("internal: Cubase made no symbol for '" + art->name + "'");
+				void* cmd = ::operator new (addSize);
+				addData (cmd, note, partNode, attr); // takes its own reference
+				attr->release ();
+				addCommand (edit, cmd);
+				++e.changes;
+				++added;
+			}
+		}
+		for (auto& r : dirRemoves)
+		{
+			e.remove (partCtx (s, r.part).ctx, r.po);
+			++removed;
+		}
+		json newDirs = json::array ();
+		for (auto& d : dirAdds)
+		{
+			auto ev = (FUnknown*)direction (deviceOf (mt), d.art->index);
+			if (!ev || !isScoreEvent (ev))
+				throw std::runtime_error ("internal: Cubase made no direction event for '" + d.art->name + "'");
+			s.fresh.insert (Session::identity (ev));
+			FUnknown* po = qiNoRef (ev, kProjectObject2IID);
+			if (!po)
+				throw std::runtime_error ("internal: direction event without IProjectObject2");
+			auto pctx = partCtx (s, d.part);
+			vcall<int32> (po, Slot::SetStart, pctx.ctx, d.pos, (FUnknown*)nullptr);
+			e.insert (pctx.ctx, ev);
+			newDirs.push_back ({{"id", idOf ("art_", po)}, {"pos", tm.format (d.pos)}, {"articulation", d.art->name}});
+			++added;
+		}
+		e.commit ("MCP: Articulations");
+		return json {{"track", Session::name (t.po)}, {"track_id", idOf ("trk_", t.po)}, {"map", mname}, {"added", added}, {"removed", removed}, {"new_directions", newDirs},
+		             {"undo_steps", added + removed > 0 ? 1 : 0}};
+	});
+}
+
 } // namespace CubaseMcp::ProjectApi

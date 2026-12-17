@@ -7,7 +7,9 @@ Status (2026-12-17, Cubase 16.0.5.174 arm64):
 - **#69 arranger: verified live** — `get_arranger` and `write_arranger` read, create and delete native arranger
   events; `write_arranger_chain` creates, edits, renames, deletes and switches chains and arranger mode; `export_mix
   arranger_chain` renders a chain. See "Results: arranger" and "Results: arranger chains".
-- #68 expression maps: not started live, blocker below.
+- **#68 expression maps: verified live** — `get_expression_maps`, `set_expression_map` (also `from_instrument`),
+  `delete_expression_map`, `get_articulations` and `set_articulations` read and write maps, attributes on notes and
+  directions in parts; a rendered Tremolo note plays as tremolo. See "Status: expression maps".
 
 This note collects what the binary shows statically and the steps checked live in a disposable project. The existing
 paths stay as they are:
@@ -210,20 +212,60 @@ Offsets are from the `MPlayRangeTrackEvent` itself (the most derived object; its
 - `IArranger` (`ArrangerImpl`, host class #108, CID C911C16D43014221ACA61C314654AE95) is about sections, not chains:
   slot 5 counts sections, 6 names one, 9 triggers one, 3 and 4 switch on and read arranger mode (it cannot switch it off).
 
-## Status: expression maps (#68), not evaluated live
+## Status: expression maps (#68), verified live (2026-12-17)
 
-Blocker: no project here has an assigned map, and no expression map files are installed (no `.expressionmap` on
-disk, no factory maps).
+**A map without the UI.** HALion Sonic SE ships VST Expression presets ("... VX", e.g. "Large Strings VX"). Loaded with
+`load_preset`, the instrument offers an `IKeyswitchController` (queried by `0x100fffbac(MMidiTrack)`; Large Strings VX:
+8 keyswitches, slot 3 `getKeyswitchCount(bus, channel)`). Cubase's "create from VST" builds a map from it:
+- `0x100a04e80(ExpressionMapPool*, MMidiTrack*, const std::string* name)` → `ExpressionMap*`, added to the pool with
+  a unique name (`0x100a04ff0`); an empty name takes the track's name. Checked live: a map "XStr" with 8 articulations
+  and 8 sound slots (Normal Soft, Normal Hard, Legato, Spicato f, Spicato ff, Tremolo, Glissando Down, Ensemble).
+- The pool: `0x100a04c08(MRoot*)` (get-or-create attribute 'MIpl' of the project; never call it with another object).
+  Maps: count `+0x28`, array `+0x30`.
+- The track: `MTrackEvent +0x50` → `MMidiTrack` (`MInstrumentTrack`). Its map: `*(track+0x4d8)` (articulation
+  processor) `+0x130`; null = no map. `+0x4c0` holds the map's name. `0x100fe9854(MMidiTrack*, ExpressionMap*)` assigns
+  a map (or none), as the Inspector does (`0x100a060c8`); not an undo step.
 
-- **Assigning a map.** A map is assigned in the Inspector, or created from a VST3 instrument's keyswitches
-  (`ExpressionMapFromVSTWithKeyswitchBuilderImpl`, `...VariationInfoBuilderImpl`). Both need UI menus that background
-  computer use cannot open.
-- **Where maps live.** The pool is `ExpressionMapPool`, filled by `MExpressionMapAddToPoolCommand`. A map
-  (`ExpressionMap`) has `PSoundSlot`s and `ExpressionMapTechniqueGroup`s.
-- **Articulations in parts.** They show up as `MidiNoteArticulation` (attribute) and `MidiStreamArticulation`
-  (direction), and `MSetArticulationNodeCommand` sets one.
+**The map** (`ExpressionMap`, 0xf8 bytes, ctor `0x1009caa94`): name (Cubase String) at `+0x10`; the articulations
+(`USlotVisuals`): count `+0x48`, items `+0x50`; the sound slots (`PSoundSlot`): count `+0x70`, items `+0x78` (read
+live; a third array at `+0x80`, count `+0x98`, was empty).
+- `USlotVisuals` (serializer `0x100a5db88`): `+0xc` displaytype (0 symbol, 1 text), `+0xe` articulationtype (0
+  attribute, 1 direction), `+0x20` text, `+0x48` symbol, `+0x4c` SMuFL code, `+0x60` description, `+0x88` group,
+  `+0x8a` user technique, `+0x90` techniqueID (std::string, e.g. "pt.legato"), `+0xac` ptaCategory, `+0xb0` ptaID.
+- `PSoundSlot`: name at `+0x10`; `+0x48` slot number; `+0x60..+0x68` int32 vector: the articulation index per group.
 
-Next step: get a map onto a track. Either the user assigns one by hand in a disposable project, or Cubase builds one
-from HALion Sonic's keyswitches. Then read the pool, the slots and a note's articulation with `debug_inspect`
-before designing any tool. No articulation is ever derived from keyswitch pitches.
+**Articulations in a part** (checked live: Tremolo set on one note through the Key Editor's info line, then read):
+- Every articulation is a score attribute in the event's attribute list (`event+0x20`, a `CmOrderedArray` of
+  attributes): id 'ScAr' (`FIntIDAttribute`) → `Scores::CmAttribCollection` → `Scores::ScCoordAttrib`. That holds
+  the SMuFL symbol (`+0x20`, here 0xE222), the playback technique (`+0x28`, std::string "pt.tremolo") and the PTA id
+  (`+0x40`, "pta.sequencer.tremolo"). It names the technique, not a slot of a map.
+- An attribute (articulationtype 0) sits on the `MMidiNote`. A direction (type 1) sits on an `MScoreEvent` in the
+  part (the playback reader `0x1009f98c4(…, event, …)` reads 'ScAr' from both; `0x1009ded7c` takes MScoreEvents and
+  compares the map's group `+0x88`). Only attributes are offered in the info line (the popup listed only Tremolo).
+- Cubase sets one with `Scores::MAddData` (`do` `0x101ac1ee4`: adds `cmd+0x30` to the 'ScAr' collection of the event
+  at `cmd+0x20`, creating it if missing; `cmd+0x28` is the part, notified) inside an `MMacroCommand`: one undo step.
+- `MSetArticulationNodeCommand` (swap of the note's node at `MMidiNote+0x90`, slot 75 get / 74 set) and
+  `MidiNoteArticulation`/`MidiStreamArticulation` (`MArticulationPlayer` child) belong to the player side; the note's
+  node stayed empty after the Tremolo was set.
+
+**How the tools write them** (all checked live, `tests/live_test.py` step `articulations`):
+- The attribute for an articulation: `USlotVisuals::makeAttribute` `0x1009c30a0(visuals)` → a new `ScCoordAttrib`
+  or `ScTextAttrib` (+1 reference). `USlotVisuals::matches` `0x1009f8f78(visuals, attribute, onNote, any)` tells which
+  of the map's articulations a stored attribute is, as playback decides it; it refuses (0) when the articulation
+  type equals `onNote`, so attributes match on notes (`onNote` 1, type 0) and directions on score events.
+- On a note: `Scores::MAddData` (ctor `0x101ac1cf0(cmd, event, part, attribute)`, 0x38 bytes) and `MRemoveData`
+  (ctor `0x101ac2168`, same arguments) go through `ProjectEdit::addCommand` `0x1008801c0`; the edit is one undo step.
+- A direction: `PExpressionMapDevice::directionEvent` `0x100a1749c(device, index)` makes an `MScoreEvent` (type 1,
+  +1 reference) carrying the attribute; it is inserted into the part like any event. Removing it removes the event.
+  (`0x100a173bc`, a device method that combines these, crashed when called directly; it is not used.)
+- A map from the instrument: `ExpressionMapPool::createFromTrack` `0x100a04e80(pool, MMidiTrack, const std::string&
+  name)`: the name is a libc++ `std::string` (empty: the track's name); null when the instrument offers no
+  articulations. Cubase's own "create from instrument" (`0x100a4c7e4`) calls it without an undo command.
+- The pool holds one reference to each map: `0x100a04ff0` (add) does not take one, the callers do
+  (`MExpressionMapAddToPoolCommand::do` adds, then `addRef`); `ExpressionMapPool::remove` `0x100a04e04` drops it.
+  `MExpressionMapRemoveFromPoolCommand` (vtable `0x103f91710`, built inline: 0x30 bytes, `+0x20` MRoot, `+0x28` map)
+  is Cubase's undoable delete; `delete_expression_map` calls `remove` directly and refuses a map in use.
+- Playback: rendering one held note without and with the Tremolo attribute (HALion Sonic "Large Strings VX") gave a
+  level change of 0.65 dB per 10 ms without it (twice the same) and 1.32 dB with it: Cubase sends the articulation
+  through the map. No articulation is ever derived from keyswitch pitches.
 

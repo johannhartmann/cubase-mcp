@@ -114,6 +114,24 @@ def tone_hz(path, frm=0.1, to=0.9):
     return ups / ((b - a) / sr)
 
 
+def flutter_db(path, win=0.01, skip=0.5):
+    """How much the level moves: mean change of the left channel's RMS (dB) between successive windows after skip s"""
+    import wave
+    with wave.open(path) as w:
+        n, ch, sw, sr = w.getnframes(), w.getnchannels(), w.getsampwidth(), w.getframerate()
+        raw = w.readframes(n)
+    full = float(1 << (8 * sw - 1))
+    def sample(i):
+        o = i * ch * sw
+        return int.from_bytes(raw[o:o + sw], "little", signed=True) / full
+    size = int(sr * win)
+    db = []
+    for a in range(int(sr * skip), n - size, size):
+        rms = math.sqrt(sum(sample(i) ** 2 for i in range(a, a + size)) / size)
+        db.append(20 * math.log10(rms + 1e-9))
+    return sum(abs(db[i + 1] - db[i]) for i in range(len(db) - 1)) / max(1, len(db) - 1)
+
+
 def sine_wav(path, seconds=16, rate=48000, freq=1000.0, amp=0.1):
     """Stereo 1 kHz sine, peak -20 dBFS: -20 LUFS integrated."""
     n = seconds * rate
@@ -1684,6 +1702,83 @@ def main():
                str(bar(notes(keys), 41)) + " " + str(followers()))
         tool("undo", {"steps": steps})
     step("chord_follow", chord_follow)
+
+    # --- expression maps and articulations (issue #68): a map from HALion Sonic's articulations, attributes on notes,
+    # directions in the part; undo, the recovery and revert_changes take it all back ---------------------------------
+    XS = PREFIX + "Artic"
+
+    def articulations():
+        lst = tool("list_presets", {"kind": "instrument", "query": "Large Strings VX", "limit": 5})
+        vx = [p for p in lst.get("presets", []) if p.get("name") == "Large Strings VX"]
+        if not vx:
+            warn("articulations", "HALion Sonic's Large Strings VX is not installed: skipped")
+            return
+        tool("add_track", {"type": "instrument", "name": XS})
+        created.append(XS)
+        tool("load_preset", {"track": XS, "preset": vx[0]["preset"]})
+        w = tool("write_notes", {"track": XS, "start": 50, "notes": [{"pitch": 60 + i, "start": i, "length": 1} for i in range(4)]})
+        ids = w["note_ids"]
+        maps0 = [m["name"] for m in tool("get_expression_maps")["maps"]]
+        bad, msg = tool_error("get_articulations", {"track": XS})
+        report(bad and "no expression map" in msg, "get_articulations refuses a track without a map", msg[:80])
+        m = tool("set_expression_map", {"track": XS, "from_instrument": True, "map": XS + " Map"})
+        kinds = {a["name"]: a["kind"] for a in m.get("articulations", [])}
+        report(m.get("verified") and m.get("created") == XS + " Map" and kinds.get("Tremolo") == "attribute" and kinds.get("Legato") == "direction",
+               "set_expression_map from_instrument: a map with the instrument's articulations, assigned", json.dumps(m)[:200])
+        name = m["created"]
+        bad, msg = tool_error("delete_expression_map", {"map": name})
+        report(bad and "in use" in msg, "delete_expression_map refuses a map in use", msg[:80])
+        for args, want in (({"notes": [{"note": ids[0], "articulations": ["Legato"]}]}, "is a direction"),
+                           ({"directions": [{"pos": 50, "articulation": "Tremolo"}]}, "is an attribute"),
+                           ({"notes": [{"note": ids[0], "articulations": ["Pizzicato-nope"]}]}, "has no articulation"),
+                           ({"directions": [{"pos": 90, "articulation": "Legato"}]}, "in no part")):
+            bad, msg = tool_error("set_articulations", dict(args, track=XS))
+            report(bad and want in msg, "set_articulations refuses: " + want, msg[:90])
+        report(tool("get_articulations", {"track": XS}) .get("notes") == [], "nothing changed by the refused calls")
+        r = tool("set_articulations", {"track": XS, "notes": [{"note": ids[1], "articulations": ["tremolo"]}],
+                                       "directions": [{"pos": "50.1.1.0", "articulation": "nat."}, {"pos": "50.3.1.0", "articulation": "Legato"}]})
+        g = tool("get_articulations", {"track": XS})
+        report(r.get("undo_steps") == 1 and [(n["note"], n["articulations"]) for n in g["notes"]] == [(ids[1], ["Tremolo"])]
+               and [(d["pos"], d["articulation"]) for d in g["directions"]] == [("50.1.1.0", "Naturale (nat.)"), ("50.3.1.0", "Legato")],
+               "set_articulations: an attribute on a note, two directions, one undo step", json.dumps(g)[:220])
+        legato = [d["id"] for d in g["directions"] if d["articulation"] == "Legato"]
+        r2 = tool("set_articulations", {"track": XS, "notes": [{"note": ids[1], "articulations": []}, {"note": ids[3], "articulations": ["Tremolo"]}],
+                                        "remove_directions": legato})
+        g2 = tool("get_articulations", {"track": XS})
+        report(r2.get("removed") == 2 and [n["note"] for n in g2["notes"]] == [ids[3]] and len(g2["directions"]) == 1,
+               "set_articulations moves an attribute and removes a direction", json.dumps(g2)[:200])
+        tool("undo", {"steps": 1})
+        report(tool("get_articulations", {"track": XS}) == g, "undo brings the articulations back")
+        tool("undo", {"steps": 1})
+        g0 = tool("get_articulations", {"track": XS})
+        report(g0["notes"] == [] and g0["directions"] == [], "undo takes the articulations away", json.dumps(g0)[:120])
+        cs = tool("begin_changes", {"name": "LiveTest articulations"})["change_set"]
+        tool("set_expression_map", {"track": XS, "map": None})
+        tool("set_expression_map", {"track": XS, "from_instrument": True})
+        tool("set_articulations", {"track": XS, "notes": [{"note": ids[2], "articulations": ["Tremolo"]}]})
+        tool("end_changes")
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        now = tool("get_expression_maps")
+        mine = [t["map"] for t in now["tracks"] if t["track"] == XS]
+        report(rv.get("complete") and mine == [name] and sorted(x["name"] for x in now["maps"]) == sorted(maps0 + [name])
+               and tool("get_articulations", {"track": XS})["notes"] == [],
+               "revert_changes: the track's map again, the new map deleted, no articulations", json.dumps(now["tracks"])[:160])
+        # playback: Cubase sends the articulation to the instrument (HALion's tremolo moves the level fast)
+        tool("set_expression_map", {"track": XS, "map": name})
+        long_ = tool("write_notes", {"track": XS, "start": 60, "notes": [{"pitch": 60, "start": 0, "length": 8, "velocity": 100}]})
+        plain = flutter_db(tool("analyze_audio", {"from": 60, "to": 62, "timeline": "none"})["file"])
+        tool("set_articulations", {"track": XS, "notes": [{"note": long_["note_ids"][0], "articulations": ["Tremolo"]}]})
+        trem = flutter_db(tool("analyze_audio", {"from": 60, "to": 62, "timeline": "none"})["file"])
+        report(trem > 1.5 * plain, "a Tremolo note plays as tremolo (Cubase sends it through the map)",
+               f"level change per 10 ms {plain:.2f} dB -> {trem:.2f} dB")
+        tool("undo", {"steps": 1 + long_.get("undo_steps", 1)})
+        rec = m["recovery"]["restore"]
+        for c in rec:
+            tool(c["tool"], c["arguments"])
+        now = tool("get_expression_maps")
+        report([t["map"] for t in now["tracks"] if t["track"] == XS] == [None] and sorted(x["name"] for x in now["maps"]) == sorted(maps0),
+               "the recovery of from_instrument: no map on the track, the map deleted", json.dumps(now)[:160])
+    step("articulations", articulations)
 
     # --- native arranger sections (issue #69) --------------------------------------------------------------------
     def arranger():

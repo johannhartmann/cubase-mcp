@@ -6647,6 +6647,75 @@ static std::vector<Tool> makeTools ()
 	              {false, true, false},
 	              [] (const json& a) { return followChordTrackTool (a); }});
 
+	// --- Expression maps and articulations (issue #68) -----------------
+	t.push_back ({"get_expression_maps",
+	              "Read expression maps",
+	              "The project's expression maps (the pool) with their articulations, and which MIDI or instrument track "
+	              "uses which map (track given: that track's map only). Per articulation: name, short (the text Cubase shows, "
+	              "when it differs), kind and group. kind attribute: Cubase plays it for single notes that carry it; kind "
+	              "direction: it applies from its position on until the next direction of the same group. Cubase sends the "
+	              "keyswitches or other remotes of the map's sound slots itself when it plays them.",
+	              obj ({{"track", kTrack}}),
+	              {true, false, true},
+	              [] (const json& a) { return checked (a.contains ("track") ? P::trackExpressionMap (a["track"]) : P::expressionMaps ()); }});
+
+	t.push_back ({"set_expression_map",
+	              "Assign an expression map to a track",
+	              "Choose the expression map of a MIDI or instrument track (the Inspector's Expression Map setting): map is the "
+	              "name of one of the project's maps (get_expression_maps lists them), or null for none. from_instrument: "
+	              "true makes a new map first from the articulations the track's instrument offers for its program (as the "
+	              "Inspector's create-from-instrument; HALion Sonic presets with articulations have them) and assigns it; map "
+	              "then names it (default: the track's name, made unique; created gives the name). Articulations stay with the "
+	              "notes; they play again when the track gets a map that has them. Not in Cubase's undo history: the recovery "
+	              "sets the previous map again (and deletes a created map). Read back (verified).",
+	              obj ({{"track", kTrack},
+	                    {"map", {{"type", {"string", "null"}}, {"description", "Name of an expression map of the project, or null for none; with from_instrument the new map's name"}}},
+	                    {"from_instrument", {{"type", "boolean"}, {"description", "Make a new map from the instrument's articulations and assign it"}}}},
+	                   {"track"}),
+	              {false, false, false},
+	              [] (const json& a) { return checked (P::setExpressionMap (a)); }});
+
+	t.push_back ({"delete_expression_map",
+	              "Delete an expression map",
+	              "Take an expression map out of the project (the Expression Map Setup's remove): refused while a track uses it "
+	              "(set_expression_map gives those tracks another map or none first). Articulations stay with the notes. Not "
+	              "in Cubase's undo history, and a deleted map cannot be restored by this extension (one made with "
+	              "from_instrument can be made again).",
+	              obj ({{"map", str ("Name of an expression map of the project")}}, {"map"}),
+	              {false, true, false},
+	              [] (const json& a) { return checked (P::deleteExpressionMap (a)); }});
+
+	t.push_back ({"get_articulations",
+	              "Read articulations",
+	              "The articulations on a MIDI or instrument track, as its expression map names them, optionally only in "
+	              "[from, to): notes [{note, pitch, name, pos, articulations}] (only notes that carry one) and directions "
+	              "[{id, pos, articulation}]. A note without an attribute plays with the direction in effect at its position "
+	              "(or the map's first sound slot). other_symbols counts score symbols that are not articulations of the map.",
+	              obj ({{"track", kTrack}, {"from", kPos}, {"to", kPos}}, {"track"}),
+	              {true, false, true},
+	              [] (const json& a) { return checked (P::getArticulations (a, timeMap ())); }});
+
+	t.push_back ({"set_articulations",
+	              "Set articulations",
+	              "Set articulations of the track's expression map, by name, as one undo step. notes [{note, articulations}]: "
+	              "the attribute articulations of these notes (note ids from get_notes or get_articulations); the list replaces "
+	              "the note's articulations of this map ([] removes them), at most one per group. directions [{pos, "
+	              "articulation}]: add direction articulations at positions inside parts of the track (they apply until the "
+	              "next direction of their group). remove_directions: ids from get_articulations. A name that the map does "
+	              "not have, a direction given for a note or an attribute given as a direction is refused before anything "
+	              "changes. Cubase plays the articulations through the map: they are never written as keyswitch notes.",
+	              obj ({{"track", kTrack},
+	                    {"notes", {{"type", "array"},
+	                               {"items", obj ({{"note", str ("Note id")},
+	                                               {"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Names of attribute articulations ([] removes them)"}}}},
+	                                              {"note", "articulations"})}}},
+	                    {"directions", {{"type", "array"},
+	                                    {"items", obj ({{"pos", kPos}, {"articulation", str ("Name of a direction articulation")}}, {"pos", "articulation"})}}},
+	                    {"remove_directions", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Direction ids from get_articulations"}}}},
+	                   {"track"}),
+	              {false, true, false},
+	              [] (const json& a) { return checked (P::setArticulations (a, timeMap ())); }});
+
 	// --- MIDI editing --------------------------------------------------
 	t.push_back ({"create_part",
 	              "Create an empty MIDI part",
@@ -8636,6 +8705,14 @@ static const std::vector<Feature>& features ()
 	     {"MContext::editTarget", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove", "IMidiEvent::setVelocity",
 	      "IMidiPart::initContent"},
 	     nullptr},
+	    {"articulations", "Expression maps and articulations", {"get_expression_maps", "set_expression_map", "delete_expression_map", "get_articulations", "set_articulations"},
+	     {"CmAttributes::find", "MMidiTrack::setExpressionMap", "ExpressionMapPool::get", "ExpressionMapPool::createFromTrack", "ExpressionMapPool::remove", "ExpressionMap::articulationAt", "USlotVisuals::makeAttribute",
+	      "USlotVisuals::matches", "PExpressionMapDevice::directionEvent", "MAddData::MAddData", "MRemoveData::MRemoveData", "MAddData::size",
+	      "MRemoveData::size", "MTrackEvent::track", "MTrack::root", "MMidiTrack::expressionDevice", "PExpressionMapDevice::map",
+	      "CmObject::attributes", "ExpressionMapPool::count", "ExpressionMapPool::maps", "ExpressionMap::name", "ExpressionMap::articulations",
+	      "USlotVisuals::display", "USlotVisuals::text", "USlotVisuals::kind", "USlotVisuals::description", "USlotVisuals::group",
+	      "CmArray::count", "CmArray::items", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove"},
+	     [] { P::expressionMaps (); }},
 	    {"tracks", "Add, rename, move and delete tracks", {"add_track", "update_track"},
 	     {"MMacroCommand::MMacroCommand", "MMacroCommand::size", "FolderGroup::Services::createTrack", "CommandManager::registerExecuted",
 	      "projectOf(MTrackEvent)", "ResourceString::get", "AddTrack FX Channel drop", "AddTrack undo name", "GAction::GAction", "GAction::setInt",
@@ -9528,6 +9605,24 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      addRestore (rec, restoreCall ("locators", {{"left", std::to_string (b.value ("left_locator_time", 0.0)) + "s"},
 		                                                 {"right", std::to_string (b.value ("right_locator_time", 0.0)) + "s"}}));
+	      }}},
+	    {"set_expression_map", // the Inspector's map choice is not an undo step
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (!out.value ("changed", false))
+		      {
+			      rec["kind"] = "unchanged";
+			      return;
+		      }
+		      addRestore (rec, restoreCall ("set_expression_map", {{"track", out.value ("track_id", "")}, {"map", out.value ("previous", json ())}}));
+		      if (out.contains ("created")) // after the track has its previous map again, the new one is unused
+			      addRestore (rec, restoreCall ("delete_expression_map", {{"map", out["created"]}}));
+	      }}},
+	    {"delete_expression_map",
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      addLost (rec, "the expression map " + out.value ("deleted", std::string ()) + " with its " +
+		                        std::to_string (out.value ("articulations", 0)) + " articulations");
 	      }}},
 	    {"follow_chord_track", // the transposition when a track starts following is an undo step; the setting is not
 	     {nullptr,

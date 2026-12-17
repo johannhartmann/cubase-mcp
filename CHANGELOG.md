@@ -61,6 +61,18 @@ checkout: README, Quick start).
     set per track, so the notes come back exactly.
   - `get_chords_and_keys` lists the tracks that follow (`followers`). Revoicing (`create_variations`) refuses a track
     that follows, since Cubase rewrites its notes when the chords change (#53).
+- Expression maps and articulations (#68), through the project's expression maps (never as keyswitch notes):
+  - `get_expression_maps` lists the project's maps with their articulations (name, attribute or direction, group)
+    and each MIDI and instrument track's map.
+  - `set_expression_map` assigns a map or none (the Inspector's setting). With `from_instrument` it first makes a map
+    from the articulations the track's instrument offers (HALion Sonic's VX presets), as Cubase's "create from
+    instrument" does. Neither is in Cubase's undo history; the recovery sets the previous map and deletes a map made
+    this way.
+  - `delete_expression_map` takes an unused map out of the project; a map in use is refused.
+  - `get_articulations` reads the attributes on notes and the directions in a track's parts, by the map's names.
+  - `set_articulations` sets attributes on notes, adds and removes directions, in one undo step. Unknown names, a
+    direction given for a note and an attribute given as a direction are refused before anything changes. Checked
+    by rendering: a note with HALion's Tremolo plays as tremolo.
 - `get_arranger` and `write_arranger` (#69): native arranger sections on Cubase's arranger track. Before this, they
   could not be created.
   - Sections are added from explicit ranges or from every cycle marker (`from_markers`), or deleted, in one undo

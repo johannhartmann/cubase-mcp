@@ -190,6 +190,31 @@ FUNCTIONS = [
     ("PChordTrackAtrributesController::setFollow", 0x1005b378c),
     # the project's undo manager (GUndoManager), a getter: ldr x8, [x0, #0x178]; ldr x0, [x8, #0xd0]; ret
     ("MProject::undoManager", 0x1008c7fd4),
+    # Expression maps and articulations (issue #68)
+    # CmObject attribute lookup (attributes, fourcc, 0) -> the stored object or null ('MIpl' pool, 'ScAr' articulations)
+    ("CmAttributes::find", 0x1000efb74),
+    # MMidiTrack::setExpressionMap (track, ExpressionMap* or null): the Inspector's map choice, no undo step
+    ("MMidiTrack::setExpressionMap", 0x100fe9854),
+    # ExpressionMapPool::get (MRoot): the project's pool of expression maps, made when there is none
+    ("ExpressionMapPool::get", 0x100a04c08),
+    # ExpressionMapPool::createFromTrack (pool, MMidiTrack, const std::string& name): a map with the articulations the
+    # track's instrument offers, added to the pool (which holds its reference); null when it offers none
+    ("ExpressionMapPool::createFromTrack", 0x100a04e80),
+    # ExpressionMapPool::remove (pool, map): takes the map out of the pool and drops the pool's reference
+    ("ExpressionMapPool::remove", 0x100a04e04),
+    # the map's articulation at an index ((CmArray at map+0x30, index) -> USlotVisuals* or null, no reference)
+    ("ExpressionMap::articulationAt", 0x1009c9c84),
+    # (USlotVisuals*) -> new score attribute for it (ScCoordAttrib for a symbol, ScTextAttrib for a text), +1
+    ("USlotVisuals::makeAttribute", 0x1009c30a0),
+    # (USlotVisuals*, attribute, bool on a note, bool any) -> whether the stored attribute is this articulation
+    # (what playback asks for every 'ScAr' entry of an event)
+    ("USlotVisuals::matches", 0x1009f8f78),
+    # (PExpressionMapDevice*, index) -> new MScoreEvent carrying that articulation (a direction), +1, or null
+    ("PExpressionMapDevice::directionEvent", 0x100a1749c),
+    # MAddData (this, event, part, attribute) / MRemoveData (same): Scores commands that add / remove an
+    # attribute in the event's 'ScAr' collection (what the Key Editor's info line builds)
+    ("MAddData::MAddData", 0x101ac1cf0),
+    ("MRemoveData::MRemoveData", 0x101ac2168),
 ]
 
 FUNCTION_VIAS = [
@@ -270,6 +295,35 @@ FIELDS = [
     # GUndoManager's undo of a node: ldr x22, [x21, #0x10] (the node before); ldr x8, [x19, #0x78] (current node)
     ("GActionNode::previous", 0x102beceb4, 7, 18, 0x10),
     ("GUndoManager::current", 0x102beceb4, 12, 18, 0x78),
+    # Expression maps (issue #68). MTrackEvent's track getter: ldr x0, [x0, #0x50]; isA "MMidiTrack"
+    ("MTrackEvent::track", 0x100fe4ad0, 4, 12, 0x50),
+    # setExpressionMap: ldr x0, [x19, #0x10] (the MRoot), ldr x0, [x19, #0x4d8] (the PExpressionMapDevice),
+    # ldr x1, [x0, #0x130] (its ExpressionMap)
+    ("MTrack::root", 0x100fe9854, 19, 26, 0x10),
+    ("MMidiTrack::expressionDevice", 0x100fe9854, 22, 26, 0x4d8),
+    ("PExpressionMapDevice::map", 0x100fe9854, 24, 26, 0x130),
+    # the pool getter: add x0, x0, #0x20 (the CmObject's attributes) before looking up 'MIpl'
+    ("CmObject::attributes", 0x100a04c08, 5, 9, 0x20),
+    # the pool's unique-name loop: ldr w8, [x0, #0x28] (count); ldr x8, [x19, #0x30] (maps); add x0, x8, #0x10 (name)
+    ("ExpressionMapPool::count", 0x100a05010, 1, 10, 0x28),
+    ("ExpressionMapPool::maps", 0x100a05010, 5, 10, 0x30),
+    ("ExpressionMap::name", 0x100a05010, 7, 10, 0x10),
+    # directionEvent: add x0, x8, #0x30 (the map's articulations, a CmArray); ldrh w8, [x20, #0xc] (display type,
+    # 1 text); add x1, x20, #0x20 (the text)
+    ("ExpressionMap::articulations", 0x100a1749c, 7, 10, 0x30),
+    ("USlotVisuals::display", 0x100a1749c, 11, 14, 0xc),
+    ("USlotVisuals::text", 0x100a1749c, 22, 24, 0x20),
+    # matches: ldrh w8, [x0, #0xe] (0 attribute, 1 direction) compared with "on a note"
+    ("USlotVisuals::kind", 0x1009f8f78, 5, 8, 0xe),
+    # the serializer: add x2, x20, #0x60 ("description"); ldrsh x2, [x20, #0x88] (the group)
+    ("USlotVisuals::description", 0x100a5dc00, 7, 12, 0x60),
+    ("USlotVisuals::group", 0x100a5dc00, 11, 12, 0x88),
+    # CmArray at index: ldr w8, [x0, #0x18] (count); ldr x8, [x0, #0x20] (items)
+    ("CmArray::count", 0x1009c9c84, 4, 10, 0x18),
+    ("CmArray::items", 0x1009c9c84, 7, 10, 0x20),
+    # sizeof (MAddData), sizeof (MRemoveData): mov w0, #0x38; bl new; ...; bl ctor
+    ("MAddData::size", 0x100a17410, 0, 7, 0x38),
+    ("MRemoveData::size", 0x1009c3b58, 0, 7, 0x38),
 ]
 
 # Field patterns whose bl at a word must call code matching a function pattern (id, word, callee id),
@@ -280,6 +334,8 @@ FIELD_CALLS = [
     ("PAudioStretchCommand::size", 11, "PAudioStretchCommand::PAudioStretchCommand"),
     ("FNPath::size", 5, "FNPath::FNPath"),
     ("VstPresetMedium::size", 4, "VstPresetMedium::VstPresetMedium"),
+    ("MAddData::size", 6, "MAddData::MAddData"),
+    ("MRemoveData::size", 6, "MRemoveData::MRemoveData"),
 ]
 CONSENSUS = {"MMacroCommand::size", "PAudioPitchCommand::size", "PAudioStretchCommand::size"}
 
