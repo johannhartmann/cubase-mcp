@@ -2619,6 +2619,50 @@ def main():
             created.remove(t)
     step("mix_setup_interrupted", mix_setup_interrupted)
 
+    # --- #50: a stopped preview restores the part; an overlapping part is named; a muted part is refused ----------
+    def preview_interrupted():
+        PV = PREFIX + "PrevStop"
+        tid = tool("add_track", {"type": "instrument", "name": PV})["id"]
+        created.append(tid)
+        tool("set_instrument", {"track": tid, "plugin": "Retrologue"})
+        chords = [[36, 40, 43, 48, 76], [33, 36, 40, 45, 76], [41, 45, 48, 53, 77], [31, 35, 38, 43, 74]]
+        tool("write_notes", {"track": tid, "start": 41, "notes": [{"pitch": p, "start": b * 4, "length": 4, "velocity": 80}
+                                                                 for b in range(4) for p in chords[b]]})
+        notes = lambda: [(n["pitch"], n["pos"], n["length"], n["velocity"]) for p in tool("get_notes", {"track": tid})["parts"] for n in p["notes"]]
+        before = notes()
+        ask = {"track": tid, "from": 41, "to": 45, "variations": [{"kind": "original", "label": "A"}, {"kind": "revoice", "label": "R", "harmony": "part"}]}
+        v = tool("create_variations", ask)
+        c = {x["label"]: x for x in v["candidates"]}
+        events, final = stream_call("create_variations", dict(ask, preview=[c["R"]["id"]], revision=v["revision"]), token="lt-pv", close_after_events=1)
+        # a render keeps Cubase's event loop running, so other calls may run during it: wait for the stopped call to
+        # finish and put the part back
+        t0 = time.time()
+        while notes() != before and time.time() - t0 < 30:
+            time.sleep(0.25)
+        sets = tool("list_changes", {"limit": 5})["change_sets"]
+        mine = [x for x in sets if x.get("client", "").startswith("live_test") and "variation" in x.get("name", "").lower()]
+        same, rev = notes() == before, tool("create_variations", ask)["revision"]
+        report(final == "closed" and events and same and rev == v["revision"]
+               and not any(r.get("undo_steps", 0) for x in mine for r in x.get("records", [])),
+               "preview stopped during its render: the part is as before, nothing left in Cubase's history (#50)",
+               json.dumps({"events": [e.get("message") for e in events][:3], "final": str(final)[:60], "same_notes": same,
+                           "revision": [rev, v["revision"]], "now": notes()[:6], "before": before[:6], "sets": mine[:1]})[:700])
+        # a part that overlaps the previewed one plays too: named
+        pid = tool("get_notes", {"track": tid})["parts"][0]["id"]
+        over = tool("create_part", {"track": tid, "start": 37, "end": 41, "name": "Over"})["id"]
+        tool("update_events", {"changes": [{"id": over, "end": 43}]})
+        ask_p = {"track": tid, "part": pid, "variations": ask["variations"]}
+        vp = tool("create_variations", ask_p)
+        ov = tool("create_variations", dict(ask_p, preview=[vp["candidates"][0]["id"]], revision=vp["revision"]), timeout=600)
+        report(over in json.dumps(ov.get("also_playing", {})), "preview: an overlapping part is named (also_playing) (#50)", json.dumps(ov.get("also_playing"))[:200])
+        tool("update_events", {"changes": [{"id": pid, "muted": True}]})
+        vp = tool("create_variations", ask_p)
+        bad, why = tool_error("create_variations", dict(ask_p, preview=[vp["candidates"][0]["id"]], revision=vp["revision"]))
+        report(bad and "muted" in why, "preview: a muted part is refused, nothing changed (#50)", why[:160])
+        tool("update_track", {"track": tid, "delete": True})
+        created.remove(tid)
+    step("preview_interrupted", preview_interrupted)
+
     # --- issues #62, #54, #64, #51: previews, normal render variation, a watched tweak, blind auditions ----------
     def raw_call(name, args):
         body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}

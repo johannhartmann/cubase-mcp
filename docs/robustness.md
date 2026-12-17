@@ -93,6 +93,16 @@ this very build. Nothing is switched on or off by it. Bug reports name the build
   send to a new group, automation, undo/redo), events (no tool edit taken for the user's), plus the
   `cubase_status` resolution table. Run it on each
   Cubase update, ideally on beta builds.
+- Checks that need a second project (it is opened in Cubase by hand, as the suite does not open projects; never
+  saved). Last done on 16.0.5.174 with cubase-mcp `3ec2780` (2026-12-17):
+  1. In the first project: a channel with Compressor (Threshold −24 dB), DeEsser, a send at −12 dB to an FX
+     track and level −3 dB / pan −20; `capture_mix_setup` saves it; `create_variations` proposes for a part.
+  2. In a new empty project: an FX track of the same name and an empty audio track; `apply_mix_setup` with the
+     saved setup applies all steps, verified by fresh reads (same plug-in class IDs, the send to that FX track,
+     the threshold, level and pan), copies no parts, plans nothing more, and `revert_changes` takes it back
+     completely. The first project's proposal is refused there (its revision is bound to the project).
+  3. That project closed without saving, back in the first one: the proposal's revision is unchanged, and a change
+     set made in the closed project is refused by `revert_changes` with the reason, nothing changed.
 
 ## 7. Crash containment
 
