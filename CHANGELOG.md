@@ -233,6 +233,12 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `.agents/skills/cubase-listening`: the shared listening workflow for Codex skills. It explains what counts as
+  evidence (an audio block, never a path or summary), setup and a smoke test, a compact listening record, and
+  sources and limits. Its helper `scripts/listen.py` uses the Python standard library only and gives note onsets,
+  releases and MIDI pitch candidates, with overlaps marked uncertain. It also makes A/B pairs over one range with
+  explicit gains and no clipping, and checks listening records. `tests/listen_helper_test.py` (in CI) uses
+  synthetic signals (issue #79).
 - `preview_audio` takes `reference: <id>`, a recording the musician approved for the open project in the
   companion (Listen page, Reference for your assistant). It sends excerpts of up to 30 s in the recording's own
   seconds, with no project bars, and media still needs `media: true`. A reference for another project, a replaced

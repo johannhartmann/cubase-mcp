@@ -1,0 +1,102 @@
+---
+name: cubase-listening
+description: Listen to a Cubase passage or an approved reference through Cubase MCP and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound.
+---
+
+# Listening through Cubase MCP
+
+This is the shared workflow for skills that judge sound in a Cubase project, for example a mix problem, a take or a
+preset. Other Cubase skills follow it before they decide anything by ear.
+
+## What counts as listening
+
+Only an **audio content block** that reached you counts. Each of these is *not* evidence that you listened:
+
+- a file path;
+- `media.sent: true`, which only says the extension sent the block;
+- a text summary;
+- your own description of a clip.
+
+If no audio block arrived, say so, and work from measurements only. Then name what remains unheard.
+
+## Setup (local Codex)
+
+1. Add Cubase MCP to Codex, using the stdio bridge or `http://127.0.0.1:7720/mcp` as the README describes.
+2. Codex discovers skills in `.agents/skills/` of the repository, and this skill sits there. For a standalone
+   install, copy `.agents/skills/cubase-listening/` into the skills folder of your project. Its helper
+   `scripts/listen.py` needs only Python 3 and its standard library: no packages, models or downloads.
+3. Smoke test (issue #72):
+   - Render two bars with `export_mix`.
+   - Call `preview_audio` with `kind: "audio"`, `media: true` and the render's `revision`.
+   - Check that an audio block arrived. If your client keeps only structured content, add
+     `result_mode: "content_only"`.
+   - In Code Mode, take the block with `result.content.find(b => b.type === 'audio')` and pass it to `audio(...)`.
+     If there is none, report the missing block. Never infer from your own answer that the audio was delivered.
+
+## The workflow
+
+1. **Locate.** Read `project_summary` (sections, locators) and `get_selection`. Name the passage in bars
+   (`9.1.1.0` to `11.1.1.0`). Keep it short: a word, a fill, an entrance.
+2. **Render the passage.** Call `export_mix` with `from` and `to`, adding `tracks` for a solo view. Keep the `file`
+   and `revision` it returns.
+3. **Hear it.** Call `preview_audio` with `file`, `revision`, `kind: "audio"`, `media: true`, and `from_bar` /
+   `to_bar` or `offset_s` / `length_s` (up to 30 s).
+   - Forward only the audio block to the model.
+   - The text gives the bar lines inside the clip: use them to say *where* something happens.
+4. **Measure what you heard.**
+   - `analyze_audio` gives levels and bands.
+   - `scripts/listen.py notes <wav>` gives onsets, releases and pitch candidates.
+   - A measurement supports or questions what you heard. It never replaces listening.
+5. **Compare fairly.** Two clips are compared over one range, at an explicit gain, without clipping:
+   - `scripts/listen.py ab A.wav B.wav --out DIR` does this and states the gains.
+   - An audition take from `preview_audio(audition, take)` already carries its matched gain (#76). Do not match
+     it again.
+6. **Write a listening record** for each finding (`scripts/listen.py record …` checks it):
+
+| field | what |
+| --- | --- |
+| `source`, `revision` | the render, audition take or reference id, and its revision |
+| `clip_offset_s` | the time in the clip heard |
+| `time` | project position or seconds, or reference seconds; say which |
+| `bar_anchor` | optional: a bar line in the clip and its label |
+| `observed` | what was heard, in musical words |
+| `measurement` | the number behind it, and the tool that gave it |
+| `uncertainty` | what could make it wrong |
+| `next` | the comparison that would decide it |
+
+7. **Keep the original.** Never overwrite the unprocessed render. Every comparison refers back to it by revision.
+
+## Sources
+
+| source | how | limits |
+| --- | --- | --- |
+| a render | `export_mix`, then `preview_audio(file, revision)` | the open project only |
+| an audition take | `audition_takes` prepare (`anonymous: true` keeps it blind), then `preview_audio(audition, take)` | the musician's pick reveals it, not yours |
+| a reference | the musician approves it in the companion; then `preview_audio(reference)` | its own seconds, no project bars |
+| an arranger chain | `export_mix(arranger_chain)`, then `preview_audio(file, segment)` | hard cuts at jumps, so tails end there |
+
+## The helper's methods and their limits
+
+- **`notes`:**
+  - Onsets and releases come from the level envelope, made sample-accurate at a tenth of each note's peak.
+  - Pitch comes from YIN over the steady middle of each note. Candidates include the octaves above and below,
+    because the method usually errs by an octave.
+  - Several tones at once (a chord or overlapping notes) are marked `uncertain`, not resolved.
+  - It works for isolated, mostly monophonic notes. Notes less than about 20 ms apart merge.
+- **`ab`:**
+  - Linear resampling is fine for judging, but not for null tests.
+  - The louder clip comes down to the quieter one, never up. Both are lowered further if one would peak above
+    -1 dBFS.
+- **Not included: beat and downbeat tracking, source separation and polyphonic transcription.**
+  - They need model weights and packages, which this skill does not download or install.
+  - Use them only if the musician has installed them and approved it, and note their licenses.
+  - Without them, ask Cubase. `project_summary` gives the tempo and bar lines, and solo renders separate
+    instruments better than any separation model.
+
+## Privacy and cost
+
+- Process only audio the musician approved: renders of the open project, auditions and approved references.
+- Temporary files stay local, in a temporary folder that is removed afterwards. Nothing is uploaded.
+- A live model test plays real audio to a model, and that costs money. Keep such tests out of default CI.
+  `tests/listen_helper_test.py` covers the helper with synthetic signals, and its answer key never reaches a
+  listener's prompt.
