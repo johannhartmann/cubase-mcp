@@ -126,6 +126,8 @@ int main (int argc, char** argv)
 	signal (SIGTRAP, onFault);
 	setenv ("CUBASE_MCP_PORT", argc > 1 ? argv[1] : "7799", 1);
 	mcpServerAcquire ();
-	pause ();
-	return 0;
+	// pause () returns after every caught signal (on the macOS 15 CI runner one arrives when afconvert's child process
+	// ends); returning from main would destroy the running server in exit (). The host ends when it is killed.
+	for (;;)
+		pause ();
 }
