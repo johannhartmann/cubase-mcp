@@ -14,8 +14,8 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import time
+import tmpdirs  # removes its temp folders at exit
 
 HOST_BIN = sys.argv[1] if len(sys.argv) > 1 else "build/bin/Release/cubase-mcp-testhost"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 7803
@@ -159,7 +159,7 @@ try:
     alive("70 idle connections")
 
     # 7. audio files that lie about their size
-    d = tempfile.mkdtemp(prefix="cubase-mcp-robust-")
+    d = tmpdirs.mkdtemp(prefix="cubase-mcp-robust-")
     liar = os.path.join(d, "liar.wav")
     with open(liar, "wb") as f:  # 16-bit stereo, claims 2 GiB of data, holds 8 bytes
         f.write(b"RIFF" + struct.pack("<I", 0x7FFFFFF0) + b"WAVE" + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 192000, 4, 16)

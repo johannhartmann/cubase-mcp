@@ -14,11 +14,11 @@ import os
 import random
 import struct
 import sys
-import tempfile
 import urllib.request
+import tmpdirs  # removes its temp folders at exit
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:7799/mcp"
-DIR = tempfile.mkdtemp(prefix="cubase-mcp-audio-")
+DIR = tmpdirs.mkdtemp(prefix="cubase-mcp-audio-")
 failures = 0
 
 

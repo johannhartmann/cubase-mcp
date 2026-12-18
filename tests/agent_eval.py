@@ -22,12 +22,13 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scratch_guard import disposable  # noqa: E402
+
+import tmpdirs  # noqa: E402  (removes its temp folders at exit)
 
 URL = os.environ.get("CUBASE_MCP_URL", "http://127.0.0.1:7720/mcp")
 P = "EV "  # prefix of everything the evaluation creates
@@ -100,7 +101,7 @@ def sine(path, seconds=8, rate=48000, amp=0.1):
     wav(path, [amp * math.sin(2 * math.pi * 1000 * i / rate) for i in range(seconds * rate)], rate)
 
 
-TMP = tempfile.mkdtemp(prefix="cubase-mcp-eval-")
+TMP = tmpdirs.mkdtemp(prefix="cubase-mcp-eval-")
 
 
 # --- the tasks: setup() builds the situation, check(answer) -> (ok, detail), cleanup() extra undo ----

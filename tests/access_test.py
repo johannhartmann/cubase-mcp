@@ -12,9 +12,9 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
+import tmpdirs  # removes its temp folders at exit
 
 HOST, BRIDGE, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
 URL = f"http://127.0.0.1:{PORT}/mcp"
@@ -39,7 +39,7 @@ def refused(name, args=None, client="access-test"):
     return err and ("Refused by" in text or "paused" in text), text
 
 
-home = tempfile.mkdtemp(prefix="cubase-mcp-access-")
+home = tmpdirs.mkdtemp(prefix="cubase-mcp-access-")
 cfg_dir = os.path.join(home, "Library", "Application Support", "cubase-mcp")
 os.makedirs(cfg_dir)
 cfg = os.path.join(cfg_dir, "access.json")

@@ -13,10 +13,10 @@ import select
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
+import tmpdirs  # removes its temp folders at exit
 
 HOST, BRIDGE, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
 URL = f"http://127.0.0.1:{PORT}/mcp"
@@ -96,7 +96,7 @@ class Stream:
         self.s.close()
 
 
-home = tempfile.mkdtemp(prefix="cubase-mcp-events-")
+home = tmpdirs.mkdtemp(prefix="cubase-mcp-events-")
 env = dict(os.environ, HOME=home, CUBASE_MCP_DEBUG="1")
 env.pop("CUBASE_MCP_ACCESS", None)
 host = subprocess.Popen([HOST, str(PORT)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -161,7 +161,7 @@ try:
     import math, struct, wave
     wavs = []
     for i, f in enumerate((440.0, 660.0)):
-        path = os.path.join(tempfile.gettempdir(), f"cubase-mcp-events-{os.getpid()}-{i}.wav")
+        path = os.path.join(home, f"tone-{i}.wav")
         with wave.open(path, "wb") as w:
             w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
             w.writeframes(b"".join(struct.pack("<hh", v, v) for v in

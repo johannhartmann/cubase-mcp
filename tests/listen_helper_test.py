@@ -10,8 +10,8 @@ import os
 import struct
 import subprocess
 import sys
-import tempfile
 import wave
+import tmpdirs  # removes its temp folders at exit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELPER = os.path.join(ROOT, ".agents", "skills", "cubase-listening", "scripts", "listen.py")
@@ -50,7 +50,7 @@ def run(*args):
     return json.loads(r.stdout)
 
 
-tmp = tempfile.mkdtemp(prefix="listen-helper-")
+tmp = tmpdirs.mkdtemp(prefix="listen-helper-")
 
 # silence
 s = wav(os.path.join(tmp, "silence.wav"), 48000, 1.0, lambda t: 0.0)

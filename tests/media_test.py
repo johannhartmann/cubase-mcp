@@ -18,11 +18,11 @@ import select
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 import wave
 import zlib
+import tmpdirs  # removes its temp folders at exit
 
 HOST, BRIDGE, PORT = sys.argv[1], sys.argv[2], int(sys.argv[3])
 URL = f"http://127.0.0.1:{PORT}/mcp"
@@ -58,7 +58,7 @@ def tool(name, args=None, client="media-test"):
     return r.get("isError", False), r["content"][0]["text"], r.get("structuredContent") or {}
 
 
-home = tempfile.mkdtemp(prefix="cubase-mcp-media-")
+home = tmpdirs.mkdtemp(prefix="cubase-mcp-media-")
 cache = os.path.join(home, "Library", "Caches", "cubase-mcp", "renders")
 support = os.path.join(home, "Library", "Application Support", "cubase-mcp")
 os.makedirs(cache)
