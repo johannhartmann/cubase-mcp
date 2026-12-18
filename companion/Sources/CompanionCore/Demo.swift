@@ -101,12 +101,24 @@ public enum DemoSong {
     }
 
     /** an overview counts only if it is well-formed: "tracks" is a list of objects that each have a type */
+    /** the tracks the musician made: Cubase can show its input and output buses as tracks (in a folder of their
+     *  own, "Input/Output") even in a new empty project; those are not counted */
     public static func countTracks(overview: JSON) -> Int? {
-        guard let tracks = overview["tracks"] as? [Any] else { return nil }
-        for t in tracks {
+        guard let list = overview["tracks"] as? [Any] else { return nil }
+        var tracks: [JSON] = []
+        for t in list {
             guard let o = t as? JSON, o["type"] is String else { return nil }
+            tracks.append(o)
         }
-        return tracks.count
+        let isBus = { (o: JSON) in o["type"] as? String == "output" || o["type"] as? String == "input" }
+        return tracks.filter { o in
+            if isBus(o) { return false }
+            if o["type"] as? String == "folder", let name = o["name"] as? String {
+                let inside = tracks.filter { $0["folder"] as? String == name }
+                if !inside.isEmpty && inside.allSatisfy(isBus) { return false }
+            }
+            return true
+        }.count
     }
 
     /** cubase_status, project_overview, cubase_status again: the same open project, and it has no tracks. Read-only. */

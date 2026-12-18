@@ -382,6 +382,8 @@ A review of what the tools answer and do (not whether they hold up) found these,
   A track muted in the mixer is no longer soloed (Cubase plays a soloed muted channel): it stays silent, a view of
   muted tracks only says so instead of rendering. set_sidechain finds the side-chain input in any channel's routing
   menu, not only the first one's (a group or FX channel the track plays through does not offer it).
+- The companion's demo song accepts a new empty project in which Cubase shows its input and output buses as tracks
+  (an "Input/Output" folder with Stereo Out): those were counted as the musician's tracks and the demo refused to start.
 - A render's revision now includes its content, not only name, size and modification time: on a file system that
   keeps whole seconds (HFS+, exFAT; an external drive) a take re-rendered at the same path within the same second and
   with the same length kept its revision, so a vote or a pick could be counted for audio nobody heard. The extension

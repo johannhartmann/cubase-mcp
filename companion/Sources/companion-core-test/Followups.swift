@@ -54,6 +54,14 @@ func runFollowupTests() async {
     let full = demoMock(overview: { ["tracks": [["type": "audio", "name": "Vox"], ["type": "folder", "name": "F"]]] })
     o = await DemoSong.run(with: full)
     check(o.stopped == .notEmpty(.notEmpty(tracks: 2)) && full.writes.isEmpty, "demo: a project with tracks is refused with zero writes", "\(String(describing: o.stopped)) \(full.writes)")
+    // a new empty project where Cubase shows its buses as tracks: the bus folder and the buses are not the musician's
+    let buses: JSON = ["tracks": [["type": "folder", "name": "Eingang/Ausgang"],
+                                  ["type": "output", "name": "Stereo Out", "folder": "Eingang/Ausgang"],
+                                  ["type": "input", "name": "Stereo In", "folder": "Eingang/Ausgang"]]]
+    check(DemoSong.countTracks(overview: buses) == 0, "demo: input/output buses and their folder do not count as tracks", "\(String(describing: DemoSong.countTracks(overview: buses)))")
+    let busesAndVox: JSON = ["tracks": (buses["tracks"] as! [Any]) + [["type": "audio", "name": "Vox", "folder": "Eingang/Ausgang"]]]
+    check(DemoSong.countTracks(overview: busesAndVox) == 2, "demo: a folder holding a track of the musician's counts", "\(String(describing: DemoSong.countTracks(overview: busesAndVox)))")
+    check(DemoSong.countTracks(overview: ["tracks": [["type": "folder", "name": "Empty"]]]) == 1, "demo: an empty folder of the musician's counts")
     let switchDuringCheck = demoMock(overview: { ["tracks": []] }, projectAt: { $0 == 1 ? "prj_1" : "prj_2" })
     o = await DemoSong.run(with: switchDuringCheck)
     check(switchDuringCheck.writes.isEmpty && o.stopped != nil, "demo: a project switch during the check: zero writes", "\(switchDuringCheck.writes)")
