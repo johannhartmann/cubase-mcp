@@ -1989,6 +1989,25 @@ def main():
                "the recovery of from_instrument: no map on the track, the map deleted", json.dumps(now)[:160])
     step("articulations", articulations)
 
+    # --- edition limits: cubase_status gives the running edition's slots and track limits; a slot the edition does
+    # not have is refused before Cubase is asked -----------------------------------------------------------------------
+    def edition_limits():
+        cub = tool("cubase_status").get("cubase", {})
+        edition, lim = cub.get("edition"), cub.get("limits", {})
+        want = {"elements": (8, 8, 48, 16), "ai": (4, 4, 32, 8), "le": (4, 4, 16, 8), "artist": (16, 8, None, 32)}.get(
+            edition, (16, 8, None, None))
+        got = (lim.get("insert_slots"), lim.get("sends"), lim.get("tracks", {}).get("audio"), lim.get("tracks", {}).get("group"))
+        report(got == want, f"cubase_status gives the limits of Cubase {edition}", json.dumps(lim))
+        name = {"artist": "Artist", "elements": "Elements", "ai": "AI", "le": "LE"}.get(edition)
+        if name and want[0] < 16:
+            bad, msg = tool_error("set_insert", {"track": A, "slot": want[0] + 1, "plugin": "StereoDelay"})
+            report(bad and f"Cubase {name} has {want[0]} insert slots" in msg, f"insert slot {want[0] + 1} refused in Cubase {name}", msg[:160])
+            report(len(tool("get_inserts", {"track": A}).get("inserts", [])) <= want[0], f"get_inserts lists at most {want[0]} slots")
+        if name and want[1] < 8:
+            bad, msg = tool_error("set_send", {"track": A, "slot": want[1] + 1, "on": False})
+            report(bad and f"Cubase {name} has {want[1]} sends" in msg, f"send {want[1] + 1} refused in Cubase {name}", msg[:160])
+    step("edition_limits", edition_limits)
+
     # --- native arranger sections (issue #69) --------------------------------------------------------------------
     def arranger():
         def arr_tracks():

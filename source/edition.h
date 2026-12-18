@@ -85,4 +85,56 @@ inline std::vector<Lack> lacks (const std::string& edition)
 	                              "cannot be read or set. The notes and their MIDI work as usual."}};
 }
 
+/** Steinberg's limits of an edition (docs/compatibility.md, "Cubase editions"); -1 = no limit. Pro's values for Pro
+ *  and an unknown edition, so nothing is limited further than Pro's own slots. FX channels are not limited here. */
+struct Limits
+{
+	int inserts = 16, sends = 8;                         // per channel
+	int audio = -1, midi = -1, instrument = -1, group = -1; // tracks of that type in a project
+};
+
+inline Limits limits (const std::string& edition)
+{
+	if (edition == "artist")
+		return {16, 8, -1, -1, -1, 32};
+	if (edition == "elements")
+		return {8, 8, 48, 64, 24, 16};
+	if (edition == "ai")
+		return {4, 4, 32, 48, 16, 8};
+	if (edition == "le")
+		return {4, 4, 16, 24, 8, 8};
+	return {};
+}
+
+/** The limit for tracks of an add_track type ("audio", "midi", "instrument", "group"), -1 for none. */
+inline int trackLimit (const Limits& l, const std::string& type)
+{
+	if (type == "audio") return l.audio;
+	if (type == "midi") return l.midi;
+	if (type == "instrument") return l.instrument;
+	if (type == "group") return l.group;
+	return -1;
+}
+
+/** Why a track of 'type' cannot be added when the project has 'count' of them, or "" (unknown edition: never). */
+inline std::string trackLimitRefusal (const std::string& edition, const std::string& type, int count)
+{
+	int max = trackLimit (limits (edition), type);
+	if (max < 0 || count < max)
+		return {};
+	return "Cubase " + displayName (edition) + " allows " + std::to_string (max) + " " + (type == "group" ? "group channel" : type) +
+	       " tracks in a project, and this one has " + std::to_string (count) + ". Nothing was changed.";
+}
+
+/** Why insert slot or send 'slot' does not exist in the edition, or "" ('what': "insert slot" or "send"). */
+inline std::string slotRefusal (const std::string& edition, const std::string& what, int slot)
+{
+	Limits l = limits (edition);
+	int max = what == "send" ? l.sends : l.inserts;
+	if (slot <= max || displayName (edition).empty ())
+		return {};
+	return "Cubase " + displayName (edition) + " has " + std::to_string (max) + " " + (what == "send" ? "sends" : "insert slots") +
+	       " per channel: " + what + " " + std::to_string (slot) + " does not exist there. Nothing was changed.";
+}
+
 } // namespace CubaseMcp::Edition

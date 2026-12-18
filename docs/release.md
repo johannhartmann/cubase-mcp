@@ -11,7 +11,7 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
    from there. The live checks below then test the candidate exactly as it will be released.
 2. Install that build and run the checks that need Cubase, on the Mac with Cubase and an empty scratch project
    open: `python3 tests/live_test.py` and `python3 tests/protocol_test.py http://127.0.0.1:7720/mcp`. Record the
-   pair in `kVerified` (`source/verified_builds.h`: Cubase build, version, commit, date, suite and result) and in
+   pair in `kVerified` (`source/verified_builds.h`: Cubase build and edition, version, commit, date, suite and result) and in
    the table in [compatibility.md](compatibility.md); `scripts/check_compat_table.py` checks that both agree.
 3. Add a section `## [x.y.z] - date` to `CHANGELOG.md`; it becomes the release notes, followed by
    [release-install.md](release-install.md).

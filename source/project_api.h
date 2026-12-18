@@ -18,6 +18,10 @@ namespace CubaseMcp::ProjectApi {
  *  the number of steps that call added (also when it failed half-way). */
 int undoStepsRecorded ();
 
+/** The Cubase edition that runs ("pro", "elements" ..., "" or "unknown" when not known), set by the tool layer before
+ *  each call: its slot and track limits (edition.h) bound the insert slots, sends and add_track. */
+void setEdition (const std::string& edition);
+
 /** Tempo + time signature map: converts seconds <-> quarter-note beats <-> bar positions. */
 class TimeMap
 {

@@ -77,6 +77,37 @@ static void editionFromTitles ()
 		check ((std::string ("edition: ") + e + " lacks Expression Maps, named in the reason").c_str (),
 		       lacks (e).size () == 1 && lacks (e)[0].feature == "articulations" &&
 		           lacks (e)[0].reason.find ("Cubase " + CubaseMcp::Edition::displayName (e)) != std::string::npos);
+
+	using namespace CubaseMcp::Edition;
+	check ("edition limits: Pro and unknown have 16 inserts, 8 sends, no track limit",
+	       limits ("pro").inserts == 16 && limits ("").sends == 8 && limits ("unknown").audio == -1 && limits ("pro").group == -1);
+	check ("edition limits: Elements 8 inserts, 48 audio, 64 MIDI, 24 instrument, 16 group tracks",
+	       limits ("elements").inserts == 8 && limits ("elements").sends == 8 && limits ("elements").audio == 48 &&
+	           limits ("elements").midi == 64 && limits ("elements").instrument == 24 && limits ("elements").group == 16);
+	check ("edition limits: AI and LE have 4 inserts and 4 sends", limits ("ai").inserts == 4 && limits ("le").sends == 4);
+	check ("edition limits: a slot inside the limit is not refused",
+	       slotRefusal ("elements", "insert slot", 8).empty () && slotRefusal ("ai", "send", 4).empty ());
+	check ("edition limits: no slot is refused for Pro or an unknown edition",
+	       slotRefusal ("pro", "insert slot", 16).empty () && slotRefusal ("unknown", "insert slot", 99).empty () &&
+	           slotRefusal ("", "send", 99).empty ());
+	{
+		std::string why = slotRefusal ("elements", "insert slot", 9);
+		check ("edition limits: Elements refuses insert slot 9, naming the edition and the count",
+		       why.find ("Cubase Elements has 8 insert slots") != std::string::npos && why.find ("Nothing was changed") != std::string::npos);
+		why = slotRefusal ("le", "send", 5);
+		check ("edition limits: LE refuses send 5", why.find ("Cubase LE has 4 sends") != std::string::npos);
+	}
+	check ("edition limits: a track below the limit may be added", trackLimitRefusal ("elements", "audio", 47).empty ());
+	check ("edition limits: no track limit for FX channels, folders or Pro",
+	       trackLimitRefusal ("elements", "fx", 500).empty () && trackLimitRefusal ("elements", "folder", 500).empty () &&
+	           trackLimitRefusal ("pro", "audio", 5000).empty () && trackLimitRefusal ("", "midi", 5000).empty ());
+	{
+		std::string why = trackLimitRefusal ("elements", "instrument", 24);
+		check ("edition limits: the 25th instrument track in Elements is refused",
+		       why.find ("Cubase Elements allows 24 instrument tracks") != std::string::npos && why.find ("has 24") != std::string::npos);
+		check ("edition limits: group tracks are named as group channel tracks",
+		       trackLimitRefusal ("artist", "group", 32).find ("32 group channel tracks") != std::string::npos);
+	}
 }
 
 static void windowChoice ()
@@ -156,16 +187,26 @@ static void trackRefs ()
 static void verifiedBuilds ()
 {
 	const Compat::Verified& v = Compat::kVerified[0];
-	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.extension, v.source) == &v &&
-	                                     Compat::verifiedWithOtherVersion (true, v.uuid, v.extension, v.source) == nullptr);
-	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, "99.0.0", v.source) == nullptr);
-	check ("verified: ... but says which version was", Compat::verifiedWithOtherVersion (true, v.uuid, "99.0.0", v.source) == &v);
+	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.edition, v.extension, v.source) == &v &&
+	                                     Compat::verifiedWithOtherVersion (true, v.uuid, v.edition, v.extension, v.source) == nullptr);
+	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, v.edition, "99.0.0", v.source) == nullptr);
+	check ("verified: ... but says which version was", Compat::verifiedWithOtherVersion (true, v.uuid, v.edition, "99.0.0", v.source) == &v);
 	check ("verified: the same version number from changed sources is not verified (#43)",
-	       Compat::verifiedFor (true, v.uuid, v.extension, "000000000000") == nullptr &&
-	           Compat::verifiedWithOtherVersion (true, v.uuid, v.extension, "000000000000") == &v);
-	check ("verified: another Cubase build", Compat::verifiedFor (true, "00000000-0000-0000-0000-000000000000", v.extension, v.source) == nullptr &&
-	                                         Compat::verifiedWithOtherVersion (true, "00000000-0000-0000-0000-000000000000", v.extension, v.source) == nullptr);
-	check ("verified: never outside Cubase", Compat::verifiedFor (false, v.uuid, v.extension, v.source) == nullptr);
+	       Compat::verifiedFor (true, v.uuid, v.edition, v.extension, "000000000000") == nullptr &&
+	           Compat::verifiedWithOtherVersion (true, v.uuid, v.edition, v.extension, "000000000000") == &v);
+	check ("verified: another Cubase build", Compat::verifiedFor (true, "00000000-0000-0000-0000-000000000000", v.edition, v.extension, v.source) == nullptr &&
+	                                         Compat::verifiedWithOtherVersion (true, "00000000-0000-0000-0000-000000000000", v.edition, v.extension, v.source) == nullptr);
+	check ("verified: never outside Cubase", Compat::verifiedFor (false, v.uuid, v.edition, v.extension, v.source) == nullptr);
+	const char* other = std::string (v.edition) == "artist" ? "elements" : "artist";
+	check ("verified: a run in one edition does not verify another",
+	       Compat::verifiedFor (true, v.uuid, other, v.extension, v.source) == nullptr &&
+	           Compat::verifiedWithOtherVersion (true, v.uuid, other, v.extension, v.source) == &v);
+	check ("verified: an unknown edition is verified by no run",
+	       Compat::verifiedFor (true, v.uuid, "unknown", v.extension, v.source) == nullptr &&
+	           Compat::verifiedFor (true, v.uuid, "", v.extension, v.source) == nullptr);
+	for (auto& e : Compat::kVerified)
+		check ((std::string ("verified: a known edition in the row of ") + e.version).c_str (),
+		       !CubaseMcp::Edition::displayName (e.edition).empty ());
 	bool complete = true;
 	for (auto& e : Compat::kVerified)
 		complete &= *e.version && *e.uuid && *e.extension && *e.commit && *e.date && *e.suite && e.source && std::strlen (e.source) == 12;

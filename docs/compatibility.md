@@ -53,8 +53,16 @@ five Expression Map tools refuse with that reason, and `cubase_status` / `diagno
 `unavailable` with it. With an unknown edition nothing is refused. `set_expression_map` also checks that Cubase kept
 the map on the track: if not, it puts the previous map back, removes a map it created and reports an error.
 
+The same table holds the editions' limits, from Steinberg's figures below; `cubase_status` reports them as
+`cubase.limits` (insert slots and sends per channel, tracks per type, null for no limit). An insert slot or send the
+edition does not have (insert slot 9 in Elements, send 5 in AI or LE) is refused, naming the edition; `get_inserts`,
+`get_sends` and the searches for a free slot look only at the slots the edition has. `add_track` refuses a track past
+the edition's limit for its type before Cubase is asked. With an unknown edition Pro's 16 insert slots and 8 sends
+apply and the number of tracks is not limited.
+
 Not covered by the suite: creating Track Versions (only Cubase's UI does that; Steinberg lists them for Pro and
-Artist), and the smaller editions' limits. Steinberg's figures: Elements has 48 audio, 64 MIDI and 24 instrument
+Artist), and whether Cubase itself enforces the smaller editions' limits the same way (the extension refuses
+before Cubase is asked). Steinberg's figures: Elements has 48 audio, 64 MIDI and 24 instrument
 tracks, 8 insert slots, 8 sends and 16 group channels; AI has 32, 48 and 16 tracks, LE 16, 24 and 8, both with 4
 insert slots, 4 sends and 8 groups; Pro and Artist have unlimited tracks and 16 insert slots, Artist 32 groups and
 8 sends. Groove Agent SE and HALion Sonic, which the demo song uses, are in every edition; Elements has no Drum
@@ -75,13 +83,16 @@ there and report the result with
 |---|---|---|---|---|---|---|---|
 | Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | `5b3656b` | `aae3fdc73e39` | 2026-12-15 | `tests/live_test.py`: 229 checks, 0 failures (every editing tool checked by its sound, recovery of every kind of change, events: no tool edit, mixer change or playback taken for the user's; one earlier run had a single undo-of-automation render at the old level, not reproduced in four repeats); edits by hand, mute by hand, play and stop by hand, selection, project open and close checked as events, also a switch to a second project and back with the change notification removed and its reference released; revert of two changes to one channel, write_notes replace over two parts, a tempo ramp against Cubase’s own positions in seconds, exact mixer and EQ restores; a revert removing the automation lane its call created (undo brings it back), `remove_lane` with undo; a hand undo and redo in Cubase (by menu) made a revert delete the written notes instead of undoing; protocol and stdio tests against the extension; `companion-live-test`: 17 checks, 0 failures (with `events/stream`) |
 
-"Verified" holds for exactly the pair in a row: that Cubase build with that build of cubase-mcp, its version and
-its sources (a hash over `source/` without `source/verified_builds.h`, which every build carries and `diagnostics`
-reports as `source_hash`). A newer cubase-mcp on the same Cubase build, also a development build under the same
-version number, reports the features as untested (naming the build that was checked) until it is checked itself.
+"Verified" holds for exactly the pair in a row: that Cubase build in that edition (the first column, "Pro 16.0.5.174")
+with that build of cubase-mcp, its version and its sources (a hash over `source/` without `source/verified_builds.h`,
+which every build carries and `diagnostics` reports as `source_hash`). A newer cubase-mcp on the same Cubase build,
+also a development build under the same version number, reports the features as untested (naming the build that was
+checked) until it is checked itself. So does another edition of the same build, and an edition the extension does
+not recognise: every edition is the same program, so the build UUID alone does not tell them apart, but what they
+offer differs.
 To add a pair: build the candidate with its final version number, run the live suite with it in a new, empty
 scratch project (it refuses any other project), take its sources from `scripts/source_hash.py` (or `diagnostics`),
-then add the entry to `kVerified` in
+then add the entry, with the edition `cubase_status` reported, to `kVerified` in
 `source/verified_builds.h` (the one source the extension reports from) and the row here;
 `scripts/check_compat_table.py` (run by `scripts/ci_tests.sh`) fails when they differ. Reports from users go through the
 [Cubase version report](https://github.com/johannhartmann/cubase-mcp/issues/new?template=compatibility.yml) form.

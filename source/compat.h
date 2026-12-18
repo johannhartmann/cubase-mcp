@@ -19,11 +19,11 @@ struct Build
 
 const Build& build ();
 
-/** The entry for the running Cubase build and this extension version (verified_builds.h), or null when that pair
- *  has not been checked. */
-const Verified* verifiedBuild ();
-/** An entry for the running Cubase build with another extension version, or null. */
-const Verified* verifiedOtherVersion ();
+/** The entry for the running Cubase build in this edition ("pro" ..., edition.h) and this extension version
+ *  (verified_builds.h), or null when that has not been checked. */
+const Verified* verifiedBuild (const std::string& edition);
+/** An entry for the running Cubase build with another extension version or in another edition, or null. */
+const Verified* verifiedOtherVersion (const std::string& edition);
 /** this build's source identity (scripts/source_hash.py) */
 const char* sourceHash ();
 

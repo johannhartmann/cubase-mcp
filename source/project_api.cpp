@@ -5,6 +5,7 @@
 #include "cubase_abi.h"
 #include "abi_resolver.h"
 #include "compat.h"
+#include "edition.h"
 #include "automation_shapes.h"
 #include "tools.h"
 
@@ -12,6 +13,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 
 #include <algorithm>
+#include <mutex>
 #include <chrono>
 #include <thread>
 #include <atomic>
@@ -32,6 +34,32 @@ using json = nlohmann::json;
 using namespace Steinberg;
 
 namespace CubaseMcp::ProjectApi {
+
+static std::mutex gEditionMutex;
+static std::string gEdition;
+
+void setEdition (const std::string& edition)
+{
+	std::lock_guard<std::mutex> lock (gEditionMutex);
+	gEdition = edition;
+}
+
+static std::string editionNow ()
+{
+	std::lock_guard<std::mutex> lock (gEditionMutex);
+	return gEdition;
+}
+
+/** insert slots and sends per channel in the running edition (Pro's 16 and 8 when it is not known) */
+static int insertSlots () { return std::min (Edition::limits (editionNow ()).inserts, (int)CubaseAbi::FxSlot::MaxInsertSlots); }
+static int sendSlots () { return std::min (Edition::limits (editionNow ()).sends, 8); }
+
+/** refuse a slot the edition does not have; "insert slot" or "send" */
+static void requireSlot (const char* what, int slot)
+{
+	if (std::string why = Edition::slotRefusal (editionNow (), what, slot); !why.empty ())
+		throw std::runtime_error (why);
+}
 
 /** Undo steps recorded in Cubase's history by this extension (edit transactions and registered macros). */
 static std::atomic<int> gUndoSteps {0};
@@ -1719,6 +1747,14 @@ json addTrack (const json& args)
 	return run ([&] {
 		Session s;
 		std::string type = args.value ("type", "midi");
+		if (Edition::trackLimit (Edition::limits (editionNow ()), type) >= 0)
+		{ // the edition's own limit, before Cubase is asked (which may answer with a dialog)
+			int count = 0;
+			for (auto t : s.tracks ())
+				count += t->kind == Kind::Track && t->type == type;
+			if (std::string why = Edition::trackLimitRefusal (editionNow (), type, count); !why.empty ())
+				throw std::runtime_error (why);
+		}
 		if (type == "fx")
 		{
 			FUnknown* po = createFxChannel ();
@@ -3706,6 +3742,7 @@ int slotArg (const json& args)
 	int slot = args.value ("slot", 0);
 	if (slot < 1 || slot > FxSlot::MaxInsertSlots)
 		throw std::runtime_error ("slot: 1.." + std::to_string (FxSlot::MaxInsertSlots));
+	requireSlot ("insert slot", slot);
 	return slot;
 }
 
@@ -3752,7 +3789,7 @@ std::string pluginClassId (void* plugin)
 json insertsJson (void* ctl)
 {
 	json slots = json::array ();
-	for (int n = 1; n <= FxSlot::MaxInsertSlots; ++n)
+	for (int n = 1; n <= insertSlots (); ++n)
 	{
 		void* et = effectType (ctl, n);
 		if (!et)
@@ -4657,7 +4694,7 @@ json loadPreset (const json& args)
 				throw std::runtime_error ("track '" + Session::name (t.po) + "' has no insert slots");
 			int32 index = args.contains ("slot") ? slotArg (args) - 1
 			                                     : ((FirstFree)Abi::function ("InsertSlots::firstFree")) (inserts);
-			if (index < 0)
+			if (index < 0 || index >= insertSlots ())
 				throw std::runtime_error ("no free insert slot on '" + Session::name (t.po) + "' (give a slot to replace)");
 			{
 				void* et = effectType (insertController (s, args), index + 1);
@@ -5241,7 +5278,7 @@ json setChannelStrip (const json& args)
 //------------------------------------------------------------------------
 namespace {
 
-constexpr int kMaxSends = 8;
+constexpr int kMaxSends = 8; // Pro; sendSlots () is the running edition's number
 
 std::string sendName (int slot, const char* what) { return "sends:slot" + std::to_string (slot) + ":" + what; }
 
@@ -5315,7 +5352,7 @@ json channelState ()
 			if (!ctl)
 				continue;
 			json sends = json::array ();
-			for (int n = 1; n <= kMaxSends; ++n)
+			for (int n = 1; n <= sendSlots (); ++n)
 			{
 				void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
 				if (!bus)
@@ -5359,7 +5396,7 @@ json getSends (const json& args)
 		Node* t = nullptr;
 		void* ctl = insertController (s, args, &t);
 		json list = json::array ();
-		for (int n = 1; n <= kMaxSends; ++n)
+		for (int n = 1; n <= sendSlots (); ++n)
 		{
 			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
 			if (!bus)
@@ -5380,6 +5417,7 @@ json setSend (const json& args)
 		int slot = args.value ("slot", 0);
 		if (slot < 1 || slot > kMaxSends)
 			throw std::runtime_error ("slot: 1.." + std::to_string (kMaxSends));
+		requireSlot ("send", slot);
 		void* bus = lookupValue (ctl, sendName (slot, "outputBus"), "VSTBusValue");
 		if (!bus)
 			throw std::runtime_error ("this channel has no send " + std::to_string (slot));
@@ -5512,7 +5550,7 @@ std::vector<Feed> sideChainFeeds (Session& s, const SideChain& sc, const std::st
 		if (t == sc.t || t->type == "output" || t->type == "input")
 			continue;
 		void* ctl = channelController (*t);
-		for (int n = 1; ctl && n <= kMaxSends; ++n)
+		for (int n = 1; ctl && n <= sendSlots (); ++n)
 			if (void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue"))
 				if (vcall<int32> (bus, MixSlot::GetValue) != 0 && lower (valueString (bus)) == lower (input))
 					out.push_back ({t, n});
@@ -5600,7 +5638,7 @@ json setSidechain (const json& args)
 				for (auto& f : feeds)
 					if (f.t == t)
 						use = f.send;
-				for (int n = 1; !use && n <= kMaxSends; ++n)
+				for (int n = 1; !use && n <= sendSlots (); ++n)
 					if (void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue"))
 						if (vcall<int32> (bus, MixSlot::GetValue) == 0)
 							use = n;
@@ -5705,6 +5743,7 @@ json describeTarget (Node& t, const json& tg)
 		{
 			if (!tg["slot"].is_number_integer () || tg["slot"].get<int> () < 1 || tg["slot"].get<int> () > kMaxSends)
 				throw std::runtime_error ("target.slot: send 1.." + std::to_string (kMaxSends));
+			requireSlot ("send", tg["slot"].get<int> ());
 			slot = tg["slot"].get<int> ();
 			std::string dest = destOf (slot);
 			if (dest.empty ())
@@ -5716,7 +5755,7 @@ json describeTarget (Node& t, const json& tg)
 		else if (!want.empty ())
 		{
 			std::vector<int> hits;
-			for (int n = 1; n <= kMaxSends; ++n)
+			for (int n = 1; n <= sendSlots (); ++n)
 				if (std::string dest = destOf (n); !dest.empty () && matches (dest))
 					hits.push_back (n);
 			if (hits.empty ())
@@ -5752,6 +5791,7 @@ json describeTarget (Node& t, const json& tg)
 		{
 			if (!tg["slot"].is_number_integer () || tg["slot"].get<int> () < 1 || tg["slot"].get<int> () > FxSlot::MaxInsertSlots)
 				throw std::runtime_error ("target.slot: insert slot 1.." + std::to_string (FxSlot::MaxInsertSlots));
+			requireSlot ("insert slot", tg["slot"].get<int> ());
 			slot = tg["slot"].get<int> ();
 			std::string name = pluginIn (slot);
 			if (name.empty ())
@@ -5763,7 +5803,7 @@ json describeTarget (Node& t, const json& tg)
 		else if (!wantPlugin.empty ())
 		{
 			std::vector<int> hits;
-			for (int n = 1; n <= FxSlot::MaxInsertSlots; ++n)
+			for (int n = 1; n <= insertSlots (); ++n)
 				if (std::string name = pluginIn (n); !name.empty () && pluginMatches (name))
 					hits.push_back (n);
 			if (hits.empty ())
@@ -6133,7 +6173,7 @@ json automationTargets (const json& args)
 				j["points"] = pointsOf (s, l).size ();
 		};
 		json sends = json::array ();
-		for (int n = 1; n <= kMaxSends; ++n)
+		for (int n = 1; n <= sendSlots (); ++n)
 		{
 			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
 			if (!bus)
@@ -6517,7 +6557,7 @@ json gestureCandidates (Session& s, Node& t, const std::string& kind)
 	if (kind == "throw" || kind == "swell")
 	{
 		auto words = kind == "throw" ? kDelayWords : kReverbWords;
-		for (int n = 1; n <= kMaxSends; ++n)
+		for (int n = 1; n <= sendSlots (); ++n)
 		{
 			void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
 			if (!bus)

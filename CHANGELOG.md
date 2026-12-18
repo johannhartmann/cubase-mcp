@@ -15,6 +15,13 @@ checkout: README, Quick start).
 - In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a
   Pro feature), and the feature shows as `unavailable` in `cubase_status` and `diagnostics`. `set_expression_map`
   no longer reports success when Cubase did not keep the map: it undoes what it did and reports an error.
+- The smaller editions' limits: `cubase_status` reports insert slots, sends and tracks per type of the running
+  edition (`cubase.limits`). An insert slot or send the edition does not have (slot 9 in Elements, send 5 in AI
+  and LE) is refused, and `add_track` refuses a track past the edition's limit (48 audio tracks in Elements ...)
+  before Cubase is asked. Nothing is limited further with an unknown edition.
+- A checked build names the edition the live suite ran in (`kVerified` in `source/verified_builds.h`, the first
+  column of the table in docs/compatibility.md): a run in Cubase Pro verifies neither Artist nor Elements on the
+  same build, and their features show as untested with the reason.
 - `run_command` works while Cubase is not the active app: `in: project` acts in the project window and the default
   in Cubase's front window (an editor it just opened), and Cubase stays in the background. Before, `in: project`
   was refused whenever another app was in front.

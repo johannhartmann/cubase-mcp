@@ -65,16 +65,16 @@ const Build& build ()
 }
 
 // Keep in step with docs/compatibility.md.
-const Verified* verifiedBuild ()
+const Verified* verifiedBuild (const std::string& edition)
 {
 	const Build& b = build ();
-	return verifiedFor (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
+	return verifiedFor (b.inCubase, b.uuid, edition, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
 }
 
-const Verified* verifiedOtherVersion ()
+const Verified* verifiedOtherVersion (const std::string& edition)
 {
 	const Build& b = build ();
-	return verifiedWithOtherVersion (b.inCubase, b.uuid, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
+	return verifiedWithOtherVersion (b.inCubase, b.uuid, edition, CUBASE_MCP_VERSION_STR, CUBASE_MCP_SOURCE_HASH);
 }
 
 const char* sourceHash ()

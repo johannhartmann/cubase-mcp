@@ -56,6 +56,10 @@ for edition in ("artist", "elements", "pro", None):
     try:
         err, text = call("cubase_status")
         check(f"{edition}: cubase_status names the edition", not err and json.loads(text)["cubase"].get("edition") == edition, text[:120])
+        limits = json.loads(text)["cubase"].get("limits", {}) if not err else {}
+        want = {"elements": (8, 8, 48), "artist": (16, 8, None)}.get(edition, (16, 8, None))
+        check(f"{edition or 'no edition'}: cubase_status gives the edition's limits",
+              (limits.get("insert_slots"), limits.get("sends"), limits.get("tracks", {}).get("audio")) == want, str(limits))
         for tool, args in (("get_expression_maps", {}), ("set_expression_map", {"track": "x", "map": None})):
             err, text = call(tool, args)
             if edition in ("artist", "elements"):

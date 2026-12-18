@@ -7545,6 +7545,7 @@ static json projectSummary (const json& a)
 static json diagnostics ();
 static json featureReport ();
 static json editionInfo ();
+static json editionLimitsJson ();
 
 static std::vector<Tool> makeTools ()
 {
@@ -8305,7 +8306,7 @@ static std::vector<Tool> makeTools ()
 
 	t.push_back ({"set_insert",
 	              "Put an effect into an insert slot",
-	              "Load an effect into insert slot 1-16 of a track ('plugin': name or \"Category/Name\" from list_plugins; "
+	              "Load an effect into insert slot 1-16 (fewer in smaller editions, see cubase_status limits) of a track ('plugin': name or \"Category/Name\" from list_plugins; "
 	              "null or \"\" empties the slot), and/or switch its bypass. Not an undo step in Cubase: the result's recovery "
 	              "says how to take it back. Replacing or removing a plug-in throws its settings away for good, so it is "
 	              "refused unless discard: true; the same plug-in again keeps it as it is.",
@@ -8541,7 +8542,7 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"set_send",
 	              "Route and level a send",
-	              "Set send 1-8 of a track: destination (name of an FX channel or group track, null to clear), volume_db, "
+	              "Set send 1-8 (1-4 in Cubase AI and LE) of a track: destination (name of an FX channel or group track, null to clear), volume_db, "
 	              "on, pre_fader. Only the given fields change; new sends start switched off, so pass on: true. Not an undo "
 	              "step in Cubase: the result's recovery holds the call that puts the old send back.",
 	              obj ({{"track", kTrack},
@@ -9548,7 +9549,8 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"cubase_status",
 	              "Connection status",
-	              "Version of the extension, whether it is connected to Cubase, which Cubase build runs, how the Cubase "
+	              "Version of the extension, whether it is connected to Cubase, which Cubase build and edition runs and the "
+	              "edition's limits (insert slots and sends per channel, tracks per type; Cubase Elements has 8 insert slots), how the Cubase "
 	              "internals used so far were found in it (exact, moved to another vtable slot, similar code, or missing), and "
 	              "per feature whether it is verified, untested or unavailable on this build (details: diagnostics).",
 	              obj (json::object ()),
@@ -9557,6 +9559,7 @@ t.push_back ({"list_presets",
 		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", HostBridge::instance ().hasHost ()}, {"debug_tools", debugEnabled ()}};
 		              r.update (Compat::report ());
 		              r["cubase"].update (editionInfo ());
+		              r["cubase"]["limits"] = editionLimitsJson ();
 		              r["parameter_names"] = ProjectApi::parameterNameSources ();
 		              json feats = json::object ();
 		              for (auto& f : featureReport ())
@@ -10022,11 +10025,12 @@ static json editionInfo ()
 
 static json featureReport ()
 {
-	const Compat::Verified* verified = Compat::verifiedBuild ();
+	const json ed = editionInfo ().value ("edition", json ());
+	const std::string edition = ed.is_string () ? ed.get<std::string> () : "";
+	const Compat::Verified* verified = Compat::verifiedBuild (edition);
 	const auto& b = Compat::build ();
 	json out = json::array ();
-	const json ed = editionInfo ().value ("edition", json ());
-	const auto lacks = Edition::lacks (ed.is_string () ? ed.get<std::string> () : "");
+	const auto lacks = Edition::lacks (edition);
 	for (auto& f : features ())
 	{
 		json e = {{"id", f.id}, {"title", f.title}, {"tools", f.tools}};
@@ -10085,12 +10089,19 @@ static json featureReport ()
 			e["evidence"] = std::string (verified->suite) + " (cubase-mcp " + verified->extension + " at " + verified->commit + ", " +
 			                verified->date + ")";
 		}
-		else if (const Compat::Verified* other = Compat::verifiedOtherVersion ())
-		{ // the same Cubase build, checked with another version of the extension: not this one (issue #43)
+		else if (const Compat::Verified* other = Compat::verifiedOtherVersion (edition))
+		{ // the same Cubase build, checked with another version of the extension (issue #43) or in another edition
 			e["status"] = "untested";
-			e["reason"] = "Everything this feature needs was found. This Cubase build (" + b.version + ") passed the live suite with "
-			              "cubase-mcp " + other->extension + " from sources " + other->source + " (" + other->commit + ", " + other->date +
-			              "), not with this build (" CUBASE_MCP_VERSION_STR ", sources " + Compat::sourceHash () + ").";
+			std::string where = Edition::displayName (other->edition);
+			std::string here = Edition::displayName (edition);
+			std::string passed = "Everything this feature needs was found. This Cubase build (" + b.version + ") passed the live suite " +
+			                     (where.empty () ? std::string () : "in Cubase " + where + " ") + "with cubase-mcp " + other->extension +
+			                     " from sources " + other->source + " (" + other->commit + ", " + other->date + ")";
+			if (edition != other->edition)
+				e["reason"] = passed + ", not in " + (here.empty () ? std::string ("this edition (not recognised)") : "Cubase " + here) +
+				              ": every edition runs the same program, but what an edition offers differs.";
+			else
+				e["reason"] = passed + ", not with this build (" CUBASE_MCP_VERSION_STR ", sources " + std::string (Compat::sourceHash ()) + ").";
 		}
 		else
 		{
@@ -10107,6 +10118,16 @@ static json featureReport ()
 		out.push_back (e);
 	}
 	return out;
+}
+
+/** The running edition's limits (edition.h): insert slots and sends per channel, tracks per type (null: no limit). */
+static json editionLimitsJson ()
+{
+	const json ed = editionInfo ().value ("edition", json ());
+	auto l = Edition::limits (ed.is_string () ? ed.get<std::string> () : "");
+	auto n = [] (int v) { return v < 0 ? json (nullptr) : json (v); };
+	return {{"insert_slots", l.inserts}, {"sends", l.sends},
+	        {"tracks", {{"audio", n (l.audio)}, {"midi", n (l.midi)}, {"instrument", n (l.instrument)}, {"group", n (l.group)}}}};
 }
 
 /** Why the running Cubase edition cannot run this tool, or "" (also for an unknown edition: nothing is blocked). */
@@ -10150,7 +10171,8 @@ static std::string macosVersion ()
 static json diagnostics ()
 {
 	const auto& b = Compat::build ();
-	const Compat::Verified* v = Compat::verifiedBuild ();
+	const json ed = editionInfo ().value ("edition", json ());
+	const Compat::Verified* v = Compat::verifiedBuild (ed.is_string () ? ed.get<std::string> () : "");
 	json usage = json::object ();
 	{
 		std::lock_guard<std::mutex> lock (gStatsMutex);
@@ -10164,7 +10186,7 @@ static json diagnostics ()
 	return {{"cubase_mcp", CUBASE_MCP_VERSION_STR},
 	        {"source_hash", Compat::sourceHash ()},
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
-	                      {"verified_with", v ? json ({{"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
+	                      {"verified_with", v ? json ({{"edition", v->edition}, {"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 	        {"macos", macosVersion ()},
 	        {"connected", HostBridge::instance ().hasHost ()},
 	        {"debug_tools", debugEnabled ()},
@@ -13067,6 +13089,10 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		r.text = why;
 		log ("tool %s refused: edition", name.c_str ());
 		return r;
+	}
+	{
+		const json ed = editionInfo ().value ("edition", json ());
+		P::setEdition (ed.is_string () ? ed.get<std::string> () : "");
 	}
 	bool changes = changesProject (*it, args);
 	if (std::string why = accessRefusal (*it, args, changes); !why.empty ())

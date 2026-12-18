@@ -14,6 +14,8 @@ struct Verified
 {
 	const char* version;   // Cubase CFBundleVersion
 	const char* uuid;      // LC_UUID of its executable (arm64)
+	const char* edition;   // the Cubase edition the suite ran in (edition.h: "pro", "artist", "elements" ...): every
+	                       // edition is the same executable, so a run in one verifies no other
 	const char* extension; // the cubase-mcp version that was checked: verified only for exactly this one
 	const char* commit;    // the commit the checked build was made from
 	const char* date;
@@ -22,33 +24,37 @@ struct Verified
 };
 
 inline const Verified kVerified[] = {
-    {"16.0.5.174", "650CCC20-0E17-32CD-904B-E153A0F9B983", "1.0.0", "5b3656b", "2026-12-15",
+    {"16.0.5.174", "650CCC20-0E17-32CD-904B-E153A0F9B983", "pro", "1.0.0", "5b3656b", "2026-12-15",
      "tests/live_test.py: 229 checks, 0 failures; protocol and stdio tests against the extension; companion-live-test: 17 checks, 0 failures",
      "aae3fdc73e39"},
 };
 
-/** The entry for this Cubase build, this extension version and these sources, or null (issue #43: a newer extension
- *  on the same Cubase build is not verified by the older one's run, not even under the same version number). */
-inline const Verified* verifiedFor (bool inCubase, const std::string& uuid, const std::string& extension, const std::string& source)
+/** The entry for this Cubase build in this edition, this extension version and these sources, or null (issue #43: a
+ *  newer extension on the same Cubase build is not verified by the older one's run, not even under the same version
+ *  number; a run in Cubase Pro does not verify Artist, and an unknown edition is verified by no run). */
+inline const Verified* verifiedFor (bool inCubase, const std::string& uuid, const std::string& edition, const std::string& extension,
+                                    const std::string& source)
 {
 	if (!inCubase)
 		return nullptr;
 	for (auto& v : kVerified)
-		if (uuid == v.uuid && extension == v.extension && source == v.source)
+		if (uuid == v.uuid && edition == v.edition && extension == v.extension && source == v.source)
 			return &v;
 	return nullptr;
 }
 
-/** An entry for this Cubase build with another extension (another version, or the same version from other sources:
- *  to say what was verified instead), or null. */
-inline const Verified* verifiedWithOtherVersion (bool inCubase, const std::string& uuid, const std::string& extension, const std::string& source)
+/** An entry for this Cubase build with another extension (another version, or the same version from other sources)
+ *  or in another edition, to say what was verified instead; or null. A row of this edition comes before one of
+ *  another edition, the latest row first. */
+inline const Verified* verifiedWithOtherVersion (bool inCubase, const std::string& uuid, const std::string& edition,
+                                                 const std::string& extension, const std::string& source)
 {
-	if (!inCubase || verifiedFor (inCubase, uuid, extension, source))
+	if (!inCubase || verifiedFor (inCubase, uuid, edition, extension, source))
 		return nullptr;
 	const Verified* found = nullptr;
 	for (auto& v : kVerified)
-		if (uuid == v.uuid)
-			found = &v; // the latest row
+		if (uuid == v.uuid && (!found || edition == v.edition || std::string (found->edition) != edition))
+			found = &v; // the latest row, of this edition if there is one
 	return found;
 }
 

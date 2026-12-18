@@ -707,7 +707,7 @@ Occupied insert slots of a track's channel (audio, instrument, group): slot numb
 
 **Put an effect into an insert slot**
 
-Load an effect into insert slot 1-16 of a track ('plugin': name or "Category/Name" from list_plugins; null or "" empties the slot), and/or switch its bypass. Not an undo step in Cubase: the result's recovery says how to take it back. Replacing or removing a plug-in throws its settings away for good, so it is refused unless discard: true; the same plug-in again keeps it as it is.
+Load an effect into insert slot 1-16 (fewer in smaller editions, see cubase_status limits) of a track ('plugin': name or "Category/Name" from list_plugins; null or "" empties the slot), and/or switch its bypass. Not an undo step in Cubase: the result's recovery says how to take it back. Replacing or removing a plug-in throws its settings away for good, so it is refused unless discard: true; the same plug-in again keeps it as it is.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -914,7 +914,7 @@ Used sends of a track's channel: slot, destination (FX channel or group), on, vo
 
 **Route and level a send**
 
-Set send 1-8 of a track: destination (name of an FX channel or group track, null to clear), volume_db, on, pre_fader. Only the given fields change; new sends start switched off, so pass on: true. Not an undo step in Cubase: the result's recovery holds the call that puts the old send back.
+Set send 1-8 (1-4 in Cubase AI and LE) of a track: destination (name of an FX channel or group track, null to clear), volume_db, on, pre_fader. Only the given fields change; new sends start switched off, so pass on: true. Not an undo step in Cubase: the result's recovery holds the call that puts the old send back.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1500,7 +1500,7 @@ Search the Key Commands catalogue (category + name) for run_command.
 
 **Connection status**
 
-Version of the extension, whether it is connected to Cubase, which Cubase build runs, how the Cubase internals used so far were found in it (exact, moved to another vtable slot, similar code, or missing), and per feature whether it is verified, untested or unavailable on this build (details: diagnostics).
+Version of the extension, whether it is connected to Cubase, which Cubase build and edition runs and the edition's limits (insert slots and sends per channel, tracks per type; Cubase Elements has 8 insert slots), how the Cubase internals used so far were found in it (exact, moved to another vtable slot, similar code, or missing), and per feature whether it is verified, untested or unavailable on this build (details: diagnostics).
 
 No parameters.
 
