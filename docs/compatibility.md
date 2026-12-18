@@ -42,11 +42,11 @@ new empty project per edition (Artist and Elements started from a Pro license, s
 | | Pro | Artist | Elements | AI / LE |
 |---|---|---|---|---|
 | Extension loads, edition detected | yes | yes | yes | not tested; Steinberg does not list the right-zone integrations (Illugen) for them |
-| Live suite | all pass | 549 ok, 7 failed | 540 ok, 9 failed; at 05750fc, with the edition refusals and the stretch correction: 557 ok, 0 failed (the suite expects the refusals) | not tested |
+| Live suite | all pass | 549 ok, 7 failed; at 05750fc: 555 ok, 0 failed (the suite expects the refusals) | 540 ok, 9 failed; at 05750fc, with the edition refusals and the stretch correction: 557 ok, 0 failed (the suite expects the refusals) | not tested |
 | Expression Maps and articulations (`get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations`) | work | **do not work**: `set_expression_map` creates the map but the track keeps none (the result says `"map": null`), so every articulation tool then finds no map | **do not work** (as in Artist) | |
 | Tempo changes, ramps and time signature changes (`set_tempo`, `set_time_signature`) | work | work | **work**, although Elements shows no tempo or signature track | |
 | Arranger track and chains, chord track and Follow Chord Track, side-chains, inserts, sends, channel strip, automation, rendering, listening, export, revert, events | work | work | work | |
-| `quantize_audio` | attacks within 0.05 ms of the grid (0.4 ms before the measured correction) | | 0.0 ms after one correction pass (1.6 ms before: Elements stretches the slices differently) | |
+| `quantize_audio` | attacks within 0.05 ms of the grid (0.4 ms before the measured correction) | as in Pro (0.4 → 0.0 ms) | 0.0 ms after one correction pass (1.6 ms before: Elements stretches the slices differently) | |
 
 What an edition lacks is in the extension's edition table (`source/edition.h`): in Artist, Elements, AI and LE the
 five Expression Map tools refuse with that reason, and `cubase_status` / `diagnostics` list the feature as
