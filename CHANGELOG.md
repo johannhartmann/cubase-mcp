@@ -718,6 +718,11 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - The live suite and the agent evaluation refuse to run in anything but a new, empty scratch project.
 
 ### Contributing
+- Git hooks (`scripts/install_hooks.sh`): pre-commit checks the staged files (whitespace, YAML and workflows,
+  shell and Python syntax, JSON, plists, Agent Skills front matter, the compatibility table, forbidden files);
+  pre-push builds and runs the offline tests. CI runs the pre-commit checks over every file.
+- CI: a run whose macOS job got no runner from GitHub is started again (at most twice, `retry.yml`); the macOS
+  job has a 60-minute limit.
 - Listening evaluation (issue #80): a first live baseline with Claude Code under the measurements and helper
   conditions (docs/evaluation.md). It found three scoring bugs, fixed: the helper condition counted as a failed
   delivery, an agent's own part name was scored against an empty reference, and "none"/"neither" on an A/A pair

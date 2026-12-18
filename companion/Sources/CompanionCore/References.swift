@@ -95,4 +95,3 @@ public struct ReferenceFiles {
         try save(load().filter { $0.id != id })
     }
 }
-

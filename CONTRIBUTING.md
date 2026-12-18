@@ -23,6 +23,23 @@ cd cubase-mcp && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build
 This builds the extension (`build/VST3/Release/CubaseMCP.vst3`), the stdio bridge, the test host, the ABI test,
 the music analysis test and the unit test (`build/bin/Release/`).
 
+### Git hooks
+
+```bash
+scripts/install_hooks.sh
+```
+
+This points Git at `.githooks` (no extra tools needed; YAML is checked with the Ruby that ships with macOS):
+
+- **pre-commit** runs `scripts/precommit.sh` on the staged files, in about a second: whitespace and conflict
+  markers, YAML (workflows need `runs-on` and steps that run something), shell and Python syntax, JSON and
+  plists, Agent Skills front matter, the compatibility table, and files that never belong in the repository
+  (keys and certificates, Cubase projects, anything over 2 MB). CI runs the same checks over every file.
+- **pre-push** runs `scripts/prepush.sh`: the build and the offline tests of `scripts/ci_tests.sh`, a few minutes.
+  Packaging and the installer test stay in CI.
+
+Skip a hook once with `--no-verify`, the pre-push tests with `CUBASE_MCP_SKIP_PREPUSH=1`.
+
 ## Without a Mac: the portable tests
 
 The musical analysis and the host-independent logic of the server (which notes a call selects, track references,
@@ -145,6 +162,7 @@ python3 tests/agent_eval.py --model sonnet --out eval.json
 
 - One topic per pull request; say which tests you ran (CI covers the ones without Cubase; name the live checks you
   ran in Cubase and the Cubase build).
+- Run `scripts/install_hooks.sh` once; the hooks run the checks CI runs first.
 - Update `CHANGELOG.md` under an `Unreleased` section and the docs the change touches.
 - By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE).
 

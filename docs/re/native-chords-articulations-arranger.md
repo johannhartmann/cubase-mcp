@@ -268,4 +268,3 @@ live; a third array at `+0x80`, count `+0x98`, was empty).
 - Playback: rendering one held note without and with the Tremolo attribute (HALion Sonic "Large Strings VX") gave a
   level change of 0.65 dB per 10 ms without it (twice the same) and 1.32 dB with it: Cubase sends the articulation
   through the map. No articulation is ever derived from keyswitch pitches.
-

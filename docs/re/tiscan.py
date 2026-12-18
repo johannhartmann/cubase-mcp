@@ -27,7 +27,7 @@ for so,sz,va,n in segs:
         if w==0: continue
         idx.setdefault(tgt(w),[]).append(va+i)
 def cstr(va):
-    o=va2off(va); 
+    o=va2off(va);
     if o is None: return None
     e=data.index(b"\0",o); return data[o:e].decode("latin1")
 for name in names:

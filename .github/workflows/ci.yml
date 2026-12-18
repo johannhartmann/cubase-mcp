@@ -15,6 +15,15 @@ defaults:
     shell: bash
 
 jobs:
+  checks:
+    # the pre-commit checks over every tracked file (scripts/precommit.sh): whitespace, YAML and workflows,
+    # shell and Python syntax, JSON, Agent Skills front matter, the compatibility table, forbidden files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pre-commit checks
+        run: scripts/precommit.sh --all
+
   portable:
     # host-independent logic with any C++17 compiler: no VST3 SDK, no Apple frameworks, no Cubase (tests/portable)
     runs-on: ubuntu-latest
@@ -27,7 +36,8 @@ jobs:
           ctest --test-dir build-portable --output-on-failure
 
   build-and-test:
-    runs-on: macos-15 # Apple silicon
+    runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:

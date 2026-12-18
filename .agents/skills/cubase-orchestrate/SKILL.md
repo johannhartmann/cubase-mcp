@@ -110,4 +110,3 @@ the musician's words) and close it after the last (`end_changes`), so the whole 
   takes their sounds with them. After the revert, check `get_expression_maps`: a map the set created that is still
   there is removed with `set_expression_map` (map null) on the tracks that use it, then `delete_expression_map`.
 - If Cubase stops answering, stop and tell the musician; do not keep sending calls.
-

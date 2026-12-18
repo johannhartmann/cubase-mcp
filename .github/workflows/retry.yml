@@ -1,0 +1,38 @@
+name: Retry after runner shortage
+
+# GitHub sometimes cannot give the macOS arm64 job a runner ("The job was not acquired by Runner of type hosted
+# even after multiple attempts"); the run then ends cancelled or failed without having tested anything. Such a
+# run is started again, at most twice. A run that failed in a test is left as it is.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write # rerun
+  checks: read # the jobs' annotations
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun when a job never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ "$ATTEMPT" -ge 3 ]; then echo "attempt $ATTEMPT: no further retry"; exit 0; fi
+          for job in $(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+                         -q '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id'); do
+            if gh api "repos/$REPO/check-runs/$job/annotations" -q '.[].message' | grep -q 'not acquired by Runner'; then
+              echo "job $job got no runner: rerunning run $RUN (attempt $ATTEMPT)"
+              gh run rerun "$RUN" -R "$REPO"
+              exit 0
+            fi
+          done
+          echo "the run failed for another reason: no retry"

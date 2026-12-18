@@ -21,7 +21,7 @@ for a in sys.argv[1:]:
     a=int(a,16)
     for back in range(8,8*600,8):
         p=a-back
-        ti=q(p); 
+        ti=q(p);
         if va2off(ti+8) is None: continue
         n=cs(q(ti+8))
         if n and n.startswith("N") and -100000<raw(p-8)<=0:

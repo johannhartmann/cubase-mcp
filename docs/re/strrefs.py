@@ -10,7 +10,7 @@ for line in sec.splitlines():
 raw=open(f,'rb').read()
 def rd(va,n=80):
     for v,sz,off,name in secs:
-        if v<=va<v+sz and off: 
+        if v<=va<v+sz and off:
             s=raw[off+va-v:off+va-v+n]; return name, s.split(b'\0')[0]
     return None,None
 text=[s for s in secs if s[3].endswith("__text")][0]
