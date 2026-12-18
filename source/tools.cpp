@@ -9489,7 +9489,8 @@ t.push_back ({"list_presets",
 	              "e.g. {category: 'Edit', name: 'Split At Cursor'} or {category: 'MIDI', name: 'Quantize'}. Commands act on "
 	              "the current selection and cursor like the menu item, in the Cubase window that has the focus, like a key "
 	              "command (the result names it as window: after a project is opened the Pool may have it, and Select All "
-	              "then selects in the Pool). in: 'project' first gives the focus to the project window, for commands on "
+	              "then selects in the Pool; while Cubase is not the active app, its front window, and Cubase stays in the "
+	              "background). in: 'project' first gives the focus to the project window, for commands on "
 	              "parts, tracks and the arrangement; leave it out for a command meant for an editor you opened. Commands "
 	              "that open dialogs wait for the user. check_only reports whether the command is currently available "
 	              "without running it.",
@@ -9517,11 +9518,15 @@ t.push_back ({"list_presets",
 			              if (!why.empty ())
 				              throw std::runtime_error (why + "; nothing was run");
 		              }
+		              else if (!MacUI::runOnMainAnyMode ([&] { target = MacUI::focusFrontWindow (); }, 2000))
+			              throw std::runtime_error ("Cubase's main thread did not answer within 2 s (a dialog open?); nothing was run");
 		              std::string window;
 		              auto r = Introspect::command (a.value ("category", ""), a.value ("name", ""), a.value ("check_only", false), [&] () -> std::string {
-			              window = MacUI::keyWindowTitle ();
-			              if (target && MacUI::keyWindowNumber () != target)
-				              return "the focus moved away from the project window of '" + project + "' (now: '" + window + "') before the command ran; nothing was run";
+			              window = MacUI::focusWindowTitle ();
+			              if (target && MacUI::focusWindowNumber () != target)
+				              return (in == "project" ? "the focus moved away from the project window of '" + project + "'"
+				                                      : std::string ("the focus moved to another window")) +
+				                     " (now: '" + window + "') before the command ran; nothing was run";
 			              return {};
 		              });
 		              if (r.contains ("error"))
@@ -10020,6 +10025,8 @@ static json featureReport ()
 	const Compat::Verified* verified = Compat::verifiedBuild ();
 	const auto& b = Compat::build ();
 	json out = json::array ();
+	const json ed = editionInfo ().value ("edition", json ());
+	const auto lacks = Edition::lacks (ed.is_string () ? ed.get<std::string> () : "");
 	for (auto& f : features ())
 	{
 		json e = {{"id", f.id}, {"title", f.title}, {"tools", f.tools}};
@@ -10048,7 +10055,16 @@ static json featureReport ()
 				probeError = safeReason (x.what ());
 			}
 		}
-		if (!missing.empty ())
+		std::string lacking;
+		for (auto& l : lacks)
+			if (l.feature == f.id)
+				lacking = l.reason;
+		if (!lacking.empty ())
+		{
+			e["status"] = "unavailable";
+			e["reason"] = lacking;
+		}
+		else if (!missing.empty ())
 		{
 			std::string list;
 			for (auto& m : missing)
@@ -10091,6 +10107,21 @@ static json featureReport ()
 		out.push_back (e);
 	}
 	return out;
+}
+
+/** Why the running Cubase edition cannot run this tool, or "" (also for an unknown edition: nothing is blocked). */
+static std::string editionRefusal (const std::string& tool)
+{
+	const json ed = editionInfo ().value ("edition", json ());
+	const auto lacks = Edition::lacks (ed.is_string () ? ed.get<std::string> () : "");
+	if (lacks.empty ())
+		return {};
+	for (auto& f : features ())
+		if (std::find (f.tools.begin (), f.tools.end (), tool) != f.tools.end ())
+			for (auto& l : lacks)
+				if (l.feature == f.id)
+					return l.reason + " Nothing was changed.";
+	return {};
 }
 
 /** Calls and failures per tool since Cubase started (no arguments, no messages: they may name the user's work). */
@@ -13028,6 +13059,13 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	{
 		r.isError = true;
 		r.text = "arguments must be an object";
+		return r;
+	}
+	if (std::string why = editionRefusal (name); !why.empty ())
+	{
+		r.isError = true;
+		r.text = why;
+		log ("tool %s refused: edition", name.c_str ());
 		return r;
 	}
 	bool changes = changesProject (*it, args);

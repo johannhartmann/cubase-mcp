@@ -32,7 +32,8 @@ struct Window
 };
 std::vector<Window> windows ();
 
-/** Makes a window of the application key and brings it to the front of the application's windows. Main thread. */
+/** Makes a window of the application key and brings it to the front of the application's windows, also while
+ *  Cubase is not the active application (it stays in the background). Main thread. */
 bool makeKey (long number);
 
 /** The project window of the project with this name: of Cubase's visible document windows whose title ends with
@@ -40,6 +41,15 @@ bool makeKey (long number);
  *  Pool, editors and the mixer of the project; window numbers grow). No language-dependent words are compared.
  *  0 if none, or if it is ambiguous (two open projects of that name): then 'why' says so. Main thread. */
 long projectWindow (const std::string& projectName, std::string* why = nullptr);
+
+/** The window Cubase's commands act in: the key window, or, while Cubase is not the active application (no window
+ *  is key then), the window makeKey last made key in the background; 0 if not known (main thread). */
+long focusWindowNumber ();
+
+/** While Cubase is not the active application, gives Cubase's focus to its front window (that would be key if Cubase
+ *  were active: an editor it just opened) and returns its number; while active, the key window's. Main thread. */
+long focusFrontWindow ();
+std::string focusWindowTitle ();
 
 /** Title of the key window, or "" (main thread). */
 std::string keyWindowTitle ();

@@ -48,6 +48,11 @@ new empty project per edition (Artist and Elements started from a Pro license, s
 | Arranger track and chains, chord track and Follow Chord Track, side-chains, inserts, sends, channel strip, automation, rendering, listening, export, revert, events | work | work | work | |
 | `quantize_audio` | attacks within 0.4 ms of the grid | 0.4 ms | 1.6 ms (the suite allows 1.5 ms; Elements stretches the slices differently) | |
 
+What an edition lacks is in the extension's edition table (`source/edition.h`): in Artist, Elements, AI and LE the
+five Expression Map tools refuse with that reason, and `cubase_status` / `diagnostics` list the feature as
+`unavailable` with it. With an unknown edition nothing is refused. `set_expression_map` also checks that Cubase kept
+the map on the track: if not, it puts the previous map back, removes a map it created and reports an error.
+
 Not covered by the suite: creating Track Versions (only Cubase's UI does that; Steinberg lists them for Pro and
 Artist), and the smaller editions' limits. Steinberg's figures: Elements has 48 audio, 64 MIDI and 24 instrument
 tracks, 8 insert slots, 8 sends and 16 group channels; AI has 32, 48 and 16 tracks, LE 16, 24 and 8, both with 4

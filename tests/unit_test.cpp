@@ -71,6 +71,12 @@ static void editionFromTitles ()
 	       fromMenuAndWindows ({"Quit Cubase Pro"}, {"Cubase Pro-Projekt - Cubase LE demo"}) == "pro");
 	check ("edition: without a menu, only the product part of a window title counts",
 	       fromMenuAndWindows ({}, {"Cubase Artist Project - Cubase LE demo", "Pool - Cubase LE demo"}) == "artist");
+	using CubaseMcp::Edition::lacks;
+	check ("edition: Pro and an unknown edition lack nothing", lacks ("pro").empty () && lacks ("unknown").empty () && lacks ("").empty ());
+	for (const char* e : {"artist", "elements", "ai", "le"})
+		check ((std::string ("edition: ") + e + " lacks Expression Maps, named in the reason").c_str (),
+		       lacks (e).size () == 1 && lacks (e)[0].feature == "articulations" &&
+		           lacks (e)[0].reason.find ("Cubase " + CubaseMcp::Edition::displayName (e)) != std::string::npos);
 }
 
 static void windowChoice ()

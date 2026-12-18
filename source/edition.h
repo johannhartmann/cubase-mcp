@@ -57,4 +57,32 @@ inline std::string fromMenuAndWindows (const std::vector<std::string>& menu, con
 	return fromTitles (products, why);
 }
 
+/** The edition's name as Cubase writes it ("Pro", "Artist", "Elements", "AI", "LE"); "" for "unknown". */
+inline std::string displayName (const std::string& edition)
+{
+	if (edition == "pro") return "Pro";
+	if (edition == "artist") return "Artist";
+	if (edition == "elements") return "Elements";
+	if (edition == "ai") return "AI";
+	if (edition == "le") return "LE";
+	return {};
+}
+
+/** A feature (an id of the feature table in tools.cpp) that an edition does not have, and why. */
+struct Lack
+{
+	std::string feature, reason;
+};
+
+/** What the edition lacks, as measured with the live suite (docs/compatibility.md, "Cubase editions"); only what
+ *  was seen to fail, nothing for Pro or an unknown edition. AI and LE are below Elements in everything listed. */
+inline std::vector<Lack> lacks (const std::string& edition)
+{
+	if (edition != "artist" && edition != "elements" && edition != "ai" && edition != "le")
+		return {};
+	return {{"articulations", "Expression Maps are a Cubase Pro feature: in Cubase " + displayName (edition) +
+	                              " a track keeps no expression map (an assigned map stays empty), so its articulations "
+	                              "cannot be read or set. The notes and their MIDI work as usual."}};
+}
+
 } // namespace CubaseMcp::Edition

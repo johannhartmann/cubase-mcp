@@ -48,6 +48,7 @@ run access_test python3 tests/access_test.py "$BIN/cubase-mcp-testhost" "$BIN/cu
 run events_test python3 tests/events_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 2))"
 run robustness_test python3 tests/robustness_test.py "$BIN/cubase-mcp-testhost" "$((PORT + 3))"
 run media_test python3 tests/media_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 5))"
+run edition_test python3 tests/edition_test.py "$BIN/cubase-mcp-testhost" "$((PORT + 7))"
 run listen_helper_test python3 tests/listen_helper_test.py
 run listening_eval_test python3 tests/listening_eval_test.py
 run audio_delivery_test python3 tests/audio_delivery_test.py

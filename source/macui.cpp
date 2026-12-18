@@ -163,6 +163,17 @@ std::vector<Window> windows ()
 	return out;
 }
 
+// While Cubase is not the active application no window is key, and Cubase sends commands to the window that last
+// became key. makeKey then tells that window it became key, as AppKit does on activation; this is the window it
+// told last (0: none since Cubase was last active).
+static long backgroundFocus = 0;
+
+static bool appActive ()
+{
+	Id a = app ();
+	return a && send<bool> (a, "isActive");
+}
+
 bool makeKey (long number)
 {
 	Id a = app ();
@@ -174,9 +185,51 @@ bool makeKey (long number)
 			if (!send<bool> (w, "canBecomeKeyWindow"))
 				return false;
 			send<void> (w, "makeKeyAndOrderFront:", (Id) nullptr);
+			if (!appActive ())
+			{ // AppKit only remembers it for the next activation; Cubase follows becomeKeyWindow
+				send<void> (w, "becomeKeyWindow");
+				backgroundFocus = number;
+			}
+			else
+				backgroundFocus = 0;
 			return true;
 		}
 	return false;
+}
+
+long focusFrontWindow ()
+{
+	if (appActive ())
+		return keyWindowNumber ();
+	Id a = app ();
+	if (!a)
+		return 0;
+	for (Id w : arrayItems (send (a, "orderedWindows")))
+		if (send<bool> (w, "isVisible") && send<bool> (w, "canBecomeKeyWindow"))
+		{
+			long n = send<long> (w, "windowNumber");
+			return makeKey (n) ? n : 0;
+		}
+	return 0;
+}
+
+long focusWindowNumber ()
+{
+	if (appActive ())
+		return keyWindowNumber ();
+	for (auto& w : windows ())
+		if (w.number == backgroundFocus)
+			return w.number;
+	return 0;
+}
+
+std::string focusWindowTitle ()
+{
+	long n = focusWindowNumber ();
+	for (auto& w : windows ())
+		if (w.number == n)
+			return w.title;
+	return {};
 }
 
 long projectWindow (const std::string& projectName, std::string* why)

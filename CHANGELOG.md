@@ -12,6 +12,12 @@ checkout: README, Quick start).
 ### Installation
 - `cubase_status` and `diagnostics` report the running Cubase edition (`cubase.edition`), read from the
   application menu ("Cubase Pro beenden") in every language; the window titles only as a fallback.
+- In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a
+  Pro feature), and the feature shows as `unavailable` in `cubase_status` and `diagnostics`. `set_expression_map`
+  no longer reports success when Cubase did not keep the map: it undoes what it did and reports an error.
+- `run_command` works while Cubase is not the active app: `in: project` acts in the project window and the default
+  in Cubase's front window (an editor it just opened), and Cubase stays in the background. Before, `in: project`
+  was refused whenever another app was in front.
 - Cubase editions: the requirement is Cubase 16. The live suite ran in Cubase Pro, Artist and Elements 16.0.5:
   everything works in Artist and Elements except Expression Maps (Pro only), and `quantize_audio` is less exact
   in Elements (1.6 ms instead of 0.4 ms). docs/compatibility.md has the results and how to start another edition

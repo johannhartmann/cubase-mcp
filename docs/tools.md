@@ -1476,7 +1476,7 @@ Start or stop playback, switch recording or cycle on or off, move the project cu
 
 **Run a Cubase command**
 
-Execute any Cubase command from the Key Commands catalogue (English internal names, see list_commands), e.g. {category: 'Edit', name: 'Split At Cursor'} or {category: 'MIDI', name: 'Quantize'}. Commands act on the current selection and cursor like the menu item, in the Cubase window that has the focus, like a key command (the result names it as window: after a project is opened the Pool may have it, and Select All then selects in the Pool). in: 'project' first gives the focus to the project window, for commands on parts, tracks and the arrangement; leave it out for a command meant for an editor you opened. Commands that open dialogs wait for the user. check_only reports whether the command is currently available without running it.
+Execute any Cubase command from the Key Commands catalogue (English internal names, see list_commands), e.g. {category: 'Edit', name: 'Split At Cursor'} or {category: 'MIDI', name: 'Quantize'}. Commands act on the current selection and cursor like the menu item, in the Cubase window that has the focus, like a key command (the result names it as window: after a project is opened the Pool may have it, and Select All then selects in the Pool; while Cubase is not the active app, its front window, and Cubase stays in the background). in: 'project' first gives the focus to the project window, for commands on parts, tracks and the arrangement; leave it out for a command meant for an editor you opened. Commands that open dialogs wait for the user. check_only reports whether the command is currently available without running it.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

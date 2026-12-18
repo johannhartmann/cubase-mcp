@@ -8464,15 +8464,27 @@ json setExpressionMap (const json& args)
 				throw std::runtime_error ("the project has no expression map '" + m.get<std::string> () + "'" +
 				                          (names.empty () ? std::string (" (it has none)") : " (it has: " + names + ")"));
 		}
+		using Set = void (*) (void* track, void* map);
 		if (want != before)
-		{
-			using Set = void (*) (void* track, void* map);
 			((Set)Abi::function ("MMidiTrack::setExpressionMap")) (mt, want);
+		if (mapOf (mt) != want)
+		{ // Cubase did not keep it (Cubase Artist and Elements have no Expression Maps): undo what was done
+			if (mapOf (mt) != before)
+				((Set)Abi::function ("MMidiTrack::setExpressionMap")) (mt, before);
+			if (!created.empty ())
+			{
+				using Get = void* (*) (void* root);
+				using Remove = void (*) (void* pool, void* map);
+				void* pool = ((Get)Abi::function ("ExpressionMapPool::get")) (fieldOf<void*> (mt, "MTrack::root"));
+				((Remove)Abi::function ("ExpressionMapPool::remove")) (pool, want);
+			}
+			throw std::runtime_error ("Cubase did not keep the expression map on track '" + Session::name (t.po) +
+			                          "' (Expression Maps need Cubase Pro); nothing was changed");
 		}
 		json j = trackMapJson (s, t);
 		j["previous"] = before ? json (mapName (before)) : json ();
 		j["changed"] = want != before;
-		j["verified"] = mapOf (mt) == want;
+		j["verified"] = true;
 		if (!created.empty ())
 			j["created"] = created;
 		return j;

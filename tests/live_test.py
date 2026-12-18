@@ -1903,6 +1903,20 @@ def main():
     XS = PREFIX + "Artic"
 
     def articulations():
+        edition = tool("cubase_status").get("cubase", {}).get("edition")
+        if edition in ("artist", "elements", "ai", "le"):  # Expression Maps are Pro only: the tools refuse, naming why
+            name = {"artist": "Artist", "elements": "Elements", "ai": "AI", "le": "LE"}[edition]
+            for t, args in (("get_expression_maps", {}), ("set_expression_map", {"track": A, "from_instrument": True}),
+                            ("delete_expression_map", {"map": "x"}), ("get_articulations", {"track": A}),
+                            ("set_articulations", {"track": A, "directions": []})):
+                bad, msg = tool_error(t, args)
+                report(bad and f"Cubase {name}" in msg and "nothing was changed" in msg.lower(),
+                       f"{t} refused in Cubase {name}, the edition named", msg[:160])
+            f = next((x for x in tool("diagnostics").get("features", []) if x.get("id") == "articulations"), {})
+            report(tool("cubase_status")["features"].get("articulations") == "unavailable" and
+                   f.get("status") == "unavailable" and f"Cubase {name}" in f.get("reason", ""),
+                   f"cubase_status: Expression Maps unavailable in Cubase {name}", json.dumps(f)[:200])
+            return
         lst = tool("list_presets", {"kind": "instrument", "query": "Large Strings VX", "limit": 5})
         vx = [p for p in lst.get("presets", []) if p.get("name") == "Large Strings VX"]
         if not vx:
