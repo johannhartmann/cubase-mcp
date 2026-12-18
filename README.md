@@ -11,8 +11,8 @@ Changes appear in Cubase's editors immediately. Every result of a change says ho
 ## Quick start
 
 **Requirements:** Cubase 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
-(not "Open using Rosetta": the extension is arm64 only). Tested with Cubase Pro; Artist and Elements are untested
-and most tools should work there, minus what the edition lacks ([which editions](docs/compatibility.md#cubase-editions)).
+(not "Open using Rosetta": the extension is arm64 only). Tested with Cubase Pro, Artist and Elements; in Artist and
+Elements everything but Expression Maps works ([Cubase editions](docs/compatibility.md#cubase-editions)).
 
 1. **Install.** Quit Cubase, download `CubaseMCP-macos-arm64.pkg` from the
    [latest release](https://github.com/johannhartmann/cubase-mcp/releases/latest) and double-click it. The

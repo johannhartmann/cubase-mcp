@@ -32,38 +32,36 @@ or error texts. Read it before you attach it to an issue.
 ## Cubase editions
 
 cubase-mcp checks no edition, and since Cubase 14 every edition is the same program (`Cubase 16.app`, one
-installer; the license decides which edition starts). The internals the extension looks for are therefore the same
-in Pro, Artist and Elements. What differs is what the edition offers: a tool that needs something the edition lacks
-fails with Cubase's answer or its own reason, and the rest keep working. Only **Cubase Pro 16.0.5** has been tested.
-The table is what to expect, from Steinberg's comparison of the Cubase 16 editions
-([steinberg.net/cubase/compare-editions](https://www.steinberg.net/cubase/compare-editions/), read 2026-12-18),
-not a test result.
+installer; the license decides which edition starts). The internals the extension looks for are the same in every
+edition: all 190 the live suite uses were found in Pro, Artist and Elements. `cubase_status` names the edition that
+runs (`cubase.edition`).
+
+**Measured on 2026-12-18** with Cubase 16.0.5.174 (arm64), cubase-mcp 1.0.0 at 2c3d818, the full live suite in a
+new empty project per edition (Artist and Elements started from a Pro license, see below):
 
 | | Pro | Artist | Elements | AI / LE |
 |---|---|---|---|---|
-| Loads at all (project plug-ins in the right zone; Steinberg lists the Illugen integration there for Pro, Artist and Elements) | tested | expected | expected | unknown: Illugen is not listed for AI and LE |
-| Notes, controllers, parts, quantize and humanize, chords and keys, markers, mixer, inserts, plug-in parameters, presets, automation, rendering and listening, undo and revert, events | tested | expected | expected, within the limits below | unknown |
-| `get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations` | tested | no Expression Maps in Artist | no | no |
-| Track Versions (`update_track` with a version) | tested | expected | no Track Versions | no |
-| Tempo changes over time and the signature track (`set_tempo`, `set_time_signature` beyond the project's single values) | tested | expected | no Tempo or Signature Track | no |
-| Arranger track (`get_arranger`, `write_arranger`, `write_arranger_chain`) | tested | expected | expected | no Arranger Track |
-| Chord track (`get_chords_and_keys`, `write_chords`, `follow_chord_track`) | tested | expected | expected | expected |
-| Side-chains (`set_sidechain`) | tested | expected | expected | no |
-| Channel strip (`get_channel_strip`, `set_channel_strip`, `set_channel_eq`) | tested | expected (Advanced strip) | Basic strip: some modules missing | Basic strip |
+| Extension loads, edition detected | yes | yes | yes | not tested; Steinberg does not list the right-zone integrations (Illugen) for them |
+| Live suite | all pass | 549 ok, 7 failed | 540 ok, 9 failed | not tested |
+| Expression Maps and articulations (`get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations`) | work | **do not work**: `set_expression_map` creates the map but the track keeps none (the result says `"map": null`), so every articulation tool then finds no map | **do not work** (as in Artist) | |
+| Tempo changes, ramps and time signature changes (`set_tempo`, `set_time_signature`) | work | work | **work**, although Elements shows no tempo or signature track | |
+| Arranger track and chains, chord track and Follow Chord Track, side-chains, inserts, sends, channel strip, automation, rendering, listening, export, revert, events | work | work | work | |
+| `quantize_audio` | attacks within 0.4 ms of the grid | 0.4 ms | 1.6 ms (the suite allows 1.5 ms; Elements stretches the slices differently) | |
 
-Limits of the smaller editions (Steinberg's figures): Pro and Artist have unlimited tracks and 16 insert slots;
-Elements 48 audio, 64 MIDI and 24 instrument tracks, 8 insert slots, 8 sends, 16 groups, one marker track; AI 32
-audio, 48 MIDI, 16 instrument tracks and LE 16, 24 and 8, both with 4 insert slots, 4 sends and 8 groups. Artist
-has 32 group channels and 8 sends. `add_track`, `set_insert` and `set_send` beyond these fail. Elements has no
-Drum Machine, which the live suite uses; Groove Agent SE and HALion Sonic, which the demo song uses, are in every
-edition. VCA faders, Direct Offline Processing and Render in Place are not used by any tool.
+Not covered by the suite: creating Track Versions (only Cubase's UI does that; Steinberg lists them for Pro and
+Artist), and the smaller editions' limits. Steinberg's figures: Elements has 48 audio, 64 MIDI and 24 instrument
+tracks, 8 insert slots, 8 sends and 16 group channels; AI has 32, 48 and 16 tracks, LE 16, 24 and 8, both with 4
+insert slots, 4 sends and 8 groups; Pro and Artist have unlimited tracks and 16 insert slots, Artist 32 groups and
+8 sends. Groove Agent SE and HALion Sonic, which the demo song uses, are in every edition; Elements has no Drum
+Machine.
 
 Not supported: Cubase on Windows or under Rosetta (the extension is a macOS arm64 build). Untested and not expected
 to work fully: Nuendo (the tools that act in a window look for a "Cubase" project window, and `list_commands` reads
 the "Cubase 16" preferences folder) and Cubase 15 or earlier (the internals were worked out on Cubase 16).
 
 **Testing an edition with a Pro license:** hold Option while Cubase starts and pick the edition in the dialog
-(Steinberg FAQ; the choice is not remembered). Run the live suite there and report the result in an issue with
+("Wählen Sie aus, welche Programmversion Sie starten möchten"; the choice is not remembered). Run the live suite
+there and report the result with
 [the compatibility form](https://github.com/johannhartmann/cubase-mcp/issues/new?template=compatibility.yml).
 
 ## Checked builds

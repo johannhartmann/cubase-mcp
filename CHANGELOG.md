@@ -12,8 +12,9 @@ checkout: README, Quick start).
 ### Installation
 - `cubase_status` and `diagnostics` report the running Cubase edition (`cubase.edition`), read from the
   application menu ("Cubase Pro beenden") in every language; the window titles only as a fallback.
-- Cubase editions: the requirement is Cubase 16, tested with Pro. docs/compatibility.md says what to expect in
-  Artist, Elements, AI and LE (from Steinberg's edition comparison; untested) and how to start another edition
+- Cubase editions: the requirement is Cubase 16. The live suite ran in Cubase Pro, Artist and Elements 16.0.5:
+  everything works in Artist and Elements except Expression Maps (Pro only), and `quantize_audio` is less exact
+  in Elements (1.6 ms instead of 0.4 ms). docs/compatibility.md has the results and how to start another edition
   with a Pro license; the compatibility issue form asks for the edition.
 - Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
   VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;

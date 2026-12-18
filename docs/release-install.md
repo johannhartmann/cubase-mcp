@@ -1,7 +1,7 @@
 
 ## Install
 
-Requires Cubase 16 on a Mac with Apple silicon (tested with Cubase Pro; Artist and Elements untested, see
+Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elements; Expression Maps need Pro, see
 [Cubase editions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/compatibility.md#cubase-editions)). Quit Cubase first.
 
 - **Recommended, for all users:** download `CubaseMCP-macos-arm64.pkg` below (signed and notarized) and

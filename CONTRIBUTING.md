@@ -1,7 +1,7 @@
 # Contributing to cubase-mcp
 
 Thanks for helping. Most of the code can be built and tested without Cubase: the MCP server, the protocol, the
-audio analysis and the stdio bridge all run in a test host. Only the editing tools themselves need Cubase 16 (tested with Cubase Pro).
+audio analysis and the stdio bridge all run in a test host. Only the editing tools themselves need Cubase 16 (tested with Pro, Artist and Elements).
 
 Where things are going: the [roadmap](https://github.com/johannhartmann/cubase-mcp/issues/1). How the pieces fit
 together: [docs/architecture.md](docs/architecture.md). How the Cubase internals were found and are located at run

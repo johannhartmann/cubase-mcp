@@ -28,7 +28,7 @@ import tmpdirs  # noqa: E402
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 URL = ARGS[0] if ARGS else "http://127.0.0.1:7720/mcp"
 KEEP = "--keep" in sys.argv
-# --only=a,b runs just these steps (by the names given to step(); for debugging one area)
+# --only=a,b runs just these steps (by the names given to step(); for debugging one area), always with import_audio
 ONLY = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--only=")), None)
 PREFIX = "LiveTest"
 failures = 0
@@ -78,7 +78,7 @@ def warn(name, detail):
 
 def step(name, fn):
     """Run one check; a tool error fails the check instead of stopping the suite."""
-    if ONLY and name not in ONLY:
+    if ONLY and name not in ONLY and name != "import_audio":  # the audio track every later step needs
         return
     try:
         fn()
