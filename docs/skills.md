@@ -53,3 +53,109 @@ Each skill has a case in `tests/listening_eval_cases.json`. The cases run on the
 CI checks that every tool, argument and field a skill names exists in the generated tool reference, so a renamed
 tool cannot leave a skill pointing at nothing. It also checks every skill against the Agent Skills specification:
 front matter fields, a name that is the folder's, lengths, and references relative to the skill.
+
+### What each skill is tested on
+
+These checks live here, not in the skills: an agent loads a skill, and a fixture name or an expected answer in it
+would give the answer away. CI checks that no skill names an evaluation case or a fixture.
+
+### cubase-adapt-reference
+
+- Use two fixtures in different keys and tempos. The target's notes stay its own.
+- A gain-only reference must lead to **no** fictitious arrangement change (fixture `gain_only`).
+
+### cubase-arrange-by-ear
+
+Case `arrange-dense-lead-in`, fixture `dense`:
+- The answer names the crowded bar (bar 3) and the chords as the source.
+- It proposes edits.
+- Project changes stay inside the allowed scope.
+
+Also test an already sparse lead-in (fixture `original`). There the right answer may be "keep the original".
+
+### cubase-hook-clarity
+
+Test these cases:
+- the same motif with sparse and with crowded backing;
+- a deliberate variation in the final phrase;
+- a duplicated A/A pair: no preference (case `listen-aa`).
+
+In accompaniment-only trials, check that the melody is intact.
+
+### cubase-mix-by-ear
+
+Case `mix-aa`, fixture `aa_copy`:
+- There is no preference between identical versions.
+- "No intervention is justified" is an accepted outcome.
+
+### cubase-orchestrate
+
+Use an eight-bar sketch with:
+
+- held inner voices;
+- one impossible range, which must be moved or reported;
+- an unavailable expression map, which needs a fallback;
+- a final tutti.
+
+Check that the ranges are playable, the protected pitches are unchanged and the parts are editable.
+
+### cubase-phrase-to-part
+
+- Case `phrase-melody`, fixture `melody`: notes scored with a 50 ms onset tolerance, and the pickup must survive.
+- Case `listen-silence`: no notes.
+
+### cubase-preset-by-role
+
+- A bright short sound against a dark sustained one with misleading names.
+- A gain-only alternative: no preference.
+- An unavailable instrument: said, not faked.
+- A phrase where the original works best.
+
+### cubase-rebuild-reference
+
+Case `rebuild-melody`, fixture `melody`: the written notes are scored against the key. Expect F1 ≥ 0.8 with a 50 ms
+onset tolerance, and the pickup must be in place. A withheld stereo bounce with one tempo change is the live case.
+
+### cubase-synth-match
+
+Test these cases:
+- a fixture with a known decay change and a known filter change;
+- a gain-only difference, where no parameter should change;
+- a randomized oscillator;
+- a missing parameter.
+
+Restoration must work after cancellation.
+
+### cubase-take-coach
+
+Check that the skill makes **exactly one report per eligible take**, and **no project edits** (`list_changes`
+unchanged), in these cases:
+
+- a stop after playback only;
+- repeated recording;
+- a deliberately late but consistent phrase;
+- a genuine rush;
+- a noisy take.
+
+### cubase-transitions
+
+Test these cases:
+- a tempo ramp;
+- an existing send curve, which must stay outside the window;
+- a vocal pickup;
+- a long feedback tail.
+
+Check that there are no edits outside the passage, and that a cancelled trial is restored.
+
+### cubase-vocal-arrangement
+
+Test these cases:
+- a pickup;
+- a sustained syllable over a chord change;
+- a syncopated response;
+- a singer with a restricted range.
+
+Check that:
+- the lead is unchanged;
+- the guide notes are within range;
+- every instruction names an exact entry point.

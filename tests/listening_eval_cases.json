@@ -1,5 +1,5 @@
 {
- "note": "Evaluation cases of the skills (issue #80), the same for every agent client. The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold.",
+ "note": "Evaluation cases of the skills (issue #80), the same for every agent client. The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold. 'compare_with' names the fixture given as first.wav (the original); the case's fixture is then second.wav.",
  "cases": [
   {
    "id": "listen-melody",
@@ -34,7 +34,8 @@
     "audio_received",
     "preferred",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "arrange-dense-lead-in",
@@ -83,7 +84,8 @@
     "audio_received",
     "preferred",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "adapt-gain",
@@ -94,7 +96,8 @@
     "condition",
     "audio_received",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "hook-aa",
@@ -105,7 +108,8 @@
     "condition",
     "audio_received",
     "preferred"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "transition-break",
@@ -116,7 +120,8 @@
     "condition",
     "audio_received",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "preset-gain",
@@ -127,7 +132,8 @@
     "condition",
     "audio_received",
     "preferred"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "synth-gain",
@@ -138,7 +144,8 @@
     "condition",
     "audio_received",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   },
   {
    "id": "coach-silence",
@@ -172,7 +179,8 @@
     "condition",
     "audio_received",
     "changed"
-   ]
+   ],
+   "compare_with": "original"
   }
  ]
 }

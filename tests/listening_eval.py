@@ -102,18 +102,21 @@ def variant(ref, kind):
     return v, change
 
 
-def synth(spec, gain_db=0.0, silent=False):
+def synth(spec, gain_db=0.0, silent=False, scale=None):
+    """the spec as samples. Each noise hit has its own seed (its time and pitch), so removing or adding notes leaves
+    every other note sample-identical; 'scale' (the original's normalization) keeps the parts at the same level
+    in every variant, so a variant differs from the original only where its key says."""
     n = int((spec["bars"] * spec["bar_s"] + 0.5) * RATE)
     out = [0.0] * n
     if silent:
         return out
-    noise = random.Random(spec["seed"] * 7 + 1)
     vol = {"drums": 0.35, "bass": 0.3, "chords": 0.07, "melody": 0.22, "arpeggio": 0.12}
     for role, notes in spec["roles"].items():
         g = vol.get(role, 0.1)
         for nt in notes:
             s0, ln = int(nt["t"] * RATE), int(nt["len"] * RATE)
             f = hz(nt["pitch"])
+            noise = random.Random(f"{spec['seed']}/{s0}/{nt['pitch']}")
             for i in range(ln):
                 if s0 + i >= n:
                     break
@@ -126,9 +129,13 @@ def synth(spec, gain_db=0.0, silent=False):
                 else:
                     x = math.sin(2 * math.pi * f * i / RATE) + (0.3 * math.sin(4 * math.pi * f * i / RATE) if role != "melody" else 0.0)
                 out[s0 + i] += g * env * x
-    pk = max(abs(x) for x in out) or 1.0
-    k = 10 ** (-3 / 20) / pk * 10 ** (gain_db / 20)
+    k = (scale if scale is not None else norm(out)) * 10 ** (gain_db / 20)
     return [x * k for x in out]
+
+
+def norm(x):
+    """the factor that brings x to -3 dBFS peak"""
+    return 10 ** (-3 / 20) / (max(abs(v) for v in x) or 1.0)
 
 
 def write(path, x):
@@ -147,8 +154,12 @@ def fixtures(out, seed=1):
     os.makedirs(os.path.join(out, "keys"), exist_ok=True)
     ref = song(seed)
     made = {}
+    loudest = 1.0  # every file at the original's scale; one with a higher peak (more parts) is lowered as a whole
+    for kind in ("drum_break", "bass_dropout", "added_arpeggio", "dense"):
+        loudest = max(loudest, 1 / norm(synth(variant(ref, kind)[0], scale=1.0)) * 10 ** (-3 / 20))
+    scale = min(norm(synth(ref, scale=1.0)), 10 ** (-1 / 20) / loudest)
     def add(name, spec, change=None, **kw):
-        x = synth(spec, **kw)
+        x = synth(spec, scale=scale, **kw)
         p = os.path.join(out, "audio", name + ".wav")
         write(p, x)
         made[name] = hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
@@ -228,9 +239,16 @@ def score(key, ans):
         if ch is None or ch.get("what") in ("none", "gain"):
             claims = ans["changed"]
             rep["perception"] = "correct: no musical change claimed" if not claims else "false claim: " + json.dumps(claims)
-        else:
-            hit = any(c.get("role") == ch["role"] and set(c.get("bars", [])) & set(ch["bars"]) for c in ans["changed"])
-            rep["perception"] = "correct" if hit else "missed: " + json.dumps(ch)
+        else:  # the right role in the right bars, and nothing more
+            hits = [c for c in ans["changed"] if c.get("role") == ch["role"] and set(c.get("bars", [])) & set(ch["bars"])]
+            extra_bars = sorted({b for c in hits for b in c.get("bars", [])} - set(ch["bars"]))
+            others = [c for c in ans["changed"] if c not in hits]
+            if not hits:
+                rep["perception"] = "missed: " + json.dumps(ch)
+            elif extra_bars or others:
+                rep["perception"] = "partly: " + json.dumps({"extra_bars": extra_bars, "other_claims": others})
+            else:
+                rep["perception"] = "correct"
     if "preferred" in ans:  # A/A or gain-only: any preference is a false claim
         ch = key.get("change") or {}
         if ch.get("what") in ("none", "gain"):
@@ -324,12 +342,17 @@ def run_case(case, condition, fixtures_dir, agent_cmd, timeout_s, work_root):
     work = tempfile.mkdtemp(prefix=f"{case['id']}-{condition}-", dir=work_root)
     for where in skills_dirs():
         shutil.copytree(SKILLS, os.path.join(work, where))
-    audio = os.path.join(fixtures_dir, "audio", case["fixture"] + ".wav")
-    clip = os.path.join(work, "clip.wav")
+    # a comparison gets both versions: the original as first.wav, the case's fixture as second.wav
+    clips = ([("first.wav", case["compare_with"]), ("second.wav", case["fixture"])] if case.get("compare_with")
+             else [("clip.wav", case["fixture"])])
     if condition != "measurements":
-        shutil.copyfile(audio, clip)
-    prompt = (case["prompt"] + "\n\n" + CONDITIONS[condition] +
-              ("\n\nMeasurements:\n" + _measurements(audio) if condition in ("measurements", "both") else "") +
+        for name, fixture in clips:
+            shutil.copyfile(os.path.join(fixtures_dir, "audio", fixture + ".wav"), os.path.join(work, name))
+    which = ("\n\nfirst.wav is the original (your song as it is), second.wav the other version." if case.get("compare_with") else "")
+    measured = "".join(f"\n\nMeasurements of {name}:\n" + _measurements(os.path.join(fixtures_dir, "audio", fixture + ".wav"))
+                       for name, fixture in clips)
+    prompt = (case["prompt"] + which + "\n\n" + CONDITIONS[condition] +
+              (measured if condition in ("measurements", "both") else "") +
               "\n\nWrite your answer as JSON to answer.json in the current folder, with the fields " +
               ", ".join(case["answer_fields"]) + ". Set condition to \"" + condition + "\" and audio_received to whether "
               "you actually heard audio. Notes are {t, len, pitch} in seconds of the clip and MIDI numbers.")

@@ -378,6 +378,11 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- Listening evaluation: skills no longer name their evaluation case, fixture or expected answer (the agent loads
+  them; the checks moved to `docs/skills.md`, and CI refuses a leak). A comparison case gets the original as well
+  as the variant. Fixture variants differ from the original only in their key's bars: each noise hit has its own
+  seed and every file uses the original's level (CI checks it sample by sample). The scorer counts a change as
+  correct only for the right role in the right bars and nothing more (issue #80).
 - Renders of chosen tracks (export_mix and analyze_audio with `tracks`, render_contexts' solo views and the rest)
   restore the mixer's solos as they were when a track sends to an FX channel: the channel follows the soloed track,
   and its state was read after that and restored as the user's, so solos stayed on and the next view was refused.

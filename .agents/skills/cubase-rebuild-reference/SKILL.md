@@ -77,8 +77,3 @@ How to build:
 - What is **inferred** or **freely supplied** (for example an inner voice you could not hear).
 - Check that the parts play with the reference muted or absent.
 - `list_changes` holds the recovery.
-
-## Evaluation (issue #80)
-
-Case `rebuild-melody`, fixture `melody`: the written notes are scored against the key. Expect F1 ≥ 0.8 with a 50 ms
-onset tolerance, and the pickup must be in place. A withheld stereo bounce with one tempo change is the live case.

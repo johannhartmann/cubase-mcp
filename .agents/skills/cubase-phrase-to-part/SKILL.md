@@ -70,8 +70,3 @@ Keep three time bases apart:
 
 - A silent clip gives no notes. Say so; never invent a phrase.
 - If no audio reached you, say that the phrase was not heard.
-
-## Evaluation (issue #80)
-
-- Case `phrase-melody`, fixture `melody`: notes scored with a 50 ms onset tolerance, and the pickup must survive.
-- Case `listen-silence`: no notes.

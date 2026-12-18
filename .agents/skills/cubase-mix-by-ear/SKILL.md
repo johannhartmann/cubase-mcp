@@ -55,9 +55,3 @@ Keep the **symptom** (what is heard) apart from the **suspected cause**.
   - any trade-off.
 - To restore a rejected experiment, use `revert_changes`. Review its conflicts first: values changed by hand in
   between stay as they are, and you do not undo the musician's own edits.
-
-## Evaluation (issue #80)
-
-Case `mix-aa`, fixture `aa_copy`:
-- There is no preference between identical versions.
-- "No intervention is justified" is an accepted outcome.

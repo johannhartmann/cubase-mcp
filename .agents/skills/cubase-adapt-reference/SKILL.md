@@ -47,8 +47,3 @@ Follow `cubase-listening`.
   - which effect transferred;
   - any trade-off;
   - what cannot be inferred from a finished reference, for example its mix bus processing.
-
-## Evaluation (issue #80)
-
-- Use two fixtures in different keys and tempos. The target's notes stay its own.
-- A gain-only reference must lead to **no** fictitious arrangement change (fixture `gain_only`).

@@ -50,13 +50,3 @@ Follow `cubase-listening`. A preset search (`cubase-preset-by-role`) may come fi
   are kept.
 - Recheck the chosen sound at another pitch, and in the arrangement.
 - Report what still sounds different.
-
-## Evaluation (issue #80)
-
-Test these cases:
-- a fixture with a known decay change and a known filter change;
-- a gain-only difference, where no parameter should change;
-- a randomized oscillator;
-- a missing parameter.
-
-Restoration must work after cancellation.

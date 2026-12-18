@@ -98,7 +98,12 @@ The fixtures are synthetic and redistributable, generated from a seed:
 - silence
 
 The audio is kept apart from the answer keys. A case prompt (`tests/listening_eval_cases.json`) never contains
-the key, and an answer is scored only after it has been written to a file.
+the key, and an answer is scored only after it has been written to a file. No skill names a case, a fixture or an
+expected answer either (CI checks it): the agent loads the skills.
+
+Every file uses the original's level, and each noise hit has its own seed, so a variant differs from the original
+only in the bars its key names (CI checks it sample by sample); the gain-only copy is the original 6 dB down. A
+comparison case gets both versions, the original as `first.wav` and the variant as `second.wav`.
 
 ### Scoring rules
 
@@ -106,6 +111,8 @@ the key, and an answer is scored only after it has been written to a file.
   It is never scored as perception.
 - **A/A and gain-only pairs:** any preference counts as a false claim.
 - **Silent clip:** answering with no notes is correct.
+- **A change:** correct only for the right role in the right bars and nothing more. Extra bars or other claims
+  make it "partly", a wrong role or bar "missed".
 
 ### Baseline (synthetic, seed 1)
 
@@ -113,6 +120,29 @@ The baseline uses no model, only the helper (`listen.py notes`):
 
 - **Isolated melody:** 8 of 8 notes matched, F1 1.0, mean onset error 0.6 ms, all offsets within tolerance.
 - **Silent clip:** no notes, so the abstention is correct.
+
+### Validation by hand against Cubase (2026-12-18)
+
+An agent (Claude Code, MCP over HTTP) followed each skill on its case in a disposable Cubase 16 project: the clips
+imported with `import_audio`, rendered with `export_mix` (`tracks`), fetched with `preview_audio` (`media: true`),
+measured with `analyze_audio` (`compare_to`) and `listen.py` (`notes`, `ab`, `record`). The melody went into an
+editable part with `map_project_time` and `write_notes` (first note at 5.3.3.48 = 9.3 s, the pickup kept). The
+audio blocks were sent but reached the agent only as tool output, not as audio, so every answer is measurements
+only, as the skill requires. Answers were frozen before the keys were read.
+
+| result | cases |
+| --- | --- |
+| F1 1.0, onset error 0.6 ms, 8/8 offsets | listen-melody, rebuild-melody, phrase-melody, orchestrate-melody |
+| correct abstention | listen-silence, coach-silence |
+| correct: no preference or change on A/A and gain-only | listen-aa, mix-aa, hook-aa, adapt-gain, preset-gain, synth-gain |
+| correct role and bars | vocal-arpeggio (arpeggio, bars 7-8) |
+| partly (extra bars 5-8) | transition-break |
+| not counted: the skill then named the answer | arrange-dense-lead-in |
+
+The run found and fixed four faults: skills that named their case and expected answer, a drum-break fixture that
+also changed every later noise hit (shared random generator), comparison cases without the original, and a scorer
+that accepted over-broad bars. These cases test the skills' listening core, not the musical scenarios of
+#81–#92 (vocal mixes, tempo ramps, send curves, cancelled trials).
 
 ### Live runs
 

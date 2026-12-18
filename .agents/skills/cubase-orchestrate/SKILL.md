@@ -54,14 +54,3 @@ Follow `cubase-listening` for the listening checks.
 2. Is the lead distinct? Is the harmony complete? Is the climax kept for the end?
 3. If the texture masks the tune, offer a sparser revision.
 4. If a trial is interrupted, recover with `revert_changes` and check with `project_overview`.
-
-## Evaluation (issue #80)
-
-Use an eight-bar sketch with:
-
-- held inner voices;
-- one impossible range, which must be moved or reported;
-- an unavailable expression map, which needs a fallback;
-- a final tutti.
-
-Check that the ranges are playable, the protected pitches are unchanged and the parts are editable.

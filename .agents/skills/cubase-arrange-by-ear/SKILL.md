@@ -74,12 +74,3 @@ Compare against the original:
 
 Report any difference. `list_changes` / `revert_changes` hold the recovery. Do not undo the musician's own edits
 made in between.
-
-## Evaluation (issue #80)
-
-Case `arrange-dense-lead-in`, fixture `dense`:
-- The answer names the crowded bar (bar 3) and the chords as the source.
-- It proposes edits.
-- Project changes stay inside the allowed scope.
-
-Also test an already sparse lead-in (fixture `original`). There the right answer may be "keep the original".

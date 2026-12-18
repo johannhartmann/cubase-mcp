@@ -37,6 +37,27 @@ try:
     report(all(f.endswith(".wav") for f in audio) and b"melody" not in blob and b"pitch" not in blob,
            "audio files carry no answer (keys are separate)")
     key = lambda n: json.load(open(os.path.join(tmp, "a", "keys", n + ".json")))  # noqa: E731
+    # a variant differs from the original only in the bars its key names (the noise and the level of every other
+    # note stay sample-identical), and the gain-only copy is the original 6 dB down
+    import wave
+    def samples(n):
+        w = wave.open(os.path.join(tmp, "a", "audio", n + ".wav"))
+        raw = w.readframes(w.getnframes())
+        return [int.from_bytes(raw[i:i + 2], "little", signed=True) for i in range(0, len(raw), 2)]
+    orig = samples("original")
+    bar_n = int(json.load(open(os.path.join(tmp, "a", "keys", "original.json")))["bar_s"] * le.RATE)
+    stray = {}
+    for v in ("drum_break", "bass_dropout", "added_arpeggio", "dense"):
+        ch = json.load(open(os.path.join(tmp, "a", "keys", v + ".json")))["change"]
+        x = samples(v)
+        # the key's bars, plus the release of the last note into the next bar (no note is longer than a bar)
+        allowed = set(ch["bars"]) | {b + 1 for b in ch["bars"]}
+        bad = sorted({i // bar_n + 1 for i, (a, b) in enumerate(zip(orig, x)) if abs(a - b) > 1 and i // bar_n + 1 not in allowed})
+        if bad or not any(abs(a - b) > 1 for a, b in zip(orig, x)):
+            stray[v] = bad or "no difference at all"
+    report(not stray, "each variant differs from the original only in its key's bars", json.dumps(stray))
+    g = samples("gain_only")
+    report(all(abs(b - a * 10 ** (-6 / 20)) <= 1.5 for a, b in zip(orig, g)), "the gain-only copy is the original 6 dB down, nothing else")
     mel = key("melody")["roles"]["melody"]
     report(len(mel) == 8 and mel[0]["t"] < 4 * key("melody")["bar_s"], "the melody has eight notes and a pickup before bar 5")
 
@@ -143,6 +164,16 @@ try:
                 bad.append(f"reference {ref}")
         if bad:
             off[sk] = bad
+    # an agent loads the skills: no evaluation case, fixture or expected answer may be in them (issue #80)
+    leaks = {}
+    for dirpath, _, files in os.walk(skills_dir):
+        for fn in files:
+            text = open(os.path.join(dirpath, fn), errors="replace").read()
+            hit = sorted({c["id"] for c in cases["cases"] if c["id"] in text} |
+                         {n for n in names if f"`{n}`" in text} | ({"Evaluation section"} if "## Evaluation" in text else set()))
+            if hit:
+                leaks[os.path.relpath(os.path.join(dirpath, fn), skills_dir)] = hit
+    report(not leaks, "no skill names an evaluation case, a fixture or its expected answer", json.dumps(leaks))
     report(not off, "every skill follows the Agent Skills standard (front matter, folder name, length, references)", json.dumps(off))
     cmd, why = le.agent_command({"CUBASE_MCP_EVAL_AGENT": json.dumps(["agent", "-C", "{dir}", "{prompt}"])})
     report(cmd == ["agent", "-C", "{dir}", "{prompt}"], "live runner: the agent client is any command (no client built in)", f"{cmd} {why}")
@@ -184,6 +215,18 @@ try:
     meas = runs.get(("listen-melody", "measurements"), {})
     report(meas.get("score", {}).get("delivery") == "measurements only" and len(meas.get("answer_sha256", "")) == 16,
            "live runner: no audio in the measurements condition, answer hashed", json.dumps(meas)[:300])
+    # a comparison case gets both versions, the original first; the prompt says which is which
+    seen = os.path.join(tmp, "seen.json")
+    lister = [sys.executable, "-c", "import json, os, sys; json.dump(sorted(os.listdir('.')), open(sys.argv[1], 'w')); "
+              "json.dump({'condition': 'x', 'audio_received': True, 'preferred': 'same', 'changed': []}, open('answer.json', 'w'))",
+              seen, "{prompt}"]
+    aa = next(c for c in cases["cases"] if c["id"] == "listen-aa")
+    work_root = tempfile.mkdtemp(dir=tmp)
+    rep = le.run_case(aa, "audio", os.path.join(tmp, "a"), lister, 60, work_root)
+    listed = json.load(open(seen)) if os.path.exists(seen) else []
+    report({"first.wav", "second.wav"} <= set(listed) and "clip.wav" not in listed and
+           rep.get("score", {}).get("preference") == "correct: no preference",
+           "live runner: a comparison case gets the original and the other version", json.dumps([listed, rep])[:400])
     env2 = dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="1")
     r2 = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody", "--budget-usd", "2"], env=env2,
                         capture_output=True, text=True, timeout=900)
