@@ -454,7 +454,11 @@ within a second after a tool's change are that tool's (the window stays open the
 that change nothing: Cubase posts some of them after the watcher's next pass). `revert_changes` undoes only if the count is the same as
 after the set's last change and the content fingerprint matches; otherwise it deletes what the set wrote. Checked
 live: a change set, then Undo and Redo from Cubase's Edit menu: the plan switches from "undo (2 steps)" to "delete
-the notes it wrote".
+the notes it wrote". A change without undo steps that an older change's undo takes back is not restored on its own
+(`RevertPlan::coveredByOlder`): a `follow_chord_track` that switched a track off after an older call of the set
+started it following (setting the mode back would make Cubase recompute the notes, so the fingerprint would no
+longer match and that undo would be refused), and a restore on a track the set added (a loaded sound). The plan
+lists such a change as "nothing of its own" and marks it done with that undo.
 
 Counting a change's steps from the history itself: `GUndoManager` +0x78 is the current `GActionNode` (it moves back
 on undo and forward on redo), `GActionNode` +0x10 the previous one. `follow_chord_track` notes the current node

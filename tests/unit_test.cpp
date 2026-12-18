@@ -1860,6 +1860,25 @@ static void revertPlan ()
 		r.seq = seq, r.set = set, r.project = "p1", r.tool = tool, r.recoveryKind = kind, r.undo = undo, r.fpAfter = fp;
 		return r;
 	};
+	{ // a newer restore that an older change's undo takes back is not run on its own
+		using O = RevertPlan::Older;
+		auto o = [] (int seq, const char* tool, int undo, std::vector<std::string> keys) {
+			O x;
+			x.seq = seq, x.tool = tool, x.undo = undo, x.keys = keys;
+			return x;
+		};
+		std::vector<O> older = {o (1, "add_track", 1, {"Bass", "trk_b"}), o (2, "follow_chord_track", 1, {"trk_b"})};
+		check ("revert plan: switching off a track the set started following is covered",
+		       RevertPlan::coveredByOlder ("follow_chord_track", 3, {"trk_b"}, older));
+		check ("revert plan: a track that followed before the set is not covered",
+		       !RevertPlan::coveredByOlder ("follow_chord_track", 3, {"trk_b", "trk_k"}, older));
+		check ("revert plan: a sound on a track the set added is covered", RevertPlan::coveredByOlder ("load_preset", 3, {"Bass"}, older));
+		check ("revert plan: a sound on another track is not covered", !RevertPlan::coveredByOlder ("load_preset", 3, {"Lead"}, older));
+		check ("revert plan: only older changes cover", !RevertPlan::coveredByOlder ("load_preset", 1, {"Bass"}, older));
+		older[0].reverted = true;
+		check ("revert plan: a change taken back already covers nothing", !RevertPlan::coveredByOlder ("load_preset", 3, {"trk_b"}, older));
+		check ("revert plan: no targets, not covered", !RevertPlan::coveredByOlder ("set_track", 3, {}, older));
+	}
 	// A1, A2 alone: clean, two steps
 	std::vector<R> a = {rec (1, "cs_a", 1, "write_notes", "undo", "f1"), rec (2, "cs_a", 1, "write_notes", "undo", "f2")};
 	auto c = RevertPlan::undoCheck ("cs_a", a, a, "p1");

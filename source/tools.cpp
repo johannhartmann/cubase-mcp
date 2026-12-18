@@ -12164,6 +12164,7 @@ static json revertChanges (const json& a)
 		std::vector<json> calls; // tool calls that do it (restore, delete)
 		const ChangeRecord* rec = nullptr;
 		bool recheck = false;    // a newer change of this set to the same target is restored first: compare then
+		bool covered = false;    // nothing of its own to do: an older change's revert brings it back (follow settings)
 	};
 	std::vector<Item> plan;
 	std::map<std::string, std::string> targetStatus; // tool + target -> status of the newest restore of this set
@@ -12212,6 +12213,42 @@ static json revertChanges (const json& a)
 				plan.push_back ({r.seq, item.summary, "settings that were discarded", "unsupported",
 				                 "Cubase keeps no copy of them: " + r.recovery.value ("lost", json::array ()).dump (), {}});
 			continue;
+		}
+		if (historyClean && r.undo == 0 && r.recovery.contains ("restore"))
+		{ // taken back by an older change's undo (revert_plan.h): restoring it first would make that undo be refused
+			auto str = [] (const json& v) { return v.is_string () ? v.get<std::string> () : std::string (); };
+			std::vector<std::string> targets;
+			if (r.tool == "follow_chord_track")
+			{
+				for (auto& c : r.recovery["restore"])
+					for (auto& t : c.value ("arguments", json::object ()).value ("tracks", json::array ()))
+						targets.push_back (str (t.value ("track", json ())));
+			}
+			else if (r.fullArgs.contains ("track"))
+				targets.push_back (str (r.fullArgs["track"]));
+			std::vector<RevertPlan::Older> older;
+			for (auto& o : recs)
+			{
+				RevertPlan::Older x;
+				x.seq = o.seq, x.tool = o.tool, x.undo = o.undo, x.reverted = o.reverted;
+				if (o.tool == "add_track")
+					x.keys = {str (o.fullArgs.value ("name", json ())), str (o.result.value ("id", json ()))};
+				else if (o.tool == "follow_chord_track")
+					for (auto& b : o.recovery.value ("before_undo", json::array ()))
+						for (auto& t : b.value ("arguments", json::object ()).value ("tracks", json::array ()))
+							x.keys.push_back (str (t.value ("track", json ())));
+				older.push_back (x);
+			}
+			if (RevertPlan::coveredByOlder (r.tool, r.seq, targets, older))
+			{
+				item.action = r.tool == "follow_chord_track"
+				                  ? "nothing of its own: taking back the older change that started these tracks following switches them back"
+				                  : "nothing of its own: the track goes when the older change that added it is taken back";
+				item.status = "will do";
+				item.covered = true;
+				plan.push_back (item);
+				continue;
+			}
 		}
 		if (kind == "restore" || (kind == "lost" && r.recovery.contains ("restore")) || (r.recovery.contains ("restore") && r.undo == 0))
 		{
@@ -12583,11 +12620,18 @@ static json revertChanges (const json& a)
 		auto& i = plan[k];
 		if (i.status != "will do")
 			continue;
+		if (i.covered)
+		{
+			i.status = "done";
+			++done;
+			revertedSeqs.push_back (i.seq);
+			continue;
+		}
 		if (isUndo (i))
 		{
 			size_t e = k;
 			int steps = 0;
-			while (e < plan.size () && (isUndo (plan[e]) || plan[e].status != "will do"))
+			while (e < plan.size () && (isUndo (plan[e]) || plan[e].covered || plan[e].status != "will do"))
 			{
 				if (isUndo (plan[e]))
 					steps += plan[e].rec->undo;
@@ -12672,7 +12716,30 @@ static json revertChanges (const json& a)
 				for (auto& [m, c] : calls)
 					try
 					{
-						runDirect (c["tool"], c["arguments"]);
+						json args = c["arguments"];
+						if (args.contains ("tracks") && args["tracks"].is_array ())
+						{ // a setting of a track that the same undo removed (the set added it) has nothing left to restore
+							std::set<std::string> ids;
+							try
+							{
+								for (auto& t : runDirect ("project_overview", json::object ()).value ("tracks", json::array ()))
+									ids.insert (t.value ("id", std::string ()));
+							}
+							catch (const std::exception&)
+							{
+							}
+							json keep = json::array ();
+							for (auto& t : args["tracks"])
+							{
+								const json id = t.is_object () ? t.value ("track", json ()) : json ();
+								if (ids.empty () || !id.is_string () || id.get<std::string> ().rfind ("trk_", 0) != 0 || ids.count (id.get<std::string> ()))
+									keep.push_back (t);
+							}
+							if (keep.empty ())
+								continue;
+							args["tracks"] = keep;
+						}
+						runDirect (c["tool"], args);
 					}
 					catch (const std::exception& ex)
 					{
@@ -12680,7 +12747,15 @@ static json revertChanges (const json& a)
 					}
 			}
 			for (size_t m = k; m < e; ++m)
-				if (isUndo (plan[m]))
+				if (plan[m].covered && plan[m].status == "will do")
+				{ // brought back by the undo of this run (or not, with it)
+					plan[m].status = why.empty () ? "done" : "refused";
+					if (why.empty ())
+						++done, revertedSeqs.push_back (plan[m].seq);
+					else
+						plan[m].why = why, ++failed;
+				}
+				else if (isUndo (plan[m]))
 				{
 					if (why.empty ())
 					{

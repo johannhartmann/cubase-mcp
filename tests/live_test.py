@@ -1025,6 +1025,25 @@ def main():
         if still:
             tool("update_track", {"track": ta, "delete": True})
         created.remove(ta)
+        # a sound loaded on a track the same set added: the track's undo takes the sound with it, so the load is not
+        # restored first (that would change the project and the undo would be refused)
+        pr = [p for p in tool("list_presets", {"query": "Piano", "kind": "instrument", "limit": 20}).get("presets", [])
+              if p.get("plugin") == "HALion Sonic SE"]
+        if pr:
+            csi = tool("begin_changes", {"name": "LiveTest added instrument with sound"})["change_set"]
+            ti = tool("add_track", {"type": "instrument", "name": PREFIX + "SelSound"})["id"]
+            created.append(ti)
+            tool("load_preset", {"track": ti, "preset": pr[0]["preset"]})
+            tool("end_changes")
+            ri = tool("revert_changes", {"change_set": csi, "confirm": True})
+            gone = not any(t["id"] == ti for t in tool("project_overview")["tracks"])
+            report(ri.get("complete") and gone, "revert_changes removes an added instrument track with the sound loaded on it",
+                   json.dumps(ri.get("plan"))[:300])
+            if not gone:
+                tool("update_track", {"track": ti, "delete": True})
+            created.remove(ti)
+        else:
+            warn("revert", "no HALion Sonic SE piano preset: the added-instrument case is skipped")
         # an automation lane a call creates has no undo step of its own: the revert removes it once it is empty,
         # as its own undo step (undo brings the lane back); remove_lane takes a lane with its points
         Z = PREFIX + "Lane"
@@ -1895,6 +1914,16 @@ def main():
         report(rv.get("complete") and notes(keys) == k0 and not followers(),
                "revert_changes takes back following and a restart: the notes as written, no track follows",
                str(bar(notes(keys), 41)) + " " + str(followers()))
+        # a track that starts following and is switched off again in the same set (the bass of a rhythm section):
+        # reverting the switch-off must not set the mode back before the start's undo, or that undo is refused
+        cs = tool("begin_changes", {"name": "LiveTest follow and off"})["change_set"]
+        tool("follow_chord_track", {"tracks": [{"track": bass, "mode": "root_notes"}]})
+        tool("follow_chord_track", {"tracks": [{"track": bass, "mode": "off"}]})
+        tool("end_changes")
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(rv.get("complete") and notes(bass) == b0 and not followers(),
+               "revert_changes takes back following and switching off: the notes as written, no track follows",
+               json.dumps(rv.get("plan"))[:300] + " " + str(followers()))
         tool("undo", {"steps": steps})
     step("chord_follow", chord_follow)
 

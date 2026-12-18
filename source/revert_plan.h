@@ -86,4 +86,38 @@ inline bool historyClean (const UndoCheck& c, size_t missing, bool handEdited, c
 	return !missing && !c.laterUndo && !handEdited && !c.fpEnd.empty () && (c.fpEnd == fpNow || c.restoreNewer);
 }
 
+/** An older change of the set that may take a newer one back with it. keys: the tracks it brings back (follow_chord_track:
+ *  the tracks its undo switches off first) or the track it added (add_track: its name and id). */
+struct Older
+{
+	int seq = 0;
+	std::string tool;
+	int undo = 0;
+	bool reverted = false;
+	std::vector<std::string> keys;
+};
+
+/** A restore-only change (no undo steps) that must not run on its own, because an older change's undo takes it back and
+ *  restoring first would change the project, so that undo would be refused:
+ *  - follow_chord_track switching tracks to another mode after an older call of the set started them following (the old
+ *    mode set back makes Cubase recompute the notes): every one of its tracks is switched by the older one's revert;
+ *  - any other restore on a track an older change of the set added (a sound loaded on it): the track goes with its undo. */
+inline bool coveredByOlder (const std::string& tool, int seq, const std::vector<std::string>& targets, const std::vector<Older>& older)
+{
+	if (targets.empty ())
+		return false;
+	const std::string by = tool == "follow_chord_track" ? "follow_chord_track" : "add_track";
+	for (auto& t : targets)
+	{
+		bool found = false;
+		for (auto& o : older)
+			if (o.seq < seq && !o.reverted && o.undo > 0 && o.tool == by)
+				for (auto& k : o.keys)
+					found |= !k.empty () && k == t;
+		if (!found)
+			return false;
+	}
+	return true;
+}
+
 } // namespace RevertPlan

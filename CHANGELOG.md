@@ -15,6 +15,24 @@ checkout: README, Quick start).
 - In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a
   Pro feature), and the feature shows as `unavailable` in `cubase_status` and `diagnostics`. `set_expression_map`
   no longer reports success when Cubase did not keep the map: it undoes what it did and reports an error.
+- Eight composition skills (Agent Skills, English, any client): `cubase-reharmonize` (other chord paths or a
+  modulation under a fixed melody, on the chord track), `cubase-loop-to-song` (a loop grown into a form on the
+  arranger track), `cubase-rhythm-section` (bass and drums for a progression, bass locked to the kick),
+  `cubase-topline` (melody candidates over chords, with lyric stresses), `cubase-counterline` (an instrumental
+  countermelody that leaves the lead in front), `cubase-motif-development` (a motif varied through the song),
+  `cubase-performance-realism` (programmed parts made to sound played) and `cubase-score-to-picture` (cue times
+  into markers, a tempo map and hits). Each has an evaluation case; docs/skills.md lists what each is tested on.
+- `cubase-lyrics-to-melody`: lyrics in a character's voice fitted to an existing melody (the note grid read with
+  `get_notes`, strong slots, anchors first, phrase rhymes, a fixed melody never gets new attacks), delivered as a
+  syllable table and markers. `cubase-topline` gained the hook as call and answer with reduction tests and melody
+  choices from the lyric's dramatic task, `cubase-motif-development` a comparison of the sections, `cubase-rhythm-section`
+  kick and bass as one part (pedal, decay, ducking, solo renders) and `cubase-arrange-by-ear` a job per layer and
+  how a repeated entrance changes from the previous one.
+- `revert_changes` takes back a change set in which a track started following the chord track and was switched to
+  another mode (or off) later, and one in which a sound was loaded on a track the set added. It used to restore the
+  newer setting first, which changed the project, so the undo of the older change was refused and the set stayed
+  partly reverted. Such a change is now taken back by the older change's undo, and a track setting that undo removed
+  is not restored. Found while walking through the new skills.
 - `quantize_audio` checks the stretched slices: Cubase's time stretch moved an attack by up to 0.4 ms in Cubase
   Pro and 1.6 ms in Elements (whose algorithm does not move it in proportion to the ratio). The result is rendered,
   each stretched attack measured, and the step redone with the measured shift, the ratio unchanged (usually one

@@ -181,6 +181,116 @@
     "changed"
    ],
    "compare_with": "original"
+  },
+  {
+   "id": "reharm-aa",
+   "skill": "cubase-reharmonize",
+   "fixture": "aa_copy",
+   "prompt": "These are two harmonizations of the same chorus. Which one works better under the melody, and what differs?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "loop-gain",
+   "skill": "cubase-loop-to-song",
+   "fixture": "gain_only",
+   "prompt": "The second clip is meant to be a new section built from the loop. What changes against the first clip, and does it work as a new section?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "rhythm-bass-dropout",
+   "skill": "cubase-rhythm-section",
+   "fixture": "bass_dropout",
+   "prompt": "Compare the rhythm section of this version with the original. What is different in the low end, and where?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "topline-melody",
+   "skill": "cubase-topline",
+   "fixture": "melody",
+   "prompt": "Before writing a new melody for this section, write down the melody that is already there as notes, with times in seconds of the clip.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "lyrics-melody",
+   "skill": "cubase-lyrics-to-melody",
+   "fixture": "melody",
+   "prompt": "Before setting words to this melody, write down its notes with times in seconds of the clip, and say which notes are long enough to carry a stressed syllable.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "counterline-arpeggio",
+   "skill": "cubase-counterline",
+   "fixture": "added_arpeggio",
+   "prompt": "Which new line appears in this version, where does it play, and does it leave the lead in front?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "motif-aa",
+   "skill": "cubase-motif-development",
+   "fixture": "aa_copy",
+   "prompt": "Is the second version a developed variant of the motif in the first? Say what changed and which you prefer.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "realism-gain",
+   "skill": "cubase-performance-realism",
+   "fixture": "gain_only",
+   "prompt": "Does the second version sound more performed than the first? Say what changed in the playing.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "picture-break",
+   "skill": "cubase-score-to-picture",
+   "fixture": "drum_break",
+   "prompt": "A hit point falls on the start of the chorus. What does this version do differently around it than the original, and in which bars?",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
   }
  ]
 }

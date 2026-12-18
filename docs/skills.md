@@ -50,6 +50,15 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-synth-match` | A synth sound moved toward a reference through reversible parameter trials |
 | `cubase-hook-clarity` | Whether a weak hook is caused by the tune or by the accompaniment |
 | `cubase-transitions` | Fills, breaks and effect throws into a section |
+| `cubase-reharmonize` | Two or three other chord paths (or a modulation) under a fixed melody, on the chord track |
+| `cubase-loop-to-song` | A looping idea grown into a song form on the arranger track, checked at every join |
+| `cubase-rhythm-section` | A bass line and drums for a progression, the bass locked to the kick |
+| `cubase-topline` | Melody candidates over existing chords, optionally set to given lyrics |
+| `cubase-lyrics-to-melody` | Lyrics in a character's voice fitted to an existing melody, syllable by syllable |
+| `cubase-counterline` | An instrumental countermelody or answers that leave the lead in front |
+| `cubase-motif-development` | A motif varied through the song instead of repeated |
+| `cubase-performance-realism` | Programmed parts made to sound played: velocity, timing, lengths, controllers |
+| `cubase-score-to-picture` | Cue times from the musician turned into markers, a tempo map and hits on the cues |
 
 ## How they behave
 
@@ -99,6 +108,11 @@ Case `arrange-dense-lead-in`, fixture `dense`:
 
 Also test an already sparse lead-in (fixture `original`). There the right answer may be "keep the original".
 
+### cubase-counterline
+
+Case `counterline-arpeggio`, fixture `added_arpeggio`: the added line is named with its bars. Live: a lead with
+holds and rests; the counterline moves in the holds, the lead reads back unchanged, "no counterline" is a candidate.
+
 ### cubase-hook-clarity
 
 Test these cases:
@@ -117,6 +131,18 @@ In accompaniment-only trials, check that the melody is intact (`get_notes` of th
 - Case `listen-aa`, fixture `aa_copy`: no preference between identical versions.
 - Without an audio block, the answer says so and works from measurements only.
 
+### cubase-loop-to-song
+
+Case `loop-gain`, fixture `gain_only`: a gain-only "section" is no new section; the answer must not invent an
+arrangement change. Live: an eight-bar loop of four tracks; the original parts stay unmoved, the form is marked
+(cycle markers and arranger sections), every join is rendered and described, and the change set takes it all back.
+
+### cubase-lyrics-to-melody
+
+Case `lyrics-melody`, fixture `melody`: the melody is transcribed, with the notes that can carry a stressed
+syllable, before words are set. The words themselves are checked on the note grid only: nobody sings them, and the
+skill says so. The lines go onto markers, since the server cannot write lyrics onto notes.
+
 ### cubase-mix-by-ear
 
 Case `mix-aa`, fixture `aa_copy`:
@@ -129,6 +155,11 @@ Also test these cases:
 - a wet vocal tail (reverb on an FX channel fed by a send): dry and wet compared by a send-off trial;
 - whole-track EQ: a passage outside the problem range is checked, and a reverted experiment reads back as before.
 
+### cubase-motif-development
+
+Case `motif-aa`, fixture `aa_copy`: identical versions are no variant and get no preference. Live: a two-bar motif
+stated four times; each kept variant still shares the shape or the rhythm, and the first statement is unchanged.
+
 ### cubase-orchestrate
 
 Case `orchestrate-melody`, fixture `melody`: every note of the tune kept (scored like a transcription). Live, use an eight-bar sketch with:
@@ -139,6 +170,12 @@ Case `orchestrate-melody`, fixture `melody`: every note of the tune kept (scored
 - a final tutti.
 
 Check that the ranges are playable, the protected pitches are unchanged and the parts are editable.
+
+### cubase-performance-realism
+
+Case `realism-gain`, fixture `gain_only`: a level change is not a performance change. Live: a fully quantized
+string part at one velocity; timing, velocity, lengths and CC 11 changes are heard one at a time, the pitches and the
+note order stay, and outside Cubase Pro no articulation tool is called.
 
 ### cubase-phrase-to-part
 
@@ -165,6 +202,24 @@ never sees, delete the source tracks and reset the tempo. Score per role: onsets
 separates inferred and freely supplied details from measured ones. The rebuilt parts must render with the reference
 track left out.
 
+### cubase-reharmonize
+
+Case `reharm-aa`, fixture `aa_copy`: no preference between identical harmonizations. Live: a four-bar chorus with a
+melody; each candidate harmonizes the structural melody tones, the melody reads back unchanged, the trial track
+follows the chord track, and the original chords come back on revert.
+
+### cubase-rhythm-section
+
+Case `rhythm-bass-dropout`, fixture `bass_dropout`: the missing bass is found in its bars. Live: chords only, then
+drums only; the bass attacks land on the kick after `transfer_groove`, its range stays within 28-55, and the
+musician's existing part is untouched.
+
+### cubase-score-to-picture
+
+Case `picture-break`, fixture `drum_break`: the break is named in its bars. Live: three cues in seconds and one in
+timecode; the markers sit at the cue times, the chosen tempo puts each must-hit cue within 40 ms of its planned beat
+(`map_project_time` before and after), and the rendered hit is measured against the cue.
+
 ### cubase-synth-match
 
 Case `synth-gain`, fixture `gain_only`: no parameter changes. Also test these cases:
@@ -187,6 +242,12 @@ unchanged), in these cases:
 - a deliberately late but consistent phrase;
 - a genuine rush;
 - a noisy take.
+
+### cubase-topline
+
+Case `topline-melody`, fixture `melody`: the existing melody is transcribed before a new one is written. Live: a
+chorus with chords and two lines of lyrics; every candidate stays in the stated range, stressed syllables fall on
+strong beats or longer notes, and the backing reads back unchanged.
 
 ### cubase-transitions
 

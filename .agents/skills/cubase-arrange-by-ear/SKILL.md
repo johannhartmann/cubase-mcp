@@ -51,6 +51,24 @@ Offer at least two edits that change *different* things, and say what each shoul
 - Move the guitar answer into a gap of the lead. *The hook is no longer masked in its first line.*
 - Thin the pad's register under the lead for the first two bars.
 
+- Give every layer one job (hard attack, held tone, low impulse, answer). When two parts do the same job, propose
+  hearing one of them alone.
+- For a transition effect: automate a filter or effect sweep (`write_automation`), render the passage
+  (`export_mix` with `from` and `to`), and bring a characteristic slice back as audio (`import_audio`) where the
+  musician wants it.
+
+For an entrance that repeats (a second chorus, a last chorus), change it against the previous one:
+
+| goal | change from the previous statement | check |
+| --- | --- | --- |
+| make the first sing-along easy | leave voice, pulse and answer alone | is the spoken rhythm clear without the chord pad? |
+| open up the second chorus | move a short instrumental accent from the verse to a new place | can the source and the new place be found in the project? |
+| speed up a build | try wide vocal entries every four bars, then every two, then every bar | does the density rise at the same tempo? Thin it out again if the width stays |
+| make the finale bigger | put a counter-figure introduced on its own earlier into the chorus's gaps | can title and answer still be told apart? |
+| isolate a punchline | let bass, riff or drums stop briefly before the target word | does the return mark a beat, or cover the next line? |
+
+Change one part at a time while judging an effect; a change of every track at once hides which one worked.
+
 An edit that touches several tracks (drums *and* bass) is one candidate per part in step 4; say so.
 If the lead-in is already sparse and the entrance already contrasts (the attacks, low end or level rise at the
 downbeat, nothing competes in the lead's band), say that, and make "keep the original" the first proposal.
