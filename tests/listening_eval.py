@@ -222,17 +222,26 @@ def match_notes(ref, est, onset_tol=ONSET_TOL_S):
 def score(key, ans):
     """one frozen answer against its key. The answer says what reached the agent (delivery) and what it concluded."""
     rep = {"fixture": key["fixture"], "condition": ans.get("condition", "unknown")}
-    # delivery: an answer from a run where no audio arrived is a delivery failure, never scored as perception
-    if ans.get("condition") in ("audio", "both", "helper") and not ans.get("audio_received", False):
+    # delivery: an answer from a run where no audio arrived is a delivery failure, never scored as perception. The
+    # helper condition needs the file, not hearing: it is scored as file + helper whether or not audio arrived
+    if ans.get("condition") in ("audio", "both") and not ans.get("audio_received", False):
         rep["delivery"] = "failed: no audio block reached the agent"
         rep["scored"] = False
         return rep
-    rep["delivery"] = "ok" if ans.get("audio_received") else "measurements only"
+    if ans.get("condition") == "helper":
+        rep["delivery"] = "file + helper" + (" (audio heard too)" if ans.get("audio_received") else " (no audio heard)")
+    else:
+        rep["delivery"] = "ok" if ans.get("audio_received") else "measurements only"
     if "notes" in ans:
         if key.get("silent"):
             rep["abstention"] = "correct: no notes on a silent clip" if not ans["notes"] else f"wrong: {len(ans['notes'])} invented notes"
         else:
             role = ans.get("role", "melody")
+            if role not in key["roles"] and len(key["roles"]) == 1:
+                # the agent's own word for the only part ("lead", "brass"): scored against that part, not against
+                # nothing (an empty reference would score invented notes as recall 1.0)
+                rep["role_given"] = role
+                role = next(iter(key["roles"]))
             rep["transcription"] = match_notes(key["roles"].get(role, []), ans["notes"])
     if "changed" in ans:  # perception: which role changed where
         ch = key.get("change")
@@ -252,7 +261,10 @@ def score(key, ans):
     if "preferred" in ans:  # A/A or gain-only: any preference is a false claim
         ch = key.get("change") or {}
         if ch.get("what") in ("none", "gain"):
-            rep["preference"] = "correct: no preference" if ans["preferred"] in ("same", None) else "false preference"
+            p = ans["preferred"]
+            none = p is None or (isinstance(p, str) and p.strip().lower() in
+                                 ("", "same", "neither", "none", "either", "no preference", "no difference", "equal"))
+            rep["preference"] = "correct: no preference" if none else f"false preference: {json.dumps(p)}"
     if "sections" in ans:
         errs = []
         for s in key["sections"][1:]:
@@ -378,6 +390,7 @@ def run_case(case, condition, fixtures_dir, agent_cmd, timeout_s, work_root):
         return rep
     key = json.load(open(os.path.join(fixtures_dir, "keys", case["fixture"] + ".json")))
     rep["claimed_condition"] = ans.get("condition")
+    rep["answer"] = ans  # the frozen answer itself, so every score can be checked against it
     rep["score"] = score(key, dict(ans, condition=condition))  # the run's condition, not the agent's claim
     return rep
 

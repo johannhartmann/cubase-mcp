@@ -260,9 +260,24 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
 - `CubaseMCP.vst3` (the extension) to `/Library/Audio/Plug-Ins/VST3/`
 - `cubase-mcp-stdio` (the optional bridge for stdio clients) and the license texts to
   `/Library/Application Support/cubase-mcp/`
-- `Cubase MCP.app` (the optional menu bar companion, [docs/companion.md](docs/companion.md)) to `/Applications/`
+- `Cubase MCP.app` (the optional menu bar companion, [docs/companion.md](docs/companion.md)) to `/Applications/`.
+  To leave it out, click **Customize** in the installer and deselect it; extension and bridge are always
+  installed. From a terminal (deselects the companion choice):
 
-Installed over a per-user installation, it moves that user's extension and companion to the Trash (Cubase would
+  ```bash
+  cat > /tmp/no-companion.xml <<'XML'
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0"><array><dict>
+    <key>choiceIdentifier</key><string>companion</string>
+    <key>choiceAttribute</key><string>selected</string>
+    <key>attributeSetting</key><integer>0</integer>
+  </dict></array></plist>
+  XML
+  sudo installer -pkg CubaseMCP-macos-arm64.pkg -target / -applyChoiceChangesXML /tmp/no-companion.xml
+  ```
+
+Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into
 a link to the installed bridge, so clients configured with either path keep working; settings stay.
 
@@ -272,6 +287,7 @@ administrator):
 ```bash
 sudo rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Library/Application Support/cubase-mcp" "/Applications/Cubase MCP.app"
 sudo pkgutil --forget io.github.johannhartmann.cubase-mcp
+sudo pkgutil --forget io.github.johannhartmann.cubase-mcp.companion   # only if the companion was installed
 ```
 
 ### Per user, without admin rights (`install.sh`)

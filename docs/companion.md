@@ -5,7 +5,8 @@ up, decide what assistants may do, see what they did, listen to it and take it b
 nothing for connected clients. It talks to the extension through the same MCP endpoint as every client (as
 "Cubase MCP companion") and never contacts anything else unless you press **Check for updates**.
 
-`install.sh` puts it in `~/Applications`, the signed `.pkg` in `/Applications`.
+`install.sh` puts it in `~/Applications`, the signed `.pkg` in `/Applications` (deselect it there under
+**Customize** to install without it).
 
 ![Setup](images/companion-setup.png)
 

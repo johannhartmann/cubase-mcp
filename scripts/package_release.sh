@@ -168,29 +168,71 @@ fi
 # installer package (Developer ID Installer only: an unsigned package is blocked by Gatekeeper; UNSIGNED_PKG=1 builds
 # one anyway, for the tests of its layout and install scripts, never for a release)
 if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
-    mkdir -p "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin"
-    ditto "$STAGE/zip/CubaseMCP.vst3" "$STAGE/pkgroot/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
-    ditto "$STAGE/zip/cubase-mcp-stdio" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
-    ditto "$STAGE/zip/licenses" "$STAGE/pkgroot/Library/Application Support/cubase-mcp/licenses"
+    # two components in one installer: "core" (extension, bridge, license texts; required) and "companion" (the menu
+    # bar app; selected by default, can be deselected under Customize, or with installer -applyChoiceChangesXML)
+    CORE="$STAGE/pkgroot/core" APPROOT="$STAGE/pkgroot/companion"
+    mkdir -p "$CORE/Library/Audio/Plug-Ins/VST3" "$CORE/Library/Application Support/cubase-mcp/bin" "$STAGE/pkgs"
+    ditto "$STAGE/zip/CubaseMCP.vst3" "$CORE/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
+    ditto "$STAGE/zip/cubase-mcp-stdio" "$CORE/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
+    ditto "$STAGE/zip/licenses" "$CORE/Library/Application Support/cubase-mcp/licenses"
+    HAVE_APP=0
     if [ -d "$STAGE/zip/Cubase MCP.app" ]; then
-        mkdir -p "$STAGE/pkgroot/Applications"
-        ditto "$STAGE/zip/Cubase MCP.app" "$STAGE/pkgroot/Applications/Cubase MCP.app"
+        HAVE_APP=1
+        mkdir -p "$APPROOT/Applications"
+        ditto "$STAGE/zip/Cubase MCP.app" "$APPROOT/Applications/Cubase MCP.app"
     fi
-    # the bundles go exactly where the package says (not "relocated" to a copy elsewhere, such as the companion in
-    # ~/Applications or a build folder) and an older version can be installed over a newer one (rollback)
-    pkgbuild --analyze --root "$STAGE/pkgroot" "$STAGE/components.plist" >/dev/null
-    n="$(plutil -convert json -o - "$STAGE/components.plist" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
-    for ((i = 0; i < n; i++)); do
-        plutil -replace "$i.BundleIsRelocatable" -bool NO "$STAGE/components.plist"
-        plutil -replace "$i.BundleIsVersionChecked" -bool NO "$STAGE/components.plist"
-        plutil -replace "$i.BundleOverwriteAction" -string upgrade "$STAGE/components.plist"
-    done
-    # postinstall: per-user copies from install.sh go to the user's Trash (no extension loaded twice)
+    # each component: its bundles go exactly where the package says (not "relocated" to a copy elsewhere, such as the
+    # companion in ~/Applications or a build folder), an older version installs over a newer one (rollback), and its
+    # own copy of the postinstall, told which part it handles (per-user copies from install.sh go to the Trash)
+    component() { # name identifier root
+        local name="$1" id="$2" root="$3" plist="$STAGE/$1.plist" scripts="$STAGE/scripts-$1" i n
+        pkgbuild --analyze --root "$root" "$plist" >/dev/null
+        n="$(plutil -convert json -o - "$plist" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+        for ((i = 0; i < n; i++)); do
+            plutil -replace "$i.BundleIsRelocatable" -bool NO "$plist"
+            plutil -replace "$i.BundleIsVersionChecked" -bool NO "$plist"
+            plutil -replace "$i.BundleOverwriteAction" -string upgrade "$plist"
+        done
+        mkdir -p "$scripts"
+        cp "$ROOT/packaging/pkg-scripts/postinstall" "$scripts/postinstall"
+        printf '%s\n' "$name" >"$scripts/component"
+        pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" --identifier "$id" \
+            --version "$VERSION" --install-location / "$STAGE/pkgs/$name.pkg"
+    }
+    component core io.github.johannhartmann.cubase-mcp "$CORE"
+    [ "$HAVE_APP" = 1 ] && component companion io.github.johannhartmann.cubase-mcp.companion "$APPROOT"
+    {
+        cat <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Cubase MCP $VERSION</title>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
+    <domains enable_localSystem="true"/>
+    <choices-outline>
+        <line choice="core"/>
+XML
+        [ "$HAVE_APP" = 1 ] && echo '        <line choice="companion"/>'
+        cat <<XML
+    </choices-outline>
+    <choice id="core" title="Cubase MCP extension and stdio bridge" description="The extension Cubase loads (the MCP server) and the bridge for stdio clients. Required." enabled="false" selected="true">
+        <pkg-ref id="io.github.johannhartmann.cubase-mcp"/>
+    </choice>
+    <pkg-ref id="io.github.johannhartmann.cubase-mcp" version="$VERSION" onConclusion="none">core.pkg</pkg-ref>
+XML
+        if [ "$HAVE_APP" = 1 ]; then
+            cat <<XML
+    <choice id="companion" title="Cubase MCP menu bar app (optional)" description="Setup, connecting clients, the activity of assistants with revert, A/B listening and blind auditions. MCP clients do not need it." start_selected="true">
+        <pkg-ref id="io.github.johannhartmann.cubase-mcp.companion"/>
+    </choice>
+    <pkg-ref id="io.github.johannhartmann.cubase-mcp.companion" version="$VERSION" onConclusion="none">companion.pkg</pkg-ref>
+XML
+        fi
+        echo '</installer-gui-script>'
+    } >"$STAGE/distribution.xml"
     sign=()
     [ -n "${INSTALLER_IDENTITY:-}" ] && sign=(--sign "$INSTALLER_IDENTITY" --timestamp)
-    pkgbuild --root "$STAGE/pkgroot" --component-plist "$STAGE/components.plist" --scripts "$ROOT/packaging/pkg-scripts" \
-        --identifier io.github.johannhartmann.cubase-mcp --version "$VERSION" \
-        --install-location / ${sign[@]+"${sign[@]}"} "$DIST/CubaseMCP-macos-arm64.pkg"
+    productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/pkgs" \
+        ${sign[@]+"${sign[@]}"} "$DIST/CubaseMCP-macos-arm64.pkg" >/dev/null
     if [ "$NOTARIZED" = 1 ]; then
         notarize "$DIST/CubaseMCP-macos-arm64.pkg"
         xcrun stapler staple "$DIST/CubaseMCP-macos-arm64.pkg"

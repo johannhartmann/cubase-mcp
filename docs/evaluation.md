@@ -176,6 +176,26 @@ Cubase MCP connected and its tools allowed. For example:
 `CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/listening_eval.py live --budget-usd 2`. The report names the client's executable. `--only`, `--conditions` and `--out` narrow a run and keep
 the report.
 
+#### Live baseline, 2026-12-18: Claude Code 2.1.347 (`claude -p`), seed 1
+
+Synthetic fixtures, a real model. Four cases under the two conditions that need no audio delivery; the audio and
+both conditions are not run with this client, because Claude Code passes no audio to the model (see Audio
+delivery below). 10 runs, 6 to 37 s each, within a 2.50 USD budget.
+
+| Case | Measurements only | File + helper (`listen.py`) |
+|---|---|---|
+| listen-melody (8 notes) | 7 of 8 matched, precision 1.0, recall 0.875, no wrong pitch | 8 of 8, F1 1.0 |
+| phrase-melody (the same phrase as a brass part) | 7 of 8, precision 1.0, recall 0.875 | 8 of 8, F1 1.0 |
+| listen-silence | correct abstention: no notes | correct abstention |
+| listen-aa (identical copies) | no change claimed, no preference | no change claimed, no preference |
+
+The missing note under measurements only is one the prompt's measurements did not list in full; with the helper
+the agent measured it itself. In every run the agent said it heard nothing and worked from measurements, as the
+skills ask. The run found three bugs in the evaluator, fixed: the helper condition was scored as a failed
+delivery although it needs only the file; an agent's own name for the only part ("lead", "brass") was scored
+against an empty reference (recall 1.0 for invented notes); and "none" or "neither" on an A/A pair counted as a
+preference. Reports now keep each frozen answer next to its score.
+
 CI runs the fixture and scoring tests in `tests/listening_eval_test.py`, with no model. They also drive the live
 runner with a stand-in agent that uses the helper: every case under each condition, scoring against the hidden
 key, no audio in the measurements condition, the skills in each run's folder, the budget stop,

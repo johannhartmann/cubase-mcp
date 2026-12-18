@@ -153,10 +153,17 @@ check "... and changes nothing" versions_are 9.9.9 9.9.9
 # the .pkg after a per-user installation (#3): its postinstall moves the per-user copies to the Trash (no extension
 # loaded twice), links the per-user bridge to the installed one (client configurations keep working) and keeps the
 # settings. The script from the .pkg when there is one (signed, or UNSIGNED_PKG=1), otherwise the source.
-POST="$ROOT/packaging/pkg-scripts/postinstall"
+# The package's two components each run their own copy, told which part they handle (core: extension and bridge;
+# companion: the optional menu bar app).
+POST="$ROOT/packaging/pkg-scripts/postinstall" POSTAPP="$POST"
+PKGCORE() { CUBASE_MCP_PKG_COMPONENT=core bash "$POST" "$@"; }
+PKGAPP() { CUBASE_MCP_PKG_COMPONENT=companion bash "$POSTAPP" "$@"; }
 if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
     pkgutil --expand "$DIST/CubaseMCP-macos-arm64.pkg" "$T/pkgx" >/dev/null 2>&1
-    POST="$(find "$T/pkgx" -path '*Scripts/postinstall' | head -1)"
+    POST="$T/pkgx/core.pkg/Scripts/postinstall"
+    POSTAPP="$T/pkgx/companion.pkg/Scripts/postinstall"
+    PKGCORE() { bash "$POST" "$@"; } # the component file next to each copy says which part it is
+    PKGAPP() { bash "$POSTAPP" "$@"; }
 fi
 H3="$T/home3"
 mkdir -p "$H3/.Trash"
@@ -166,15 +173,20 @@ echo '{}' >"$H3/Library/Application Support/cubase-mcp/access.json"
 SYS="$T/sysroot"
 mkdir -p "$SYS/Library/Application Support/cubase-mcp/bin"
 cp "$T/rel/cubase-mcp-stdio" "$SYS/Library/Application Support/cubase-mcp/bin/"
-CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" bash "$POST" >"$T/out" 2>&1
-check "pkg postinstall succeeds" test $? -eq 0
+CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE >"$T/out" 2>&1
+check "pkg postinstall (core) succeeds" test $? -eq 0
+if [ -d "$T/rel/Cubase MCP.app" ]; then
+    check "... the core part leaves the per-user companion alone (the companion can be deselected)" test -d "$H3/Applications/Cubase MCP.app"
+    CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGAPP >"$T/out" 2>&1
+    check "pkg postinstall (companion) succeeds and touches neither extension nor bridge" bash -c "test $? -eq 0 && ! grep -q 'VST3\|bridge\|stdio' '$T/out'"
+fi
 check "... the per-user extension (and the old FlowMCPBridge) are in the Trash" bash -c "test ! -e '$H3/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3' && test ! -e '$H3/Library/Audio/Plug-Ins/VST3/FlowMCPBridge.vst3' && test -d '$H3/.Trash/CubaseMCP.vst3' && test -d '$H3/.Trash/FlowMCPBridge.vst3'"
 if [ -d "$T/rel/Cubase MCP.app" ]; then
     check "... the per-user companion is in the Trash" bash -c "test ! -e '$H3/Applications/Cubase MCP.app' && test -d '$H3/.Trash/Cubase MCP.app'"
 fi
 check "... the per-user bridge path links to the installed bridge and runs" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && test \"\$('$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' --version)\" = '$VERSION'"
 check "... settings are kept" test -f "$H3/Library/Application Support/cubase-mcp/access.json"
-CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" bash "$POST" >"$T/out" 2>&1
+{ CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE; CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGAPP; } >"$T/out" 2>&1
 check "pkg postinstall a second time (reinstall) changes nothing and succeeds" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && ! grep -q 'moved' '$T/out'"
 
 # --connect claude-code: through Claude Code's own command (a fake claude that records its calls), never twice

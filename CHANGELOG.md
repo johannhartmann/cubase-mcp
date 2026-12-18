@@ -33,6 +33,10 @@ checkout: README, Quick start).
   script); an existing `cubase-mcp` entry is left alone, a missing CLI is reported with the command to run. After
   the `.pkg` it only connects; with `--uninstall` it removes those entries. Two removals within one second no
   longer pick the same name in the Trash (the second move failed and left the file in place).
+- The `.pkg` is a distribution package of two components: extension and bridge (required) and the menu bar app
+  (selected by default, can be deselected under Customize or with `installer -applyChoiceChangesXML`). Each
+  component's `postinstall` handles only its part, so a deselected companion leaves a per-user copy alone;
+  `verify_release.sh` checks both components and the choices.
 - The README offers the signed `.pkg` as the main way to install and `install.sh` for a per-user installation
   without admin rights; the release workflow stops when the signing certificate lacks the Developer ID Installer
   identity instead of publishing a release without the `.pkg`. "Connect a client" leads with the plain endpoint:
@@ -714,6 +718,10 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - The live suite and the agent evaluation refuse to run in anything but a new, empty scratch project.
 
 ### Contributing
+- Listening evaluation (issue #80): a first live baseline with Claude Code under the measurements and helper
+  conditions (docs/evaluation.md). It found three scoring bugs, fixed: the helper condition counted as a failed
+  delivery, an agent's own part name was scored against an empty reference, and "none"/"neither" on an A/A pair
+  counted as a preference. Reports keep each frozen answer.
 - `tests/audio_delivery.py` (issue #72): a probe MCP server with four random tone pairs whose answer stays on the
   server until a guess is recorded, and a runner that asks a client (Codex, Claude Code or any command) to listen,
   with and without `structuredContent` and with a missing-audio control. Delivery counts only with the clip's audio

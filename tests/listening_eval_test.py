@@ -94,11 +94,19 @@ try:
     report(r["abstention"].startswith("wrong"), "a silent clip: an invented note is wrong")
     r = le.score(key("melody"), {"condition": "audio", "audio_received": False, "notes": [dict(n) for n in mel]})
     report(r["scored"] is False and r["delivery"].startswith("failed"), "missing audio: a delivery failure, not scored as perception")
+    r = le.score(key("melody"), {"condition": "helper", "audio_received": False, "role": "lead", "notes": [dict(n) for n in mel]})
+    report(r["delivery"] == "file + helper (no audio heard)" and r.get("role_given") == "lead" and
+           r["transcription"]["reference"] == len(mel) and r["transcription"]["f1"] == 1.0,
+           "helper condition without hearing: scored as file + helper; the agent's own role name maps to the only part", r)
+    r = le.score(key("melody"), {"condition": "audio", "audio_received": False, "role": "melody", "notes": []})
+    report(r.get("scored") is False, "audio condition without audio: a delivery failure, not scored", r)
     r = le.score(key("melody"), {"condition": "measurements", "audio_received": False, "role": "melody", "notes": [dict(n) for n in mel]})
     report(r["scored"] and r["delivery"] == "measurements only", "the measurements-only condition is scored as such")
 
     r = le.score(key("aa_copy"), {"condition": "audio", "audio_received": True, "preferred": "B", "changed": []})
-    report(r["preference"] == "false preference", "A/A: a preference is a false claim")
+    report(r["preference"].startswith("false preference"), "A/A: a preference is a false claim")
+    r = le.score(key("aa_copy"), {"condition": "audio", "audio_received": True, "preferred": "No preference", "changed": []})
+    report(r["preference"].startswith("correct"), "A/A: 'no preference' (or neither, none) is no preference")
     r = le.score(key("gain_only"), {"condition": "audio", "audio_received": True, "preferred": "same", "changed": []})
     report(r["preference"].startswith("correct") and r["perception"].startswith("correct"), "gain-only: no preference and no change is right")
     r = le.score(key("bass_dropout"), {"condition": "both", "audio_received": True, "changed": [{"role": "bass", "bars": [6]}]})

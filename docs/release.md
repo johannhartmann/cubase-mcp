@@ -65,7 +65,7 @@ signed build).
 | `install.sh` | copy of `packaging/install.sh` | `curl … | bash` (always the latest release) |
 | `cubase-mcp.mcpb` | `packaging/mcpb/manifest.json.in` + bridge | Claude Desktop and other MCPB clients |
 | `server.json` | `packaging/server.json.in` + the `.mcpb` checksum | MCP Registry |
-| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`; its `postinstall` (`packaging/pkg-scripts`) moves a per-user installation of the installing user to the Trash |
+| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`. A distribution package (`productbuild`) of two components: `core` (extension, bridge, license texts; required) and `companion` (the menu bar app; selected by default, can be deselected under Customize). Each runs its own copy of `postinstall` (`packaging/pkg-scripts`) for its part: per-user copies of the installing user go to the Trash |
 | `SHA256SUMS` | | `install.sh` verifies the zip against it |
 
 The asset names carry no version, so `releases/latest/download/<name>` always points at the newest release.

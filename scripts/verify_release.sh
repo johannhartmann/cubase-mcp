@@ -142,16 +142,37 @@ EOF
 # the .pkg payload (only built with a Developer ID Installer certificate)
 if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
     if pkgutil --expand-full "$DIST/CubaseMCP-macos-arm64.pkg" "$WORK/pkg" >/dev/null 2>&1; then
-        PAYLOAD="$(find "$WORK/pkg" -type d -name Payload | head -1)"
-        texts "pkg: extension" "$PAYLOAD/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/licenses" $EXT_TEXTS
-        texts "pkg: bridge" "$PAYLOAD/Library/Application Support/cubase-mcp/licenses" $BRIDGE_TEXTS
-        if [ -d "$PAYLOAD/Applications/Cubase MCP.app" ]; then
-            texts "pkg: companion" "$PAYLOAD/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
+        CORE_PKG="$(find "$WORK/pkg" -maxdepth 1 -name 'core.pkg' | head -1)"
+        APP_PKG="$(find "$WORK/pkg" -maxdepth 1 -name 'companion.pkg' | head -1)"
+        check "pkg: a core component (extension and bridge)" test -d "$CORE_PKG/Payload"
+        texts "pkg: extension" "$CORE_PKG/Payload/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/licenses" $EXT_TEXTS
+        texts "pkg: bridge" "$CORE_PKG/Payload/Library/Application Support/cubase-mcp/licenses" $BRIDGE_TEXTS
+        check "pkg: the core component carries no companion" test ! -e "$CORE_PKG/Payload/Applications"
+        if [ -d "$WORK/zip/Cubase MCP.app" ]; then
+            check "pkg: a companion component" test -d "$APP_PKG/Payload/Applications/Cubase MCP.app"
+            texts "pkg: companion" "$APP_PKG/Payload/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
         fi
-        INFO="$(find "$WORK/pkg" -name PackageInfo | head -1)"
+        # the choices: the core is always installed, the companion is selected by default and can be deselected
+        choices() { python3 - "$WORK/pkg/Distribution" "$1" <<'PY'
+import sys, xml.etree.ElementTree as ET
+r = ET.parse(sys.argv[1]).getroot()
+c = {e.get("id"): e for e in r.findall("choice")}
+opts = r.find("options")
+if sys.argv[2] == "core":
+    sys.exit(0 if "core" in c and c["core"].get("enabled") == "false" and c["core"].get("selected") == "true" else 1)
+if sys.argv[2] == "companion":
+    e = c.get("companion")
+    sys.exit(0 if e is not None and e.get("enabled") in (None, "true") and e.get("start_selected") == "true"
+             and opts is not None and opts.get("customize") == "allow" else 1)
+PY
+        }
+        check "pkg: the extension and bridge cannot be deselected" choices core
+        if [ -d "$WORK/zip/Cubase MCP.app" ]; then
+            check "pkg: the companion is selected by default and can be deselected (Customize)" choices companion
+        fi
         # installed where the package says (a relocatable bundle would update a copy elsewhere, e.g. ~/Applications);
         # an older version installs over a newer one (rollback with the earlier release's .pkg)
-        pkginfo() { python3 - "$INFO" "$1" <<'PY'
+        pkginfo() { python3 - "$2" "$1" <<'PY'
 import sys, xml.etree.ElementTree as ET
 r = ET.parse(sys.argv[1]).getroot()
 what = sys.argv[2]
@@ -163,10 +184,13 @@ if what == "ids":
     sys.exit(1 if any(not b.get("id") for b in r.findall("bundle")) else 0)
 PY
         }
-        check "pkg: no bundle is relocated" pkginfo relocate
-        check "pkg: no bundle version check (rollback)" pkginfo version
-        check "pkg: every bundle has an identifier" pkginfo ids
-        check "pkg: postinstall moves per-user copies aside" test -x "$(find "$WORK/pkg" -path '*Scripts/postinstall' | head -1)"
+        for c in "$CORE_PKG" ${APP_PKG:+"$APP_PKG"}; do
+            n="$(basename "$c" .pkg)"
+            check "pkg $n: no bundle is relocated" pkginfo relocate "$c/PackageInfo"
+            check "pkg $n: no bundle version check (rollback)" pkginfo version "$c/PackageInfo"
+            check "pkg $n: every bundle has an identifier" pkginfo ids "$c/PackageInfo"
+            check "pkg $n: its postinstall moves per-user copies aside, for its own part" bash -c "test -x '$c/Scripts/postinstall' && test \"\$(cat '$c/Scripts/component')\" = '$n'"
+        done
     else
         fail "pkg: payload could not be expanded"
     fi
