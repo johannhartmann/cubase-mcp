@@ -181,7 +181,58 @@ runner with a stand-in agent that uses the helper: every case under each conditi
 key, no audio in the measurements condition, the skills in each run's folder, the budget stop,
 and opt-in only.
 
-## Time mapping (issue #78)
+## Audio delivery (issue #72)
+
+A successful `preview_audio` and `media.sent` only say what the server emitted. Whether the model hears it depends
+on the client. `tests/audio_delivery.py` checks that with a probe instead of Cubase: a tiny MCP server whose
+`get_clip` returns neutral text and a PCM16 WAV of four tone pairs, each rising or falling at random. The answer
+stays on the server until `submit_guess` records a guess, so only someone who heard the clip can score.
+
+```bash
+python3 tests/audio_delivery.py serve --port 7790 [--structured on] [--control missing-audio]
+CUBASE_MCP_DELIVERY_LIVE=1 python3 tests/audio_delivery.py run --client codex --out delivery.json
+```
+
+`run` asks one client (`codex`, `claude`, or a JSON command list with `{prompt}` and `{url}`) once per condition:
+a direct call, the same with `structuredContent`, and the **missing-audio control** (the same text, no audio; a
+client that answers anyway is guessing). Delivery is decided **only from evidence outside the answer**: the
+client's own session log (`~/.codex/sessions`, `~/.claude/projects`, or `CUBASE_MCP_DELIVERY_LOGS`) must contain
+the clip's audio bytes. A correct guess without that evidence is `delivered: false`, no log at all is `unknown`. A
+client that is not installed, and every run without `CUBASE_MCP_DELIVERY_LIVE=1` (model calls cost money), is
+recorded as skipped with the reason. The report names client version, transport, result shape, guess, score and
+whether the client abstained. CI runs `tests/audio_delivery_test.py`: the clip holds exactly the pairs on record,
+no metadata carries the answer, guesses are recorded once, and the runner's skip, opt-in and evidence rules, with
+stand-in clients.
+
+**Code Mode** (Codex) is a separate path: there the model itself picks blocks from the tool result. Cubase emits
+text first, so take the audio block explicitly and fall back to text when there is none:
+
+```js
+const r = await tools.cubase_mcp.preview_audio({ file, kind: "audio", media: true, revision });
+const a = r.content.find(b => b.type === "audio");
+if (a) audio(a);   // hand the audio block to the model
+else return "no audio arrived: " + r.content.map(b => b.text ?? "").join("\n"); // text-only fallback
+```
+
+`audio(...)` and `result.content` are named as in Codex's Code Mode description; how a tool is addressed
+(`tools.cubase_mcp…` here) depends on the Codex version. Not run here: Codex is not installed on the test Mac.
+
+The same probe serves as its test: with `--control missing-audio` the model must report that nothing arrived.
+Delivery is never inferred from the model's answer.
+
+**Live check against Cubase** (opt-in, a disposable project): `export_mix` of a few bars, then `preview_audio`
+with `kind: "audio"`, `media: true` and the render's `revision`. Record client and version, model, transport
+(HTTP or stdio) and the result shape (`content` block types, `structuredContent`), and check the client's session
+log for the audio as above.
+
+### Results
+
+| Date | Client | Conditions | Delivered | Notes |
+|---|---|---|---|---|
+| 2026-12-18 | Claude Code 2.1.347 (`claude -p`, HTTP) | direct, direct + structuredContent, control | no, no, n/a | The client saves MCP audio as a file in `tool-results/` and tells the model the path; the model hears nothing and abstained in all three runs (as the prompt asks) |
+| 2026-12-18 | Codex | all | skipped | not installed on the test Mac |
+
+
 
 The question: is client-side conversion with the tempo map good enough to place a transcription (onsets and
 releases in seconds) at its bars? Or should the server convert?

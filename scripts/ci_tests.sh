@@ -50,5 +50,6 @@ run robustness_test python3 tests/robustness_test.py "$BIN/cubase-mcp-testhost" 
 run media_test python3 tests/media_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 5))"
 run listen_helper_test python3 tests/listen_helper_test.py
 run listening_eval_test python3 tests/listening_eval_test.py
+run audio_delivery_test python3 tests/audio_delivery_test.py
 echo
 if [ ${#FAILED[@]} -eq 0 ]; then echo "all suites passed"; else echo "failed: ${FAILED[*]}"; exit 1; fi

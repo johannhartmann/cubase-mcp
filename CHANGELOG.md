@@ -714,6 +714,12 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - The live suite and the agent evaluation refuse to run in anything but a new, empty scratch project.
 
 ### Contributing
+- `tests/audio_delivery.py` (issue #72): a probe MCP server with four random tone pairs whose answer stays on the
+  server until a guess is recorded, and a runner that asks a client (Codex, Claude Code or any command) to listen,
+  with and without `structuredContent` and with a missing-audio control. Delivery counts only with the clip's audio
+  in the client's own session log; uninstalled clients and runs without `CUBASE_MCP_DELIVERY_LIVE=1` are recorded as
+  skipped. First result: Claude Code 2.1.347 saves MCP audio as a file and does not pass it to the model. CI runs
+  the offline checks (`tests/audio_delivery_test.py`).
 - [CONTRIBUTING.md](CONTRIBUTING.md), issue forms for regressions, Cubase version reports and musical feature
   requests, [SECURITY.md](SECURITY.md).
 - Portable tests (issue #46): `tests/portable` builds the musical analysis test and a unit test of the
