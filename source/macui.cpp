@@ -195,6 +195,31 @@ long keyWindowNumber ()
 	return 0;
 }
 
+std::vector<std::string> appMenuTitles ()
+{
+	std::vector<std::string> out;
+	Id a = app ();
+	Id bar = a ? send (a, "mainMenu") : nullptr;
+	if (!bar)
+		return out;
+	long n = send<long> (bar, "numberOfItems");
+	for (long i = 0; i < n && i < 2; ++i) // the application menu is the first (an Apple menu may come before it)
+	{
+		Id top = send (bar, "itemAtIndex:", i);
+		if (!top)
+			continue;
+		out.push_back (utf8 (send (top, "title")));
+		if (Id sub = send (top, "submenu"))
+		{
+			out.push_back (utf8 (send (sub, "title")));
+			for (Id item : arrayItems (send (sub, "itemArray")))
+				if (item)
+					out.push_back (utf8 (send (item, "title")));
+		}
+	}
+	return out;
+}
+
 std::string keyWindowTitle ()
 {
 	for (auto& w : windows ())

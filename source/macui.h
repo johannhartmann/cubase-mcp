@@ -47,4 +47,8 @@ std::string keyWindowTitle ();
 /** Number of the key window, or 0 (main thread). */
 long keyWindowNumber ();
 
+/** Titles of the application menu (among the first two menus of the menu bar) and of its items, e.g. "Cubase Pro beenden".
+ *  Main thread. Empty without AppKit or before Cubase has built its menu bar. */
+std::vector<std::string> appMenuTitles ();
+
 } // namespace CubaseMcp::MacUI

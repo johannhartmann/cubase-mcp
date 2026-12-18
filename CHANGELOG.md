@@ -10,6 +10,8 @@ The first version prepared for release; no public release has been published yet
 checkout: README, Quick start).
 
 ### Installation
+- `cubase_status` and `diagnostics` report the running Cubase edition (`cubase.edition`), read from the
+  application menu ("Cubase Pro beenden") in every language; the window titles only as a fallback.
 - Cubase editions: the requirement is Cubase 16, tested with Pro. docs/compatibility.md says what to expect in
   Artist, Elements, AI and LE (from Steinberg's edition comparison; untested) and how to start another edition
   with a Pro license; the compatibility issue form asks for the edition.

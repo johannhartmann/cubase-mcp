@@ -22,6 +22,7 @@
 #include "host_bridge.h"
 #include "introspect.h"
 #include "macui.h"
+#include "edition.h"
 #include "project_api.h"
 #include "version.h"
 #include "watch.h"
@@ -7543,6 +7544,7 @@ static json projectSummary (const json& a)
 
 static json diagnostics ();
 static json featureReport ();
+static json editionInfo ();
 
 static std::vector<Tool> makeTools ()
 {
@@ -9549,6 +9551,7 @@ t.push_back ({"list_presets",
 	              [] (const json&) {
 		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", HostBridge::instance ().hasHost ()}, {"debug_tools", debugEnabled ()}};
 		              r.update (Compat::report ());
+		              r["cubase"].update (editionInfo ());
 		              r["parameter_names"] = ProjectApi::parameterNameSources ();
 		              json feats = json::object ();
 		              for (auto& f : featureReport ())
@@ -9979,6 +9982,39 @@ static std::string safeReason (const std::string& msg)
 	return "the read-only check of this feature failed";
 }
 
+/** The Cubase edition that runs (edition.h): read once from the application menu and the window titles on the main
+ *  thread, kept once it is known. {"edition": "pro"|"artist"|"elements"|"ai"|"le"|"unknown", "why"?}. In the test
+ *  host CUBASE_MCP_TEST_EDITION stands in for it (null without it). */
+static json editionInfo ()
+{
+	static std::mutex m;
+	static std::string known;
+	std::lock_guard<std::mutex> lock (m);
+	if (!Compat::build ().inCubase)
+	{
+		const char* e = getenv ("CUBASE_MCP_TEST_EDITION");
+		return {{"edition", e && *e ? json (e) : json (nullptr)}};
+	}
+	if (!known.empty ())
+		return {{"edition", known}};
+	std::vector<std::string> menu, windows;
+	bool answered = MacUI::runOnMainAnyMode ([&] {
+		menu = MacUI::appMenuTitles ();
+		for (auto& w : MacUI::windows ())
+			windows.push_back (w.title);
+	}, 1000);
+	std::string why;
+	std::string e = answered ? Edition::fromMenuAndWindows (menu, windows, &why) : "unknown";
+	if (!answered)
+		why = "Cubase's main thread did not answer within 1 s";
+	if (e != "unknown")
+	{
+		known = e;
+		return {{"edition", e}};
+	}
+	return {{"edition", "unknown"}, {"why", why}};
+}
+
 static json featureReport ()
 {
 	const Compat::Verified* verified = Compat::verifiedBuild ();
@@ -10096,7 +10132,7 @@ static json diagnostics ()
 		summary[f["id"].get<std::string> ()] = f["status"];
 	return {{"cubase_mcp", CUBASE_MCP_VERSION_STR},
 	        {"source_hash", Compat::sourceHash ()},
-	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"verified_build", v != nullptr},
+	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
 	                      {"verified_with", v ? json ({{"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 	        {"macos", macosVersion ()},
 	        {"connected", HostBridge::instance ().hasHost ()},

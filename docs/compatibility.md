@@ -9,7 +9,9 @@ It is tested with Cubase Pro; for the other editions see [Cubase editions](#cuba
 
 ## What the extension reports
 
-Ask your assistant for `diagnostics` (or look at `features` in `cubase_status`). Every feature has one of three
+`cubase_status` and `diagnostics` name the Cubase edition that runs (`cubase.edition`: `pro`, `artist`,
+`elements`, `ai`, `le`, or `unknown`), read from Cubase's application menu. Ask your assistant for `diagnostics`
+(or look at `features` in `cubase_status`). Every feature has one of three
 states:
 
 | State | Meaning |

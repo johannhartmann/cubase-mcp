@@ -18,6 +18,7 @@
 #include "variations.h"
 #include "verified_builds.h"
 #include "window_choice.h"
+#include "edition.h"
 
 #include <cmath>
 #include <cstdio>
@@ -50,6 +51,26 @@ static std::string thrown (const std::function<void ()>& f)
 		return e.what ();
 	}
 	return {};
+}
+
+static void editionFromTitles ()
+{
+	using CubaseMcp::Edition::fromTitles;
+	std::string why;
+	check ("edition: Pro from the German application menu", fromTitles ({"Cubase", "Über Cubase Pro", "Cubase Pro ausblenden", "Cubase Pro beenden"}) == "pro");
+	check ("edition: Artist from the English menu", fromTitles ({"Cubase", "About Cubase Artist", "Quit Cubase Artist"}) == "artist");
+	check ("edition: Elements from a project window", fromTitles ({"Cubase Elements-Projekt - Song", "MixConsole - Song"}) == "elements");
+	check ("edition: AI and LE", fromTitles ({"Quit Cubase AI"}) == "ai" && fromTitles ({"Quit Cubase LE"}) == "le");
+	check ("edition: 'Cubase Project' is not Pro", fromTitles ({"Cubase Project - Song"}, &why) == "unknown" && !why.empty (), why);
+	why.clear ();
+	check ("edition: two editions named is unknown", fromTitles ({"Quit Cubase Pro", "About Cubase Artist"}, &why) == "unknown" &&
+	                                                     why.find ("more than one") != std::string::npos, why);
+	check ("edition: no titles is unknown", fromTitles ({}) == "unknown");
+	using CubaseMcp::Edition::fromMenuAndWindows;
+	check ("edition: the menu decides, a song named 'Cubase LE demo' does not count",
+	       fromMenuAndWindows ({"Quit Cubase Pro"}, {"Cubase Pro-Projekt - Cubase LE demo"}) == "pro");
+	check ("edition: without a menu, only the product part of a window title counts",
+	       fromMenuAndWindows ({}, {"Cubase Artist Project - Cubase LE demo", "Pool - Cubase LE demo"}) == "artist");
 }
 
 static void windowChoice ()
@@ -1922,6 +1943,7 @@ int main ()
 	bandOverlap ();
 	verifiedBuilds ();
 	windowChoice ();
+	editionFromTitles ();
 	noteSelection ();
 	trackRefs ();
 	revertPlan ();
