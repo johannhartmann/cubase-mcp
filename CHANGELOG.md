@@ -15,6 +15,10 @@ checkout: README, Quick start).
 - In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a
   Pro feature), and the feature shows as `unavailable` in `cubase_status` and `diagnostics`. `set_expression_map`
   no longer reports success when Cubase did not keep the map: it undoes what it did and reports an error.
+- `quantize_audio` checks the stretched slices: Cubase's time stretch moved an attack by up to 0.4 ms in Cubase
+  Pro and 1.6 ms in Elements (whose algorithm does not move it in proportion to the ratio). The result is rendered,
+  each stretched attack measured, and the step redone with the measured shift, the ratio unchanged (usually one
+  pass); `timing` reports it. Still one undo step. Measured: every attack within 0.05 ms in Elements.
 - The smaller editions' limits: `cubase_status` reports insert slots, sends and tracks per type of the running
   edition (`cubase.limits`). An insert slot or send the edition does not have (slot 9 in Elements, send 5 in AI
   and LE) is refused, and `add_track` refuses a track past the edition's limit (48 audio tracks in Elements ...)
@@ -30,8 +34,7 @@ checkout: README, Quick start).
   in Cubase's front window (an editor it just opened), and Cubase stays in the background. Before, `in: project`
   was refused whenever another app was in front.
 - Cubase editions: the requirement is Cubase 16. The live suite ran in Cubase Pro, Artist and Elements 16.0.5:
-  everything works in Artist and Elements except Expression Maps (Pro only), and `quantize_audio` is less exact
-  in Elements (1.6 ms instead of 0.4 ms). docs/compatibility.md has the results and how to start another edition
+  everything works in Artist and Elements except Expression Maps (Pro only). docs/compatibility.md has the results and how to start another edition
   with a Pro license; the compatibility issue form asks for the edition.
 - Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
   VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;

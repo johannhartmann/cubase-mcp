@@ -2646,8 +2646,11 @@ def main():
                f"{r.get('slices')} slices, stretched {r.get('stretched')}")
         after = tool("quantize_audio", {"track": Q, "grid": "1/8", "dry_run": True})
         worst = max(abs(h["shift_ms"]) for h in after["hits"]) if after["hits"] else None
-        report(after["onsets"] == 16 and worst is not None and worst <= 1.5,
-               "the attacks are on the grid afterwards", f"{after['onsets']} attacks, worst {worst} ms")
+        timing = r.get("timing", {})
+        report(after["onsets"] == 16 and worst is not None and worst <= 0.5 and timing.get("worst_ms", 9) <= 0.3
+               and r.get("undo_steps") == 1,
+               "the attacks are on the grid afterwards (the stretch checked and corrected, still one undo step)",
+               f"{after['onsets']} attacks, worst {worst} ms, timing {timing}")
         tool("undo")
         r = tool("quantize_audio", {"track": Q, "grid": "1/8", "gaps": "silent"})
         after = tool("quantize_audio", {"track": Q, "grid": "1/8", "dry_run": True})

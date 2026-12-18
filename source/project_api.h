@@ -152,6 +152,8 @@ nlohmann::json setChordFollow (const nlohmann::json& args); // returns undo_mark
  *  steps Cubase made on its own for a call to this extension's count */
 nlohmann::json undoStepsSinceMark (const nlohmann::json& track, const std::string& mark);
 void countUndoSteps (int n);
+/** a step of this extension's that the same call took back with Cubase's undo: no longer in the history */
+void uncountUndoStep ();
 
 /** Expression maps and articulations (issue #68). expressionMaps: the project's maps ({maps: [{name, articulations}],
  *  tracks: [{track, track_id, map}]}); trackExpressionMap: one track's map with its articulations ({name, kind attribute

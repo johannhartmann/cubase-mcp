@@ -540,6 +540,17 @@ Verified with 16 synthetic hits on eighths, each 5–80 ms off: all 16 found to 
 (each sounding until the next): silent gaps up to 44 ms; with stretching (15 slices, 0.84–1.23×) the longest
 silence is 2 ms (the joint fades) and every attack within 0.8 ms of the grid.
 
+**Stretched attacks, measured and corrected.** The stretch itself moves an attack: in Cubase Pro 16.0.5 by up to
+0.4 ms, roughly against the ratio (a slice stretched ×1.23 sounds 0.4 ms early, one at ×0.84 0.2 ms late); in
+Cubase Elements by up to 1.6 ms and not in proportion to the ratio (its algorithm differs). A correction that also
+changes the ratio does not converge in Elements (1.6 → 0.9 ms after three passes): a ratio a fraction of a percent
+different places the attack differently again. So the tool layer renders the result (from 100 ms before the
+range, or a first attack that moved before the event's old start is missed), finds each stretched slice's attack
+within 6 ms of its target, undoes the step and plans again with `_corrections`: each stretched slice keeps the ratio
+from its planned positions and only moves by the measured shift, ending at the next slice's start. Measured in
+Elements: 1.6 ms → 0.0 ms after one pass; the extension's undo counter drops
+the step it took back, so the call stays one undo step. A project changed meanwhile is never undone.
+
 ### Presets (MediaBay) — verified
 **Index.** The MediaBay index is an SQLite file. Current versions keep it in the Steinberg MediaBay Server
 (`~/Library/Preferences/Steinberg MediaBay Server/mediabay3.db`). `~/Library/Preferences/Cubase <major>/mediabay3.db` can

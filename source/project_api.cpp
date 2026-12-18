@@ -3031,6 +3031,14 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		double from = args.contains ("from") ? tm.parsePosition (args["from"]) : -1e300;
 		double to = args.contains ("to") ? tm.parsePosition (args["to"]) : 1e300;
 		const double preroll = 0.005, minSlice = 0.02, fadeLen = 0.003;
+		// measured corrections of a previous pass (tools.cpp): [attack target in s, shift in s]. Cubase's time
+		// stretch moves an attack by up to a few ms (élastique in Pro less, Elements' algorithm more, and not in
+		// proportion to the ratio); a stretched slice whose attack target is listed is placed that much later.
+		std::vector<std::pair<double, double>> corrections;
+		if (args.contains ("_corrections") && args["_corrections"].is_array ())
+			for (auto& c : args["_corrections"])
+				if (c.is_array () && c.size () == 2)
+					corrections.push_back ({c[0].get<double> (), c[1].get<double> ()});
 		auto target = [&] (double sec) {
 			double sb = tm.secondsToBeats (sec);
 			double k = 0;
@@ -3044,7 +3052,8 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 
 		struct Hit { double at, rise, to; };
 		// att: where the slice's attack is, from its start (0: no attack of its own); r: its stretch ratio
-		struct Slice { Node* ev; double srcA, srcB, newA, newB, att; double fadeIn = 0, fadeOut = 0, r = 1, f0 = 1; FUnknown* made = nullptr; };
+		struct Slice { Node* ev; double srcA, srcB, newA, newB, att; double fadeIn = 0, fadeOut = 0, r = 1, f0 = 1; FUnknown* made = nullptr;
+		               double plannedA = 0; }; // plannedA: the start without a measured correction
 		std::vector<Slice> slices;
 		json hits = json::array ();
 		int merged = 0;
@@ -3116,23 +3125,33 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		// From the last slice of an event backwards, so each one knows where its successor finally starts.
 		int stretched = 0;
 		double maxR = 1, minR = 1;
+		json targets = json::array (); // the attack targets of the stretched slices, for the measured correction
 		if (gaps == "stretch")
 			for (size_t i = slices.size (); i-- > 0;)
 			{
 				Slice& x = slices[i];
 				if (!sameEventNext (i))
 					continue; // the last slice of an event keeps its length
-				double next = slices[i + 1].newA, len = x.srcB - x.srcA;
-				double anchor = x.newA + x.att; // the attack's target
+				// the ratio comes from the planned positions only, so a correction moves the stretched slice as it is:
+				// Elements' stretch places the attack differently for a slightly different ratio
+				const Slice& y = slices[i + 1];
+				double next = y.r != 1 ? y.plannedA : y.newA, len = x.srcB - x.srcA;
+				const double target = x.newA + x.att; // the attack's target
 				if (len - x.att < 0.005)
 					continue;
-				double r = std::clamp ((next - anchor) / (len - x.att), 0.5, 2.0);
+				double r = std::clamp ((next - target) / (len - x.att), 0.5, 2.0);
 				if (std::fabs (r - 1.0) < 1e-4)
 					continue;
+				double shift = 0;
+				for (auto& c : corrections)
+					if (std::fabs (c.first - target) < 0.002)
+						shift = c.second;
 				x.r = r;
-				x.newA = anchor - x.att * r;
-				x.newB = std::min (x.newA + len * r, next);
+				x.plannedA = target - x.att * r;
+				x.newA = x.plannedA + shift;
+				x.newB = std::min (x.newA + len * r, y.newA); // never into the next slice
 				++stretched, maxR = std::max (maxR, r), minR = std::min (minR, r);
+				targets.push_back (target);
 			}
 		for (size_t i = 0; i + 1 < slices.size (); ++i)
 		{
@@ -3145,7 +3164,10 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		}
 		json res = {{"onsets", hits.size ()}, {"slices", slices.size ()}, {"grid_beats", grid}, {"gaps", gaps}};
 		if (stretched)
+		{
 			res["stretched"] = {{"slices", stretched}, {"min", std::round (minR * 1000) / 1000}, {"max", std::round (maxR * 1000) / 1000}};
+			res["_targets"] = targets;
+		}
 		if (merged)
 			res["onsets_merged"] = merged;
 		if (containers)
@@ -8171,6 +8193,11 @@ void countUndoSteps (int n)
 {
 	if (n > 0)
 		gUndoSteps += n;
+}
+
+void uncountUndoStep ()
+{
+	--gUndoSteps;
 }
 
 json setChordFollow (const json& args)

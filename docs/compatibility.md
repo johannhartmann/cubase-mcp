@@ -46,7 +46,7 @@ new empty project per edition (Artist and Elements started from a Pro license, s
 | Expression Maps and articulations (`get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations`) | work | **do not work**: `set_expression_map` creates the map but the track keeps none (the result says `"map": null`), so every articulation tool then finds no map | **do not work** (as in Artist) | |
 | Tempo changes, ramps and time signature changes (`set_tempo`, `set_time_signature`) | work | work | **work**, although Elements shows no tempo or signature track | |
 | Arranger track and chains, chord track and Follow Chord Track, side-chains, inserts, sends, channel strip, automation, rendering, listening, export, revert, events | work | work | work | |
-| `quantize_audio` | attacks within 0.4 ms of the grid | 0.4 ms | 1.6 ms (the suite allows 1.5 ms; Elements stretches the slices differently) | |
+| `quantize_audio` | attacks within 0.05 ms of the grid (0.4 ms before the measured correction) | | 0.0 ms after one correction pass (1.6 ms before: Elements stretches the slices differently) | |
 
 What an edition lacks is in the extension's edition table (`source/edition.h`): in Artist, Elements, AI and LE the
 five Expression Map tools refuse with that reason, and `cubase_status` / `diagnostics` list the feature as

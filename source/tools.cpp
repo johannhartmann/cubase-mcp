@@ -7545,6 +7545,8 @@ static json projectSummary (const json& a)
 static json diagnostics ();
 static json featureReport ();
 static json editionInfo ();
+static json correctStretchedAttacks (const json& args, const P::TimeMap& tm, const std::vector<std::pair<double, double>>& hits,
+                                     const json& renderArgs, double sensitivity, json& out);
 static json editionLimitsJson ();
 
 static std::vector<Tool> makeTools ()
@@ -8165,7 +8167,9 @@ static std::vector<Tool> makeTools ()
 	              "sensitivity 0-1 (default 0.5; higher finds quieter attacks). Slices never overlap (a slice that a later one "
 	              "moves onto ends there). gaps: \"stretch\" (default) time-stretches each slice (0.5..2x, pitch unchanged) "
 	              "so it ends where the next one starts, as Cubase closes gaps, its attack staying on the grid; \"silent\" "
-	              "leaves the gaps. Slice joints get 3 ms fades. The audio events are replaced by the slices (new ids). Only "
+	              "leaves the gaps. Stretching moves an attack by up to a few ms depending on Cubase's algorithm (more in "
+	              "Cubase Elements): the result is rendered and checked, and while an attack is more than 0.3 ms off the "
+	              "step is redone with the measured correction (timing: worst_ms, passes). Slice joints get 3 ms fades. The audio events are replaced by the slices (new ids). Only "
 	              "[from, to) when given. dry_run: only report the attacks and where they would go (timing analysis). "
 	              "Audio events only (not audio parts). One undo step.",
 	              obj ({{"track", kTrack},
@@ -8192,6 +8196,13 @@ static std::vector<Tool> makeTools ()
 		              for (auto& o : Audio::onsets (buf, sens))
 			              hits.push_back ({r.from + o.at, o.riseDb});
 		              json out = checked (P::quantizeAudio (a, tm, hits));
+		              if (out.contains ("_targets") && out.value ("changed", false))
+		              { // checked in a render that starts earlier: a first attack moved before the event's old start counts too
+			              json check = ra;
+			              check["from"] = std::to_string (std::max (0.0, span["from_s"].get<double> () - 0.1)) + "s";
+			              out["timing"] = correctStretchedAttacks (a, tm, hits, check, sens, out);
+		              }
+		              out.erase ("_targets");
 		              out["analyzed"] = {{"from", tm.format (r.from)}, {"to", tm.format (r.to)}, {"file", r.file}};
 		              return out;
 	              }});
@@ -10118,6 +10129,92 @@ static json featureReport ()
 		out.push_back (e);
 	}
 	return out;
+}
+
+/** quantize_audio with stretched slices: Cubase's time stretch moves an attack by up to a few ms, and not in proportion
+ *  to the ratio (élastique in Cubase Pro: under 0.5 ms; Cubase Elements' algorithm: up to 1.6 ms). Render the result,
+ *  find each stretched slice's attack, and while one is more than 0.3 ms off: undo the step and quantize again with
+ *  the measured shifts (at most 3 passes; the best pass is kept). Stays one undo step. Nothing is undone when the
+ *  project changed meanwhile (not by this call). {"worst_ms", "passes", "note"?} */
+static json correctStretchedAttacks (const json& args, const P::TimeMap& tm, const std::vector<std::pair<double, double>>& hits,
+                                     const json& renderArgs, double sensitivity, json& out)
+{
+	const double tolerance = 0.0003;
+	auto measure = [&] (const json& targets) {
+		auto rr = renderMix (renderArgs, tm, "wav");
+		auto onsets = Audio::onsets (Audio::read (rr.file), sensitivity);
+		std::vector<double> shift;
+		for (auto& t : targets)
+		{
+			double target = t.get<double> (), best = 0, dist = 0.006;
+			for (auto& o : onsets)
+				if (double d = std::fabs (rr.from + o.at - target); d < dist)
+					dist = d, best = target - (rr.from + o.at);
+			shift.push_back (best);
+		}
+		return shift;
+	};
+	auto worstOf = [] (const std::vector<double>& v) {
+		double w = 0;
+		for (double x : v)
+			w = std::max (w, std::fabs (x));
+		return w;
+	};
+	json targets = out["_targets"];
+	std::map<double, double> total; // attack target -> shift applied so far
+	std::vector<double> shift = measure (targets);
+	double worst = worstOf (shift), first = worst, bestWorst = worst;
+	json history = json::array ({std::round (worst * 10000) / 10});
+	std::map<double, double> best = total;
+	int passes = 0;
+	std::string note;
+	std::string fpAfter = P::fingerprint (tm); // the project as this call left it
+	auto reapply = [&] (const std::map<double, double>& corr) {
+		if (P::fingerprint (tm) != fpAfter)
+			return std::string ("the project changed during the check (not by this call): nothing was undone, the result stays as it is");
+		if (!Introspect::command ("Edit", "Undo", false).value ("executed", false))
+			return std::string ("the undo before a correction pass was not executed; the first result stays");
+		P::uncountUndoStep (); // the pass replaces the step it took back: one step in Cubase's history
+		json a2 = args;
+		a2["_corrections"] = json::array ();
+		for (auto& [t, s] : corr)
+			a2["_corrections"].push_back ({t, s});
+		json again = P::quantizeAudio (a2, tm, hits);
+		if (again.contains ("error"))
+			throw std::runtime_error ("quantize_audio: a correction pass failed after the undo: " + again["error"].get<std::string> () +
+			                          " (redo in Cubase brings the first result back)");
+		out = again;
+		fpAfter = P::fingerprint (tm);
+		return std::string ();
+	};
+	while (worst > tolerance && passes < 3)
+	{
+		for (size_t i = 0; i < shift.size () && i < targets.size (); ++i)
+			total[targets[i].get<double> ()] += shift[i];
+		if (note = reapply (total); !note.empty ())
+			break;
+		++passes;
+		targets = out["_targets"];
+		shift = measure (targets);
+		worst = worstOf (shift);
+		history.push_back (std::round (worst * 10000) / 10);
+		if (worst < bestWorst)
+			bestWorst = worst, best = total;
+	}
+	if (note.empty () && worst > bestWorst + 1e-4)
+	{ // a later pass was worse: back to the best one
+		if (note = reapply (best); note.empty ())
+		{
+			targets = out["_targets"];
+			worst = worstOf (measure (targets));
+		}
+	}
+	json t = {{"worst_ms", std::round (worst * 10000) / 10}, {"passes", passes}};
+	if (passes)
+		t["before_correction_ms"] = std::round (first * 10000) / 10, t["passes_worst_ms"] = history;
+	if (!note.empty ())
+		t["note"] = note;
+	return t;
 }
 
 /** The running edition's limits (edition.h): insert slots and sends per channel, tracks per type (null: no limit). */
