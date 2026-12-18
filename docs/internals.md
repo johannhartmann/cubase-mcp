@@ -578,6 +578,12 @@ The index is 0-based, so insert slot = index + 1. Verified on REV-X Plate "Femal
 
 Like set_insert, this is not an undo step.
 
+**Presets of plug-ins Cubase does not offer.** MediaBay still lists presets of plug-ins that are not installed (say,
+HALion 4 presets when only HALion Sonic is). Loading one makes Cubase show a modal "The preset could not be loaded"
+dialog that blocks the main thread until someone clicks OK. `load_preset` and `audition_sounds` therefore check the
+preset's plug-in (from MediaBay) against the plug-ins `list_plugins` offers before loading, and refuse it (allowing a
+version suffix such as "Groove Agent SE" / "Groove Agent SE 5").
+
 ## 6b. Change notifications — verified
 
 What `watch.cpp` uses for events ([events.md](events.md)). `IHostClasses::createInstance(IUpdateHandler IID)`
@@ -633,7 +639,8 @@ bundles load.
 
 ## 8. Debug tools
 
-The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_event`) are hidden unless debug mode is on:
+The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_windows`, `debug_event`) are hidden unless
+debug mode is on (`CUBASE_MCP_DEBUG=1` for the Cubase process, or this file):
 
 ```bash
 mkdir -p ~/Library/Application\ Support/cubase-mcp && touch ~/Library/Application\ Support/cubase-mcp/debug

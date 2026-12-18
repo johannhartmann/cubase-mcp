@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include <mach-o/dyld.h>
 #include "tools.h"
 #include "events.h"
 #include "compat.h"
@@ -347,6 +348,102 @@ static constexpr int64_t kSampleLoadMs = 30000;
 static int64_t nowMs ()
 {
 	return std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+/** A preset whose plug-in Cubase does not offer (MediaBay still lists, say, HALion 4 presets when only HALion Sonic
+ *  is installed) makes Cubase show a modal "The preset could not be loaded" dialog that blocks it until someone
+ *  clicks OK. The preset's plug-in from MediaBay is checked against the plug-ins Cubase offers before loading. */
+static std::string lower (std::string s);
+
+/** a bundle of this plug-in in Cubase's components or the VST3 folders (name exact or with a version suffix) */
+static bool pluginBundleInstalled (const std::string& plugin)
+{
+	namespace fs = std::filesystem;
+	std::vector<fs::path> roots = {"/Library/Audio/Plug-Ins/VST3"};
+	if (const char* home = getenv ("HOME"))
+		roots.push_back (fs::path (home) / "Library/Audio/Plug-Ins/VST3");
+	char exe[4096];
+	uint32_t size = sizeof exe;
+	if (_NSGetExecutablePath (exe, &size) == 0) // .../Cubase 16.app/Contents/MacOS/Cubase 16
+		roots.push_back (fs::path (exe).parent_path ().parent_path () / "Components");
+	const std::string want = lower (plugin);
+	for (auto& root : roots)
+	{
+		std::error_code ec;
+		for (auto it = fs::recursive_directory_iterator (root, fs::directory_options::skip_permission_denied, ec);
+		     !ec && it != fs::recursive_directory_iterator (); it.increment (ec))
+		{
+			if (it.depth () > 1)
+			{
+				it.disable_recursion_pending ();
+				continue;
+			}
+			std::string ext = it->path ().extension ().string ();
+			if (ext != ".vst3" && ext != ".bundle")
+				continue;
+			it.disable_recursion_pending ();
+			std::string stem = lower (it->path ().stem ().string ());
+			if (stem == want || stem.rfind (want + " ", 0) == 0 || want.rfind (stem + " ", 0) == 0)
+				return true;
+		}
+	}
+	return false;
+}
+
+static void presetPluginAvailable (const json& a)
+{
+	const std::string preset = a.value ("preset", "");
+	std::string plugin;
+	try
+	{
+		std::string leaf = preset.substr (preset.find_last_of ('/') + 1);
+		if (leaf.size () > 10 && leaf.substr (leaf.size () - 10) == ".vstpreset")
+			leaf.resize (leaf.size () - 10);
+		json found = P::listPresets ({{"kind", "any"}, {"query", leaf}, {"limit", 200}});
+		for (auto& x : found.value ("presets", json::array ()))
+			if (x.value ("preset", "") == preset)
+				plugin = x.value ("plugin", "");
+	}
+	catch (const std::exception&)
+	{
+		return; // MediaBay not readable: Cubase's own checks apply
+	}
+	if (plugin.empty ())
+		return;
+	auto offered = [&] (const std::string& kind) {
+		json args = {{"kind", kind}};
+		if (kind == "instrument")
+			args["track"] = a.value ("track", json ());
+		json l = P::listPlugins (args);
+		for (const char* key : {"instruments", "effects", "plugins"})
+			for (auto& n : l.value (key, json::array ()))
+			{
+				std::string name = n.is_string () ? n.get<std::string> () : n.value ("name", "");
+				std::string leaf = name.substr (name.find_last_of ('/') + 1);
+				// MediaBay and the plug-in list can differ by a version suffix ("Groove Agent SE" / "Groove Agent SE 5")
+				std::string x = lower (leaf), y = lower (plugin);
+				if (x == y || x.rfind (y + " ", 0) == 0 || y.rfind (x + " ", 0) == 0)
+					return true;
+			}
+		return false;
+	};
+	bool known = false;
+	for (const char* kind : {"instrument", "effect"})
+		try
+		{
+			if (offered (kind))
+				return;
+			known = true;
+		}
+		catch (const std::exception&)
+		{
+		}
+	// Cubase's own instruments that the plug-in list does not show (Drum Machine is a component of the Cubase app)
+	if (known && pluginBundleInstalled (plugin))
+		return;
+	if (known)
+		throw std::runtime_error ("the preset belongs to '" + plugin + "', which Cubase does not offer here (see list_plugins): loading it "
+		                          "would stop Cubase with a dialog. Pick a preset of an installed plug-in (list_presets plugin)");
 }
 
 static json noteInstrumentLoad (json r)
@@ -3004,6 +3101,79 @@ static json analyzeTiming (const json& a)
 		                   {"mean", std::round (m)}, {"spread", std::round (std::sqrt (std::max (0.0, m2 / vels.size () - m * m)))}};
 	}
 	out["groove"] = grooveJson (g, tm, ref);
+	// a phrase that rushes or drags: offsets that move steadily across the range. The mean and the groove slots
+	// average it away, so the trend (least squares over the bars) is reported on its own
+	{
+		std::vector<double> xs, ys;
+		json far = json::array ();
+		for (auto& h : hits)
+		{
+			double pos = Music::gridPosition (h.beat, grid, bars);
+			double ms = offsetMs (pos, h.beat - pos, tm);
+			// more than a third of the grid away: it may belong to the neighbouring grid line (a rush that reached it)
+			if (std::fabs (h.beat - pos) > grid / 3)
+				far.push_back ({{"pos", tm.format (tm.beatsToSeconds (h.beat))}, {"offset_ms", std::round (ms)},
+				                {"grid_line", tm.format (tm.beatsToSeconds (pos))}});
+			// for the trend, each hit is counted against the grid line that continues the offsets before it: a rush
+			// that crosses the middle between two lines would otherwise flip its sign
+			if (!ys.empty ())
+			{
+				double best = ms;
+				for (int k : {-1, 1})
+				{
+					double alt = offsetMs (pos + k * grid, h.beat - (pos + k * grid), tm);
+					if (std::fabs (alt - ys.back ()) < std::fabs (best - ys.back ()))
+						best = alt;
+				}
+				ms = best;
+			}
+			xs.push_back (h.beat), ys.push_back (ms);
+		}
+		const size_t n = xs.size ();
+		double mx = 0, my = 0;
+		for (size_t i = 0; i < n; ++i)
+			mx += xs[i], my += ys[i];
+		if (n)
+			mx /= n, my /= n;
+		double sxx = 0, sxy = 0;
+		for (size_t i = 0; i < n; ++i)
+			sxx += (xs[i] - mx) * (xs[i] - mx), sxy += (xs[i] - mx) * (ys[i] - my);
+		if (n >= 3 && sxx > 1e-9)
+		{
+			double slope = sxy / sxx; // ms per beat
+			double res = 0;
+			for (size_t i = 0; i < n; ++i)
+			{
+				double e = ys[i] - (my + slope * (xs[i] - mx));
+				res += e * e;
+			}
+			res = std::sqrt (res / n);
+			double across = slope * (xs.back () - xs.front ());
+			json d = {{"ms_per_beat", std::round (slope * 10) / 10}, {"across_range_ms", std::round (across)},
+			          {"residual_ms", std::round (res * 10) / 10}};
+			if (std::fabs (across) >= 20 && std::fabs (across) >= 2 * res)
+			{
+				d["drifting"] = true;
+				d["note"] = std::string (across < 0 ? "rushing" : "dragging") +
+				            ": the offsets move steadily across the range; mean_offset_ms and the groove slots average that away "
+				            "(the trend follows each hit from the grid line of the one before)";
+			}
+			else
+				d["drifting"] = false;
+			out["drift"] = d;
+		}
+		if (!far.empty ())
+		{
+			out["far_from_grid"] = far;
+			out["far_from_grid_note"] = "more than a third of the grid from the nearest grid line: the offset may belong to the "
+			                            "neighbouring line (a rush or drag that reached it); drift follows them across";
+		}
+	}
+	if (kind != "midi notes")
+	{ // audio attacks are level rises: breaths, noise and clicks count too
+		out["attacks_note"] = "audio attacks are level rises: a breath, noise or a click before a note counts as an attack. "
+		                      "Check early offsets against the pitched onsets (listen.py notes on a render of this track)";
+	}
 	out["status"] = "ok";
 	return out;
 }
@@ -3586,7 +3756,13 @@ static json writeArrangerChainTool (const json& a)
 {
 	json now = arrangerReading ();
 	if (!now.value ("track", false))
+	{
+		// only arranger mode off, with no arranger track: nothing can play as a chain, so it is off already. This is
+		// how a revert ends when the same change set also created the arranger track and its undo removed it first
+		if (a.size () == 1 && a.contains ("arranger_mode") && a["arranger_mode"] == false)
+			return json {{"arranger_mode", false}, {"undo_steps", 0}, {"note", "the project has no arranger track: arranger mode is off"}};
 		throw std::runtime_error ("the project has no arranger track: add sections with write_arranger first");
+	}
 	if (now.contains ("chains_error"))
 		throw std::runtime_error ("arranger chains are not available in this Cubase build: " + now["chains_error"].get<std::string> ());
 	const std::string name = a.value ("chain", "");
@@ -4404,6 +4580,8 @@ static json createVariations (const json& a)
 				fp1 = P::fingerprint (tm);
 				auto rd = renderMix (range, tm, "wav");
 				pv["file"] = rd.file;
+				if (!rd.revision.empty ())
+					pv["revision"] = rd.revision; // preview_audio pins the file by it
 				pv["length_s"] = std::round ((rd.to - rd.from) * 1000.0) / 1000.0;
 				try
 				{
@@ -4546,7 +4724,9 @@ static json createVariations (const json& a)
 	for (size_t i : V::lockedNotes (src, bars, c))
 		lockedOut.push_back (src[i].id);
 	json out = {{"source", {{"track", t.value ("name", "")}, {"track_id", t["id"]}, {"part", part["id"]}, {"from", part["start"]}, {"to", part["end"]},
-	                        {"bars", bars.size ()}, {"meter", meter}, {"notes", src.size ()}, {"controller_events", ctlEvents.size ()},
+	                        {"bars", bars.size ()}, {"meter", meter},
+	                        {"tempo_bpm", pe > ps ? json (std::round (60.0 * (tm.secondsToBeats (pe) - tm.secondsToBeats (ps)) / (pe - ps) * 100.0) / 100.0) : json ()},
+	                        {"notes", src.size ()}, {"controller_events", ctlEvents.size ()},
 	                        {"locked_notes", lockedOut}, {"muted", partMuted}}},
 	            {"revision", revision},
 	            {"candidates", cands},
@@ -4571,10 +4751,29 @@ struct SoundAudition
 	struct Preview
 	{
 		std::string track, preset, notes; // notes: what was written (a changed preview is the user's and is kept)
+		std::string state;                // name and channel settings: renamed or mixed, it is the user's too
 	};
 	std::vector<Preview> previews;
 };
 static std::map<std::string, SoundAudition> gSoundAuditions;
+
+/** A preview's name and its channel settings (fader, pan, mute, output), to see whether the user changed them */
+static std::string previewState (const std::string& track)
+{
+	json st;
+	try
+	{
+		for (auto& c : P::getMixer ({{"track", track}}).value ("channels", json::array ()))
+			if (c.value ("id", "") == track)
+				for (const char* k : {"track", "name", "volume_db", "pan", "mute", "output"})
+					if (c.contains (k))
+						st[k] = c[k];
+	}
+	catch (const std::exception&)
+	{
+	}
+	return st.dump ();
+}
 static std::mutex gSoundAuditionMutex;
 static int gSoundAuditionSeq = 0;
 
@@ -4651,6 +4850,12 @@ static json auditionFinish (const json& a)
 			userKept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track}, {"why", "its notes were changed after the audition"}});
 			continue;
 		}
+		if (!pv.state.empty () && previewState (pv.track) != pv.state)
+		{
+			userKept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track},
+			                     {"why", "it was renamed or its channel (fader, pan, mute, output) changed after the audition"}});
+			continue;
+		}
 		checked (P::updateTrack ({{"track", pv.track}, {"delete", true}}));
 		removed.push_back ({{"track", t.value ("name", "")}, {"preset", pv.preset}});
 	}
@@ -4684,9 +4889,12 @@ static json auditionSounds (const json& a)
 	const std::string srcId = src["id"];
 	json notes = P::getNotes ({{"track", srcId}, {"from", a["from"]}, {"to", a["to"]}}, tm);
 	json noteList = json::array ();
+	// the phrase is [from, to): a note that starts on 'to' (a tick's rounding away) belongs to what follows
+	const double phraseEnd = tm.parsePosition (a["to"]);
 	for (auto& p : notes.value ("parts", json::array ()))
 		for (auto& n : p.value ("notes", json::array ()))
-			noteList.push_back ({{"pitch", n["pitch"]}, {"pos", n["pos"]}, {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
+			if (tm.parsePosition (n["pos"]) < phraseEnd - 1e-3)
+				noteList.push_back ({{"pitch", n["pitch"]}, {"pos", n["pos"]}, {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
 	if (noteList.empty ())
 		throw std::runtime_error ("no notes of '" + src.value ("name", "") + "' start in that range: nothing to audition");
 	json ctl = P::getControllers ({{"track", srcId}, {"from", a["from"]}, {"to", a["to"]}}, tm);
@@ -4742,7 +4950,9 @@ static json auditionSounds (const json& a)
 	const int waitS = std::clamp (a.value ("wait_s", 20), 0, 60);
 	tStages = 1 + (int)presets.size () * (context ? 2 : 1);
 	tStage = 0;
-	json reach = {{"from", a["from"]}, {"to", a["to"]}};
+	// renders start a little before 'from': a note-on exactly on the first sample of an export is not played
+	const double phraseStart = tm.parsePosition (a["from"]);
+	json reach = {{"from", phraseStart > 0.1 ? json (seconds (phraseStart - 0.1)) : a["from"]}, {"to", a["to"]}};
 
 	// the source alone: the level every preview is matched to
 	json ra = reach;
@@ -4794,6 +5004,7 @@ static json auditionSounds (const json& a)
 			json lp;
 			try
 			{
+				presetPluginAvailable ({{"track", tid}, {"preset", preset}});
 				lp = P::loadPreset ({{"track", tid}, {"preset", preset}});
 			}
 			catch (const std::exception& e)
@@ -4875,7 +5086,7 @@ static json auditionSounds (const json& a)
 			}
 			solo["gain_db"] = std::round (gain * 10) / 10;
 			c["solo"] = solo;
-			SoundAudition::Preview p {tid, preset, previewNotes (tid, a["from"], a["to"], tm)};
+			SoundAudition::Preview p {tid, preset, previewNotes (tid, a["from"], a["to"], tm), previewState (tid)};
 			au.previews.push_back (p);
 			cands.push_back (c);
 		}
@@ -4958,9 +5169,11 @@ static json auditionSounds (const json& a)
 	                        {"to", tm.format (tm.parsePosition (a["to"]))}, {"notes", noteList.size ()}, {"controller_events", ctlList.size ()}}},
 	            {"source", srcOut.is_null () ? json ("not rendered (a MIDI track)") : srcOut},
 	            {"candidates", cands},
-	            {"next", "Listen to the files (solo: matched to the source's level; in_context: the mix with only that preview "
-	                     "playing). Then audition_sounds with audition: " + auId + " and keep: <track id or preset> keeps that "
-	                     "preview track and removes the others the user did not edit; without keep all unedited ones go."}};
+	            {"next", "Listen to the files (solo: the preview alone at its own level, before the fader match: apply its gain_db "
+	                     "to compare levels; in_context: the mix with only that preview playing, at the matched level). Then "
+	                     "audition_sounds with audition: " + auId + " and keep: <track id or preset> keeps that preview track "
+	                     "and removes the others the user did not edit (notes, name or channel); without keep all unedited ones "
+	                     "go."}};
 	if (!differences.empty ())
 		out["not_reproduced"] = differences;
 	return out;
@@ -7895,7 +8108,7 @@ static std::vector<Tool> makeTools ()
 		                  {"to_value", number ("Value at the end")},
 		                  {"start", number ("Beats after the range start (default 0)")},
 		                  {"pos", kPos},
-		                  {"length", number ("Beats (default 4)")},
+		                  {"length", number ("Beats (default 4); the ramp covers [start, start + length): its end value lands one tick before the end")},
 		                  {"resolution", number ("Beats between points (default 0.25)")},
 		                  {"curve", oneOf ({"linear", "exponential", "logarithmic", "sine"}, "default linear")},
 		                  {"channel", integer ("1-16 (default 1)")}},
@@ -8123,11 +8336,13 @@ t.push_back ({"list_presets",
 	              "Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from "
 	              "list_presets, without touching the source's instrument: each preset gets a preview instrument track with a "
 	              "copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, "
-	              "at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then "
+	              "at most wait_s, for samplers that load in the background; the solo file is at its own level, gain_db says the "
+	              "match), its fader set to match the source's loudness, then "
 	              "in the mix with the source muted and only that preview playing (context: false skips it); mute states are "
-	              "put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable, the files and levels, and what a preview does "
+	              "put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable (also a preset of a plug-in Cubase does not offer), the files and levels, and what a preview does "
 	              "not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that "
-	              "preview and removes the other previews the user did not edit (without keep, all unedited previews go). "
+	              "preview and removes the other previews the user did not edit: notes, name or channel (without keep, all "
+	              "unedited previews go). "
 	              "Cancelling removes the previews made so far.",
 	              obj ({{"track", kTrack},
 	                    {"from", kPos},
@@ -8180,7 +8395,10 @@ t.push_back ({"list_presets",
 	                    {"discard", boolean ("Confirm that settings which cannot be restored may be thrown away (see the description)")}},
 	                   {"track", "preset"}),
 	              {false, true, false},
-	              [] (const json& a) { return noteInstrumentLoad (checked (P::loadPreset (a))); }});
+	              [] (const json& a) {
+		              presetPluginAvailable (a);
+		              return noteInstrumentLoad (checked (P::loadPreset (a)));
+	              }});
 
 		t.push_back ({"set_instrument",
 	              "Load the instrument of an instrument track",
@@ -8593,7 +8811,7 @@ t.push_back ({"list_presets",
 	                      {"items",
 	                       obj ({{"path", str ("Absolute path of a WAV or AIFF file")},
 	                             {"pos", kPos},
-	                             {"name", str ("Event name")}},
+	                             {"name", str ("Event name asked for; Cubase may name the event after its file (the result's track.events says the names it has)")}},
 	                            {"path"})}}}},
 	                   {"files"}),
 	              {false, false, false},
@@ -8618,7 +8836,31 @@ t.push_back ({"list_presets",
 		              if (a.contains ("track_name"))
 			              track["name"] = a["track_name"];
 		              auto r = cubase ({{"command", "CreateTracks"}, {"tracks", json::array ({track})}});
-		              return json {{"created", r.value ("tracks", json::array ())}};
+		              json out = {{"created", r.value ("tracks", json::array ())}};
+		              // what is in the project now: the new track is the last one. Cubase names an imported event after
+		              // its file, whatever name was asked for, so the result says the names it really has
+		              try
+		              {
+			              json ov = runDirect ("project_overview", json::object ());
+			              if (ov.contains ("tracks") && !ov["tracks"].empty ())
+			              {
+				              const json& nt = ov["tracks"].back ();
+				              json evs = json::array ();
+				              for (auto& pt : nt.value ("parts", json::array ()))
+					              evs.push_back ({{"id", pt.value ("id", "")}, {"name", pt.value ("name", "")}, {"start", pt.value ("start", json ())}});
+				              out["track"] = {{"id", nt.value ("id", "")}, {"name", nt.value ("name", "")}, {"events", evs}};
+				              bool renamedByFile = false;
+				              for (size_t i = 0; i < clips.size () && i < evs.size (); ++i)
+					              if (clips[i].contains ("name") && clips[i]["name"] != evs[i]["name"])
+						              renamedByFile = true;
+				              if (renamedByFile)
+					              out["name_note"] = "Cubase named the events after their files; rename one with update_events (id, name)";
+			              }
+		              }
+		              catch (const std::exception&)
+		              {
+		              }
+		              return out;
 	              }});
 
 	t.push_back ({"undo",
@@ -8691,6 +8933,11 @@ t.push_back ({"list_presets",
 		              if (a.contains ("file"))
 		              {
 			              std::string path = a["file"].get<std::string> ();
+			              if (a.contains ("to") || a.contains ("section"))
+				              throw std::runtime_error ("with 'file' the whole file is measured: 'from' only says where it starts in the project "
+				                                        "(for bar labels); 'to'/'section' would be ignored. To measure a stretch of a "
+				                                        "file, cut it (listen.py ab FILE FILE --from S --to S --no-match) or render that "
+				                                        "range of the project");
 			              buf = Audio::read (path);
 			              out["file"] = path;
 			              if (a.contains ("baseline"))
@@ -8702,6 +8949,20 @@ t.push_back ({"list_presets",
 				              projectFrom = f;
 				              if (mode != "even")
 					              segs = barSegments (tm, f, f + buf.seconds ());
+			              }
+			              else if (mode != "none" && mode != "even")
+			              { // a linear render of this server knows where it starts in the project
+				              json m = renderMeta (path);
+				              if (m.is_object () && m["from_s"].is_number () && !m.contains ("chain_bars"))
+				              {
+					              auto tm = timeMap ();
+					              projectFrom = m["from_s"].get<double> ();
+					              segs = barSegments (tm, *projectFrom, *projectFrom + buf.seconds ());
+				              }
+				              else if (mode == "bars")
+					              out["timeline_note"] = "the bars of this file are not known (not a linear render of this server): give "
+					                                     "'from' (the project position of its start) for a timeline per bar; this one is "
+					                                     "in even pieces";
 			              }
 		              }
 		              else
@@ -9604,6 +9865,11 @@ static json withMarkers (const Tool& t, json a)
 	if (a.contains ("section") && a["section"].is_string ())
 	{
 		std::string name = a["section"].get<std::string> ();
+		bool lr0 = t.input.contains ("properties") && t.input["properties"].contains ("left");
+		for (const char* k : {lr0 ? "left" : "from", lr0 ? "right" : "to"})
+			if (a.contains (k) && !a[k].is_null ())
+				throw std::runtime_error (std::string ("give 'section' or '") + (lr0 ? "left" : "from") + "'/'" +
+				                          (lr0 ? "right" : "to") + "', not both: '" + k + "' would be ignored for the range of '" + name + "'");
 		double st = 0, en = 0;
 		if (!P::findMarker (name, st, en))
 			throw std::runtime_error ("no marker named '" + name + "' (see get_markers)");
@@ -11771,6 +12037,45 @@ static json revertChanges (const json& a)
 				same = t->second == "will do";
 				item.recheck = same;
 			}
+			else if (r.tool == "set_plugin_params" && r.hasAfter)
+			{ // parameter by parameter: one changed since keeps its value, the others are taken back
+				json now;
+				try
+				{
+					now = recoveries ().at (r.tool).before (r.fullArgs).value ("params", json::array ());
+				}
+				catch (const std::exception&)
+				{
+					now = nullptr;
+				}
+				json kept = json::array (), back = json::array ();
+				json left = r.afterSnap.value ("params", json::array ());
+				for (auto& c : r.recovery.value ("restore", json::array ()))
+					for (auto& pr : c.value ("arguments", json ()).value ("params", json::array ()))
+					{
+						auto a1 = findIn (left, "index", pr["index"]);
+						auto n1 = now.is_array () ? findIn (now, "index", pr["index"]) : std::nullopt;
+						if (a1 && n1 && comparable (a1->value ("normalized", json ())) == comparable (n1->value ("normalized", json ())))
+							back.push_back (pr);
+						else
+							kept.push_back (n1 ? n1->value ("name", json (pr["index"])) : pr["index"]);
+					}
+				same = !back.empty ();
+				if (same && !kept.empty ())
+				{ // only the parameters still as the call left them
+					json c = r.recovery["restore"][0];
+					c["arguments"]["params"] = back;
+					item.status = "will do";
+					item.why = "changed again since, kept as they are now: " + kept.dump ();
+					item.calls.push_back (c);
+					targetStatus.emplace (key, "conflict"); // older calls on this plug-in compare against a changed state
+					plan.push_back (item);
+					if (kind == "lost")
+						plan.push_back ({r.seq, item.summary, "settings that were discarded", "unsupported",
+						                 "Cubase keeps no copy of them: " + r.recovery.value ("lost", json::array ()).dump (), {}});
+					continue;
+				}
+			}
 			else
 				same = stillAsLeft (r);
 			targetStatus.emplace (key, same ? "will do" : "conflict");
@@ -12775,8 +13080,11 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			if (steps > 0)
 				r.text += "\nRecovery: this call recorded " + std::to_string (steps) + " undo step(s) before it failed; undo with steps: " +
 				          std::to_string (steps) + " takes them back.";
+			else if (std::string (e.what ()).find ("Nothing was changed") != std::string::npos)
+				r.text += "\nRecovery: nothing to take back.";
 			else if (rec && haveBefore && !before.is_null ())
 				r.text += "\nRecovery: no undo step was recorded. If anything changed, these were the values before the call: " + before.dump ();
+
 		}
 	}
 	if (changes && name != "revert_changes")

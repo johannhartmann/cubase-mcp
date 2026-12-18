@@ -17,9 +17,10 @@ states:
 | **untested** | Everything the feature needs was found in this build, but the build has not been checked with the live suite. It most likely works. |
 | **unavailable** | Something the feature needs is missing or the read-only check failed. Its tools refuse to run instead of guessing; every other feature keeps working. The reason says what is missing. |
 
-The features: reading the project, MIDI editing, tracks, arrangement (time, tempo, markers, automation, audio
-events), mixer (with sends and side-chains), effects (inserts, parameters, channel strip, instruments), presets,
-rendering and analysis, transport (locators, undo, Cubase commands).
+The features: reading the project, MIDI editing, expression maps and articulations, tracks, arrangement (time,
+tempo, markers, automation, audio events), mixer (with sends and side-chains), effects (inserts, parameters,
+channel strip, instruments), presets, rendering and analysis, transport (locators, undo, Cubase commands), and
+events from Cubase (edits by hand, mixer, playback, selection).
 
 The diagnostics report contains versions, the feature states, which internals were found and how, and how often
 each tool was called and failed. It contains no project or track names, file paths, musical content, tool arguments
@@ -60,13 +61,12 @@ depends on the client and the protocol version it agreed:
 
 - **Mixed** suits clients that show every content block. It stays the default, so existing clients see no change.
 - **Content only** is for clients that keep either the structured content or the content blocks, and drop the
-  media when structured content is present. For example, Codex's direct MCP path can prefer structured
-  results, see issue #73.
+  media when structured content is present (issue #73).
 - In content-only mode the text carries everything `structuredContent` would: the revision, scope, range, bar
   lines, loudness, peaks and onsets. `preview_audio` declares no output schema, so leaving `structuredContent`
   out keeps the MCP contract.
-- A client in Code Mode can take the block itself, with `result.content.find(b => b.type === 'audio')`, and needs
-  neither option.
+- A client that hands the raw tool result to code can take the block itself, with
+  `result.content.find(b => b.type === 'audio')`, and needs neither option.
 - The extension never guesses a client from its name. The client, or the assistant following these notes,
   chooses the mode on each call.
 - Both modes keep the same checks:
@@ -78,3 +78,5 @@ depends on the client and the protocol version it agreed:
 
 Whether a client really hands the audio to its model can only be shown in that client. Issue #72 tracks that
 check. A `media.sent: true` in the answer means only that the extension sent the block.
+In the validation by hand of 2026-12-18 ([evaluation.md](evaluation.md#validation-by-hand-against-cubase-2026-12-18))
+the blocks were sent but reached the agent only as tool output, not as audio.

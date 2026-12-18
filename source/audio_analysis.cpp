@@ -2104,25 +2104,33 @@ Form form (const Buffer& b, const FormOptions& o)
 			conf.push_back (std::round (c * 100) / 100);
 			spread.push_back ({blocks[l].first, l != r ? blocks[r].first : blocks[l].first});
 		}
-		// level steps that are no change of sound: gain, automation, fades (block against the block before)
-		for (size_t k = 1; k < n; ++k)
-		{
-			double step = feats[k].level - feats[k - 1].level;
-			if (std::fabs (step) < 3 || featureDistance (feats[k - 1], feats[k]) >= kNovelty * 0.5)
-				continue;
-			bool nearCut = false;
-			for (double c : cuts)
-				nearCut = nearCut || std::fabs (c - blocks[k].first) < (blocks[k].second - blocks[k].first) + 1e-6;
-			if (nearCut)
-				continue;
-			json lc = {{"at_s", r2f (blocks[k].first)}, {"change_db", r1 (step)},
-			           {"note", "the level changes but the sound does not (gain, automation or a fade): not a section boundary"}};
-			if (f.barGrid)
-				lc["bar"] = r2f (barAt (blocks[k].first));
-			if (o.position)
-				lc["pos"] = o.position (blocks[k].first);
-			f.levelChanges.push_back (lc);
-		}
+	}
+	// level steps that are no change of sound: gain, automation, fades. The blocks just before against the blocks just
+	// after (as for the boundaries: music changes a little from bar to bar, a single block against the next is noise),
+	// at the largest step of its neighbourhood, also when the sections were given
+	for (size_t k = 1; k < n; ++k)
+	{
+		double step = lev[k];
+		if (std::fabs (step) < 3 || nov[k] >= kNovelty)
+			continue;
+		bool peak = true;
+		for (size_t j = k >= w ? k - w : 1; j <= std::min (n - 1, k + w) && peak; ++j)
+			if (j != k && nov[j] < kNovelty && (std::fabs (lev[j]) > std::fabs (step) || (std::fabs (lev[j]) == std::fabs (step) && j < k)))
+				peak = false;
+		if (!peak)
+			continue;
+		bool nearCut = false;
+		for (double c : cuts)
+			nearCut = nearCut || std::fabs (c - blocks[k].first) < (blocks[k].second - blocks[k].first) + 1e-6;
+		if (nearCut)
+			continue;
+		json lc = {{"at_s", r2f (blocks[k].first)}, {"change_db", r1 (step)},
+		           {"note", "the level changes but the sound does not (gain, automation or a fade): not a section boundary"}};
+		if (f.barGrid)
+			lc["bar"] = r2f (barAt (blocks[k].first));
+		if (o.position)
+			lc["pos"] = o.position (blocks[k].first);
+		f.levelChanges.push_back (lc);
 	}
 
 	// --- sections -----------------------------------------------------------------------------------------------
@@ -2809,6 +2817,18 @@ json compareForms (const Form& ref, const Form& mix)
 			out["first_chorus"] = {{"reference", r1 (dr)}, {"project", r1 (dm)}, {"unit", barsKnown ? "bars after the start" : "seconds after the start"}};
 			break;
 		}
+	if (nr <= 1)
+	{ // a reference with one section has no form to follow (a gain step or a fade is no section): nothing to omit,
+	  // lengthen or repeat after it
+		json kept = json::array ();
+		for (auto& p : prop)
+			if (p.value ("kind", "") != "omit" && p.value ("kind", "") != "repeat" && p.value ("kind", "") != "shorten" &&
+			    p.value ("kind", "") != "lengthen")
+				kept.push_back (p);
+		prop = kept;
+		out["proposal_note"] = "the reference shows one section only: no form to follow, so no section is omitted, lengthened "
+		                       "or repeated after it (give reference_sections if it has a form this analysis missed)";
+	}
 	out["proposal"] = prop;
 	json limits = json::array ();
 	if (!barsKnown)

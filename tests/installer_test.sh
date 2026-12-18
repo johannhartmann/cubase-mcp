@@ -177,6 +177,55 @@ check "... settings are kept" test -f "$H3/Library/Application Support/cubase-mc
 CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" bash "$POST" >"$T/out" 2>&1
 check "pkg postinstall a second time (reinstall) changes nothing and succeeds" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && ! grep -q 'moved' '$T/out'"
 
+# --connect claude-code: through Claude Code's own command (a fake claude that records its calls), never twice
+FAKE="$T/fakebin"; mkdir -p "$FAKE"
+cat >"$FAKE/claude" <<'FAKEEOF'
+#!/bin/sh
+echo "$*" >>"$CLAUDE_LOG"
+case "$1 $2" in
+    "mcp get") [ -f "$CLAUDE_STATE" ] ;;
+    "mcp add") : >"$CLAUDE_STATE" ;;
+    "mcp remove") rm -f "$CLAUDE_STATE" ;;
+    *) exit 2 ;;
+esac
+FAKEEOF
+chmod 755 "$FAKE/claude"
+cat >"$FAKE/codex" <<'FAKEEOF'
+#!/bin/sh
+echo "codex $*" >>"$CLAUDE_LOG"
+cfg="$HOME/.codex/config.toml"
+case "$1 $2" in
+    "mcp add") mkdir -p "$HOME/.codex" && printf '[mcp_servers.%s]\nurl = "%s"\n' "$3" "$5" >>"$cfg" ;;
+    "mcp remove") sed -i '' "/^\[mcp_servers\.$3\]/,+1d" "$cfg" ;;
+    *) exit 2 ;;
+esac
+FAKEEOF
+chmod 755 "$FAKE/codex"
+CODEXCFG="$H/.codex/config.toml"
+export CLAUDE_LOG="$T/claude.log" CLAUDE_STATE="$T/claude.state"
+CINSTALL() { HOME="$H" PATH="$FAKE:$PATH" bash "$DIST/install.sh" "$@"; }
+BEFORE="$(snapshot)"
+CINSTALL --connect cursor >"$T/out" 2>&1
+check "--connect with an unsupported client is refused before anything changes" bash -c "test $? -ne 0 && grep -q 'supported: claude-code' '$T/out' && test '$(snapshot)' = '$BEFORE' && test ! -e '$CLAUDE_LOG'"
+CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
+check "--connect claude-code installs and adds the server with claude mcp add (user scope, HTTP)" bash -c "test $? -eq 0 && grep -qx 'mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q 'Added Cubase MCP to Claude Code' '$T/out'"
+CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
+check "--connect claude-code again leaves the existing entry alone" bash -c "test $? -eq 0 && test \$(grep -c '^mcp add' '$CLAUDE_LOG') -eq 1 && grep -q 'left as it is' '$T/out'"
+HOME="$H" PATH="/usr/bin:/bin" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
+check "--connect claude-code without Claude Code: installed, the command to run is shown, exit code not 0" bash -c "test $? -ne 0 && grep -q 'was not found' '$T/out' && grep -q 'claude mcp add --scope user --transport http cubase-mcp' '$T/out' && test -d '$VST3'"
+mkdir -p "$(dirname "$CUBASE_MCP_SYSTEM_VST3")" && cp -R "$VST3" "$CUBASE_MCP_SYSTEM_VST3" && rm -f "$CLAUDE_STATE"
+BEFORE="$(snapshot)"
+CINSTALL --connect claude-code >"$T/out" 2>&1
+check "--connect claude-code with the .pkg installed: connects, installs nothing" bash -c "test $? -eq 0 && grep -q 'nothing to install' '$T/out' && test -f '$CLAUDE_STATE' && test '$(snapshot)' = '$BEFORE'"
+CINSTALL --connect codex,claude-code >"$T/out" 2>&1
+check "--connect codex,claude-code: codex mcp add --url; Claude Code keeps its entry" bash -c "test $? -eq 0 && grep -qx 'codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q '^\[mcp_servers.cubase-mcp\]' '$CODEXCFG' && grep -q 'Claude Code already has' '$T/out'"
+CINSTALL --connect codex >"$T/out" 2>&1
+check "--connect codex again leaves the entry in config.toml alone" bash -c "test $? -eq 0 && test \$(grep -c '^codex mcp add' '$CLAUDE_LOG') -eq 1 && grep -q 'Codex already has' '$T/out'"
+rm -rf "$CUBASE_MCP_SYSTEM_VST3"
+CINSTALL --uninstall --connect claude-code --connect codex >"$T/out" 2>&1
+check "--uninstall --connect claude-code removes the entry too" bash -c "test $? -eq 0 && grep -qx 'mcp remove --scope user cubase-mcp' '$CLAUDE_LOG' && test ! -e '$CLAUDE_STATE' && grep -qx 'codex mcp remove cubase-mcp' '$CLAUDE_LOG' && ! grep -q cubase-mcp '$CODEXCFG'"
+CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" >/dev/null 2>&1 # installed again for the uninstall check below
+
 check "uninstall" INSTALL --uninstall
 check "nothing left in place (extension, bridge, companion, kept version, licenses)" bash -c "test ! -e '$VST3' && test ! -e '$BRIDGE' && test ! -e '$APP' && test ! -e '$PREV/CubaseMCP.vst3' && test ! -e '$PREV/Cubase MCP.app' && test ! -e '$LIC'"
 

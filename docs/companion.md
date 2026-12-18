@@ -18,9 +18,11 @@ nothing for connected clients. It talks to the extension through the same MCP en
 | Activity | Change sets, newest first: name, client, time, each change with its recovery kind and undo steps. **Revert this…** shows the plan first (`revert_changes` without `confirm`) |
 | Listen | A/B comparison of an edit and the demo song (below) |
 | Auditions | Blind auditions of several takes an assistant prepared with `audition_takes` (below) |
-| Access | Pause, the default mode, consents in Assist, a mode per assistant (`access.json`, see the README) |
+| Access | Pause, the default mode, consents in Assist, a mode per assistant (`access.json`, see the README, Security) |
 | Connect | Install in Claude Desktop (the bundled `.mcpb`), add the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing Cubase MCP entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`), the Claude Code command, HTTP and stdio configurations to copy, and a test of both transports |
 | Updates | Installed and loaded versions, the version kept for rollback, the latest release and its notes on request, **Roll back** |
+
+<img src="images/companion-overview.png" width="380" alt="The Overview page: project, Cubase and extension versions, the endpoint and Test connection"> <img src="images/companion-activity-dark.png" width="380" alt="The Activity page in dark mode: change sets with their recovery and Revert">
 
 The app reads the state every 3 seconds (`cubase_status`, `list_changes`) and listens to the events
 ([events.md](events.md)): an assistant's change or your own edit in Cubase refreshes Activity and Listen at once.
@@ -114,15 +116,16 @@ No excerpt is sent in these cases:
 Nothing is imported into the project. The assistant never sees the file's path. `compare_reference` still compares
 a file by path, on this Mac only.
 
-You don't need this when the assistant runs on this Mac and can read the file itself. That includes Claude Code,
-Codex and other local clients with file access. An assistant elsewhere can't, so this is how it hears your
-reference.
+You don't need this when the assistant runs on this Mac and can read the file itself (a local client with file
+access). An assistant elsewhere can't, so this is how it hears your reference.
 
 ## The demo song
 
 **Demo song…** on the Listen page builds a 16-bar song in A minor at 96 BPM in an **empty** project (File > New
-Project > Empty): Groove Agent SE drums, HALion Sonic bass and piano (stock Cubase Pro content), sections Intro,
-Verse and Chorus as cycle markers, the locators on the chorus. It is built with the same tools an assistant uses
+Project > Empty): Groove Agent SE drums, HALion Sonic bass and piano (stock Cubase Pro content, found with `list_presets`), sections
+Intro (bars 1–4), Verse (5–8) and Chorus (9–16) as cycle markers, the locators on the chorus. The chorus hi-hats are
+swung, the bass is straight. The demo starts only after a check that the open project is empty and unchanged, and its
+edits form one change set "Demo song" that can be reviewed and reverted. It is built with the same tools an assistant uses
 and written in this repository (`companion/Sources/CompanionCore/Demo.swift`, Apache-2.0), so there is no project file
 to ship or to keep in sync: to reset it, open a new empty project and build it again. If a sound cannot be found
 (a missing content set), the demo is built without it and says so.
@@ -131,10 +134,9 @@ Prompts to try, what you should hear, and how to take it back:
 
 | Prompt | What changes | Taking it back |
 |---|---|---|
-| "Make the chorus punchier: more kick, a bit less keys." | Chorus kick louder, keys softer; intro and verse unchanged | Revert in Activity or Listen |
-| "Let the bass follow the drum groove." | The bass moves onto the hi-hat timing (straight here, so little changes) | One undo step |
-| "Which chords are in the chorus? Put a marker on each bar." | Markers Am, F, C, G on bars 9–12 | Revert, or delete the markers |
-| "Double the verse." | The verse repeats; the chorus starts four bars later | Revert |
+| "Lower Demo Keys velocities by 25 in the chorus only." | From bar 9 the chords are softer; **Check Demo Keys** reads 24 chorus chord notes at velocity 60 instead of 85, intro and verse as before | Revert to A in Listen, or Revert in Activity |
+| "Dry run first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the timing moves, change nothing yet." | Nothing yet: the dry run lists the chorus bass off-beats moving about 80 ticks (1/6 beat) later onto the swung hi-hats | Nothing to take back; once applied, Revert or one undo step |
+| "Which chords are in the chorus? Put a marker on each bar." | Markers Am, F, C, G on bars 9–12 (and again 13–16) | Revert in Activity |
 
 ## Updates and rollback
 
@@ -148,8 +150,9 @@ GitHub releases and an installer script for the extension anyway. Instead:
 - `install.sh` refuses to replace anything while Cubase runs ("quit it first"), refuses a per-user copy when the
   `.pkg` already installed one for all users (Cubase would find the extension twice; the app warns about the same),
   and keeps the version it replaces in `~/Library/Application Support/cubase-mcp/previous`.
-- `install.sh --rollback` or **Roll back** swaps the installed and the kept version (extension and bridge); doing it
-  again goes forward. An interrupted download fails the checksum and a broken archive is refused; neither changes
+- `install.sh --rollback` or **Roll back** swaps the installed and the kept version (extension, bridge and, if one
+  is kept, the companion with its MCP bundle) as one set; doing it again goes forward. If a move fails, the moves
+  before it are undone, and otherwise the message says exactly what is installed. An interrupted download fails the checksum and a broken archive is refused; neither changes
   what is installed.
 
 `tests/installer_test.sh` checks all of this in a throwaway home folder in CI, with the versions of extension,
@@ -159,6 +162,6 @@ bridge, app and MCP bundle after every case.
 
 `scripts/build_companion.sh [build]` compiles it with `swiftc` (the Command Line Tools are enough; SwiftPM's
 manifest does not link with them, and SwiftUI's `@State` macro plugin is missing there, so view state uses a small
-`ObservableObject` box). Outputs: `build/companion/Cubase MCP.app`, `companion-core-test` (CI) and
-`companion-live-test` (against Cubase). `"Cubase MCP" --snapshot DIR` renders every page in simulated states, light
+`ObservableObject` box). Outputs: `build/companion/Cubase MCP.app`, `companion-core-test` (CI), `companion-live-test` (against Cubase) and
+`companion-player-test` (the Auditions player, silent; needs an audio output, not in CI). `"Cubase MCP" --snapshot DIR` renders every page in simulated states, light
 and dark, to PNG files.

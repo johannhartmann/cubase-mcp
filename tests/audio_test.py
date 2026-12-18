@@ -407,6 +407,18 @@ r = structure(reference=amb_f, file=song_f)
 ref = r["reference"]
 check_true("gain step inside a verse: no boundary there", 12 not in starts(ref), str(starts(ref)))
 check_true("... reported as a level change instead", any(abs(x["at_s"] - 12) < 0.01 and abs(x["change_db"] - 6) < 1 for x in ref["level_changes"]), json.dumps(ref["level_changes"]))
+# a reference that is one section with only a gain step: no form to follow, no omit or lengthen proposals
+Lg, Rg = song([("verse", 8, {"gain_from_bar": (4, 2.0)})])
+g_f = write_f32("form-gain-only.wav", Lg, Rg)
+r = structure(reference=g_f, file=song_f, reference_sections=[{"from": "0s", "to": "16s", "name": "all"}])
+check_true("a one-section reference with a gain step: a level change, no section proposals",
+           len(r["reference"]["sections"]) == 1 and r["reference"]["level_changes"] and
+           not any(p["kind"] in ("omit", "repeat", "shorten", "lengthen") for p in r["comparison"]["proposal"]) and r["comparison"].get("proposal_note"),
+           json.dumps({"secs": len(r["reference"]["sections"]), "lc": r["reference"]["level_changes"], "prop": r["comparison"]["proposal"]})[:400])
+r = structure(reference=amb_f, file=song_f, reference_sections=[{"from": "0s", "to": "8s", "name": "intro"}, {"from": "8s", "to": "16s", "name": "verse"},
+                                                                {"from": "16s", "to": "48s", "name": "rest"}])
+check_true("... also when the sections are given", any(abs(x["at_s"] - 12) < 0.01 for x in r["reference"]["level_changes"]),
+           json.dumps(r["reference"]["level_changes"]))
 amb = [s for s in ref["sections"] if s["boundary"].get("ambiguous")]
 check_true("a lead fading in over bars: an ambiguous boundary with a range and lower confidence",
            len(amb) == 1 and amb[0]["boundary"]["between_s"][0] <= 16 <= amb[0]["boundary"]["between_s"][1] + 2 and amb[0]["boundary"]["confidence"] < 0.6, json.dumps(amb))

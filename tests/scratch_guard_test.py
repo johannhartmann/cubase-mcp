@@ -31,7 +31,7 @@ marker = {"tracks": NEW["tracks"] + [{"name": "Marker", "type": "marker", "parts
 check("a marker track the user made is refused", not disposable(marker, ["LiveTest"])[0])
 check("the agent evaluation prefix works the same", disposable({"tracks": NEW["tracks"] + [{"name": "EV Riff", "type": "midi", "parts": [{}]}]}, ["EV "])[0])
 
-mt = {"tracks": NEW["tracks"] + [{"name": "Marker", "type": "MMarkerTrackEvent", "parts": []}]}
+mt = {"tracks": NEW["tracks"] + [{"name": "Marker", "type": "marker", "parts": []}]}
 check("a marker track left by the checks is allowed", disposable(mt, ["LiveTest"], [{"name": "LiveTestVerse"}])[0])
 check("a marker track with the user's markers is refused", not disposable(mt, ["LiveTest"], [{"name": "Chorus"}])[0])
 check("a marker track is refused when the markers were not read", not disposable(mt, ["LiveTest"])[0])

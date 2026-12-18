@@ -128,8 +128,14 @@ try:
     tool_doc = open(os.path.join(le.ROOT, "docs", "tools.md")).read()
     tools = set(re.findall(r"^## ([a-z_]+)$", tool_doc, re.M))
     # a backticked snake_case name is a tool, an argument or result field the tool reference documents, a field of
-    # the local helper's record, or a fixture name; anything else is an invented name
+    # the local helper's record, a result field the server writes, or a fixture name; anything else is an invented name
     known = set(re.findall(r"[a-z]+_[a-z_]+", tool_doc)) | set(re.findall(r"[a-z]+_[a-z_]+", open(le.HELPER).read())) | names
+    # ... or a result field the server writes (tools/list documents arguments, not every result field)
+    import glob
+    for src in glob.glob(os.path.join(le.ROOT, "source", "*.cpp")):
+        code = open(src, errors="replace").read()
+        known |= set(re.findall(r'\{"([a-z]+_[a-z_]+)",', code)) | set(re.findall(r'\["([a-z]+_[a-z_]+)"\] =', code)) | \
+            set(re.findall(r'\] = "([a-z]+_[a-z_]+)";', code))  # a value the server sets, e.g. a state
     unknown = {}
     for sk in os.listdir(skills_dir):
         text = open(os.path.join(skills_dir, sk, "SKILL.md")).read()
@@ -165,12 +171,18 @@ try:
         if bad:
             off[sk] = bad
     # an agent loads the skills: no evaluation case, fixture or expected answer may be in them (issue #80)
+    # (a fixture name that is also a field the server writes, such as silent, names that field)
+    import glob as _g
+    server_fields = set()
+    for src in _g.glob(os.path.join(le.ROOT, "source", "*.cpp")):
+        server_fields |= set(re.findall(r'"([a-z_]+)"', open(src, errors="replace").read()))
     leaks = {}
     for dirpath, _, files in os.walk(skills_dir):
         for fn in files:
             text = open(os.path.join(dirpath, fn), errors="replace").read()
             hit = sorted({c["id"] for c in cases["cases"] if c["id"] in text} |
-                         {n for n in names if f"`{n}`" in text} | ({"Evaluation section"} if "## Evaluation" in text else set()))
+                         {n for n in names if f"`{n}`" in text and n not in server_fields} |
+                         ({"Evaluation section"} if "## Evaluation" in text else set()))
             if hit:
                 leaks[os.path.relpath(os.path.join(dirpath, fn), skills_dir)] = hit
     report(not leaks, "no skill names an evaluation case, a fixture or its expected answer", json.dumps(leaks))

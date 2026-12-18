@@ -537,7 +537,25 @@ struct Session
 		if (ends ("MDeviceTrackEvent")) { type = "device"; return Kind::Track; } // refined in build ()
 		if (ends ("MChordTrackEvent")) { type = "chord"; return Kind::Track; }
 		if (ends ("MPlayRangeTrackEvent")) { type = "arranger"; return Kind::Track; }
-		if (ends ("TrackEvent") || ends ("Track")) { type = cls.substr (cls.rfind (':') + 1); return Kind::Track; }
+		if (ends ("MMarkerTrackEvent")) { type = "marker"; return Kind::Track; }
+		if (ends ("MSignatureTrackEvent")) { type = "signature"; return Kind::Track; }
+		if (ends ("MTempoTrackEvent")) { type = "tempo"; return Kind::Track; }
+		if (ends ("TrackEvent") || ends ("Track"))
+		{ // another kind of track: its name without Cubase's class decoration ("MVideoTrackEvent" -> "video")
+			std::string n = cls.substr (cls.rfind (':') + 1);
+			if (n.size () > 1 && n[0] == 'M' && isupper ((unsigned char)n[1]))
+				n = n.substr (1);
+			for (const char* suffix : {"TrackEvent", "Track"})
+				if (n.size () > strlen (suffix) && n.compare (n.size () - strlen (suffix), std::string::npos, suffix) == 0)
+				{
+					n.resize (n.size () - strlen (suffix));
+					break;
+				}
+			for (auto& ch : n)
+				ch = (char)tolower ((unsigned char)ch);
+			type = n.empty () ? "other" : n;
+			return Kind::Track;
+		}
 		if (ends ("MMidiPartEvent")) return Kind::MidiPart;
 		if (ends ("MAudioEvent") || ends ("MAudioPartEvent")) return Kind::AudioPart;
 		if (ends ("MMidiNote")) return Kind::Note;
@@ -1687,7 +1705,10 @@ FUnknown* createFxChannel ()
 	Session s;
 	for (auto t : s.tracks ())
 		if (!before.count (t->po) && t->type == "fx")
+		{
+			++gUndoSteps; // Cubase's own action is one undo step (the channel, and its "FX" folder when it makes one)
 			return t->po;
+		}
 	return nullptr;
 }
 
@@ -2234,10 +2255,12 @@ json writeControllers (const json& args, const TimeMap& tm)
 				if (d.value == last && i != n)
 					continue; // skip repeated values
 				last = d.value;
-				d.start = tm.beatsToSeconds (b0 + std::min (len, i * step));
+				// a ramp covers [start, start+length): its end value goes one tick before the end, so a ramp up to a part's
+				// end does not grow the part, and a ramp that starts where this one ends does not double the point
+				d.start = tm.beatsToSeconds (b0 + std::min (std::max (0.0, len - 1.0 / 480.0), i * step));
 				out.push_back (d);
 			}
-			maxB = std::max (maxB, b0 + len);
+			maxB = std::max (maxB, b0 + std::max (0.0, len - 1.0 / 480.0)); // its last point, not its end: no part growth
 			lane (proto.type, proto.controller);
 		}
 		for (auto& c : args.value ("clear", json::array ()))
@@ -4105,6 +4128,31 @@ float parsedNormalized (void* v, const std::string& text, bool* understood = nul
 	return target;
 }
 
+/** the step of a stepped value whose shown text is 'text' (spaces and case ignored); the value is put back */
+float steppedNormalized (void* v, int32 steps, const std::string& text, bool* understood)
+{
+	*understood = false;
+	if (steps <= 0 || steps > 512)
+		return 0.0f;
+	auto squash = [] (std::string x) {
+		std::string o;
+		for (char c : x)
+			if (!std::isspace ((unsigned char)c))
+				o += (char)std::tolower ((unsigned char)c);
+		return o;
+	};
+	const std::string want = squash (text);
+	float before = vcall<float> (v, MixSlot::GetNormalized), found = 0.0f;
+	for (int32 k = 0; k <= steps && !*understood; ++k)
+	{
+		vcall<void> (v, MixSlot::SetNormalized, (float)k / (float)steps);
+		if (squash (valueString (v)) == want)
+			found = (float)k / (float)steps, *understood = true;
+	}
+	vcall<void> (v, MixSlot::SetNormalized, before);
+	return found;
+}
+
 /** parameter changes [{name|index, value|normalized}] applied through the edit protocol; returns the new values */
 json applyParams (const std::vector<Param>& params, const json& changes)
 {
@@ -4156,7 +4204,11 @@ json applyParams (const std::vector<Param>& params, const json& changes)
 			else
 			{ // the model only, put back right away (fromString alone never reaches the plug-in)
 				bool understood = false;
-				target = parsedNormalized (p->value, v, &understood);
+				// a stepped value (a list such as "1 / 4", "1 / 8 D") is matched against its steps as shown: Cubase's
+				// own parser reads such text as a number and lands on another step
+				target = steppedNormalized (p->value, p->steps, v, &understood);
+				if (!understood)
+					target = parsedNormalized (p->value, v, &understood);
 				if (!understood)
 					throw std::runtime_error ("'" + p->title + "' cannot take the value '" + v + "' (it shows values like '" +
 					                          paramJson (*p).value ("value", std::string ()) + "'; or give 'normalized' 0..1). Nothing was changed.");
@@ -7465,7 +7517,8 @@ json writeMarkers (const json& args, const TimeMap& tm)
 			bool cycle = endsWith (Introspect::className (m), "MRangeMarkerEvent");
 			if (u.contains ("end") && !cycle)
 				throw std::runtime_error ("'end' only applies to cycle markers");
-			double ns = u.contains ("pos") ? tm.parsePosition (u["pos"]) : Session::start (m, ctx);
+			const double oldStart = Session::start (m, ctx);
+			double ns = u.contains ("pos") ? tm.parsePosition (u["pos"]) : oldStart;
 			if (u.contains ("pos"))
 				e.setStart (m, ctx, ns); // moves the whole marker (a cycle marker keeps its length)
 			if (u.contains ("end"))
@@ -7473,7 +7526,10 @@ json writeMarkers (const json& args, const TimeMap& tm)
 				double ne = tm.parsePosition (u["end"]);
 				if (ne <= ns)
 					throw std::runtime_error ("'end' must be after the marker start");
-				e.setEnd (m, ctx, ne);
+				// inside one edit Cubase takes the end against the start the marker had before the edit, and the move
+				// keeps that length: the end is given as the old start plus the new length (pos 5, end 13 of a marker
+				// at 9-17 became 5-9)
+				e.setEnd (m, ctx, oldStart + (ne - ns));
 			}
 			if (u.contains ("name"))
 				e.setName (m, ctx, u["name"].get<std::string> ());

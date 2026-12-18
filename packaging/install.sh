@@ -14,6 +14,11 @@
 #                      if present)
 #   --uninstall        remove what this script installs
 #   --rollback         go back to the version this script replaced last (again: forward); Cubase must be closed
+#   --connect CLIENT   also add the server to that client for this user, with the client's own command:
+#                      claude-code (claude mcp add --scope user --transport http), codex (codex mcp add --url).
+#                      Several: --connect claude-code,codex or the option twice. An existing entry named cubase-mcp is
+#                      left as it is. With --uninstall: remove those entries. With the .pkg installed for all users:
+#                      only connect, install nothing
 # The version it replaces (extension, bridge and companion with its MCP bundle) is kept in
 # ~/Library/Application Support/cubase-mcp/previous for --rollback. While Cubase runs, nothing is replaced: quit Cubase
 # first. The optional menu bar companion goes to ~/Applications; the license texts to
@@ -36,6 +41,9 @@ ROLLBACK=0
 VERSION=""
 FROM=""
 UNINSTALL=0
+CONNECT=""
+PORT="${CUBASE_MCP_PORT:-7720}"
+URL="http://127.0.0.1:$PORT/mcp"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'cubase-mcp install: %s\n' "$*" >&2; exit 1; }
@@ -46,9 +54,18 @@ while [ $# -gt 0 ]; do
         --from) FROM="${2:-}"; shift 2 ;;
         --uninstall) UNINSTALL=1; shift ;;
         --rollback) ROLLBACK=1; shift ;;
+        --connect)
+            for c in $(printf '%s' "${2:-}" | tr ',' ' '); do
+                case "$c" in
+                    claude-code|codex) CONNECT="$CONNECT $c" ;;
+                    *) die "--connect: '$c' is not supported; supported: claude-code, codex. Other clients: add the server URL $URL in the client (see the README, Connect a client). Nothing was changed." ;;
+                esac
+            done
+            [ -n "${2:-}" ] || die "--connect needs a client: claude-code, codex"
+            shift 2 ;;
         -h|--help)
             say "Installs Cubase MCP for the current user (no admin rights)."
-            say "options: --version vX.Y.Z | --from CubaseMCP-macos-arm64.zip | --rollback | --uninstall"
+            say "options: --version vX.Y.Z | --from CubaseMCP-macos-arm64.zip | --rollback | --uninstall | --connect claude-code,codex"
             exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
@@ -61,7 +78,12 @@ trash() { # move to the Trash instead of deleting, so nothing is lost by acciden
     local target="$1" name dest
     name="$(basename "$target")"
     dest="$HOME/.Trash/$name"
-    [ -e "$dest" ] && dest="$HOME/.Trash/$name $(date +%Y%m%d-%H%M%S)"
+    local n=1 stamp
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    while [ -e "$dest" ] || [ -L "$dest" ]; do # a name not taken yet, also for two removals within one second
+        dest="$HOME/.Trash/$name $stamp${n:+-$n}"
+        n=$((n + 1))
+    done
     mv "$target" "$dest"
 }
 
@@ -74,7 +96,74 @@ cubase_running() {
     pgrep -qf "Cubase [0-9]+\.app/Contents/MacOS" 2>/dev/null
 }
 
+find_cli() { # a client's CLI: on PATH, or where its installers put it
+    local c
+    for c in "$(command -v "$1" 2>/dev/null)" "$HOME/.local/bin/$1" "$HOME/.claude/local/$1" "/opt/homebrew/bin/$1" "/usr/local/bin/$1"; do
+        [ -n "$c" ] && [ -x "$c" ] && { printf '%s' "$c"; return 0; }
+    done
+    return 1
+}
+
+client_label() { case "$1" in claude-code) echo "Claude Code" ;; codex) echo "Codex" ;; esac; }
+client_cli() { case "$1" in claude-code) echo claude ;; codex) echo codex ;; esac; }
+add_command() { # what the user would type
+    case "$1" in
+        claude-code) echo "claude mcp add --scope user --transport http cubase-mcp $URL" ;;
+        codex) echo "codex mcp add cubase-mcp --url $URL" ;;
+    esac
+}
+has_entry() { # $1 client, $2 its CLI
+    case "$1" in
+        claude-code) "$2" mcp get cubase-mcp >/dev/null 2>&1 ;;
+        codex) grep -Eq '^[[:space:]]*\[mcp_servers\.("cubase-mcp"|cubase-mcp)\]' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null ;;
+    esac
+}
+
+connect_client() { # through the client's own command; no configuration file is edited here
+    local label cli
+    label="$(client_label "$1")"
+    say ""
+    cli="$(find_cli "$(client_cli "$1")")" || {
+        say "$label ($(client_cli "$1")) was not found, so Cubase MCP was not added to it. Once it is installed:"
+        say "  $(add_command "$1")"
+        return 1
+    }
+    if has_entry "$1" "$cli"; then
+        say "$label already has a server named cubase-mcp; it is left as it is."
+        return 0
+    fi
+    local ok=1
+    case "$1" in
+        claude-code) "$cli" mcp add --scope user --transport http cubase-mcp "$URL" >/dev/null 2>&1 || ok=0 ;;
+        codex) "$cli" mcp add cubase-mcp --url "$URL" >/dev/null 2>&1 || ok=0 ;;
+    esac
+    if [ "$ok" = 1 ]; then
+        say "Added Cubase MCP to $label for this user ($URL)."
+    else
+        say "$label did not accept the server; add it yourself: $(add_command "$1")"
+        return 1
+    fi
+}
+
+disconnect_client() {
+    local label cli
+    label="$(client_label "$1")"
+    cli="$(find_cli "$(client_cli "$1")")" || { say "$label was not found; no entry to remove there."; return 0; }
+    has_entry "$1" "$cli" || return 0
+    case "$1" in
+        claude-code) "$cli" mcp remove --scope user cubase-mcp >/dev/null 2>&1 ;;
+        codex) "$cli" mcp remove cubase-mcp >/dev/null 2>&1 ;;
+    esac && say "Removed cubase-mcp from $label." || say "$label kept its cubase-mcp entry; remove it there."
+}
+
+connect_all() {
+    local c rc=0
+    for c in $CONNECT; do connect_client "$c" || rc=1; done
+    return $rc
+}
+
 if [ "$UNINSTALL" = 1 ]; then
+    for c in $CONNECT; do disconnect_client "$c"; done
     [ -e "$VST3_DIR/CubaseMCP.vst3" ] && trash "$VST3_DIR/CubaseMCP.vst3" && say "Moved CubaseMCP.vst3 to the Trash."
     [ -e "$BIN_DIR/cubase-mcp-stdio" ] && trash "$BIN_DIR/cubase-mcp-stdio" && say "Moved cubase-mcp-stdio to the Trash."
     if [ -e "$APP_DIR/Cubase MCP.app" ]; then
@@ -90,7 +179,8 @@ if [ "$UNINSTALL" = 1 ]; then
         say "  sudo pkgutil --forget io.github.johannhartmann.cubase-mcp"
     fi
     say "Your settings (access.json) and comparisons stay in $SUPPORT_DIR."
-    say "Cubase MCP is uninstalled. Remove it from your MCP clients too, for example: claude mcp remove cubase-mcp"
+    [ -n "$CONNECT" ] || say "Cubase MCP is uninstalled. Remove it from your MCP clients too (claude mcp remove cubase-mcp, codex mcp remove cubase-mcp, or this script with --uninstall --connect claude-code,codex)."
+    [ -z "$CONNECT" ] || say "Cubase MCP is uninstalled."
     cubase_running && say "Cubase is running: it unloads the extension at its next start."
     exit 0
 fi
@@ -174,6 +264,11 @@ if [ "$ROLLBACK" = 1 ]; then
 fi
 
 cubase_running && die "Cubase is running: quit it first, then run the installer again (the extension is replaced only while Cubase is closed). Nothing was changed."
+if [ -e "$SYSTEM_VST3" ] && [ -n "$CONNECT" ]; then
+    say "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer); nothing to install."
+    connect_all
+    exit $?
+fi
 if [ -e "$SYSTEM_VST3" ]; then
     die "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer). Update it with the .pkg, or remove that copy first (it needs an administrator); two copies would load the same extension twice. Nothing was changed."
 fi
@@ -267,10 +362,13 @@ Next steps
   1. $(cubase_running && echo "Restart Cubase (it is running now)." || echo "Start Cubase Pro 16.")
      The first time: open the right zone and activate "Cubase MCP" among the Project Plug-ins.
      Cubase loads it at every start from then on.
-  2. Connect your MCP client to http://127.0.0.1:7720/mcp
+  2. Connect your MCP client to $URL
 
      Claude Code:
-       claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp
+       claude mcp add --scope user --transport http cubase-mcp $URL
+     Codex:
+       codex mcp add cubase-mcp --url $URL
+     (or run this installer with --connect claude-code,codex)
 
      Claude Desktop: install cubase-mcp.mcpb from the release page (double-click), or add to
      ~/Library/Application Support/Claude/claude_desktop_config.json:
@@ -280,3 +378,7 @@ Next steps
 
 Uninstall: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | bash -s -- --uninstall
 EOF
+
+if [ -n "$CONNECT" ]; then
+    connect_all || exit 1
+fi

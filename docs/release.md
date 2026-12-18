@@ -15,15 +15,16 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
    the table in [compatibility.md](compatibility.md); `scripts/check_compat_table.py` checks that both agree.
 3. Add a section `## [x.y.z] - date` to `CHANGELOG.md`; it becomes the release notes, followed by
    [release-install.md](release-install.md).
-4. Regenerate `docs/tools.md` if tools changed (see the README).
+4. Regenerate `docs/tools.md` if tools changed (`scripts/gen_tool_docs.py`, see
+   [CONTRIBUTING.md](../CONTRIBUTING.md#changing-tools)).
 5. Before the first signed release, and when packaging changed: run the workflow by hand (Actions > Release > Run
    workflow, or `gh workflow run release.yml`). It builds, signs and notarizes exactly as a release would but
    publishes nothing; its artifact `trial-release` holds the files. On a Mac without Cubase MCP (a clean macOS user
    account will do), download `CubaseMCP-macos-arm64.pkg` from it with a browser and check:
    - `spctl --assess --type install -vv CubaseMCP-macos-arm64.pkg` says `accepted`, `source=Notarized Developer ID`
    - double-click installs it without a Gatekeeper warning
-   - Cubase lists and activates **Cubase MCP**, and a client gets an answer:
-     `claude mcp add --transport http cubase-mcp http://127.0.0.1:7720/mcp`, then ask for the project overview
+   - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (README,
+     Connect a client) gets an answer when asked for the project overview
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
 6. Commit, then tag and push:

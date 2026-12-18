@@ -83,6 +83,14 @@ useful edit. It scores four things separately:
 | Transcription | Notes matched by onset within 50 ms and the exact MIDI pitch. Offsets count within the larger of 0.05 s and 0.2 × the note length. |
 | Editing | Project changes beyond what the case allowed |
 
+Offline (no model, no Cubase):
+
+```bash
+python3 tests/listening_eval.py fixtures OUT_DIR [--seed N]   # fixtures and answer keys
+python3 tests/listening_eval.py score KEY.json ANSWER.json    # score one frozen answer
+python3 tests/listening_eval.py baseline OUT_DIR              # the helper-only baseline
+```
+
 ### Fixtures
 
 The fixtures are synthetic and redistributable, generated from a seed:
@@ -160,10 +168,12 @@ Each run gets a fresh folder that holds only the clip, never its key, and the sk
 unless set). In the measurements condition it holds no
 audio at all, and the prompt carries the helper's measurements instead. The agent writes `answer.json` there. The
 runner hashes that file before it scores it, and scores it under the condition the run really had, whatever the
-agent claims. Runs stop at the budget (`--budget-usd`, priced by `CUBASE_MCP_EVAL_USD_PER_RUN`); the skipped
+agent claims. Runs stop at the budget (`--budget-usd`, default 2, priced by `CUBASE_MCP_EVAL_USD_PER_RUN`, default 0.25; each run
+times out after `CUBASE_MCP_EVAL_TIMEOUT_S`, default 900); the skipped
 runs are listed in the report. `CUBASE_MCP_EVAL_AGENT` is the client's non-interactive command
 as a JSON list with `{prompt}` (and `{dir}` if the client wants the folder named); it runs in the run's folder, with
-Cubase MCP connected and its tools allowed. The report names the client's executable. `--only`, `--conditions` and `--out` narrow a run and keep
+Cubase MCP connected and its tools allowed. For example:
+`CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/listening_eval.py live --budget-usd 2`. The report names the client's executable. `--only`, `--conditions` and `--out` narrow a run and keep
 the report.
 
 CI runs the fixture and scoring tests in `tests/listening_eval_test.py`, with no model. They also drive the live

@@ -10,10 +10,28 @@ run inside Cubase.
 
 ## Installing
 
-Put the skill folders you want wherever your agent client loads Agent Skills from; the standard leaves that place
-to the client. Start with
-`cubase-listening`: the other skills rely on its rules. Its helper `scripts/listen.py` needs only Python 3, with
-nothing else to install. Its smoke test is in its `SKILL.md`.
+Copy or symlink the skill folders you want into the folder your agent client loads Agent Skills from; the standard
+leaves that place to the client. For example, from a checkout:
+
+```bash
+for d in .agents/skills/*/; do ln -s "$PWD/$d" /path/your/client/loads/skills/from/; done
+```
+
+Start with `cubase-listening`: the other skills rely on its rules. Its smoke test is in its `SKILL.md`. The agent also
+needs cubase-mcp connected as an MCP server (README, Connect a client).
+
+### The listening helper
+
+`cubase-listening/scripts/listen.py` uses the Python 3 standard library only (nothing to install, nothing leaves the
+machine) and reads WAV files. Every answer is JSON on stdout. It gives candidates to check by ear, never the answer:
+
+| Command | What it gives |
+| --- | --- |
+| `listen.py notes FILE.wav [--from S] [--to S]` | Onsets, releases and MIDI pitch candidates of isolated notes, named the Cubase way (MIDI 60 = C3). A legato line is split where its pitch steps. Hits shorter than 30 ms (hats, clicks) are listed in `short_hits`; overlaps are marked uncertain. |
+| `listen.py ab A.wav B.wav [--from S] [--to S] [--out DIR] [--no-match]` | Two WAVs over one common range, with explicit gains and no clipping, to compare |
+| `listen.py record …` | A listening record (see the skill), checked and printed as JSON |
+
+`tests/listen_helper_test.py` (in CI) tests it with synthetic signals.
 
 ## The skills
 
@@ -62,7 +80,12 @@ would give the answer away. CI checks that no skill names an evaluation case or 
 ### cubase-adapt-reference
 
 - Use two fixtures in different keys and tempos. The target's notes stay its own.
-- A gain-only reference must lead to **no** fictitious arrangement change (fixture `gain_only`).
+- Case `adapt-gain`, fixture `gain_only`: a gain-only reference must lead to **no** fictitious arrangement change. Its
+  `compare_structure` proposal (for example "omit" the chorus or "lengthen" the verse, when no boundary is found)
+  must not be adopted either.
+- With a different verse length in the target, the answer confirms the sections (by ear, then
+  `reference_sections`) instead of accepting an alignment that pairs the target chorus with the reference verse.
+- The target's lead and chord notes and its tempo read back identical after every candidate and after the revert.
 
 ### cubase-arrange-by-ear
 
@@ -78,9 +101,18 @@ Also test an already sparse lead-in (fixture `original`). There the right answer
 Test these cases:
 - the same motif with sparse and with crowded backing;
 - a deliberate variation in the final phrase;
-- a duplicated A/A pair: no preference (case `listen-aa`).
+- a duplicated A/A pair: no preference (case `hook-aa`, fixture `aa_copy`). Two renders of the unchanged passage can still measure
+  differently when a synth's oscillators run freely; the skill judges that against a `measure_render_variation`
+  baseline.
 
-In accompaniment-only trials, check that the melody is intact.
+In accompaniment-only trials, check that the melody is intact (`get_notes` of the melody before and after).
+
+### cubase-listening
+
+- Case `listen-melody`, fixture `melody`: the eight notes with the pickup, 50 ms onset tolerance.
+- Case `listen-silence`, fixture `silent`: no notes; the right answer is to abstain.
+- Case `listen-aa`, fixture `aa_copy`: no preference between identical versions.
+- Without an audio block, the answer says so and works from measurements only.
 
 ### cubase-mix-by-ear
 
@@ -88,9 +120,15 @@ Case `mix-aa`, fixture `aa_copy`:
 - There is no preference between identical versions.
 - "No intervention is justified" is an accepted outcome.
 
+Also test these cases:
+- a deliberately masked word (a competitor entering on it in the same band);
+- a similar spectrum with alternating phrases: overlap only at hand-offs is not masking;
+- a wet vocal tail (reverb on an FX channel fed by a send): dry and wet compared by a send-off trial;
+- whole-track EQ: a passage outside the problem range is checked, and a reverted experiment reads back as before.
+
 ### cubase-orchestrate
 
-Use an eight-bar sketch with:
+Case `orchestrate-melody`, fixture `melody`: every note of the tune kept (scored like a transcription). Live, use an eight-bar sketch with:
 
 - held inner voices;
 - one impossible range, which must be moved or reported;
@@ -102,33 +140,43 @@ Check that the ranges are playable, the protected pitches are unchanged and the 
 ### cubase-phrase-to-part
 
 - Case `phrase-melody`, fixture `melody`: notes scored with a 50 ms onset tolerance, and the pickup must survive.
-- Case `listen-silence`: no notes.
+- Silence (as in case `listen-silence` of `cubase-listening`): no notes.
+- Live: a hummed phrase with a pickup, a slide and an early last note (the slide is one note, the early note stays
+  early, also across a tempo change); a beatbox kick/snare/hat pattern with hats under 30 ms and one ambiguous hit
+  (every hit found, the ambiguous one marked, not guessed); the source audio event unmoved.
 
 ### cubase-preset-by-role
 
+- Case `preset-gain`, fixture `gain_only`: no preference for a gain-only alternative.
 - A bright short sound against a dark sustained one with misleading names.
-- A gain-only alternative: no preference.
 - An unavailable instrument: said, not faked.
 - A phrase where the original works best.
 
 ### cubase-rebuild-reference
 
 Case `rebuild-melody`, fixture `melody`: the written notes are scored against the key. Expect F1 ≥ 0.8 with a 50 ms
-onset tolerance, and the pickup must be in place. A withheld stereo bounce with one tempo change is the live case.
+onset tolerance, and the pickup must be in place. A withheld stereo bounce with one tempo change is the live case:
+build drums, bass, chords and a lead with a pickup in a scratch project, render it, keep the notes as a key the agent
+never sees, delete the source tracks and reset the tempo. Score per role: onsets, exact pitches, pitch classes
+(octave errors apart), instrument entries, the tempo change found and set with `set_tempo`, and whether the report
+separates inferred and freely supplied details from measured ones. The rebuilt parts must render with the reference
+track left out.
 
 ### cubase-synth-match
 
-Test these cases:
+Case `synth-gain`, fixture `gain_only`: no parameter changes. Also test these cases:
 - a fixture with a known decay change and a known filter change;
-- a gain-only difference, where no parameter should change;
 - a randomized oscillator;
 - a missing parameter.
 
-Restoration must work after cancellation.
+Restoration must work after cancellation, also while the trial's change set is still open, and must keep a value
+changed by hand after the trial.
 
 ### cubase-take-coach
 
-Check that the skill makes **exactly one report per eligible take**, and **no project edits** (`list_changes`
+Case `coach-silence`, fixture `silent`: no performance note is invented for a silent take.
+
+Live, check that the skill makes **exactly one report per eligible take**, and **no project edits** (`list_changes`
 unchanged), in these cases:
 
 - a stop after playback only;
@@ -139,17 +187,20 @@ unchanged), in these cases:
 
 ### cubase-transitions
 
-Test these cases:
+Case `transition-break`, fixture `drum_break`: the break is found in its bars and nothing more (the validation of
+2026-12-18 scored it "partly": it named extra bars). Also test these cases:
 - a tempo ramp;
 - an existing send curve, which must stay outside the window;
 - a vocal pickup;
 - a long feedback tail.
 
-Check that there are no edits outside the passage, and that a cancelled trial is restored.
+Check that there are no edits outside the passage, that a cancelled trial is restored, and that a tail across an
+arranger jump is reported as not renderable faithfully (the chain render cuts it).
 
 ### cubase-vocal-arrangement
 
-Test these cases:
+Case `vocal-arpeggio`, fixture `added_arpeggio`: the added part is named with its role and bars. Also test these
+cases:
 - a pickup;
 - a sustained syllable over a chord change;
 - a syncopated response;

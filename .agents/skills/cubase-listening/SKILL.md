@@ -85,6 +85,8 @@ If no audio block arrived, say so, and work from measurements only. Then name wh
     because the method usually errs by an octave.
   - Several tones at once (a chord or overlapping notes) are marked `uncertain`, not resolved.
   - It works for isolated, mostly monophonic notes. Notes less than about 20 ms apart merge.
+  - Sounds shorter than about 30 ms (hats, clicks) come back in `short_hits`, with times but no pitch.
+  - Note names follow Cubase (MIDI 60 = C3). Write the `midi` number, not the name.
 - **`ab`:**
   - Linear resampling is fine for judging, but not for null tests.
   - The louder clip comes down to the quieter one, never up. Both are lowered further if one would peak above

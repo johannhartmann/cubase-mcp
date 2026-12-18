@@ -562,7 +562,7 @@ Write controller data onto a MIDI or instrument track: single events (CC, pitch 
 | `ramps[].controller` | integer or string |  | CC number or name |
 | `ramps[].curve` | `linear` \| `exponential` \| `logarithmic` \| `sine` |  | default linear |
 | `ramps[].from_value` | number | yes | Value at the start |
-| `ramps[].length` | number |  | Beats (default 4) |
+| `ramps[].length` | number |  | Beats (default 4); the ramp covers [start, start + length): its end value lands one tick before the end |
 | `ramps[].pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
 | `ramps[].pos` | number or string |  | Position (format: see instructions) |
 | `ramps[].resolution` | number |  | Beats between points (default 0.25) |
@@ -735,7 +735,7 @@ Search Cubase's preset library (the MediaBay: factory and installed content) and
 
 **Hear a phrase with other sounds**
 
-Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from list_presets, without touching the source's instrument: each preset gets a preview instrument track with a copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, at most wait_s, for samplers that load in the background), its fader matched to the source's loudness, then in the mix with the source muted and only that preview playing (context: false skips it); mute states are put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable, the files and levels, and what a preview does not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that preview and removes the other previews the user did not edit (without keep, all unedited previews go). Cancelling removes the previews made so far.
+Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from list_presets, without touching the source's instrument: each preset gets a preview instrument track with a copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, at most wait_s, for samplers that load in the background; the solo file is at its own level, gain_db says the match), its fader set to match the source's loudness, then in the mix with the source muted and only that preview playing (context: false skips it); mute states are put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable (also a preset of a plug-in Cubase does not offer), the files and levels, and what a preview does not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that preview and removes the other previews the user did not edit: notes, name or channel (without keep, all unedited previews go). Cancelling removes the previews made so far.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1138,7 +1138,7 @@ Create a new audio track with audio files (WAV/AIFF) placed at project positions
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `files` | array of objects | yes |  |
-| `files[].name` | string |  | Event name |
+| `files[].name` | string |  | Event name asked for; Cubase may name the event after its file (the result's track.events says the names it has) |
 | `files[].path` | string | yes | Absolute path of a WAV or AIFF file |
 | `files[].pos` | number or string |  | Position (format: see instructions) |
 | `track_name` | string |  | Name of the new audio track |

@@ -28,6 +28,15 @@ checkout: README, Quick start).
   connection test, the shown command and the Claude Desktop configuration, and says which one it chose (issue #36).
 - One-line installer (`install.sh`): downloads the release, verifies its SHA-256 checksum, installs the extension
   for the current user and moves an earlier copy (or the old `FlowMCPBridge.vst3`) to the Trash; `--uninstall`.
+- `install.sh --connect claude-code,codex` also adds the server to Claude Code and Codex for the current user,
+  through their own commands (`claude mcp add`, `codex mcp add --url`; no configuration file is edited by the
+  script); an existing `cubase-mcp` entry is left alone, a missing CLI is reported with the command to run. After
+  the `.pkg` it only connects; with `--uninstall` it removes those entries. Two removals within one second no
+  longer pick the same name in the Trash (the second move failed and left the file in place).
+- The README offers the signed `.pkg` as the main way to install and `install.sh` for a per-user installation
+  without admin rights; the release workflow stops when the signing certificate lacks the Developer ID Installer
+  identity instead of publishing a release without the `.pkg`. "Connect a client" leads with the plain endpoint:
+  any client connects to `http://127.0.0.1:7720/mcp` like to any HTTP MCP server; bridge and companion are optional.
 - `cubase-mcp-stdio`: a stdio bridge for clients that only start local servers as processes (Claude Desktop).
   It answers on its own while Cubase is not running and announces the tools once the extension is reachable.
 - `cubase-mcp.mcpb`: MCP bundle for Claude Desktop and other MCPB clients (one click to install).
@@ -378,6 +387,33 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- Found by working through the skills' scenarios in Cubase (issues #81–#92):
+  load_preset refuses a preset of a plug-in Cubase does not offer (MediaBay still lists, say, HALion 4 presets):
+  Cubase answered it with a modal "The preset could not be loaded" dialog that blocked every later call.
+  analyze_audio and the other range tools refuse `section` together with `from`/`to` instead of quietly using the
+  section. Reverting a change set that created the arranger track and switched arranger mode on completes (turning
+  arranger mode off with no arranger track left is a no-op). set_plugin_params sets a stepped parameter by its
+  shown text ("1 / 4" became "1 / 2"). create_variations gives each preview its revision and the source's tempo.
+  import_audio reports the track and events as Cubase made them (it names events after their files).
+  audition_sounds copies the phrase as [from, to) and starts its renders just before `from`, so the first note
+  sounds and a note on `to` is left out; analyze_timing reports a phrase that rushes or drags as `drift` (the mean
+  and the groove slots averaged it away), names hits more than a third of the grid away (`far_from_grid`: they may
+  belong to the next line) and says that audio attacks include breaths and noise; write_markers moves and resizes a cycle marker in one update (pos with end
+  kept the old length); analyze_audio of a file refuses `to` and `section` instead of measuring the whole file;
+  compare_structure lists a gain step under level_changes also in music that varies from bar to bar and when the
+  sections are given, and proposes no section to omit or lengthen after a reference with one section only;
+  project_overview calls the marker track "marker" (and the tempo and
+  signature tracks by their names) instead of Cubase's class name; revert_changes takes a set_plugin_params call back parameter by
+  parameter (one parameter changed since blocked all of them), and a refused call that changed nothing no longer
+  appends the plug-in's whole parameter list (38 KB) to its error; add_track type fx counts Cubase's own creation step in undo_steps (an
+  unnamed FX channel reported nothing changed, a named one one step of two); a preset of a missing plug-in is unavailable (it came back as loading), a
+  preview the user renamed or mixed is kept like one whose notes changed, and the answer no longer calls the solo
+  files level-matched (their gain_db is the match). A write_controllers ramp covers [start, start + length): its end value
+  lands one tick before the end, so a ramp up to a part's end no longer grows the part and two ramps that meet no
+  longer write the point twice. analyze_audio of a server render with timeline "bars" reads the render's start from
+  its record instead of quietly cutting even pieces (a file of unknown position says so). The listening helper names notes as Cubase does (MIDI 60 = C3), lists
+  hits shorter than 30 ms in `short_hits` and splits a legato line where its pitch steps (it reported six slurred
+  notes as one confident G3).
 - Listening evaluation: skills no longer name their evaluation case, fixture or expected answer (the agent loads
   them; the checks moved to `docs/skills.md`, and CI refuses a leak). A comparison case gets the original as well
   as the variant. Fixture variants differ from the original only in their key's bars: each noise hit has its own

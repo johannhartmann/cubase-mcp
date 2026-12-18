@@ -15,18 +15,23 @@ It **recognizes the code it needs** in whatever Cubase build is running:
 
 ## 1. What we depend on (analysed: Cubase 16.0.5.174, macOS arm64)
 
-| Layer | Examples | Count | How it is handled |
-|---|---|---|---|
-| Non-virtual functions, data addresses | FolderGroup createTrack, MMacroCommand ctor, command registration, AddTrack undo-name resource | 5 + 1 | found by code pattern anywhere in `__text`, must match exactly once (§3) |
-| Primary vtable slots of internal classes | Binding::Value 29/30/36/37/50–52, VSTVolumeValue 116/118/120/121, UMenuValue 106/111, UCommandMenuItem 34 | 14 | found per object by fingerprint, shifts followed via anchors (§2) |
-| Field offsets | VstParamValue → plug-in (+0x80) and VST3 index (+0xbc), plug-in → parameter host (+0x5b0) → IEditController (+0x28) | 4 | read from the instruction that uses them: code pattern with the offset immediate masked, decoded at run time (§3) |
-| Sizes | sizeof (MMacroCommand) | 1 | read from every `mov w0,#size; bl operator new; …; bl MMacroCommand-ctor` site (the bl must call code matching the constructor's fingerprint); all sites must agree, otherwise refused |
-| Raw field offsets | Cubase's copy of title/units (+0x90/+0xa8, only the fallback) | 2 | plausibility-checked; the live suite fails if the fallback is ever used |
-| Slots of IID'd Steinberg interfaces | IProjectEdit, IProjectObject2, IMidiEvent, ITrack, IAutomation, IController, IValue2, IActionManager2 | 41 | located by code like class methods: fingerprints over the secondary vtables of every implementing class, adjustor thunks followed to the implementation |
-| RTTI class names, controller value names, IIDs/CIDs | MFolderTrack, `volume`, `readEnable`, PProjectEdit … | ~55 | fixed; very stable |
-| Behaviour | performEdit needed for audio, readEnable = R button, folder-group creation path | — | only a render check shows it (§6) |
+| Layer | Examples | How it is handled |
+|---|---|---|
+| Non-virtual functions, data addresses | FolderGroup createTrack, MMacroCommand ctor, command registration, AddTrack undo-name resource | found by code pattern anywhere in `__text`, must match exactly once (§3) |
+| Primary vtable slots of internal classes | Binding::Value 29/30/36/37/50–52, VSTVolumeValue 116/118/120/121, UMenuValue 106/111, UCommandMenuItem 34 | found per object by fingerprint, shifts followed via anchors (§2) |
+| Field offsets | VstParamValue → plug-in (+0x80) and VST3 index (+0xbc), plug-in → parameter host (+0x5b0) → IEditController (+0x28) | read from the instruction that uses them: code pattern with the offset immediate masked, decoded at run time (§3) |
+| Sizes | sizeof MMacroCommand, PAudioPitchCommand, FNPath … | read from every `mov w0,#size; bl operator new; …; bl <constructor>` site (the bl must call code matching the constructor's fingerprint); all sites must agree, otherwise refused |
+| Raw field offsets | Cubase's copy of title/units (+0x90/+0xa8, only the fallback) | plausibility-checked; the live suite fails if the fallback is ever used |
+| Slots of IID'd Steinberg interfaces | IProjectEdit, IProjectObject2, IMidiEvent, ITrack, IAutomation, IController, IValue2, IActionManager2 | located by code like class methods: fingerprints over the secondary vtables of every implementing class, adjustor thunks followed to the implementation |
+| RTTI class names, controller value names, IIDs/CIDs | MFolderTrack, `volume`, `readEnable`, PProjectEdit … | fixed; very stable |
+| Behaviour | performEdit needed for audio, readEnable = R button, folder-group creation path | only a render check shows it (§6) |
 
-All numbers live in `source/cubase_abi.h`; nothing else hard-codes them.
+The table generated from 16.0.5.174 (`source/abi_fingerprints.inc`) holds 96 methods located by fingerprint and 109
+code patterns for non-virtual functions, data and field offsets (17 of them found through a call in another
+pattern), and 7 object sizes read from their allocation sites.
+
+Slot numbers and raw offsets live in `source/cubase_abi.h`, code patterns in `source/abi_fingerprints.inc`;
+nothing else hard-codes them.
 
 ## 2. Virtual methods: fingerprints and anchors
 
@@ -38,8 +43,7 @@ All numbers live in `source/cubase_abi.h`; nothing else hard-codes them.
   first `ret`, with PC-relative and call immediates masked (`adrp`, `add`/`ldr` on an adrp page, `b`, `bl`,
   `cbz`, `tbz`, `b.cond`, literal loads), so the same code at another address, or calling functions that
   moved, still matches;
-- **anchors**: the slots around them whose fingerprints are unique within ±16 slots in every derived class
-  (127 of 132 entries).
+- **anchors**: the slots around them whose fingerprints are unique within ±16 slots in every derived class.
 
 At run time (`source/abi_resolver.cpp`), the first call of a method on an object's vtable:
 
@@ -88,7 +92,7 @@ this very build. Nothing is switched on or off by it. Bug reports name the build
   updates. A method is inserted or removed (methods are found at their new slots, trivial ones via anchors).
   Code is replaced (refused). One instruction changes (accepted as similar). A function moves (found) or
   appears twice (refused). A data address is decoded.
-- Live regression suite on a scratch project, `python3 tests/live_test.py` (about four minutes): every mutating tool, checked by
+- Live regression suite on a scratch project, `python3 tests/live_test.py`: every mutating tool, checked by
   its **audible** result with `analyze_audio` (mute → silence, −6 dB → −26 LUFS, pan, plug-in cut, bypass,
   send to a new group, automation, undo/redo), events (no tool edit taken for the user's), plus the
   `cubase_status` resolution table. Run it on each

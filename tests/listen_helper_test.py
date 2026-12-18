@@ -78,6 +78,30 @@ ok = len(got) == 8 and all(g[0] == m for g, m in zip(got, phrase)) and \
 report(ok, "eight notes with rests: pitches, onsets (incl. the pickup at 0.1 s) and releases within 15 / 30 ms", json.dumps(got))
 report(all(not n["uncertain"] for n in r["notes"]) and all(len(n["midi_candidates"]) == 3 for n in r["notes"]),
        "clean notes: certain, with the octave alternatives listed")
+report(r["notes"][0]["midi_candidates"][0]["name"] == "C3", "note names follow Cubase: MIDI 60 is C3", r["notes"][0]["midi_candidates"][0]["name"])
+
+# hits shorter than 30 ms (hats) are listed apart, with times, never dropped silently
+import random as _r
+_rn = _r.Random(3)
+hits = [0.2, 0.7, 1.2]
+h = wav(os.path.join(tmp, "hats.wav"), 44100, 1.6, lambda t: next(((_rn.random() * 2 - 1) * 0.5 for st in hits if st <= t < st + 0.015), 0.0))
+r = run("notes", h)
+sh = [x["onset_s"] for x in r.get("short_hits", [])]
+report(len(sh) == 3 and all(abs(a - b) < 0.01 for a, b in zip(sh, hits)) and not r["notes"],
+       "short hits (15 ms) come back in short_hits with their onsets", json.dumps(r)[:300])
+# a legato line: one held tone stepping through four pitches with no gap and no level change
+leg = [67, 64, 72, 71]
+_ph = [0.0]
+def _legato(t):
+    m = leg[min(3, int(t / 0.4))]
+    _ph[0] += 2 * math.pi * 440 * 2 ** ((m - 69) / 12) / 44100
+    return 0.4 * (math.sin(_ph[0]) + 0.3 * math.sin(2 * _ph[0]))
+lg = wav(os.path.join(tmp, "legato.wav"), 44100, 1.6, _legato)
+r = run("notes", lg)
+gl = [n["midi_candidates"][0]["midi"] for n in r["notes"] if n["midi_candidates"]]
+ons = [n["onset_s"] for n in r["notes"]]
+report(gl == leg and all(abs(a - b) < 0.05 for a, b in zip(ons, [0.0, 0.4, 0.8, 1.2])),
+       "legato: a held line is split where its pitch steps", json.dumps([(n["onset_s"], n["midi_candidates"][:1]) for n in r["notes"]])[:400])
 r2 = run("notes", p, "--from", "0.9", "--to", "1.6")
 report([n["midi_candidates"][0]["midi"] for n in r2["notes"]] == [65, 67] and abs(r2["notes"][0]["onset_s"] - 1.0) < 0.015,
        "a range: only its notes, times still in seconds of the file", json.dumps(r2["notes"])[:200])

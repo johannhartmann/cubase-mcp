@@ -146,7 +146,41 @@ def midi_of(f):
 
 
 def name_of(m):
-    return f"{NOTE_NAMES[m % 12]}{m // 12 - 1}"
+    """Cubase's note name: MIDI 60 is C3"""
+    return f"{NOTE_NAMES[m % 12]}{m // 12 - 2}"
+
+
+def pitch_split(x, rate, hop, a, b):
+    """split envelope frames [a, b) where the pitch steps to a new steady note"""
+    dec = max(1, rate // 12000)  # 12 kHz is plenty for the pitch of a voice or a lead
+    r = rate / dec
+    step, size = int(0.03 * rate), int(0.04 * rate)
+    lo, hi = a * hop, b * hop
+    if hi - lo < 3 * size:
+        return [(a, b)]
+    track = []  # (sample, midi or None)
+    for s0 in range(lo + size // 2, hi - size, step):
+        frame = [sum(x[i:i + dec]) / dec for i in range(s0, s0 + size, dec)]
+        f, ap = yin(frame, r, fmin=60.0, fmax=1500.0)
+        track.append((s0, midi_of(f) if f and ap < 0.3 else None))
+    cuts, ref = [], None
+    for k, (s0, m) in enumerate(track):
+        if m is None:
+            continue
+        if ref is None:
+            ref = m
+            continue
+        nxt = next((mm for _, mm in track[k + 1:k + 3] if mm is not None), None)
+        if abs(m - ref) > 0.5 and nxt is not None and abs(nxt - m) < 0.5:
+            cuts.append(s0 // hop)
+            ref = m
+    pieces, cur = [], a
+    for c in cuts:
+        if c - cur > 10 and b - c > 10:
+            pieces.append((cur, c))
+            cur = c
+    pieces.append((cur, b))
+    return pieces
 
 
 def notes(path, t0=0.0, t1=None):
@@ -164,7 +198,7 @@ def notes(path, t0=0.0, t1=None):
     peak = max(env) if env else 0.0
     out = {"source": os.path.basename(path), "sample_rate": rate, "from_s": t0, "to_s": t0 + len(x) / rate if x else t0,
            "method": "level envelope (5 ms hop, on above -30 dB of the peak, off below -40 dB) and YIN pitch over the "
-                     "steady middle of each note; candidates include the octaves YIN confuses",
+                     "steady middle of each note; a held sound is split where its pitch steps (legato); candidates include the octaves YIN confuses",
            "notes": []}
     if peak < 10 ** (-70 / 20):
         out["silent"] = True
@@ -189,6 +223,9 @@ def notes(path, t0=0.0, t1=None):
                 split.append((cur, k - 2))
                 cur = k - 2
         split.append((cur, b))
+    # a pitch change with no level change is a new note too (legato, slurs): track the pitch every 30 ms and split where
+    # it moves by more than half a semitone and stays there
+    split = [piece for a, b in split for piece in pitch_split(x, rate, hop, a, b)]
     for a, b in split:
         # sample-accurate: the first and last samples above a tenth of this note's peak, inside the frames found
         lo, hi = a * hop, min(len(x), b * hop + win)
@@ -197,7 +234,8 @@ def notes(path, t0=0.0, t1=None):
         i0 = next((i for i in range(lo, hi) if abs(x[i]) >= thr), lo)
         i1 = next((i for i in range(hi - 1, lo, -1) if abs(x[i]) >= thr), hi)
         on, off = t0 + i0 / rate, t0 + i1 / rate
-        if off - on < 0.03:
+        if off - on < 0.03:  # too short for a pitch: listed as a hit, never as a note
+            out.setdefault("short_hits", []).append({"onset_s": round(on, 3), "release_s": round(off, 3)})
             continue
         s0 = int(round((on - t0 + 0.25 * (off - on)) * rate))
         s1 = int(round((on - t0 + 0.75 * (off - on)) * rate))
@@ -230,7 +268,9 @@ def notes(path, t0=0.0, t1=None):
                 note["why"] = "the period is not clean (several tones, noise or a fast change)"
         out["notes"].append(note)
     out["limits"] = ("isolated, mostly monophonic notes; chords and overlaps are marked uncertain, not resolved; onsets "
-                     "within 20 ms of each other merge; times are seconds of this file (add a bar anchor to place them)")
+                     "within 20 ms of each other merge; legato steps smaller than half a semitone or shorter than 60 ms are not split; events shorter than 30 ms (hats, clicks) are in short_hits, without "
+                     "pitch; times are seconds of this file (add a bar anchor to place them); names follow Cubase (MIDI 60 = "
+                     "C3): pass the midi number")
     return out
 
 

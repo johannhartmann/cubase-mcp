@@ -5,7 +5,7 @@ inside the Cubase process and edits the open project through Cubase's own intern
 the same ones Cubase's editors make and show up in the UI at once; each result says how to take the change back.
 
 ```
- MCP client (Claude, ...)                                Cubase process
+  MCP client (any)                                       Cubase process
  ───────────────────────          ┌──────────────────────────────────────────────────────────┐
   POST /mcp  (JSON-RPC)  ───────► │ mcp_server.cpp   HTTP + JSON-RPC (server thread)         │
                                   │      │                                                   │
@@ -46,6 +46,7 @@ the same ones Cubase's editors make and show up in the UI at once; each result s
 | `source/iids.cpp` | Interface ids of the VST3 and Cubase interfaces the extension uses. |
 | `source/version.h` | The version (from `project(VERSION)` in `CMakeLists.txt`) and the project plug-in class category. |
 | `source/projectplugin_iface.h` | Reconstructed declarations of the project plug-in interfaces. |
+| `source/*.h` (pure logic) | Parts without Cubase, tested in `tests/unit_test.cpp`: which notes a call means (`note_selection.h`), whether a change set may be undone (`revert_plan.h`), variations, revoicing and take combining (`variations.h`, `revoice.h`, `takes.h`), automation shapes, mix setups and findings, delivery sets, batch time mapping (`time_batch.h`), the gain search of `tune_to_target` (`tune_search.h`), passage review (`review.h`), listening comparisons (`listening.h`), the project window choice (`window_choice.h`) and the verified builds (`verified_builds.h`). |
 | `companion/` | The optional menu bar app `Cubase MCP.app` (Swift, [companion.md](companion.md)): it talks to the extension only over MCP, like any client. |
 
 ## Threading
@@ -135,7 +136,7 @@ Cubase's internal times are seconds. The tools speak bars and beats:
 - What each client may do is set by the user in `access.json` (`paused`, `observe`, `assist`, `full`; matched by
   the client's name), checked in `Tools::call` before every tool. No tool writes that file. `paused` also stops
   the delivery of events.
-- The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_event`) can call arbitrary code in Cubase or fake events. They are off unless
+- The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_windows`, `debug_event`) can call arbitrary code in Cubase, read its windows or fake events. They are not listed and refused unless
   `CUBASE_MCP_DEBUG=1` is set for the Cubase process or the file
   `~/Library/Application Support/cubase-mcp/debug` exists.
 
@@ -147,6 +148,8 @@ in Cubase. `tests/stdio_test.py` checks the stdio bridge in both protocol eras a
 `tests/access_test.py` the access modes, `tests/events_test.py` the events (both with their own test host and a
 temporary home folder), `tests/robustness_test.py` malformed and hostile input, `tests/audio_test.py` and `cubase-mcp-music-test` the analysis, `cubase-mcp-abi-test` the
 resolver ([CONTRIBUTING.md](../CONTRIBUTING.md) lists all suites).
+`tests/listen_helper_test.py` and `tests/listening_eval_test.py` check the skills' listening helper and the
+listening evaluation ([evaluation.md](evaluation.md)).
 `scripts/gen_tool_docs.py` generates [tools.md](tools.md) from `tools/list`.
 The editing tools themselves need a running Cubase: `tests/live_test.py` checks them there by what they do to the
 sound. CI (GitHub Actions) runs everything that needs no Cubase on every push; see [release.md](release.md).
