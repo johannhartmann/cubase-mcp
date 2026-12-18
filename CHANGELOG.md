@@ -22,6 +22,10 @@ checkout: README, Quick start).
 - A checked build names the edition the live suite ran in (`kVerified` in `source/verified_builds.h`, the first
   column of the table in docs/compatibility.md): a run in Cubase Pro verifies neither Artist nor Elements on the
   same build, and their features show as untested with the reason.
+- Agent Skills know the Cubase edition: `cubase-listening` has the shared rules (read `cubase_status`, leave out
+  what the edition lacks, count tracks, slots and sends against its limits), `cubase-orchestrate` and
+  `cubase-phrase-to-part` fall back to note lengths outside Cubase Pro, `cubase-adapt-reference` names the slot
+  limits.
 - `run_command` works while Cubase is not the active app: `in: project` acts in the project window and the default
   in Cubase's front window (an editor it just opened), and Cubase stays in the background. Before, `in: project`
   was refused whenever another app was in front.

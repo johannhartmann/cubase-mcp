@@ -85,7 +85,9 @@ two before you write `create_variations` notes.
   with `get_notes`.
 - Check the target instrument's playable range. No tool reports it: use the instrument's known range, say which
   you used, and move or report notes outside it.
-- Check its articulation names with `get_articulations`. A track without an expression map is refused. Then
+- Check its articulation names with `get_articulations` (Cubase Pro only: in other editions
+  `features.articulations` in `cubase_status` is `unavailable`, so write the articulation as note lengths and
+  velocities and say so). A track without an expression map is refused. Then
   `set_expression_map` with `from_instrument: true` makes one, but only for presets that offer articulations;
   otherwise say there are none. Write the names you use with `set_articulations`.
 

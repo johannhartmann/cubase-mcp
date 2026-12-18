@@ -75,7 +75,11 @@ the musician's words) and close it after the last (`end_changes`), so the whole 
 
 - Write one editable track per instrument within scope: `add_track` (type `instrument`, named after the
   instrument), `load_preset` or `set_instrument`, `write_notes` with explicit MIDI numbers.
+- Count the tracks first. Each instrument is one instrument track, and the edition may limit them (`cubase.limits`
+  in `cubase_status`; Cubase Elements allows 24). If the plan needs more, combine doublings on one track or ask.
 - Articulations:
+  - Expression Maps exist only in Cubase Pro (`cubase_status` `features.articulations`). In another edition, skip
+    the map tools and use the stated fallback below for every part.
   - `get_expression_maps` lists the project's maps. A new project usually has none.
   - `set_expression_map` with `from_instrument: true` makes a map from the articulations that the loaded program
     offers. Most programs offer none: the call is then refused and nothing changes. Try it once per part, on the

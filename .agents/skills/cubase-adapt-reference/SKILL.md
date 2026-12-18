@@ -73,7 +73,8 @@ track (`update_track` `delete: true`) when done.
   - orchestration: an upper-octave doubling, a later bass entry, a gap in the accompaniment before the downbeat,
     a denser subdivision (`write_notes`, `create_variations` for a sparser or denser take);
   - send automation: a widening return. Create an FX channel (`add_track` `type: "fx"`, a reverb or widener via
-    `load_preset` or `set_insert`), route the parts with `set_send` (`on: true`, a low level outside the
+    `load_preset` or `set_insert`; the edition limits FX channels' insert slots and every track's sends, see
+    `cubase.limits` in `cubase_status`), route the parts with `set_send` (`on: true`, a low level outside the
     section), then automate the send: `automation_gesture` `swell` (preview first, then `apply: true`) for a
     rise into the downbeat; `write_automation` points (`dry_run: true` first) for a step that holds through the
     section.

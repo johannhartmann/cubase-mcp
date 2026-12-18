@@ -35,6 +35,20 @@ If no audio block arrived, say so, and work from measurements only. Then name wh
    - In Code Mode, take the block with `result.content.find(b => b.type === 'audio')` and pass it to `audio(...)`.
      If there is none, report the missing block. Never infer from your own answer that the audio was delivered.
 
+## The Cubase edition
+
+Read `cubase_status` once before you plan. The server checks the edition; the plan has to fit it.
+
+- `cubase.edition` names it: `pro`, `artist`, `elements`, `ai`, `le` or `unknown`.
+- `features` marks what the edition lacks as `unavailable`; `diagnostics` gives the reason. Expression Maps and
+  articulations work only in Cubase Pro. In the other editions their tools refuse and change nothing.
+- `cubase.limits` gives the insert slots and sends per channel and the tracks per type (`null`: no limit). Cubase
+  Elements, for example, has 8 insert slots and 24 instrument tracks.
+- Count what a plan needs against those limits before the first change. Every trial track counts, and so does
+  every preview track that `audition_sounds` adds. Over a limit, the call is refused: plan fewer trials, or ask the
+  musician which track or slot to reuse.
+- Say in the report which edition the work ran in, and what you did instead of an unavailable feature.
+
 ## The workflow
 
 1. **Locate.** Read `project_summary` (sections, locators) and `get_selection`. Name the passage in bars

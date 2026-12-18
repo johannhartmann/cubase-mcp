@@ -60,6 +60,9 @@ All skills share these rules:
 - Every claim is tied to a time in the clip, and checked against project data where that is possible.
 - If no audio reached the agent, it says so and works from measurements only, without describing what it did not
   hear.
+- The plan fits the running Cubase edition: the skills read `cubase_status` first, leave out what the edition lacks
+  (Expression Maps outside Cubase Pro, with a stated fallback) and count trial tracks, insert slots and sends
+  against `cubase.limits`.
 - Edits stay inside the scope the musician gave. Changes are recovered with `list_changes` / `revert_changes`,
   and the musician's own edits are left alone.
 

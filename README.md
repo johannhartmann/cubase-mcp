@@ -12,7 +12,8 @@ Changes appear in Cubase's editors immediately. Every result of a change says ho
 
 **Requirements:** Cubase 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
 (not "Open using Rosetta": the extension is arm64 only). Tested with Cubase Pro, Artist and Elements; in Artist and
-Elements everything but Expression Maps works ([Cubase editions](docs/compatibility.md#cubase-editions)).
+Elements everything but Expression Maps works, within the edition's limits (Elements: 8 insert slots, 48 audio
+tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility.md#cubase-editions)).
 
 1. **Install.** Quit Cubase, download `CubaseMCP-macos-arm64.pkg` from the
    [latest release](https://github.com/johannhartmann/cubase-mcp/releases/latest) and double-click it. The
@@ -119,8 +120,8 @@ agent client loads Agent Skills from (the standard leaves that place to the clie
 ln -s "$PWD/.agents/skills/cubase-listening" /path/your/client/loads/skills/from/
 ```
 
-Start with `cubase-listening`: the other skills rely on its rules, and its helper `scripts/listen.py` needs only
-Python 3. Which skill is for what: [docs/skills.md](docs/skills.md).
+Start with `cubase-listening`: the other skills rely on its rules (also on how to fit a plan to the running Cubase
+edition), and its helper `scripts/listen.py` needs only Python 3. Which skill is for what: [docs/skills.md](docs/skills.md).
 
 ## First things to try
 

@@ -58,7 +58,9 @@ The same table holds the editions' limits, from Steinberg's figures below; `cuba
 edition does not have (insert slot 9 in Elements, send 5 in AI or LE) is refused, naming the edition; `get_inserts`,
 `get_sends` and the searches for a free slot look only at the slots the edition has. `add_track` refuses a track past
 the edition's limit for its type before Cubase is asked. With an unknown edition Pro's 16 insert slots and 8 sends
-apply and the number of tracks is not limited.
+apply and the number of tracks is not limited. Checked live on 2026-12-18 (16.0.5.174): in Elements and Artist the five Expression Map tools
+refuse and `cubase_status` gives the edition's limits; in Elements insert slot 9 is refused, and of 17 group channels
+the 17th is refused.
 
 Not covered by the suite: creating Track Versions (only Cubase's UI does that; Steinberg lists them for Pro and
 Artist), and whether Cubase itself enforces the smaller editions' limits the same way (the extension refuses
