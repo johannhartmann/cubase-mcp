@@ -1,10 +1,12 @@
 
 ## Install
 
-Requires Cubase Pro 16 on a Mac with Apple silicon. Quit Cubase first.
+Requires Cubase 16 on a Mac with Apple silicon (tested with Cubase Pro; Artist and Elements untested, see
+[Cubase editions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/compatibility.md#cubase-editions)). Quit Cubase first.
 
 - **Recommended, for all users:** download `CubaseMCP-macos-arm64.pkg` below (signed and notarized) and
-  double-click it. The menu bar app is optional: deselect it under **Customize**. It replaces a per-user installation (that copy goes to the Trash). To go back, install an earlier
+  double-click it. The menu bar app is optional: deselect it under **Customize**.
+  It replaces a per-user installation (that copy goes to the Trash). To go back, install an earlier
   release's `.pkg`; to uninstall, see the README (Install).
 - **For your user only, no admin rights:**
 

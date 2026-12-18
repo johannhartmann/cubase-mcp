@@ -69,7 +69,7 @@ struct SetupPage: View {
         return [
             Step(id: 1, symbol: "shippingbox", title: "Install the extension",
                  detail: installed ? "CubaseMCP.vst3 \(model.install.extensionVersion!) is installed." : "Run the installer from the releases page (Updates shows the link).", done: installed),
-            Step(id: 2, symbol: "music.note.house", title: "Start Cubase Pro",
+            Step(id: 2, symbol: "music.note.house", title: "Start Cubase",
                  detail: "Cubase loads extensions when it starts. If it was running during the installation, quit and start it again.", done: running),
             Step(id: 3, symbol: "sidebar.right", title: "Activate Cubase MCP once",
                  detail: "In the project window open the right zone, go to the Project Plug-ins and switch Cubase MCP on. Cubase loads it at every start from then on.", done: active),

@@ -10,6 +10,9 @@ The first version prepared for release; no public release has been published yet
 checkout: README, Quick start).
 
 ### Installation
+- Cubase editions: the requirement is Cubase 16, tested with Pro. docs/compatibility.md says what to expect in
+  Artist, Elements, AI and LE (from Steinberg's edition comparison; untested) and how to start another edition
+  with a Pro license; the compatibility issue form asks for the edition.
 - Every release file carries the project's and the applicable third-party license texts (JSON for Modern C++,
   VST 3 SDK): the extension bundle, the zip, the MCP bundle, the companion and the installed copy;
   `verify_release.sh` fails on a missing or empty text (issue #45).

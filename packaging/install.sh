@@ -359,7 +359,7 @@ ${APP_NOTE:-}
   Licenses:  $LICENSE_DIR
 
 Next steps
-  1. $(cubase_running && echo "Restart Cubase (it is running now)." || echo "Start Cubase Pro 16.")
+  1. $(cubase_running && echo "Restart Cubase (it is running now)." || echo "Start Cubase 16.")
      The first time: open the right zone and activate "Cubase MCP" among the Project Plug-ins.
      Cubase loads it at every start from then on.
   2. Connect your MCP client to $URL

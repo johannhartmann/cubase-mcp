@@ -27,6 +27,19 @@ body:
       placeholder: e.g. Cubase Pro 16.0.10.120
     validations:
       required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Cubase edition
+      description: The edition Cubase started as (with a higher license, hold Option at start to pick another one).
+      options:
+        - Pro
+        - Artist
+        - Elements
+        - AI
+        - LE
+    validations:
+      required: true
   - type: input
     id: macos
     attributes:

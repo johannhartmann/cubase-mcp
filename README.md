@@ -1,6 +1,6 @@
 # cubase-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that runs **inside Cubase Pro 16** and lets an AI assistant edit
+An [MCP](https://modelcontextprotocol.io) server that runs **inside Cubase 16** and lets an AI assistant edit
 the open project live: read and write MIDI notes, create and rename tracks, mix, insert or cut out sections, render
 a range to listen to it, and take back what got worse. It is built for an iterative loop:
 
@@ -10,8 +10,9 @@ Changes appear in Cubase's editors immediately. Every result of a change says ho
 
 ## Quick start
 
-**Requirements:** Cubase Pro 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
-(not "Open using Rosetta": the extension is arm64 only). Checked builds: [docs/compatibility.md](docs/compatibility.md).
+**Requirements:** Cubase 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
+(not "Open using Rosetta": the extension is arm64 only). Tested with Cubase Pro; Artist and Elements are untested
+and most tools should work there, minus what the edition lacks ([which editions](docs/compatibility.md#cubase-editions)).
 
 1. **Install.** Quit Cubase, download `CubaseMCP-macos-arm64.pkg` from the
    [latest release](https://github.com/johannhartmann/cubase-mcp/releases/latest) and double-click it. The
@@ -42,7 +43,7 @@ flowchart LR
     A["MCP client<br/>(assistant)"] -- "Streamable HTTP<br/>127.0.0.1:7720/mcp" --> E
     A2["stdio client"] -- stdio --> B["cubase-mcp-stdio<br/>(bridge)"] -- HTTP --> E
     C["Cubase MCP.app<br/>(optional companion)"] -- HTTP --> E
-    subgraph Cubase["Cubase Pro 16 process"]
+    subgraph Cubase["Cubase 16 process"]
         E["CubaseMCP.vst3<br/>(extension, MCP server)"] --> P["open project:<br/>tracks, notes, mixer, renders"]
     end
 ```
