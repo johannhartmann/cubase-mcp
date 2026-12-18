@@ -3442,7 +3442,6 @@ json soloOnly (const json& tracks)
 		if (!tracks.is_array () || tracks.empty ())
 			throw std::runtime_error ("tracks: a list of track names or ids");
 		std::set<void*> want;
-		json names = json::array ();
 		for (auto& id : tracks)
 		{
 			Node& t = s.track (id);
@@ -3452,8 +3451,19 @@ json soloOnly (const json& tracks)
 			if (!stripOf (t, st) || !st.solo)
 				throw std::runtime_error ("track '" + Session::name (t.po) + "' has no audio mixer channel to listen to");
 			want.insert (t.po);
-			names.push_back (Session::name (t.po));
 		}
+		// every solo is read before anything is switched: soloing a track makes the groups and FX channels it feeds
+		// follow it, and a state read after that would be restored as the user's
+		struct Ch
+		{
+			std::string id;
+			std::string name;
+			void* solo;
+			void* mute;
+			bool on;
+			bool wanted;
+		};
+		std::vector<Ch> chs;
 		json before = json::object ();
 		for (auto t : s.tracks ())
 		{
@@ -3464,13 +3474,45 @@ json soloOnly (const json& tracks)
 			Strip st;
 			if (!stripOf (*t, st) || !st.solo)
 				continue;
-			bool on = vcall<int32> (st.solo, MixSlot::GetValue) != 0;
-			before[idOf ("trk_", t->po)] = on;
-			bool should = want.count (t->po) != 0;
-			if (on != should)
-				editValue (st.solo, MixSlot::SetValue, (int32)(should ? 1 : 0));
+			Ch c {idOf ("trk_", t->po), Session::name (t->po), st.solo, st.mute, vcall<int32> (st.solo, MixSlot::GetValue) != 0,
+			      want.count (t->po) != 0};
+			before[c.id] = c.on;
+			chs.push_back (c);
 		}
-		return json {{"before", before}, {"tracks", names}};
+		// solos that are not wanted go off first, then the tracks asked for go on; a channel that follows them
+		// (an FX return they send to) is not touched, so it stays audible with them
+		for (auto& c : chs)
+			if (!c.wanted && vcall<int32> (c.solo, MixSlot::GetValue) != 0)
+				editValue (c.solo, MixSlot::SetValue, (int32)0);
+		// with no other solo on, the mute button is the track's own (while another channel is soloed Cubase shows the
+		// rest as muted). Cubase plays a soloed channel even while it is muted: a muted track is left unsoloed, so it
+		// stays silent as the mixer has it
+		json names = json::array (), muted = json::array ();
+		for (auto& c : chs)
+			if (c.wanted && c.mute && vcall<int32> (c.mute, MixSlot::GetValue) != 0)
+				muted.push_back (c.name);
+		for (auto& id : tracks) // in the order asked for
+		{
+			std::string n = Session::name (s.track (id).po);
+			if (std::find (muted.begin (), muted.end (), json (n)) == muted.end () && std::find (names.begin (), names.end (), json (n)) == names.end ())
+				names.push_back (n);
+		}
+		if (names.empty ())
+		{
+			for (auto& c : chs) // nothing to play: the solos go back as they were
+				if (c.on && vcall<int32> (c.solo, MixSlot::GetValue) == 0)
+					editValue (c.solo, MixSlot::SetValue, (int32)1);
+			throw std::runtime_error ("every track asked for is muted in the mixer, so it plays nothing (mute is left as it is): unmute it or "
+			                          "name other tracks");
+		}
+		for (auto& c : chs)
+			if (c.wanted && std::find (muted.begin (), muted.end (), json (c.name)) == muted.end () &&
+			    vcall<int32> (c.solo, MixSlot::GetValue) == 0)
+				editValue (c.solo, MixSlot::SetValue, (int32)1);
+		json out = {{"before", before}, {"tracks", names}};
+		if (!muted.empty ())
+			out["muted"] = muted;
+		return out;
 	});
 }
 
@@ -3481,19 +3523,28 @@ void restoreSolo (const json& previous)
 		if (!previous.is_object () || !previous.contains ("before") || !previous["before"].is_object ())
 			return json (); // soloOnly failed: nothing was switched
 		const json before = previous["before"];
-		for (auto& [id, on] : before.items ())
-		{
-			try
+		std::set<std::string> asked;
+		for (auto& n : previous.value ("tracks", json::array ()))
+			if (n.is_string ())
+				asked.insert (n.get<std::string> ());
+		// the tracks that were soloed for the render go back first (the channels that followed them go back with
+		// them), then every other solo is set as it was, read fresh
+		for (int pass = 0; pass < 2; ++pass)
+			for (auto& [id, on] : before.items ())
 			{
-				Node& t = s.track (json (id));
-				Strip st;
-				if (stripOf (t, st) && st.solo && (vcall<int32> (st.solo, MixSlot::GetValue) != 0) != on.get<bool> ())
-					editValue (st.solo, MixSlot::SetValue, (int32)(on.get<bool> () ? 1 : 0));
+				try
+				{
+					Node& t = s.track (json (id));
+					if ((pass == 0) != (asked.count (Session::name (t.po)) != 0))
+						continue;
+					Strip st;
+					if (stripOf (t, st) && st.solo && (vcall<int32> (st.solo, MixSlot::GetValue) != 0) != on.get<bool> ())
+						editValue (st.solo, MixSlot::SetValue, (int32)(on.get<bool> () ? 1 : 0));
+				}
+				catch (const std::exception&) // track gone meanwhile
+				{
+				}
 			}
-			catch (const std::exception&) // track gone meanwhile
-			{
-			}
-		}
 		return json ();
 	});
 }
@@ -5367,15 +5418,31 @@ void* viaMenu (Session& s, const SideChain& sc)
  *  (side-chain off, or the plug-in has no side-chain input). */
 std::string sideChainInput (Session& s, const SideChain& sc, void* menuBus = nullptr)
 {
-	void* bus = menuBus ? menuBus : viaMenu (s, sc);
-	if (!bus)
-		return "";
 	std::string prefix = lower (Session::name (sc.t->po) + ": " + sc.label + " - ");
-	for (auto& e : menuEntries (bus))
+	auto find = [&] (void* bus) -> std::string {
+		for (auto& e : menuEntries (bus))
+		{
+			size_t at = lower (e.name).find (prefix);
+			if (at != std::string::npos)
+				return e.name.substr (at);
+		}
+		return "";
+	};
+	if (menuBus)
+		return find (menuBus);
+	// a channel's menu leaves out what would feed back into it (a group or FX channel the track plays through),
+	// so every other channel's menu is asked until one offers the input
+	for (auto t : s.tracks ())
 	{
-		size_t at = lower (e.name).find (prefix);
-		if (at != std::string::npos)
-			return e.name.substr (at);
+		if (t == sc.t || t->type == "output" || t->type == "input")
+			continue;
+		if (void* ctl = channelController (*t))
+			if (void* bus = lookupValue (ctl, sendName (1, "outputBus"), "VSTBusValue"))
+			{
+				std::string got = find (bus);
+				if (!got.empty ())
+					return got;
+			}
 	}
 	return "";
 }

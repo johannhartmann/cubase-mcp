@@ -6702,8 +6702,15 @@ static json renderContexts (const json& a)
 		}
 		catch (const std::exception& e)
 		{
-			r["status"] = "failed";
-			r["error"] = e.what ();
+			// a solo view of muted tracks only: they are not soloed (Cubase would play them), so the view is silent,
+			// as the mixer has it
+			if (std::string (e.what ()).rfind ("every track asked for is muted", 0) == 0)
+				r["status"] = "silent: every track in this view is muted in the mixer (mute is left as it is); nothing to render";
+			else
+			{
+				r["status"] = "failed";
+				r["error"] = e.what ();
+			}
 		}
 		out.push_back (r);
 	}

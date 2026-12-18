@@ -3110,7 +3110,9 @@ def main():
         tool("set_mixer", {"track": A, "mute": True})
         try:
             r3 = tool("render_contexts", {"views": [{"name": "Muted A", "tracks": [A]}], "from": 2, "to": 3}, timeout=600)
-            report(any("muted" in w for w in r3["views"][0].get("warnings", [])) and level(r3["views"][0]["file"]) is None and
+            m3 = r3["views"][0]
+            report(any("muted" in w for w in m3.get("warnings", [])) and
+                   (level(m3["file"]) is None if "file" in m3 else m3.get("status", "").startswith("silent")) and
                    next(c for c in tool("get_mixer")["channels"] if c.get("track") == A).get("mute") is True,
                    "render_contexts: an already muted source is reported, silent, and stays muted", json.dumps(r3["views"][0].get("warnings")))
         finally:

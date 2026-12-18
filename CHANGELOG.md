@@ -376,6 +376,12 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- Renders of chosen tracks (export_mix and analyze_audio with `tracks`, render_contexts' solo views and the rest)
+  restore the mixer's solos as they were when a track sends to an FX channel: the channel follows the soloed track,
+  and its state was read after that and restored as the user's, so solos stayed on and the next view was refused.
+  A track muted in the mixer is no longer soloed (Cubase plays a soloed muted channel): it stays silent, a view of
+  muted tracks only says so instead of rendering. set_sidechain finds the side-chain input in any channel's routing
+  menu, not only the first one's (a group or FX channel the track plays through does not offer it).
 - A render's revision now includes its content, not only name, size and modification time: on a file system that
   keeps whole seconds (HFS+, exFAT; an external drive) a take re-rendered at the same path within the same second and
   with the same length kept its revision, so a vote or a pick could be counted for audio nobody heard. The extension
