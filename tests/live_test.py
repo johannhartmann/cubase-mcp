@@ -18,12 +18,12 @@ import re
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from scratch_guard import disposable  # noqa: E402
+import tmpdirs  # noqa: E402
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 URL = ARGS[0] if ARGS else "http://127.0.0.1:7720/mcp"
@@ -184,7 +184,7 @@ def main():
         print("\nUse an empty scratch project (or mute everything in bars 1-3) and run again.")
         return
 
-    wav = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "sine-20.wav")
+    wav = os.path.join(tmpdirs.mkdtemp(prefix="cubase-mcp-live-"), "sine-20.wav")
     sine_wav(wav)
     A = PREFIX + "Audio"
     # every edit of this suite is made by a tool: none of them may come out as the user's (checked at the end)
@@ -2465,7 +2465,7 @@ def main():
             t0 = int((i * 0.25 + 0.05 + o / 1000) * rate)
             for k in range(int(0.15 * rate)):
                 x[t0 + k] += 0.5 * math.exp(-k / (0.03 * rate)) * math.sin(2 * math.pi * 180 * k / rate + 0.3 * math.sin(k * 0.7))
-        path = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "offgrid.wav")
+        path = os.path.join(tmpdirs.mkdtemp(prefix="cubase-mcp-live-"), "offgrid.wav")
         with open(path, "wb") as f:
             data = b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 32000)) for v in x)
             f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE")
@@ -2706,20 +2706,24 @@ def main():
         support = os.path.expanduser("~/Library/Application Support/cubase-mcp")
         store = os.path.join(support, "references.json")
         saved = open(store, "rb").read() if os.path.exists(store) else None
-        d = tempfile.mkdtemp(prefix="cubase-mcp-ref-")
+        d = tmpdirs.mkdtemp(prefix="cubase-mcp-ref-")
         path = os.path.join(d, "Live Reference.wav")
         rate = 48000
         def write(freqs):  # one second per frequency, mono 16-bit
             with wave.open(path, "wb") as w:
                 w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
                 w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * f * i / rate))) for f in freqs for i in range(rate)))
-        def revision():
+        def revision():  # the extension's fileRevision: name, size, modification time and content
             st = os.stat(path)
-            key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}"
-            h = 1469598103934665603
-            for c in key.encode():
-                h = ((h ^ c) * 1099511628211) & (2**64 - 1)
-            return "rv_" + f"{h:016x}"[:12]
+            def fnv(data):
+                h = 1469598103934665603
+                for c in data:
+                    h = ((h ^ c) * 1099511628211) & (2**64 - 1)
+                return h
+            with open(path, "rb") as f:
+                content = fnv(f.read())
+            key = f"{os.path.basename(path)}|{st.st_size}|{st.st_mtime_ns // 10**9}.{st.st_mtime_ns % 10**9}|{content:016x}"
+            return "rv_" + f"{fnv(key.encode()):016x}"[:12]
         pb = tool("cubase_status").get("project", {})
         def approve(project_id, revoked=False):
             entries = json.loads(saved).get("references", []) if saved else []
@@ -2791,7 +2795,7 @@ def main():
         full = raw_call("preview_audio", {"file": r["file"], "kind": "audio", "from_bar": 2, "to_bar": 3, "media": True})
         ok = not full.get("isError") and len(full["content"]) == 2 and full["content"][1]["type"] == "audio"
         if ok:
-            path = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "excerpt.wav")
+            path = os.path.join(tmpdirs.mkdtemp(prefix="cubase-mcp-live-"), "excerpt.wav")
             open(path, "wb").write(base64.b64decode(full["content"][1]["data"]))
             hz = tone_hz(path)
             ok = abs(hz - 1000) < 20
@@ -2994,7 +2998,7 @@ def main():
     def delivery():
         import glob
         import shutil
-        folder = tempfile.mkdtemp(prefix="cubase-mcp-delivery-")
+        folder = tmpdirs.mkdtemp(prefix="cubase-mcp-delivery-")
         mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
         loc = lambda: {k: v for k, v in tool("locators").items() if k in ("left", "right", "cycle")}
         tool("locators", {"left": 6, "right": 7})
@@ -3163,7 +3167,7 @@ def main():
 
     # --- issue #65: song form against a reference; cycle markers are the project's sections ----------
     def structure():
-        ref = os.path.join(tempfile.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")
+        ref = os.path.join(tmpdirs.mkdtemp(prefix="cubase-mcp-live-"), "reference.wav")
         sine_wav(ref, seconds=16)
         stamp = (os.path.getmtime(ref), os.path.getsize(ref))
         added = tool("write_markers", {"add": [{"name": PREFIX + " Intro", "pos": 1, "end": 5}, {"name": PREFIX + " Main", "pos": 5, "end": 9}]})
