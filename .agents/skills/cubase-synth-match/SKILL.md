@@ -1,6 +1,7 @@
 ---
 name: cubase-synth-match
 description: Move a synth sound toward a reference (attack, filter, decay, space) through short, reversible, level-matched listening trials on the plug-in's real parameters. Use when the musician wants a sound tweaked to match or to change a quality.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
 ---
 
 # Match a synth timbre by trial

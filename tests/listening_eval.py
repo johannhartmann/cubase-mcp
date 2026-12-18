@@ -8,8 +8,8 @@ Offline (CI, no model, no Cubase):
     python3 tests/listening_eval.py fixtures OUT_DIR [--seed N]   synthetic, redistributable fixtures + answer keys
     python3 tests/listening_eval.py score KEY.json ANSWER.json    scores one frozen answer against its key
     python3 tests/listening_eval.py baseline OUT_DIR              the helper-only baseline (.agents/.../listen.py)
-Live (opt-in, spends model usage, needs Codex and a disposable Cubase project):
-    CUBASE_MCP_EVAL_LIVE=1 python3 tests/listening_eval.py live --cases tests/listening_eval_cases.json --budget-usd 2
+Live (opt-in, spends model usage, needs an agent client that loads Agent Skills, and a disposable Cubase project):
+    CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/listening_eval.py live --cases tests/listening_eval_cases.json --budget-usd 2
 
 Answer keys (MIDI, labels, paths) are never part of a prompt: the live runner gives the agent only the case's
 prompt and the fixture's audio through Cubase, and scores only after the answer file is written (frozen).
@@ -289,10 +289,41 @@ def _measurements(path):
     return r.stdout.strip()[:4000]
 
 
-def run_case(case, condition, fixtures_dir, codex_cmd, timeout_s, work_root):
-    """One case under one condition in a fresh folder holding only the case's audio (never its key). The agent
-    must write answer.json there; it is frozen (copied, hashed) before it is scored."""
+SKILLS = os.path.join(ROOT, ".agents", "skills")
+
+
+def agent_command(env=os.environ):
+    """the agent client's command from CUBASE_MCP_EVAL_AGENT (a JSON list with {dir} and {prompt}): any client that
+    loads Agent Skills and can call MCP tools; None with the reason when it is missing or malformed"""
+    template = env.get("CUBASE_MCP_EVAL_AGENT")
+    if not template:
+        return None, "set CUBASE_MCP_EVAL_AGENT to the agent client's command, a JSON list with {dir} and {prompt}"
+    try:
+        cmd = json.loads(template)
+    except ValueError as e:
+        return None, f"CUBASE_MCP_EVAL_AGENT is not a JSON list: {e}"
+    if not isinstance(cmd, list) or not cmd or not all(isinstance(x, str) for x in cmd) or not any("{prompt}" in x for x in cmd):
+        return None, "CUBASE_MCP_EVAL_AGENT must be a JSON list of strings that contains {prompt}"
+    return cmd, None
+
+
+def skills_dirs(env=os.environ):
+    """where in a run's folder the skills go: CUBASE_MCP_EVAL_SKILLS_DIR, folders relative to the run's folder
+    (several separated by os.pathsep), where the client loads Agent Skills from; .agents/skills by default"""
+    dirs = [d for d in env.get("CUBASE_MCP_EVAL_SKILLS_DIR", os.path.join(".agents", "skills")).split(os.pathsep) if d]
+    for d in dirs:
+        if os.path.isabs(d) or ".." in d.split(os.sep):
+            raise ValueError(f"CUBASE_MCP_EVAL_SKILLS_DIR: '{d}' must be a folder inside the run's folder")
+    return dirs
+
+
+def run_case(case, condition, fixtures_dir, agent_cmd, timeout_s, work_root):
+    """One case under one condition in a fresh folder holding only the case's audio (never its key) and the skills
+    (Agent Skills folders, in skills_dirs). The agent must write answer.json there; it is frozen (copied, hashed)
+    before it is scored."""
     work = tempfile.mkdtemp(prefix=f"{case['id']}-{condition}-", dir=work_root)
+    for where in skills_dirs():
+        shutil.copytree(SKILLS, os.path.join(work, where))
     audio = os.path.join(fixtures_dir, "audio", case["fixture"] + ".wav")
     clip = os.path.join(work, "clip.wav")
     if condition != "measurements":
@@ -302,7 +333,7 @@ def run_case(case, condition, fixtures_dir, codex_cmd, timeout_s, work_root):
               "\n\nWrite your answer as JSON to answer.json in the current folder, with the fields " +
               ", ".join(case["answer_fields"]) + ". Set condition to \"" + condition + "\" and audio_received to whether "
               "you actually heard audio. Notes are {t, len, pitch} in seconds of the clip and MIDI numbers.")
-    cmd = [x.replace("{dir}", work).replace("{prompt}", prompt) for x in codex_cmd]
+    cmd = [x.replace("{dir}", work).replace("{prompt}", prompt) for x in agent_cmd]
     t0 = time.time()
     try:
         r = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout_s)
@@ -329,20 +360,20 @@ def run_case(case, condition, fixtures_dir, codex_cmd, timeout_s, work_root):
 
 
 def live(cases, budget, seed=1, conditions=None, only=None, out=None):
-    """Opt-in: runs the cases through the Codex CLI (or CUBASE_MCP_EVAL_AGENT, a command template with {dir} and
+    """Opt-in: runs the cases through an agent client (CUBASE_MCP_EVAL_AGENT, a command template with {dir} and
     {prompt}) under each condition, within a run budget, and writes one report."""
     if os.environ.get("CUBASE_MCP_EVAL_LIVE") != "1":
         print("live evaluation is opt-in: set CUBASE_MCP_EVAL_LIVE=1 (it spends model usage)")
         return 2
-    template = os.environ.get("CUBASE_MCP_EVAL_AGENT")
-    if template:
-        codex_cmd = json.loads(template)
-    else:
-        codex = shutil.which(os.environ.get("CODEX_BIN", "codex"))
-        if not codex:
-            print("live evaluation needs the Codex CLI (CODEX_BIN) or CUBASE_MCP_EVAL_AGENT; not found: nothing was run")
-            return 2
-        codex_cmd = [codex, "exec", "--skip-git-repo-check", "-C", "{dir}", "{prompt}"]
+    agent_cmd, why = agent_command()
+    if not agent_cmd:
+        print(f"live evaluation needs an agent client: {why}; nothing was run")
+        return 2
+    try:
+        skills_dirs()
+    except ValueError as e:
+        print(f"{e}; nothing was run")
+        return 2
     plan = [c for c in json.load(open(cases))["cases"] if not only or c["id"] in only]
     conds = conditions or list(CONDITIONS)
     per_run = float(os.environ.get("CUBASE_MCP_EVAL_USD_PER_RUN", "0.25"))
@@ -356,8 +387,8 @@ def live(cases, budget, seed=1, conditions=None, only=None, out=None):
             if len(results) >= max_runs:
                 skipped.append(f"{c['id']}/{cond}")
                 continue
-            results.append(run_case(c, cond, fx, codex_cmd, float(os.environ.get("CUBASE_MCP_EVAL_TIMEOUT_S", "900")), root))
-    report = {"seed": seed, "synthetic": True, "budget_usd": budget, "usd_per_run_assumed": per_run, "runs": len(results),
+            results.append(run_case(c, cond, fx, agent_cmd, float(os.environ.get("CUBASE_MCP_EVAL_TIMEOUT_S", "900")), root))
+    report = {"seed": seed, "synthetic": True, "client": os.path.basename(agent_cmd[0]), "budget_usd": budget, "usd_per_run_assumed": per_run, "runs": len(results),
               "skipped_for_budget": skipped, "results": results}
     text = json.dumps(report, indent=1)
     if out:

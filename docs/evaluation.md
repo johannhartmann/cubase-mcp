@@ -116,7 +116,8 @@ The baseline uses no model, only the helper (`listen.py notes`):
 
 ### Live runs
 
-`CUBASE_MCP_EVAL_LIVE=1 … live` is opt-in. It needs the Codex CLI and a bounded budget. It compares four
+`CUBASE_MCP_EVAL_LIVE=1 … live` is opt-in. It needs an agent client that loads Agent Skills and calls MCP tools,
+and a bounded budget. No client is built in; every client is assumed to receive audio the same way. It compares four
 conditions:
 
 - measurements only
@@ -124,18 +125,21 @@ conditions:
 - both
 - helper-assisted
 
-Each run gets a fresh folder that holds only the clip, never its key. In the measurements condition it holds no
+Each run gets a fresh folder that holds only the clip, never its key, and the skills, in
+`CUBASE_MCP_EVAL_SKILLS_DIR` (folders inside the run's folder where the client loads Agent Skills; `.agents/skills`
+unless set). In the measurements condition it holds no
 audio at all, and the prompt carries the helper's measurements instead. The agent writes `answer.json` there. The
 runner hashes that file before it scores it, and scores it under the condition the run really had, whatever the
 agent claims. Runs stop at the budget (`--budget-usd`, priced by `CUBASE_MCP_EVAL_USD_PER_RUN`); the skipped
-runs are listed in the report. The agent is `codex exec` by default. `CUBASE_MCP_EVAL_AGENT` takes any other
-command as a JSON list with `{dir}` and `{prompt}`. `--only`, `--conditions` and `--out` narrow a run and keep
+runs are listed in the report. `CUBASE_MCP_EVAL_AGENT` is the client's non-interactive command
+as a JSON list with `{prompt}` (and `{dir}` if the client wants the folder named); it runs in the run's folder, with
+Cubase MCP connected and its tools allowed. The report names the client's executable. `--only`, `--conditions` and `--out` narrow a run and keep
 the report.
 
 CI runs the fixture and scoring tests in `tests/listening_eval_test.py`, with no model. They also drive the live
 runner with a stand-in agent that uses the helper: every case under each condition, scoring against the hidden
-key, no audio in the measurements condition, the budget stop, and opt-in only. Real Codex runs still wait on
-issue #72.
+key, no audio in the measurements condition, the skills in each run's folder, the budget stop,
+and opt-in only.
 
 ## Time mapping (issue #78)
 

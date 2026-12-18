@@ -1,6 +1,7 @@
 ---
 name: cubase-preset-by-role
 description: Choose an instrument preset by how it plays in the song (attack, decay, register, room for the vocal), auditioned in Cubase. Use when the musician wants a sound that does a job in the arrangement, optionally like a reference sound.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
 ---
 
 # A preset by its role

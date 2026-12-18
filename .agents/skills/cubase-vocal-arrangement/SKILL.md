@@ -1,6 +1,7 @@
 ---
 name: cubase-vocal-arrangement
 description: Plan doubles, backing harmonies and vocal answers around an existing lead, with recording cues and editable guide MIDI. Use when the musician wants backing vocal parts arranged; sung audio still needs a real recording.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
 ---
 
 # Backing vocals around a lead

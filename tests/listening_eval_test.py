@@ -119,6 +119,43 @@ try:
         if not text.startswith("---\nname: " + sk + "\n"):
             unknown.setdefault(sk, []).append("front matter name")
     report(len(tools) > 50 and not unknown, "skills name only tools that exist, with front matter", json.dumps(unknown))
+    # the Agent Skills standard (agentskills.io/specification): a folder with SKILL.md; name 1-64 of a-z, 0-9 and
+    # single inner hyphens, the folder's name; description 1-1024; compatibility at most 500; only the standard's
+    # fields; the body under 500 lines; references relative to the skill and present
+    fields = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+    off = {}
+    for sk in sorted(os.listdir(skills_dir)):
+        text = open(os.path.join(skills_dir, sk, "SKILL.md")).read()
+        head = text.split("---\n")[1] if text.startswith("---\n") else ""
+        fm = dict(re.findall(r"^([a-z-]+): ?(.*)$", head, re.M))
+        bad = []
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", fm.get("name", "")) or len(fm["name"]) > 64 or fm["name"] != sk:
+            bad.append("name")
+        if not 1 <= len(fm.get("description", "")) <= 1024:
+            bad.append("description")
+        if "compatibility" in fm and not 1 <= len(fm["compatibility"]) <= 500:
+            bad.append("compatibility")
+        bad += [f"field {k}" for k in fm if k not in fields]
+        if len(text.splitlines()) >= 500:
+            bad.append("body of 500 lines or more")
+        for ref in re.findall(r"\]\(([^)#:]+)\)", text):
+            if os.path.isabs(ref) or not os.path.exists(os.path.join(skills_dir, sk, ref)):
+                bad.append(f"reference {ref}")
+        if bad:
+            off[sk] = bad
+    report(not off, "every skill follows the Agent Skills standard (front matter, folder name, length, references)", json.dumps(off))
+    cmd, why = le.agent_command({"CUBASE_MCP_EVAL_AGENT": json.dumps(["agent", "-C", "{dir}", "{prompt}"])})
+    report(cmd == ["agent", "-C", "{dir}", "{prompt}"], "live runner: the agent client is any command (no client built in)", f"{cmd} {why}")
+    bad_cmds = [{}, {"CUBASE_MCP_EVAL_AGENT": "agent {prompt}"}, {"CUBASE_MCP_EVAL_AGENT": json.dumps(["agent"])}]
+    report(all(le.agent_command(e)[0] is None for e in bad_cmds), "live runner: no, malformed or prompt-less agent command: nothing runs")
+    report(le.skills_dirs({}) == [os.path.join(".agents", "skills")] and
+           le.skills_dirs({"CUBASE_MCP_EVAL_SKILLS_DIR": "skills" + os.pathsep + "x/skills"}) == ["skills", "x/skills"],
+           "live runner: the skills go where the client loads them (.agents/skills unless set)")
+    try:
+        le.skills_dirs({"CUBASE_MCP_EVAL_SKILLS_DIR": "../outside"})
+        report(False, "live runner: a skills folder outside the run's folder is refused")
+    except ValueError:
+        report(True, "live runner: a skills folder outside the run's folder is refused")
     report({c["skill"] for c in cases["cases"]} >= set(os.listdir(skills_dir)), "every skill has an evaluation case",
            str(set(os.listdir(skills_dir)) - {c["skill"] for c in cases["cases"]}))
     report(all("answer" not in json.dumps(c["prompt"]).lower() and "pitch" not in c["prompt"].lower() for c in cases["cases"]),
@@ -130,15 +167,17 @@ try:
         "d = sys.argv[1]; clip = os.path.join(d, 'clip.wav'); heard = os.path.exists(clip)\n"
         "j = json.loads(subprocess.run([sys.executable, '-I', sys.argv[2], 'notes', clip], capture_output=True, text=True).stdout or '{}') if heard else {}\n"
         "notes = [{'t': n['onset_s'], 'len': n['release_s'] - n['onset_s'], 'pitch': n['midi_candidates'][0]['midi']} for n in j.get('notes', []) if n.get('midi_candidates')]\n"
+        "if not os.path.exists(os.path.join(d, '.agents', 'skills', 'cubase-listening', 'SKILL.md')):\n"
+        "    sys.exit(3)  # the skills must be in the run's folder\n"
         "json.dump({'condition': 'x', 'audio_received': heard, 'role': 'melody', 'notes': notes}, open(os.path.join(d, 'answer.json'), 'w'))\n")
     env = dict(os.environ, CUBASE_MCP_EVAL_LIVE="1",
-               CUBASE_MCP_EVAL_AGENT=json.dumps([sys.executable, "-I", fake, "{dir}", le.HELPER]))
+               CUBASE_MCP_EVAL_AGENT=json.dumps([sys.executable, "-I", fake, "{dir}", le.HELPER, "{prompt}"]))
     rep_path = os.path.join(tmp, "live.json")
     r = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody,listen-silence",
                         "--conditions", "audio,measurements", "--out", rep_path], env=env, capture_output=True, text=True, timeout=900)
     live_rep = json.load(open(rep_path)) if os.path.exists(rep_path) else {}
     runs = {(x["case"], x["condition"]): x for x in live_rep.get("results", [])}
-    report(r.returncode == 0 and len(runs) == 4, "live runner: each case under each condition", r.stderr[-400:])
+    report(r.returncode == 0 and len(runs) == 4, "live runner: each case under each condition, the skills in its folder", r.stderr[-400:])
     mel = runs.get(("listen-melody", "audio"), {}).get("score", {})
     report(json.dumps(mel).find('"f1": 1.0') >= 0 or (mel.get("transcription", {}) or {}).get("f1", 0) >= 0.9,
            "live runner: the frozen answer is scored against the hidden key", json.dumps(mel)[:300])

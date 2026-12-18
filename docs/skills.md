@@ -1,13 +1,17 @@
 # Agent skills for listening workflows
 
-`.agents/skills/` holds skills for agents that read `SKILL.md` files, such as Codex. A skill decides what to
+`.agents/skills/` holds skills in the [Agent Skills](https://agentskills.io/specification) format: each is a folder
+with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening`, a `scripts/` helper. Nothing in
+them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and every client
+is assumed to receive audio the same way. A skill decides what to
 listen for, how to read what it hears, and which alternative to try. cubase-mcp itself only provides project
 state, renders, previews, auditions, edits and recovery. No model, credentials or music-analysis dependencies
 run inside Cubase.
 
 ## Installing
 
-Copy the skills you want into the skills folder of your project, or of your client. Start with
+Put the skill folders you want wherever your agent client loads Agent Skills from; the standard leaves that place
+to the client. Start with
 `cubase-listening`: the other skills rely on its rules. Its helper `scripts/listen.py` needs only Python 3, with
 nothing else to install. Its smoke test is in its `SKILL.md`.
 
@@ -47,4 +51,5 @@ Each skill has a case in `tests/listening_eval_cases.json`. The cases run on the
 `tests/listening_eval.py`. See [evaluation.md](evaluation.md#listening-evaluation-issue-80).
 
 CI checks that every tool, argument and field a skill names exists in the generated tool reference, so a renamed
-tool cannot leave a skill pointing at nothing.
+tool cannot leave a skill pointing at nothing. It also checks every skill against the Agent Skills specification:
+front matter fields, a name that is the folder's, lengths, and references relative to the skill.

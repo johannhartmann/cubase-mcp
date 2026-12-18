@@ -1,6 +1,7 @@
 ---
 name: cubase-listening
 description: Listen to a Cubase passage or an approved reference through Cubase MCP and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server. scripts/listen.py needs Python 3 (standard library only).
 ---
 
 # Listening through Cubase MCP
@@ -19,11 +20,12 @@ Only an **audio content block** that reached you counts. Each of these is *not* 
 
 If no audio block arrived, say so, and work from measurements only. Then name what remains unheard.
 
-## Setup (local Codex)
+## Setup
 
-1. Add Cubase MCP to Codex, using the stdio bridge or `http://127.0.0.1:7720/mcp` as the README describes.
-2. Codex discovers skills in `.agents/skills/` of the repository, and this skill sits there. For a standalone
-   install, copy `.agents/skills/cubase-listening/` into the skills folder of your project. Its helper
+1. Add Cubase MCP to your agent client, using the stdio bridge or `http://127.0.0.1:7720/mcp` as the README
+   describes.
+2. These skills follow the Agent Skills standard (agentskills.io): each is a folder with this `SKILL.md`. Put
+   `cubase-listening/` and the skills you want wherever your client loads Agent Skills from. The helper
    `scripts/listen.py` needs only Python 3 and its standard library: no packages, models or downloads.
 3. Smoke test (issue #72):
    - Render two bars with `export_mix`.

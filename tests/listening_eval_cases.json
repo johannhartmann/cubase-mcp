@@ -1,5 +1,5 @@
 {
- "note": "Evaluation cases of the Codex skills (issue #80). The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold.",
+ "note": "Evaluation cases of the skills (issue #80), the same for every agent client. The prompt is all the agent gets; the fixture's key stays with the scorer. 'answer' says which fields the frozen answer file must hold.",
  "cases": [
   {
    "id": "listen-melody",
