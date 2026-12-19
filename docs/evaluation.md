@@ -235,7 +235,7 @@ else return "no audio arrived: " + r.content.map(b => b.text ?? "").join("\n"); 
 ```
 
 `audio(...)` and `result.content` are named as in Codex's Code Mode description; how a tool is addressed
-(`tools.cubase_mcp…` here) depends on the Codex version. Not run here: Codex is not installed on the test Mac.
+(`tools.cubase_mcp…` here) depends on the Codex version. Not run here yet.
 
 The same probe serves as its test: with `--control missing-audio` the model must report that nothing arrived.
 Delivery is never inferred from the model's answer.
@@ -250,7 +250,9 @@ log for the audio as above.
 | Date | Client | Conditions | Delivered | Notes |
 |---|---|---|---|---|
 | 2026-12-18 | Claude Code 2.1.347 (`claude -p`, HTTP) | direct, direct + structuredContent, control | no, no, n/a | The client saves MCP audio as a file in `tool-results/` and tells the model the path; the model hears nothing and abstained in all three runs (as the prompt asks) |
-| 2026-12-18 | Codex | all | skipped | not installed on the test Mac |
+| 2026-12-18 | Codex | all | skipped | not run yet; the ChatGPT app contains the CLI |
+| 2026-12-19 | Antigravity in Gemini for Mac 1.159 (gemini-4-neon-high, HTTP), by hand with Cubase | `preview_audio` with `media: true`, `mixed` and `content_only` | no, no | The session log holds only the text; the model said that no audio block came |
+| 2026-12-19 | the same | the client's `read_file` on the render's `file` | **yes** | The session log holds the WAV as a media item of that step. 8 of 8 random tone pairs (up or down) named correctly, 1 in 256 by guessing; the notes were removed from the project before, and no other tool was called. One clip, no missing-audio control |
 
 
 

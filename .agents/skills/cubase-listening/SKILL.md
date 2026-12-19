@@ -18,7 +18,9 @@ Only an **audio content block** that reached you counts. Each of these is *not* 
 - a text summary;
 - your own description of a clip.
 
-If no audio block arrived, say so, and work from measurements only. Then name what remains unheard.
+If no audio block arrived, try the file once: `file` is a WAV on this computer, and some clients hand audio to the
+model when you open it with their own tool for reading files. That counts only if the audio itself arrives, not text about it or bytes a script reads. If nothing arrives that way either, say so, work from
+measurements only, and name what remains unheard.
 
 ## Setup
 
@@ -33,7 +35,8 @@ If no audio block arrived, say so, and work from measurements only. Then name wh
    - Check that an audio block arrived. If your client keeps only structured content, add
      `result_mode: "content_only"`.
    - In Code Mode, take the block with `result.content.find(b => b.type === 'audio')` and pass it to `audio(...)`.
-     If there is none, report the missing block. Never infer from your own answer that the audio was delivered.
+     If there is none, try the file as above, or report the missing block. Never infer from your own
+     answer that the audio was delivered.
 
 ## The Cubase edition
 

@@ -95,7 +95,8 @@ Gemini chat usually cannot (see below).
 2. Open Gemini and click **Antigravity** at the top right. The first time it shows an introduction and asks two
    questions about data and newsletters; both boxes may stay empty.
 3. Ask there, not in the Gemini chat. Before a tool runs, Antigravity asks **Allow using this MCP tool?** Choose an
-   answer and click **Submit**. If a notice at the bottom right covers that button, dismiss the notice first.
+   answer and click **Submit**; *always allow in this conversation* covers one tool, not all, so the first task in a
+   chat asks often. If a notice at the bottom right covers that button, dismiss the notice first.
 
 **The normal Gemini chat:** Customize > Connectors > **Custom** accepts only `https://` addresses on the internet for
 most accounts, so it cannot reach Cubase. Google has built a tab **Local MCP** into that window, but does not show it
@@ -181,8 +182,13 @@ links. With `--uninstall` in addition it removes the entries and links, and an i
 ## Can the assistant hear the music?
 
 That depends on the client, not on Cubase MCP. The server sends a render as audio when the assistant asks for it
-(`preview_audio`), but a client may not pass it on to the model. Claude Code 2.1 does not: it saves the audio as a
-file. The other clients have not been tested ([how to test yours](evaluation.md#audio-delivery-issue-72)).
+(`preview_audio`), but a client may not pass it on to the model.
+
+| Assistant | Does it hear a render? |
+|---|---|
+| Gemini for Mac (Antigravity) | **Yes**, by opening the rendered file: in a blind test it named 8 of 8 tone pairs correctly. The audio sent by the server does not reach it. If it only measures, ask it to *"open the rendered file and listen"* |
+| Claude Code 2.1 | No: it saves the audio as a file, and the model does not hear it |
+| Others | Not tested ([how to test yours](evaluation.md#audio-delivery-issue-72)) |
 
 Without audio the assistant still measures loudness, frequency bands, stereo image and timing (`analyze_audio` and
 others) and can see spectrograms. The skills tell it to say so then, instead of claiming that it listened.
@@ -206,6 +212,7 @@ More: [Troubleshooting](../README.md#troubleshooting) in the README.
 
 Installing from the public plugin repository, in December 2026: Claude Code 2.1 (also connected to a running Cubase),
 the Codex CLI 0.179 from the ChatGPT app, and Antigravity 1.5 in Gemini for Mac 1.159, which loaded all tools from a
-running Cubase and answered a question about its status. Updating and removing were tested with the same Claude Code and Codex, removing also with Antigravity.
-Not tested: Gemini CLI, Claude Desktop's plugin settings and Gemini's Local MCP tab; these follow the documentation or
+running Cubase. There, asked for a second voice to a melody, Gemini picked the fitting skill by itself, added a
+track with a cello, wrote the notes, listened and set the level. Updating and removing were tested with the same Claude Code and Codex,
+removing also with Antigravity. Not tested: Gemini CLI, Claude Desktop's plugin settings and Gemini's Local MCP tab; these follow the documentation or
 the app's own texts.
