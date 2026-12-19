@@ -11,15 +11,16 @@ run inside Cubase.
 
 ## Installing
 
-Copy or symlink the skill folders you want into the folder your agent client loads Agent Skills from; the standard
-leaves that place to the client. For example, from a checkout:
+With the plugin, with `install.sh --skills`, or over MCP from the running server: README,
+[Agent Skills](../README.md#agent-skills). For a client with a skills folder of its own, copy or link the folders
+there, for example from the installed extension:
 
 ```bash
-for d in .agents/skills/*/; do ln -s "$PWD/$d" /path/your/client/loads/skills/from/; done
+for d in ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills/*/; do ln -s "$d" /path/your/client/loads/skills/from/; done
 ```
 
-Start with `cubase-listening`: the other skills rely on its rules. Its smoke test is in its `SKILL.md`. The agent also
-needs cubase-mcp connected as an MCP server (README, Connect a client).
+(`/Library/Audio/…` after the `.pkg`.) Take `cubase-listening` with any other skill: they rely on its rules. The agent
+also needs cubase-mcp connected as an MCP server (README, Connect a client).
 
 ### The listening helper
 

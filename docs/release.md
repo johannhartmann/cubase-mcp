@@ -37,6 +37,16 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
    git push origin main vx.y.z
    ```
 
+7. When the release is out, fill the plugin repository
+   ([cubase-mcp-plugin](https://github.com/johannhartmann/cubase-mcp-plugin)) from the same commit:
+
+   ```bash
+   scripts/publish_plugin.sh
+   ```
+
+   It builds the package, shows what changes there, and pushes one commit and the tag `vx.y.z`. It runs with your own
+   GitHub login; the workflow cannot do it, because its token reaches only this repository.
+
 The workflow checks that the tag matches the version and that the changelog has the section (a mismatch stops it
 before anything is published), builds, runs the tests (`scripts/ci_tests.sh`), packages
 (`scripts/package_release.sh`), checks the files (`scripts/verify_release.sh`: checksums, zip contents, signatures,
@@ -64,6 +74,7 @@ signed build).
 | `CubaseMCP-macos-arm64.zip` | `package_release.sh` | `install.sh`, manual installs |
 | `install.sh` | copy of `packaging/install.sh` | `curl … | bash` (always the latest release) |
 | `cubase-mcp.mcpb` | `packaging/mcpb/manifest.json.in` + bridge | Claude Desktop and other MCPB clients |
+| `cubase-mcp-plugin.zip` | `build_plugin.py` from `.agents/skills` and `packaging/plugin` | the plugin repository has the same files (`publish_plugin.sh`) |
 | `server.json` | `packaging/server.json.in` + the `.mcpb` checksum | MCP Registry |
 | `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`. A distribution package (`productbuild`) of two components: `core` (extension, bridge, license texts; required) and `companion` (the menu bar app; selected by default, can be deselected under Customize). Each runs its own copy of `postinstall` (`packaging/pkg-scripts`) for its part: per-user copies of the installing user go to the Trash |
 | `SHA256SUMS` | | `install.sh` verifies the zip against it |

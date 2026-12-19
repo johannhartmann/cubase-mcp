@@ -37,6 +37,21 @@ set(vst3sdk_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3sdk)
 add_subdirectory(${vst3sdk_SOURCE_DIR} ${PROJECT_BINARY_DIR}/vst3sdk)
 smtg_enable_vst3_sdk()
 
+# The Agent Skills (.agents/skills), compiled in: extension and bridge serve them over MCP (source/skills.cpp)
+set(CUBASE_MCP_GENERATED ${CMAKE_BINARY_DIR}/generated)
+file(GLOB_RECURSE CUBASE_MCP_SKILL_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*.md
+     ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*.py)
+add_custom_command(OUTPUT ${CUBASE_MCP_GENERATED}/skills_data.h
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills -DOUT=${CUBASE_MCP_GENERATED}/skills_data.h
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/skills.cmake
+    DEPENDS ${CUBASE_MCP_SKILL_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/skills.cmake
+    COMMENT "cubase-mcp skills")
+add_custom_target(cubase-mcp-skills-data DEPENDS ${CUBASE_MCP_GENERATED}/skills_data.h)
+add_library(cubase-mcp-skills STATIC source/skills.cpp)
+add_dependencies(cubase-mcp-skills cubase-mcp-skills-data)
+target_include_directories(cubase-mcp-skills PRIVATE third_party ${CUBASE_MCP_GENERATED})
+set_target_properties(cubase-mcp-skills PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
+
 # The extension that Cubase loads (CubaseMCP.vst3)
 smtg_add_vst3plugin(CubaseMCP
     source/plugin.cpp
@@ -56,7 +71,7 @@ smtg_add_vst3plugin(CubaseMCP
     ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
 )
 target_include_directories(CubaseMCP PRIVATE third_party)
-target_link_libraries(CubaseMCP PRIVATE sdk sqlite3 objc "-framework CoreFoundation")
+target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation")
 smtg_target_set_bundle(CubaseMCP
     BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
     COMPANY_NAME "cubase-mcp"
@@ -72,7 +87,6 @@ set_target_properties(CubaseMCP PROPERTIES
 )
 target_compile_definitions(CubaseMCP PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 # the source identity the verified status is checked against (issue #43); rewritten only when the sources change
-set(CUBASE_MCP_GENERATED ${CMAKE_BINARY_DIR}/generated)
 add_custom_target(cubase-mcp-source-hash ALL
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/source -DOUT=${CUBASE_MCP_GENERATED}/source_hash.h
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_hash.cmake
@@ -84,6 +98,7 @@ target_include_directories(CubaseMCP PRIVATE ${CUBASE_MCP_GENERATED})
 # stdio bridge for MCP clients that only start local servers as processes (Claude Desktop, .mcpb)
 add_executable(cubase-mcp-stdio source/stdio_bridge.cpp)
 target_include_directories(cubase-mcp-stdio PRIVATE third_party)
+target_link_libraries(cubase-mcp-stdio PRIVATE cubase-mcp-skills)
 target_compile_definitions(cubase-mcp-stdio PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 set_target_properties(cubase-mcp-stdio PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin/Release)
 
@@ -103,7 +118,7 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     )
     target_include_directories(cubase-mcp-testhost PRIVATE source third_party ${CUBASE_MCP_GENERATED})
     add_dependencies(cubase-mcp-testhost cubase-mcp-source-hash)
-    target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces sqlite3 objc "-framework CoreFoundation")
+    target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces cubase-mcp-skills sqlite3 objc "-framework CoreFoundation")
     target_compile_definitions(cubase-mcp-testhost PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 
     # Code-fingerprint resolver against simulated Cubase updates (shifted vtables, changed code)

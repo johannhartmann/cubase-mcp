@@ -35,13 +35,13 @@ check() { # check "label" command...  (the command's output is shown when it fai
 }
 
 echo "Verifying $DIST for version $VERSION"
-for f in CubaseMCP-macos-arm64.zip cubase-mcp.mcpb install.sh server.json SHA256SUMS; do
+for f in CubaseMCP-macos-arm64.zip cubase-mcp.mcpb cubase-mcp-plugin.zip install.sh server.json SHA256SUMS; do
     check "$f present" test -s "$DIST/$f"
 done
 [ "$FAILS" = 0 ] || exit 1
 
 (cd "$DIST" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) && ok "SHA256SUMS match" || fail "SHA256SUMS match"
-for f in CubaseMCP-macos-arm64.zip cubase-mcp.mcpb install.sh; do
+for f in CubaseMCP-macos-arm64.zip cubase-mcp.mcpb cubase-mcp-plugin.zip install.sh; do
     check "SHA256SUMS lists $f" grep -q " $f\$" "$DIST/SHA256SUMS"
 done
 check "install.sh is valid bash" bash -n "$DIST/install.sh"
@@ -100,6 +100,16 @@ if [ -d "$APP" ]; then
 else
     echo "note: no companion app in the zip"
 fi
+
+# the plugin package: complete, this version, and the same skills as in the extension (install.sh --skills)
+mkdir "$WORK/plugin"
+unzip -q "$DIST/cubase-mcp-plugin.zip" -d "$WORK/plugin"
+for f in plugin.json mcp.json mcp_config.json .mcp.json .claude-plugin/plugin.json .claude-plugin/marketplace.json \
+    .agents/plugins/marketplace.json gemini-extension.json README.md LICENSE NOTICE; do
+    check "plugin: $f" test -s "$WORK/plugin/$f"
+done
+check "plugin version $VERSION" grep -q "\"version\": \"$VERSION\"" "$WORK/plugin/plugin.json"
+check "plugin: has the skills, the same as the extension" bash -c "test -s '$WORK/plugin/skills/cubase-listening/SKILL.md' && diff -r '$WORK/plugin/skills' '$VST3/Contents/Resources/skills'"
 
 # .mcpb
 mkdir "$WORK/mcpb"

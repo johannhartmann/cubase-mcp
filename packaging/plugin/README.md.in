@@ -1,0 +1,36 @@
+# Cubase MCP plugin
+
+Lets an AI assistant work in the project that is open in **Cubase 16** (macOS, Apple silicon): the Cubase MCP server
+and @SKILL_COUNT@ [Agent Skills](https://agentskills.io) for arranging, mixing by ear, writing melodies and lyrics, sound
+choice and more, in one package for several assistants.
+
+**Install Cubase MCP itself first** (the extension that runs inside Cubase):
+[github.com/johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp#quick-start). This plugin only
+connects your assistant to it, at `http://127.0.0.1:7720/mcp` on your own Mac. Without Cubase running there are skills
+but no tools.
+
+| Assistant | Install |
+|---|---|
+| Claude Code | `claude plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`claude plugin install cubase-mcp@cubase-mcp` |
+| Codex, ChatGPT desktop app | `codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` |
+| Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
+| Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
+
+**Gemini for Mac** takes the server and the skills separately:
+[how](https://github.com/johannhartmann/cubase-mcp#connect-a-client).
+
+If you added the server to the assistant by hand before, remove that entry (or keep it and leave the plugin's server
+off): otherwise the assistant may list the same tools twice.
+
+## What is in it
+
+@SKILL_TABLE@
+
+The skills are unchanged copies from the main repository. `plugin.json` and `mcp.json` follow the
+[Agent Plugins](https://agent-plugins.org) format; `.claude-plugin/`, `.mcp.json`, `mcp_config.json` and `gemini-extension.json` say the
+same for clients with a format of their own.
+
+This repository is generated (version @VERSION@). Issues and changes belong in
+[johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp). License: Apache-2.0.
+
+Cubase is a trademark of Steinberg Media Technologies GmbH. This project is not affiliated with Steinberg.

@@ -22,11 +22,11 @@ If no audio block arrived, say so, and work from measurements only. Then name wh
 
 ## Setup
 
-1. Add Cubase MCP to your agent client, using the stdio bridge or `http://127.0.0.1:7720/mcp` as the README
-   describes.
-2. These skills follow the Agent Skills standard (agentskills.io): each is a folder with this `SKILL.md`. Put
-   `cubase-listening/` and the skills you want wherever your client loads Agent Skills from. The helper
-   `scripts/listen.py` needs only Python 3 and its standard library: no packages, models or downloads.
+1. Check that the Cubase MCP tools are there: call `cubase_status`. Without them, Cubase is not running, the
+   extension is off, or the client is not connected to `http://127.0.0.1:7720/mcp`. Say which, and stop.
+2. A tool or argument that a Cubase skill names is missing: the skills and the extension are of different versions.
+   Tell the musician to update both, and do not work around it. The helper `scripts/listen.py` needs only Python 3
+   and its standard library: no packages, models or downloads.
 3. Smoke test (issue #72):
    - Render two bars with `export_mix`.
    - Call `preview_audio` with `kind: "audio"`, `media: true` and the render's `revision`.

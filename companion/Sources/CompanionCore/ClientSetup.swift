@@ -26,6 +26,35 @@ public enum ClientSetup {
             (key.map { " --header \"X-Cubase-MCP-Key: \($0)\"" } ?? "")
     }
 
+    /** assistants that take the plugin (the connection and the Agent Skills in one step) */
+    public enum PluginClient: String, CaseIterable, Identifiable {
+        case claudeCode = "Claude Code", codex = "Codex and ChatGPT", antigravity = "Antigravity", geminiCLI = "Gemini CLI", geminiMac = "Gemini for Mac"
+        public var id: String { rawValue }
+    }
+
+    /** the same commands as in the README (Connect a client) */
+    public static func pluginCommands(_ client: PluginClient) -> String? {
+        let repo = "johannhartmann/cubase-mcp-plugin", url = "https://github.com/\(repo)", plugin = "\(serverName)@\(serverName)"
+        switch client {
+        case .claudeCode: return "claude plugin marketplace add \(repo) && claude plugin install \(plugin)"
+        case .codex: return "codex plugin marketplace add \(repo) && codex plugin add \(plugin)"
+        case .antigravity: return "agy plugin install \(url)"
+        case .geminiCLI: return "gemini extensions install \(url)"
+        case .geminiMac: return nil // takes servers, not plugins
+        }
+    }
+
+    /** the connection alone, for someone who does not want the plugin, or with another port than the plugin's */
+    public static func serverCommand(_ client: PluginClient, port: Int) -> String {
+        switch client {
+        case .claudeCode: return claudeCodeCommand(port: port)
+        case .codex: return "codex mcp add \(serverName) --url \(httpURL(port: port))"
+        case .antigravity: return "agy mcp add --type http \(serverName) \(httpURL(port: port))"
+        case .geminiMac: return "/Applications/Gemini.app/Contents/Helpers/agy mcp add --type http \(serverName) \(httpURL(port: port))"
+        case .geminiCLI: return "gemini mcp add --transport http --scope user \(serverName) \(httpURL(port: port))"
+        }
+    }
+
     public static func httpEntry(port: Int, key: String? = nil) -> JSON {
         var e: JSON = ["type": "http", "url": httpURL(port: port)]
         if let key { e["headers"] = ["X-Cubase-MCP-Key": key] }

@@ -170,8 +170,10 @@ mkdir -p "$H3/.Trash"
 HOME="$H3" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" >/dev/null 2>&1
 mkdir -p "$H3/Library/Audio/Plug-Ins/VST3/FlowMCPBridge.vst3"
 echo '{}' >"$H3/Library/Application Support/cubase-mcp/access.json"
+HOME="$H3" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" --skills >/dev/null 2>&1
 SYS="$T/sysroot"
-mkdir -p "$SYS/Library/Application Support/cubase-mcp/bin"
+mkdir -p "$SYS/Library/Application Support/cubase-mcp/bin" "$SYS/Library/Audio/Plug-Ins/VST3"
+ditto "$T/rel/CubaseMCP.vst3" "$SYS/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
 cp "$T/rel/cubase-mcp-stdio" "$SYS/Library/Application Support/cubase-mcp/bin/"
 CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE >"$T/out" 2>&1
 check "pkg postinstall (core) succeeds" test $? -eq 0
@@ -185,6 +187,7 @@ if [ -d "$T/rel/Cubase MCP.app" ]; then
     check "... the per-user companion is in the Trash" bash -c "test ! -e '$H3/Applications/Cubase MCP.app' && test -d '$H3/.Trash/Cubase MCP.app'"
 fi
 check "... the per-user bridge path links to the installed bridge and runs" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && test \"\$('$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' --version)\" = '$VERSION'"
+check "... links to the skills lead to the installed extension" bash -c "readlink '$H3/.agents/skills/cubase-listening' | grep -q '^$SYS/' && test -s '$H3/.agents/skills/cubase-listening/SKILL.md'"
 check "... settings are kept" test -f "$H3/Library/Application Support/cubase-mcp/access.json"
 { CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE; CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGAPP; } >"$T/out" 2>&1
 check "pkg postinstall a second time (reinstall) changes nothing and succeeds" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && ! grep -q 'moved' '$T/out'"
@@ -238,7 +241,49 @@ CINSTALL --uninstall --connect claude-code --connect codex >"$T/out" 2>&1
 check "--uninstall --connect claude-code removes the entry too" bash -c "test $? -eq 0 && grep -qx 'mcp remove --scope user cubase-mcp' '$CLAUDE_LOG' && test ! -e '$CLAUDE_STATE' && grep -qx 'codex mcp remove cubase-mcp' '$CLAUDE_LOG' && ! grep -q cubase-mcp '$CODEXCFG'"
 CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" >/dev/null 2>&1 # installed again for the uninstall check below
 
+# --connect antigravity,gemini-cli: the same, through their commands
+for c in agy gemini; do
+    cat >"$FAKE/$c" <<'FAKEEOF'
+#!/bin/sh
+n="$(basename "$0")"
+echo "$n $*" >>"$CLAUDE_LOG"
+cfg="$HOME/.gemini/settings.json"; [ "$n" = agy ] && cfg="$HOME/.gemini/config/mcp_config.json"
+case "$1 $2" in
+    "mcp add") mkdir -p "$(dirname "$cfg")" && echo '{"mcpServers": {"cubase-mcp": {}}}' >"$cfg" ;;
+    "mcp remove") echo '{}' >"$cfg" ;;
+    *) exit 2 ;;
+esac
+FAKEEOF
+    chmod 755 "$FAKE/$c"
+done
+CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect antigravity,gemini-cli >"$T/out" 2>&1
+check "--connect antigravity,gemini-cli uses agy mcp add and gemini mcp add" bash -c "test $? -eq 0 && grep -qx 'agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -qx 'gemini mcp add --transport http --scope user cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG'"
+CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect antigravity,gemini-cli >"$T/out" 2>&1
+check "... again leaves both entries alone" bash -c "test $? -eq 0 && test \$(grep -c '^[a-z]* mcp add.*http cubase-mcp\|^gemini mcp add' '$CLAUDE_LOG') -eq 2 && test \$(grep -c 'left as it is' '$T/out') -eq 2"
+
+# --skills: links into the installed extension, never over a skill that is not ours
+SK="$H/.agents/skills"
+N="$(ls "$T/rel/CubaseMCP.vst3/Contents/Resources/skills" | wc -l | tr -d ' ')"
+links() { local l n=0; for l in "$1"/*; do [ -L "$l" ] && [ -s "$l/SKILL.md" ] && n=$((n + 1)); done; echo "$n"; }
+rm -rf "$H/.claude"
+check "no skill was linked without --skills" test ! -e "$SK"
+mkdir -p "$SK/cubase-topline" "$SK/other" && echo mine >"$SK/cubase-topline/SKILL.md"
+INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --skills >"$T/out" 2>&1
+check "--skills links the skills, except one that is the user's own" bash -c "test $? -eq 0 && test $(links "$SK") -eq $((N - 1)) && grep -qx mine '$SK/cubase-topline/SKILL.md' && grep -q 'left as it is' '$T/out'"
+check "... and no ~/.claude is made" test ! -e "$H/.claude"
+mkdir -p "$H/.claude"
+INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --skills >"$T/out" 2>&1
+check "--skills with a ~/.claude: there too" test "$(links "$H/.claude/skills")" = "$N"
+ln -s "$VST3/Contents/Resources/skills/gone" "$SK/gone"; rm "$SK/cubase-listening"
+INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" >"$T/out" 2>&1
+check "an update without --skills keeps the links complete and removes stale ones" bash -c "test ! -L '$SK/gone' && test -L '$SK/cubase-listening'"
+mkdir -p "$(dirname "$CUBASE_MCP_SYSTEM_VST3")" && cp -R "$VST3" "$CUBASE_MCP_SYSTEM_VST3"
+INSTALL --skills >"$T/out" 2>&1
+check "--skills with the .pkg installed: links lead to that copy, nothing is installed" bash -c "grep -q 'nothing to install' '$T/out' && readlink '$SK/cubase-listening' | grep -q '^$T/system/'"
+rm -rf "$CUBASE_MCP_SYSTEM_VST3"
+
 check "uninstall" INSTALL --uninstall
+check "... removes the links and leaves the user's own skills" bash -c "test ! -L '$SK/cubase-listening' && test ! -L '$H/.claude/skills/cubase-topline' && grep -qx mine '$SK/cubase-topline/SKILL.md' && test -d '$SK/other'"
 check "nothing left in place (extension, bridge, companion, kept version, licenses)" bash -c "test ! -e '$VST3' && test ! -e '$BRIDGE' && test ! -e '$APP' && test ! -e '$PREV/CubaseMCP.vst3' && test ! -e '$PREV/Cubase MCP.app' && test ! -e '$LIC'"
 
 # verify_release.sh rejects release files with a license text removed or emptied (#45)
@@ -251,7 +296,7 @@ negative() { # negative NAME "what to do in the unpacked zip" [mcpb]
         ditto -x -k "$d/CubaseMCP-macos-arm64.zip" "$d/x" && (cd "$d/x" && eval "$2") && rm "$d/CubaseMCP-macos-arm64.zip" &&
             (cd "$d/x" && ditto -c -k --norsrc --noextattr --noqtn . "$d/CubaseMCP-macos-arm64.zip")
     fi
-    (cd "$d" && shasum -a 256 CubaseMCP-macos-arm64.zip cubase-mcp.mcpb install.sh >SHA256SUMS)
+    (cd "$d" && shasum -a 256 CubaseMCP-macos-arm64.zip cubase-mcp.mcpb cubase-mcp-plugin.zip install.sh >SHA256SUMS)
     bash "$ROOT/scripts/verify_release.sh" "$d" >"$T/out" 2>&1
 }
 check "verify_release.sh passes the release files as built" bash "$ROOT/scripts/verify_release.sh" "$DIST"

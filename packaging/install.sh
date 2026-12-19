@@ -15,10 +15,15 @@
 #   --uninstall        remove what this script installs
 #   --rollback         go back to the version this script replaced last (again: forward); Cubase must be closed
 #   --connect CLIENT   also add the server to that client for this user, with the client's own command:
-#                      claude-code (claude mcp add --scope user --transport http), codex (codex mcp add --url).
+#                      claude-code (claude mcp add --scope user --transport http), codex (codex mcp add --url),
+#                      antigravity (agy mcp add --type http; Gemini for Mac reads the same file), gemini-cli (gemini mcp add --transport http --scope user).
 #                      Several: --connect claude-code,codex or the option twice. An existing entry named cubase-mcp is
 #                      left as it is. With --uninstall: remove those entries. With the .pkg installed for all users:
 #                      only connect, install nothing
+#   --skills           also link the Agent Skills into ~/.agents/skills (Codex, Antigravity, Gemini CLI and others) and,
+#                      if there is a ~/.claude, into ~/.claude/skills. The links lead into the installed extension, so
+#                      updates change the skills too. A skill of the same name that is not ours is left alone.
+#                      --uninstall removes the links. Not together with the Cubase MCP plugin, which has the same skills
 # The version it replaces (extension, bridge and companion with its MCP bundle) is kept in
 # ~/Library/Application Support/cubase-mcp/previous for --rollback. While Cubase runs, nothing is replaced: quit Cubase
 # first. The optional menu bar companion goes to ~/Applications; the license texts to
@@ -42,6 +47,8 @@ VERSION=""
 FROM=""
 UNINSTALL=0
 CONNECT=""
+SKILLS=0
+CLIENTS="claude-code, codex, antigravity, gemini-cli"
 PORT="${CUBASE_MCP_PORT:-7720}"
 URL="http://127.0.0.1:$PORT/mcp"
 
@@ -57,15 +64,16 @@ while [ $# -gt 0 ]; do
         --connect)
             for c in $(printf '%s' "${2:-}" | tr ',' ' '); do
                 case "$c" in
-                    claude-code|codex) CONNECT="$CONNECT $c" ;;
-                    *) die "--connect: '$c' is not supported; supported: claude-code, codex. Other clients: add the server URL $URL in the client (see the README, Connect a client). Nothing was changed." ;;
+                    claude-code|codex|antigravity|gemini-cli) CONNECT="$CONNECT $c" ;;
+                    *) die "--connect: '$c' is not supported; supported: $CLIENTS. Other clients: add the server URL $URL in the client (see the README, Connect a client). Nothing was changed." ;;
                 esac
             done
-            [ -n "${2:-}" ] || die "--connect needs a client: claude-code, codex"
+            [ -n "${2:-}" ] || die "--connect needs a client: $CLIENTS"
             shift 2 ;;
+        --skills) SKILLS=1; shift ;;
         -h|--help)
             say "Installs Cubase MCP for the current user (no admin rights)."
-            say "options: --version vX.Y.Z | --from CubaseMCP-macos-arm64.zip | --rollback | --uninstall | --connect claude-code,codex"
+            say "options: --version vX.Y.Z | --from CubaseMCP-macos-arm64.zip | --rollback | --uninstall | --connect claude-code,codex,antigravity,gemini-cli | --skills"
             exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
@@ -98,24 +106,32 @@ cubase_running() {
 
 find_cli() { # a client's CLI: on PATH, or where its installers put it
     local c
-    for c in "$(command -v "$1" 2>/dev/null)" "$HOME/.local/bin/$1" "$HOME/.claude/local/$1" "/opt/homebrew/bin/$1" "/usr/local/bin/$1"; do
+    for c in "$(command -v "$1" 2>/dev/null)" "$HOME/.local/bin/$1" "$HOME/.claude/local/$1" "/opt/homebrew/bin/$1" "/usr/local/bin/$1" \
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/$1" \
+        "/Applications/Gemini.app/Contents/Helpers/$1"; do
         [ -n "$c" ] && [ -x "$c" ] && { printf '%s' "$c"; return 0; }
     done
     return 1
 }
 
-client_label() { case "$1" in claude-code) echo "Claude Code" ;; codex) echo "Codex" ;; esac; }
-client_cli() { case "$1" in claude-code) echo claude ;; codex) echo codex ;; esac; }
+client_label() {
+    case "$1" in claude-code) echo "Claude Code" ;; codex) echo "Codex" ;; antigravity) echo "Antigravity and Gemini for Mac" ;; gemini-cli) echo "Gemini CLI" ;; esac
+}
+client_cli() { case "$1" in claude-code) echo claude ;; codex) echo codex ;; antigravity) echo agy ;; gemini-cli) echo gemini ;; esac; }
 add_command() { # what the user would type
     case "$1" in
         claude-code) echo "claude mcp add --scope user --transport http cubase-mcp $URL" ;;
         codex) echo "codex mcp add cubase-mcp --url $URL" ;;
+        antigravity) echo "agy mcp add --type http cubase-mcp $URL" ;;
+        gemini-cli) echo "gemini mcp add --transport http --scope user cubase-mcp $URL" ;;
     esac
 }
 has_entry() { # $1 client, $2 its CLI
     case "$1" in
         claude-code) "$2" mcp get cubase-mcp >/dev/null 2>&1 ;;
         codex) grep -Eq '^[[:space:]]*\[mcp_servers\.("cubase-mcp"|cubase-mcp)\]' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null ;;
+        antigravity) grep -Eq '"cubase-mcp"[[:space:]]*:' "$HOME/.gemini/config/mcp_config.json" 2>/dev/null ;;
+        gemini-cli) grep -Eq '"cubase-mcp"[[:space:]]*:' "$HOME/.gemini/settings.json" 2>/dev/null ;;
     esac
 }
 
@@ -136,6 +152,8 @@ connect_client() { # through the client's own command; no configuration file is 
     case "$1" in
         claude-code) "$cli" mcp add --scope user --transport http cubase-mcp "$URL" >/dev/null 2>&1 || ok=0 ;;
         codex) "$cli" mcp add cubase-mcp --url "$URL" >/dev/null 2>&1 || ok=0 ;;
+        antigravity) "$cli" mcp add --type http cubase-mcp "$URL" >/dev/null 2>&1 || ok=0 ;;
+        gemini-cli) "$cli" mcp add --transport http --scope user cubase-mcp "$URL" >/dev/null 2>&1 || ok=0 ;;
     esac
     if [ "$ok" = 1 ]; then
         say "Added Cubase MCP to $label for this user ($URL)."
@@ -152,7 +170,8 @@ disconnect_client() {
     has_entry "$1" "$cli" || return 0
     case "$1" in
         claude-code) "$cli" mcp remove --scope user cubase-mcp >/dev/null 2>&1 ;;
-        codex) "$cli" mcp remove cubase-mcp >/dev/null 2>&1 ;;
+        codex|antigravity) "$cli" mcp remove cubase-mcp >/dev/null 2>&1 ;;
+        gemini-cli) "$cli" mcp remove --scope user cubase-mcp >/dev/null 2>&1 ;;
     esac && say "Removed cubase-mcp from $label." || say "$label kept its cubase-mcp entry; remove it there."
 }
 
@@ -162,8 +181,44 @@ connect_all() {
     return $rc
 }
 
+# --skills: links into the installed extension's bundle. A link is ours when it leads into such a bundle.
+our_link() { [ -L "$1" ] && case "$(readlink "$1")" in */CubaseMCP.vst3/Contents/Resources/skills/*) return 0 ;; esac; return 1; }
+unlink_skills() { # $1 = stale: only those whose skill is gone
+    local l n=0
+    for l in "$HOME/.agents/skills"/* "$HOME/.claude/skills"/*; do
+        our_link "$l" || continue
+        if [ "${1:-}" = stale ] && [ -e "$l" ]; then continue; fi
+        rm "$l" && n=$((n + 1))
+    done
+    [ "$n" = 0 ] || [ "${1:-}" = stale ] || say "Removed the links to $n skills."
+}
+have_skill_links() {
+    local l
+    for l in "$HOME/.agents/skills"/* "$HOME/.claude/skills"/*; do our_link "$l" && return 0; done
+    return 1
+}
+link_skills() {
+    local src="$VST3_DIR/CubaseMCP.vst3/Contents/Resources/skills" dir s t n
+    [ -e "$SYSTEM_VST3" ] && src="$SYSTEM_VST3/Contents/Resources/skills"
+    [ -d "$src" ] || { say "The installed version has no Agent Skills to link."; unlink_skills stale; return 1; }
+    for dir in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+        [ "$dir" = "$HOME/.agents/skills" ] || [ -d "$HOME/.claude" ] || continue
+        mkdir -p "$dir"
+        n=0
+        for s in "$src"/*/; do
+            s="${s%/}"; t="$dir/$(basename "$s")"
+            if our_link "$t"; then rm "$t"
+            elif [ -e "$t" ] || [ -L "$t" ]; then say "$t is not from this installer; it is left as it is."; continue; fi
+            ln -s "$s" "$t" && n=$((n + 1))
+        done
+        say "Linked $n Agent Skills into $dir."
+    done
+    unlink_skills stale
+}
+
 if [ "$UNINSTALL" = 1 ]; then
     for c in $CONNECT; do disconnect_client "$c"; done
+    unlink_skills
     [ -e "$VST3_DIR/CubaseMCP.vst3" ] && trash "$VST3_DIR/CubaseMCP.vst3" && say "Moved CubaseMCP.vst3 to the Trash."
     [ -e "$BIN_DIR/cubase-mcp-stdio" ] && trash "$BIN_DIR/cubase-mcp-stdio" && say "Moved cubase-mcp-stdio to the Trash."
     if [ -e "$APP_DIR/Cubase MCP.app" ]; then
@@ -179,7 +234,7 @@ if [ "$UNINSTALL" = 1 ]; then
         say "  sudo pkgutil --forget io.github.johannhartmann.cubase-mcp"
     fi
     say "Your settings (access.json) and comparisons stay in $SUPPORT_DIR."
-    [ -n "$CONNECT" ] || say "Cubase MCP is uninstalled. Remove it from your MCP clients too (claude mcp remove cubase-mcp, codex mcp remove cubase-mcp, or this script with --uninstall --connect claude-code,codex)."
+    [ -n "$CONNECT" ] || say "Cubase MCP is uninstalled. Remove it from your MCP clients too (claude mcp remove cubase-mcp, codex mcp remove cubase-mcp, or this script with --uninstall --connect and the clients)."
     [ -z "$CONNECT" ] || say "Cubase MCP is uninstalled."
     cubase_running && say "Cubase is running: it unloads the extension at its next start."
     exit 0
@@ -260,14 +315,17 @@ if [ "$ROLLBACK" = 1 ]; then
     done
     rmdir "$SWAP"
     say "Rolled back from $FROM_V to $TO_V.$APP_NOTE --rollback again goes forward to $FROM_V."
+    have_skill_links && { link_skills || true; } # the other version's set
     exit 0
 fi
 
 cubase_running && die "Cubase is running: quit it first, then run the installer again (the extension is replaced only while Cubase is closed). Nothing was changed."
-if [ -e "$SYSTEM_VST3" ] && [ -n "$CONNECT" ]; then
+if [ -e "$SYSTEM_VST3" ] && [ -n "$CONNECT$([ "$SKILLS" = 0 ] || echo skills)" ]; then
     say "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer); nothing to install."
-    connect_all
-    exit $?
+    rc=0
+    connect_all || rc=1
+    [ "$SKILLS" = 0 ] || link_skills || rc=1
+    exit $rc
 fi
 if [ -e "$SYSTEM_VST3" ]; then
     die "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer). Update it with the .pkg, or remove that copy first (it needs an administrator); two copies would load the same extension twice. Nothing was changed."
@@ -368,7 +426,11 @@ Next steps
        claude mcp add --scope user --transport http cubase-mcp $URL
      Codex:
        codex mcp add cubase-mcp --url $URL
-     (or run this installer with --connect claude-code,codex)
+     (or run this installer with --connect claude-code,codex,antigravity,gemini-cli)
+
+     The plugin for these assistants connects them and adds the Agent Skills in one step:
+       https://github.com/johannhartmann/cubase-mcp-plugin
+     (or only the skills: this installer with --skills)
 
      Claude Desktop: install cubase-mcp.mcpb from the release page (double-click), or add to
      ~/Library/Application Support/Claude/claude_desktop_config.json:
@@ -379,6 +441,7 @@ Next steps
 Uninstall: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | bash -s -- --uninstall
 EOF
 
-if [ -n "$CONNECT" ]; then
-    connect_all || exit 1
-fi
+RC=0
+if [ "$SKILLS" = 1 ] || have_skill_links; then say ""; link_skills || RC=1; fi
+connect_all || RC=1
+exit $RC

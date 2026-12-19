@@ -280,6 +280,7 @@ struct AccessPage: View {
 struct ConnectPage: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var uiNote = Box<String>("")
+    @StateObject private var client = Box<ClientSetup.PluginClient>(.claudeCode)
 
     var mcpb: URL? { Bundle.main.url(forResource: "cubase-mcp", withExtension: "mcpb") }
 
@@ -298,8 +299,14 @@ struct ConnectPage: View {
                     .help("Adds a 'cubase-mcp' server to claude_desktop_config.json and keeps everything else; a copy of the old file is kept next to it. Restart Claude Desktop afterwards.")
             }
             Group {
-                Text("Claude Code").bold()
-                CopyBox(text: ClientSetup.claudeCodeCommand(port: port), hint: "Paste into a terminal once.")
+                Picker("Assistant", selection: $client.v) {
+                    ForEach(ClientSetup.PluginClient.allCases) { Text($0.rawValue).tag($0) }
+                }
+                let plugin = port == MCPClient.defaultPort ? ClientSetup.pluginCommands(client.v) : nil // the plugin's address is fixed
+                if let plugin {
+                    CopyBox(text: plugin, hint: "The plugin: the connection and the Agent Skills. Paste into a terminal once.")
+                }
+                CopyBox(text: ClientSetup.serverCommand(client.v, port: port), hint: plugin != nil ? "Or the connection alone, without skills" : "Paste into a terminal once.")
             }
             Group {
                 Text("Other clients").bold()

@@ -37,6 +37,7 @@ the same ones Cubase's editors make and show up in the UI at once; each result s
 | `source/introspect.cpp` | Calls into Cubase objects with a crash guard (`runGuarded`), the Cubase command manager (`run_command`) and the debug tool `debug_inspect`. |
 | `source/events.cpp` | The event journal ([events.md](events.md)): the last 2000 events with cursors, filters per type and client, waiting for the next event, what each client has not seen yet (`since_your_last_call`), and the event types with their schemas for `events/list`. |
 | `source/watch.cpp` | Plug-in only: registers as a dependent of the active project's root through Cubase's `UpdateHandler` (`IHostClasses`), and a watcher thread that turns its change notifications into `project.edited` by the user (by comparing the project with the state after the last tool call), notices another project, and reads the selection while a client listens. |
+| `source/skills.cpp`, `cmake/skills.cmake` | The Agent Skills over MCP (Skills extension, SEP-2640): the files of `.agents/skills` are compiled in with their SHA-256 and answered as `skills/list`, `skills/get` and resources `skill://…`. Extension and bridge share it, so a client started before Cubase has the skills too |
 | `source/stdio_bridge.cpp` | `cubase-mcp-stdio`, a separate program for clients that only start local servers as processes (Claude Desktop, `.mcpb`). It reads JSON-RPC lines from stdin, POSTs each on its own thread (with the 2026-07-28 headers or the negotiated version) and writes the JSON answer or the SSE events to stdout. `notifications/cancelled` for a 2026-07-28 request closes its HTTP stream; for the handshake era it is forwarded. While nothing listens on the port it answers `initialize` itself with an empty tool list and sends `notifications/tools/list_changed` once the extension is reachable. |
 | `source/audio_analysis.cpp` | Analysis of rendered files without Cubase: loudness (BS.1770 / EBU R128), true peak, spectrum, stereo image, timeline, A/B and reference comparison, masking per band, onsets for `quantize_audio`. |
 | `source/music_analysis.cpp` | Analysis of notes without Cubase: chords, keys and modulations, timing and groove (`analyze_harmony`, `analyze_timing`, `transfer_groove`). Every result says how sure it is. |
@@ -167,7 +168,7 @@ Cubase's internal times are seconds. The tools speak bars and beats:
 
 `cubase-mcp-testhost` runs the same MCP server code with Cubase stubbed out. `tests/protocol_test.py` checks the
 transport, the JSON-RPC handling, the tool list and the error paths against it, or against the real extension
-in Cubase. `tests/stdio_test.py` checks the stdio bridge in both protocol eras and with no server running;
+in Cubase. `tests/skills_test.py` checks the skills over MCP and the plugin package. `tests/stdio_test.py` checks the stdio bridge in both protocol eras and with no server running;
 `tests/access_test.py` the access modes, `tests/events_test.py` the events (both with their own test host and a
 temporary home folder), `tests/robustness_test.py` malformed and hostile input, `tests/audio_test.py` and `cubase-mcp-music-test` the analysis, `cubase-mcp-abi-test` the
 resolver ([CONTRIBUTING.md](../CONTRIBUTING.md) lists all suites).

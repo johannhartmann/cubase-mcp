@@ -135,7 +135,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --title "Cubase MCP ${{ steps.version.outputs.version }}" \
             --notes-file notes.md --verify-tag $prerelease \
-            dist/CubaseMCP-macos-arm64.zip dist/cubase-mcp.mcpb dist/install.sh dist/server.json dist/SHA256SUMS \
+            dist/CubaseMCP-macos-arm64.zip dist/cubase-mcp.mcpb dist/cubase-mcp-plugin.zip dist/install.sh dist/server.json dist/SHA256SUMS \
             $(ls dist/CubaseMCP-macos-arm64.pkg 2>/dev/null)
 
       - uses: actions/upload-artifact@v4

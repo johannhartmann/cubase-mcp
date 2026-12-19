@@ -9,6 +9,7 @@
 #include "host_bridge.h"
 #include "tools.h"
 #include "events.h"
+#include "skills.h"
 #include "version.h"
 
 #include "nlohmann/json.hpp"
@@ -167,6 +168,16 @@ static json toolResult (const Tools::Result& r)
 	return result;
 }
 
+/** tools, resources and the Skills extension; 'events' (Events extension) only in protocol 2026-07-28 */
+static json capabilities (bool events)
+{
+	json c = {{"tools", {{"listChanged", false}}}};
+	if (events)
+		c["extensions"][kEventsExt] = json::object ();
+	Skills::declare (c);
+	return c;
+}
+
 /** A stateless (2026-07-28) request: its version is in params._meta. Answers with an HTTP status: 200, or 404
  *  for an unknown method. Returns null for notifications. */
 static json handleModern (const json& msg, int& status)
@@ -189,7 +200,7 @@ static json handleModern (const json& msg, int& status)
 	};
 	if (method == "server/discover")
 		return complete ({{"supportedVersions", allVersions ()},
-		                  {"capabilities", {{"tools", {{"listChanged", false}}}, {"extensions", {{kEventsExt, json::object ()}}}}},
+		                  {"capabilities", capabilities (true)},
 		                  {"instructions", Tools::instructions ()},
 		                  {"ttlMs", kListTtlMs},
 		                  {"cacheScope", "public"}});
@@ -229,6 +240,8 @@ static json handleModern (const json& msg, int& status)
 			evs.push_back (Events::occurrence (e));
 		return complete ({{"events", evs}, {"cursor", b.cursor}, {"truncated", b.truncated}, {"hasMore", b.hasMore}, {"nextPollMs", 2000}});
 	}
+	if (json result, error; Skills::answer (method, params, true, result, error))
+		return error.is_null () ? complete (std::move (result)) : rpcErrorData (id, error);
 	status = 404;
 	return rpcError (id, -32601, "method not found: " + method);
 }
@@ -293,7 +306,7 @@ static json handleMessage (const json& msg)
 			Tools::setClient (clientLabel (client), tUserAgent);
 		}
 		return rpcResult (id, {{"protocolVersion", supportedVersion (asked) ? asked : kProtocolVersions[0]},
-		                       {"capabilities", {{"tools", {{"listChanged", false}}}}},
+		                       {"capabilities", capabilities (false)},
 		                       {"serverInfo", serverInfo ()},
 		                       {"instructions", Tools::instructions ()}});
 	}
@@ -311,6 +324,8 @@ static json handleMessage (const json& msg)
 			return rpcError (id, -32602, "unknown tool: " + name);
 		return rpcResult (id, toolResult (r));
 	}
+	if (json result, error; Skills::answer (method, params, false, result, error))
+		return error.is_null () ? rpcResult (id, std::move (result)) : rpcErrorData (id, error);
 	return rpcError (id, -32601, "method not found: " + method);
 }
 
@@ -872,6 +887,9 @@ static void serveConnection (int fd)
 			else if ((msg["method"] == "tools/call" || msg["method"] == "events/poll" || msg["method"] == "events/stream") &&
 			         msg["params"].is_object () && decoded (req.header ("mcp-name")) != msg["params"].value ("name", std::string ()))
 				why = "Mcp-Name header '" + req.header ("mcp-name") + "' does not match params.name";
+			else if (msg["method"] == "resources/read" && msg["params"].is_object () && msg["params"].contains ("uri") &&
+			         msg["params"]["uri"].is_string () && decoded (req.header ("mcp-name")) != msg["params"]["uri"].get<std::string> ())
+				why = "Mcp-Name header '" + req.header ("mcp-name") + "' does not match params.uri";
 			if (!why.empty ())
 				sendResponse (fd, 400, "application/json",
 				              rpcError (msg.is_object () && msg.contains ("id") ? msg["id"] : json (), kHeaderMismatch, why).dump (-1, ' ', false, json::error_handler_t::replace));

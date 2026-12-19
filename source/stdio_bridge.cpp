@@ -10,6 +10,8 @@
 //   cancelling); for handshake-era requests it is forwarded.
 // - When Cubase is not running the bridge answers initialize itself with an empty tool list, and announces
 //   notifications/tools/list_changed as soon as the extension is reachable.
+#include "skills.h"
+
 #include "nlohmann/json.hpp"
 
 #include <arpa/inet.h>
@@ -164,11 +166,13 @@ static void answerOffline (const json& msg, bool modern)
 			std::lock_guard<std::mutex> lock (gVersionMutex);
 			gNegotiated = v;
 		}
+		json capabilities = {{"tools", {{"listChanged", true}}}};
+		CubaseMcp::Skills::declare (capabilities);
 		emit ({{"jsonrpc", "2.0"},
 		       {"id", id},
 		       {"result",
 		        {{"protocolVersion", v},
-		         {"capabilities", {{"tools", {{"listChanged", true}}}}},
+		         {"capabilities", capabilities},
 		         {"serverInfo", {{"name", "cubase-mcp"}, {"title", "Cubase MCP"}, {"version", CUBASE_MCP_VERSION_STR}}},
 		         {"instructions", offlineText ()}}}});
 		watchForServer ();
@@ -184,6 +188,10 @@ static void answerOffline (const json& msg, bool modern)
 		emit ({{"jsonrpc", "2.0"},
 		       {"id", id},
 		       {"result", {{"content", {{{"type", "text"}, {"text", offlineText ()}}}}, {"isError", true}}}});
+	else if (json result, error; !modern && CubaseMcp::Skills::answer (method, params, false, result, error))
+		// the skills are in the bridge too: a client started before Cubase has them
+		emit (error.is_null () ? json ({{"jsonrpc", "2.0"}, {"id", id}, {"result", result}})
+		                       : json ({{"jsonrpc", "2.0"}, {"id", id}, {"error", error}}));
 	else
 		emit (rpcError (id, -32603, offlineText ()));
 }
@@ -295,6 +303,8 @@ static void forwardMessage (json msg)
 		headers += "MCP-Protocol-Version: " + headerValue (metaVersion) + "\r\nMcp-Method: " + headerValue (method) + "\r\n";
 		if ((method == "tools/call" || method == "events/poll" || method == "events/stream") && params.contains ("name") && params["name"].is_string ())
 			headers += "Mcp-Name: " + headerValue (params["name"].get<std::string> ()) + "\r\n";
+		else if (method == "resources/read" && params.contains ("uri") && params["uri"].is_string ())
+			headers += "Mcp-Name: " + headerValue (params["uri"].get<std::string> ()) + "\r\n";
 	}
 	else if (method != "initialize")
 	{

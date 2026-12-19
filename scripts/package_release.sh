@@ -6,6 +6,8 @@
 #   CubaseMCP-macos-arm64.zip   CubaseMCP.vst3 + cubase-mcp-stdio + Cubase MCP.app + LICENSE/NOTICE + licenses/ (used by install.sh)
 #   CubaseMCP-macos-arm64.pkg   macOS installer (only when signed with a Developer ID Installer certificate)
 #   cubase-mcp.mcpb             MCP bundle for Claude Desktop and other MCPB clients (the stdio bridge)
+#   cubase-mcp-plugin.zip       the Agent Skills and the server entry as a plugin (scripts/build_plugin.py); the same
+#                               files go to github.com/johannhartmann/cubase-mcp-plugin (scripts/publish_plugin.sh)
 #   install.sh                  the installer script
 #   server.json                 MCP Registry entry for this version
 #   SHA256SUMS
@@ -72,6 +74,10 @@ mkdir -p "$STAGE/zip"
 ditto "$VST3" "$STAGE/zip/CubaseMCP.vst3"
 ditto "$BRIDGE" "$STAGE/zip/cubase-mcp-stdio"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/zip/"
+# the Agent Skills inside the bundle: install.sh --skills links clients to them, and they change with every update
+python3 "$ROOT/scripts/build_plugin.py" "$STAGE/plugin"
+ditto "$STAGE/plugin/skills" "$STAGE/zip/CubaseMCP.vst3/Contents/Resources/skills"
+(cd "$STAGE/plugin" && zip -q -X -r "$DIST/cubase-mcp-plugin.zip" .)
 # before signing: the extension carries its texts inside the bundle (also what the .pkg installs)
 stage_licenses "$STAGE/zip/CubaseMCP.vst3/Contents/Resources/licenses" extension
 # next to the bare bridge (install.sh copies them to ~/Library/Application Support/cubase-mcp/licenses)
@@ -247,7 +253,7 @@ MCPB_SHA="$(shasum -a 256 "$DIST/cubase-mcp.mcpb" | awk '{print $1}')"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@MCPB_SHA256@/$MCPB_SHA/g" "$ROOT/packaging/server.json.in" >"$DIST/server.json"
 python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$DIST/server.json"
 
-(cd "$DIST" && shasum -a 256 CubaseMCP-macos-arm64.zip cubase-mcp.mcpb install.sh $(ls CubaseMCP-macos-arm64.pkg 2>/dev/null) >SHA256SUMS)
+(cd "$DIST" && shasum -a 256 CubaseMCP-macos-arm64.zip cubase-mcp.mcpb cubase-mcp-plugin.zip install.sh $(ls CubaseMCP-macos-arm64.pkg 2>/dev/null) >SHA256SUMS)
 
 echo
 echo "dist/ (signed: $([ -n "${CODESIGN_IDENTITY:-}" ] && echo yes || echo no), notarized: $([ "$NOTARIZED" = 1 ] && echo yes || echo no))"

@@ -10,6 +10,16 @@ The first version prepared for release; no public release has been published yet
 checkout: README, Quick start).
 
 ### Installation
+- A plugin for Claude Code, Codex, ChatGPT, Antigravity and Gemini CLI
+  ([cubase-mcp-plugin](https://github.com/johannhartmann/cubase-mcp-plugin)): one command adds the server and the 25
+  Agent Skills, no checkout needed. It follows the Agent Plugins format (1.0.0) and is built from this repository
+  (`scripts/build_plugin.py`); releases carry it as `cubase-mcp-plugin.zip`.
+- `install.sh --skills` links the skills of the installed extension into `~/.agents/skills` and `~/.claude/skills`; a
+  skill that is not ours is left alone. `--connect` also takes `antigravity` and `gemini-cli`.
+- The server serves its skills over MCP (Skills extension, SEP-2640, in both protocol eras; the stdio bridge also
+  without Cubase): `skills/list`, `skills/get`, and every file as a resource with its SHA-256.
+- The README has a section per client, Gemini for Mac included, and says which cannot be connected (assistants in a
+  browser or on a phone).
 - `cubase_status` and `diagnostics` report the running Cubase edition (`cubase.edition`), read from the
   application menu ("Cubase Pro beenden") in every language; the window titles only as a fallback.
 - In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a

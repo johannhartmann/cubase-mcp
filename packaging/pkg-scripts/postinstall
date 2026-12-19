@@ -8,6 +8,7 @@
 #   ~/Applications/Cubase MCP.app (the menu bar companion; the .pkg installs it to /Applications)
 #   ~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio: replaced by a link to the installed bridge, so MCP
 #     clients configured with that path keep working.
+#   links to the Agent Skills (install.sh --skills) that led into the per-user extension: to the installed one.
 # Settings (access.json), comparisons and the versions install.sh kept for --rollback stay where they are.
 # The package has two components, each with a copy of this script and a file "component" next to it: "core"
 # (extension, bridge) handles the extension and the bridge, "companion" (optional, can be deselected in the
@@ -80,4 +81,12 @@ if [ "$COMPONENT" != companion ] && [ -e "$BRIDGE" ] && [ ! -L "$BRIDGE" ] && [ 
         as_user ln -s "$SYSTEM_BRIDGE" "$BRIDGE" && say "$BRIDGE now links to $SYSTEM_BRIDGE"
     fi
 fi
+
+SYSTEM_SKILLS="$ROOT/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills"
+[ "$COMPONENT" = companion ] || for l in "$HOME_DIR/.agents/skills"/* "$HOME_DIR/.claude/skills"/*; do
+    [ -L "$l" ] || continue
+    case "$(readlink "$l")" in "$HOME_DIR"/*/CubaseMCP.vst3/Contents/Resources/skills/*) ;; *) continue ;; esac
+    as_user rm "$l"
+    [ -d "$SYSTEM_SKILLS/$(basename "$l")" ] && as_user ln -s "$SYSTEM_SKILLS/$(basename "$l")" "$l"
+done
 exit 0

@@ -130,6 +130,10 @@ for f in sys.argv[1:]:
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     if not m:
         print(f"{f}: no front matter", file=sys.stderr); bad = 1; continue
+    for line in m.group(1).splitlines():  # plain 'key: value' lines that mean the same to every YAML parser
+        km = re.fullmatch(r"([a-z-]+): (\S.*)", line)
+        if not km or ": " in km.group(2) or " #" in km.group(2) or km.group(2)[0] in "\"'[]{}>|*&!%#`@,?-" or km.group(2)[-1] in ": ":
+            print(f"{f}: front matter must be plain 'key: value' lines without ': ' or ' #' in the value: {line[:80]}", file=sys.stderr); bad = 1
     fields, key = {}, None
     for line in m.group(1).splitlines():
         km = re.match(r"([A-Za-z_-]+):\s*(.*)", line)

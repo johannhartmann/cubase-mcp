@@ -14261,7 +14261,9 @@ const char* instructions ()
 	       "names the access mode is the user's decision: tell them, do not work around it. The user works in Cubase too: a result's since_your_last_call lists what happened "
 	       "that you did not do (edits by hand, another project opened, a new selection, another client's change); "
 	       "re-read what it names before you change it again. When the user wants to do something in Cubase first, "
-	       "wait_for_event waits for it.";
+	       "wait_for_event waits for it. Agent Skills for this server (listening, mixing, arranging, writing) are its skill:// "
+	       "resources: when the client does not have them as skills, read skill://cubase-listening/SKILL.md before you judge "
+	       "sound.";
 }
 
 } // namespace CubaseMcp::Tools
