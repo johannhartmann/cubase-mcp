@@ -697,6 +697,7 @@ static json singMelody (const json& a)
 	for (auto& n : notes)
 		if (n.lyric.empty ())
 			n.lyric = "la";
+	const int held = V::holdSyllables (notes);
 
 	std::vector<V::Direction> dirs;
 	for (auto& d : a.value ("direction", json::array ()))
@@ -811,6 +812,8 @@ static json singMelody (const json& a)
 		out["dictionary"] = dictionary;
 	if (!dirs.empty ())
 		out["direction"] = dirs.size ();
+	if (held)
+		out["held_note"] = std::to_string (held) + " notes are held up to the next one, because \"-\" goes on there";
 	out["voices_in_project"] = others + 1;
 	out["ready_in_s"] = std::max<int64_t> (0, (gSungReadyMs.load () - nowMs () + 999) / 1000);
 	if (others + 1 > kManyVoices)
@@ -9209,7 +9212,8 @@ t.push_back ({"list_presets",
 	              "(Dreamtonics, installed with at least one voice) on the instrument track 'track' sings the notes of a MIDI track "
 	              "(melody: track, optionally from/to) or the given notes, one syllable of lyrics per note. lyrics: words split "
 	              "at spaces, a word into syllables at hyphens (\"ne-ver\"); a lone \"-\" holds the syllable before over the "
-	              "next note. Without lyrics every note is sung on \"la\". direction shapes the performance over a range "
+	              "next note, also across a rest. Each syllable is pronounced as a word of its own, so spell a split word by its "
+	              "sound: \"weh-ther\", \"neh-ver\" (\"wea-ther\", \"ne-ver\" come out as wee-ther, nee-ver). Without lyrics every note is sung on \"la\". direction shapes the performance over a range "
 	              "(from/to) or the whole line: tension, breathiness and gender -1..1 (0 = the voice as it is), loudness_db "
 	              "-12..12, vibrato 0..2 (1 = the voice's own). One voice sings one note at a time: overlapping notes are "
 	              "refused. The voice follows the project tempo and renders in the background (ready_in_s); export_mix waits "

@@ -974,6 +974,9 @@ static void listening ()
 		auto s = V::syllables ("Ich dreh noch 'ne Run-de, - ne-ver!");
 		check ("vocal: syllables split at spaces and hyphens, a lone - holds",
 		       s == std::vector<std::string> {"Ich", "dreh", "noch", "'ne", "Run", "de", "-", "ne", "ver"});
+		std::vector<V::Note> hold = {{0, 0.99, 60, "go"}, {1, 1, 62, "-"}, {2, 0.5, 64, "on"}, {3, 1, 65, "now"}, {5, 1, 65, "-"}};
+		check ("vocal: a held syllable touches the note before (after a gap the voice stays silent)",
+		       V::holdSyllables (hold) == 2 && hold[0].length == 1 && hold[2].length == 0.5 && hold[3].length == 2);
 		check ("vocal: phonesets", V::phoneset ("english") == "arpabet" && V::phoneset ("japanese") == "romaji" && V::phoneset ("korean") == "xsampa");
 		bool threw = false;
 		try { V::phoneset ("german"); } catch (const std::exception&) { threw = true; }

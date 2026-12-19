@@ -98,6 +98,20 @@ inline std::string phoneset (const std::string& language)
 	throw std::runtime_error ("language: one of english, japanese, mandarin, cantonese, spanish, korean");
 }
 
+/** Synthesizer V sings a held syllable ("-") only if its note touches the one before: after any gap, however small, it
+    stays silent. So the note before is held up to it. Notes sorted by start; returns how many were made longer. */
+inline int holdSyllables (std::vector<Note>& notes)
+{
+	int held = 0;
+	for (size_t i = 1; i < notes.size (); ++i)
+		if (notes[i].lyric == "-" && notes[i].start > notes[i - 1].start + notes[i - 1].length)
+		{
+			notes[i - 1].length = notes[i].start - notes[i - 1].start;
+			++held;
+		}
+	return held;
+}
+
 /** One voice: no two notes at the same time. Returns the index of the first note that overlaps its
     predecessor (notes sorted by start), or -1. */
 inline int firstOverlap (const std::vector<Note>& notes, double tolerance = 1.0 / 64)

@@ -326,6 +326,9 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `sing_melody`: a held syllable (`-`) whose note did not touch the one before was silent; the note before is now held
+  up to it. Its description and the vocal skill say how to spell split words: each syllable is pronounced as a word of
+  its own, so `wea-ther` is sung "wee-ther" and `weh-ther` is right (found by a model listening to its own demo).
 - `preview_audio` with `media: true` also saves the audio excerpt as a small `.m4a` and names it in `media.file`. Antigravity
   (Gemini for Mac) drops MCP audio but passes a sound file to the model when it opens one. The newest 50 excerpts are
   kept in `~/Library/Caches/cubase-mcp/excerpts`; a blind audition's file name gives nothing away.

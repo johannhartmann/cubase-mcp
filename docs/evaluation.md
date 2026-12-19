@@ -255,6 +255,23 @@ log for the audio as above.
 | 2026-12-19 | the same | the client's `read_file` on the render's `file` | **yes** | The session log holds the WAV as a media item of that step. 8 of 8 random tone pairs (up or down) named correctly, 1 in 256 by guessing; the notes were removed from the project before, and no other tool was called. One clip |
 | 2026-12-19 | the same, agy 1.5.31 | a probe server in the place of Cubase, one call each in random order: audio block, resource link to a WAV, embedded WAV (365 kB and 2 MB), image block, nothing (control) | image only | The audio block and the link vanish without a note. An embedded WAV is saved to disk and the model gets only its path. The model named the picture's colors and said "nothing received" for the other five, the control included |
 | 2026-12-19 | the same, with Cubase | `preview_audio` with `media: true`, which now also saves the excerpt as `media.file` | **yes**, by the file | Not told about the file, the model opened it because the answer's note says so. The session log holds the WAV. 8 of 8 new random tone pairs correct |
+| 2026-12-19 | the same | four file formats, 6 random tone pairs each, by ear | **yes**, all four | AAC in .m4a 6 of 6, raw AAC 5, FLAC 5, 16 kHz mono WAV 6. The client resends all media with every request, at most 24 MiB in total: eight 26 s WAVs ended a chat. So `media.file` is now an .m4a |
+
+### Songwriting pilot with a client that hears (one brief)
+
+2026-12-19, Antigravity in Gemini for Mac, brief g1 ("Small Talk"), method `variants`, at most 6 sung lines. One run with
+one synthetic voice: it shows what the model can hear, not whether listening makes better hooks.
+
+- **Usable hook**: 8 candidates, 5 ideas, 5 sung lines, 30 minutes, no budget violation.
+- **It hears differences**: two auditions of two rounds, each with two hidden controls (a copy, and a copy at -3 dB).
+  Every pass that reported on the controls named both pairs. The rejected hook's high note was placed at 15.3 s; the
+  score has it at 15.27 s. Smaller onset differences (0.3 s) were not always right.
+- **It hears faults**: all passes noticed "weether" and "neever" for `wea-ther` and `ne-ver`. A measurement of the vowel
+  confirmed it. The model respelled the words, sang again and heard that they were right.
+- **Its preference is not stable**: in both auditions the agent that wrote the hooks voted for idea A and a fresh
+  agent without that history for idea C. The model recorded `stable: false` itself. Do not read one vote as a
+  verdict; the musician still chooses.
+- Not blind throughout: the author had heard the MIDI sketches by name before the first audition.
 
 
 

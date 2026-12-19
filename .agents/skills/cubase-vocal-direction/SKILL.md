@@ -36,6 +36,10 @@ Read the melody with `get_notes` over the passage. Write the lyric syllable by s
 | `ne-ver` | one word split into two syllables, two notes |
 | `go - -` | a lone hyphen holds the syllable before over the next note (a melisma): three notes, one vowel |
 
+The voice pronounces each syllable as a word of its own: `wea-ther` is sung "wee-ther", `ne-ver` "nee-ver". Spell a
+split word by its sound, `weh-ther`, `neh-ver`, `biz-ness`, and keep the real spelling in the lyric sheet. Then listen to
+those words first.
+
 Punctuation is ignored. Before singing, check on the grid (`cubase-lyrics-to-melody` gives the full method):
 
 - stressed syllables on strong beats or long notes; an unstressed syllable on a downbeat sounds wrong even sung well;
@@ -73,6 +77,7 @@ One pass on the voice alone, one in the mix, with times in the clip:
 | Symptom | Likely cause | One counter-test |
 | --- | --- | --- |
 | a word not understood | a consonant cluster on a short note, or the word on a weak beat | move the word to a longer note, or split the syllables differently |
+| a split word has the wrong vowel | its syllable read as a word of its own | spell that syllable by its sound (step 1) |
 | a stress sounds wrong | the unstressed syllable sits on the downbeat | shift the line by one note, or swap two words |
 | a phrase sounds breathless | no rest before it | shorten the last note before it by an eighth |
 | the top note sounds forced | the range, not the performance | the line an octave or a third lower (`cubase-topline`) |
