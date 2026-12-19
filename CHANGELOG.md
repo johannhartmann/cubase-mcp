@@ -796,6 +796,13 @@ A review of what the tools answer and do (not whether they hold up) found these,
   in the client's own session log; uninstalled clients and runs without `CUBASE_MCP_DELIVERY_LIVE=1` are recorded as
   skipped. First result: Claude Code 2.1.347 saves MCP audio as a file and does not pass it to the model. CI runs
   the offline checks (`tests/audio_delivery_test.py`).
+- Songwriting pilot (`tests/song_pilot.py`): three methods with the same budget on twelve briefs over four starts
+  (a direct draft, the existing skills in a row, the variant comparison of `cubase-song-session`), each in its own
+  bars of one disposable project with only its method's skills. It counts failures, lock violations, sung lines
+  against the budget, usable demos, time per usable demo and different ideas; the hooks go into a blind audition
+  with an identical and a level-only control and a second round, and the musician's pick decides, since audio does
+  not reach every client's model (#72). Any agent client (`CUBASE_MCP_EVAL_AGENT`); CI runs the offline checks
+  (`tests/song_pilot_test.py`).
 - [CONTRIBUTING.md](CONTRIBUTING.md), issue forms for regressions, Cubase version reports and musical feature
   requests, [SECURITY.md](SECURITY.md).
 - Portable tests (issue #46): `tests/portable` builds the musical analysis test and a unit test of the

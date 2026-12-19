@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+"""CI tests of the songwriting pilot runner (tests/song_pilot.py), without Cubase or a model: briefs, prompts,
+the run record from a stand-in agent and a stand-in server, the blind audition and the summary."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import song_pilot as sp  # noqa: E402
+
+failures = 0
+
+
+def report(ok, name, detail=""):
+    global failures
+    failures += not ok
+    print(("ok   " if ok else "FAIL ") + name + (": " + detail if detail and not ok else ""))
+
+
+bs = sp.briefs()
+starts = {}
+for b in bs:
+    starts[b["start"]] = starts.get(b["start"], 0) + 1
+report(len(bs) == 12 and starts == {"sentence": 3, "vocal": 3, "track": 3, "given": 3} and len({b["id"] for b in bs}) == 12,
+       "twelve briefs, three per start", json.dumps(starts))
+need = {"vocal": "motif", "track": "chords", "given": "lyrics"}
+report(all(need[b["start"]] in b for b in bs if b["start"] in need) and all(b.get("title") and b.get("scene") and b.get("tempo") for b in bs),
+       "every brief has its material", "")
+blob = json.dumps(bs).lower()
+report(not any(w in blob for w in ("max martin", "taylor", "beyonc", "drake")), "no real person in the briefs")
+
+# prompts: the brief, the bars, the budget, the deliverable; only the method's own instructions
+p = {m: sp.prompt(bs[3], m, 6, 25, 49, "/tmp/song") for m in sp.METHODS}
+report(all("bar 25 to bar 49" in x and "at most 6 sung renders" in x and "result.json" in x and "Pilot v1 " + m in x for m, x in p.items()),
+       "every prompt names the bars, the track prefix, the budget and result.json", p["direct"][:300])
+report("Motif" in p["direct"] and "cubase-song-session" not in p["direct"] and "cubase-topline" not in p["direct"],
+       "the direct prompt names no skill and the hummed motif's track", p["direct"])
+report("cubase-song-session" in p["variants"] and "/tmp/song" in p["variants"] and "cubase-song-session" not in p["chain"] and
+       "cubase-topline" in p["chain"] and "/tmp/song" not in p["chain"],
+       "chain and variants get only their own instructions")
+report(sp.region(0) == (1, 25) and sp.region(2) == (49, 73), "every run has its own bars")
+report(sp.chord_pitches("Am") == [57, 60, 64] and sp.chord_pitches("Dmaj7") == [50, 54, 57, 61] and sp.chord_pitches("A7") == [57, 61, 64, 67],
+       "plain voicings for the backing")
+
+
+class FakeMcp:
+    def __init__(self, render):
+        self.calls, self.render = [], render
+        self.tracks = []
+
+    def __call__(self, name, args=None, timeout=0):
+        args = args or {}
+        self.calls.append((name, args))
+        if name == "add_track":
+            self.tracks.append(args["name"])
+            return {"id": "trk_x"}
+        if name == "project_overview":
+            return {"tracks": [{"name": n} for n in self.tracks + ["Stereo Out"]]}
+        if name == "export_mix":
+            return {"file": self.render, "revision": "rv_1", "length_s": 8.0}
+        if name == "analyze_audio":
+            return {"silent": False, "loudness": {"integrated_lufs": -18.0}}
+        if name == "list_presets":
+            return {"presets": [{"preset": "vstsound://x/piano.vstpreset"}]}
+        if name == "audition_takes":
+            return {"audition": "aud_round2" if "round_of" in args else "aud_round1"}
+        return {}
+
+
+tmp = tempfile.mkdtemp(prefix="song-pilot-")
+try:
+    render = os.path.join(tmp, "render.wav")
+    open(render, "wb").write(b"RIFF")
+    # a stand-in agent: writes a candidate from notes, a transposed copy (the same idea) and result.json
+    agent = os.path.join(tmp, "agent.py")
+    open(agent, "w").write(f'''import json, os, subprocess, sys
+song = os.path.join(os.getcwd(), "song")
+notes = {{"parts": [{{"notes": [{{"id": "a", "pitch": 60 + i, "start": i * 0.5, "length": 0.5}} for i in range(6)]}}]}}
+json.dump(notes, open("n.json", "w"))
+up = {{"parts": [{{"notes": [{{"id": "a", "pitch": 65 + i, "start": i * 0.5, "length": 0.5}} for i in range(6)]}}]}}
+json.dump(up, open("u.json", "w"))
+subprocess.run([sys.executable, {sp.SONG_PY!r}, "new", song, "A01", "--notes", "n.json"], check=True, capture_output=True)
+subprocess.run([sys.executable, {sp.SONG_PY!r}, "new", song, "A02", "--notes", "u.json"], check=True, capture_output=True)
+json.dump({{"candidate": "A01", "voice_track": "Pilot v1 chain Voice", "from": 26, "to": 30}}, open("result.json", "w"))
+print("done", sys.argv[1][:40])
+''')
+    os.environ["CUBASE_MCP_EVAL_SKILLS_DIR"] = os.path.join(".agents", "skills")
+    mcp = FakeMcp(render)
+    out = os.path.join(tmp, "out")
+    os.makedirs(out)
+    rec = sp.run_one(mcp, bs[3], "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
+    skills = sorted(os.listdir(os.path.join(rec["work"], ".agents", "skills")))
+    report(skills == sorted(sp.METHODS["chain"]), "the run's folder holds only the method's skills", json.dumps(skills))
+    report(("add_track", {"type": "midi", "name": "Pilot v1 chain Motif"}) in mcp.calls and
+           any(c[0] == "write_notes" and c[1]["track"] == "Pilot v1 chain Motif" and c[1]["start"] == 26 for c in mcp.calls),
+           "the hummed motif is written at the run's bars", json.dumps(mcp.calls[:4]))
+    report(rec["exit"] == 0 and not rec["failed"] and rec["usable"] and rec["candidates"] == 2 and rec["ideas"] == 1,
+           "the run record: done, usable, two candidates, one idea (a transposition is the same idea)",
+           json.dumps({k: rec.get(k) for k in ("exit", "failed", "usable", "candidates", "ideas", "errors")}))
+    ex = [c for c in mcp.calls if c[0] == "export_mix"]
+    report(ex and ex[0][1]["from"] == 26 and ex[0][1]["tracks"] == ["Pilot v1 chain Motif"], "the hook is rendered from the run's tracks only", json.dumps(ex))
+    # a lock broken by the agent counts
+    edit = os.path.join(rec["work"], "song", "candidates", "A01", "song.json")
+    s = json.load(open(edit))
+    s["locked"] = ["n1.midi"]
+    json.dump(s, open(edit, "w"))
+    subprocess.run([sys.executable, sp.SONG_PY, "new", os.path.join(rec["work"], "song"), "A03", "--parent", "A01"], capture_output=True)
+    c3 = os.path.join(rec["work"], "song", "candidates", "A03", "song.json")
+    s = json.load(open(c3))
+    s["notes"][0]["midi"] = 61
+    json.dump(s, open(c3, "w"))
+    chk = sp.song_check(os.path.join(rec["work"], "song"))
+    report(chk["lock_violations"] >= 1, "a broken lock is counted", json.dumps(chk))
+    # an agent that fails leaves a failed, unusable run
+    bad = os.path.join(tmp, "bad.py")
+    open(bad, "w").write("import sys; sys.exit(3)\n")
+    r2 = sp.run_one(FakeMcp(render), bs[0], "direct", 2, 6, [sys.executable, bad, "{prompt}"], out, 60)
+    report(r2["failed"] and not r2["usable"] and not os.path.exists(os.path.join(r2["work"], ".agents", "skills", "cubase-topline")),
+           "a failed agent is a failed run; direct gets no skills")
+    # the blind audition: the three hooks, two controls, a second round
+    a = sp.audition(mcp, [rec, dict(rec, method="direct"), dict(rec, method="variants")])
+    prep = [c[1] for c in mcp.calls if c[0] == "audition_takes"]
+    report(a == {"first": "aud_round1", "second": "aud_round2", "takes": 3} and prep[0]["anonymous"] and len(prep[0]["controls"]) == 2 and
+           prep[1]["round_of"] == "aud_round1", "the hooks go blind into an audition with controls and a second round", json.dumps(prep))
+    report(sp.audition(mcp, [rec]) is None, "one hook alone is no audition")
+    state = {"runs": [rec, r2], "auditions": {"v1": a}}
+    waiting = sp.summarize(state)
+    report(waiting["briefs"]["v1"].get("waiting") and waiting["methods"]["chain"]["usable"] == 1 and waiting["methods"]["direct"]["failed"] == 1,
+           "the summary counts per method and waits for the musician's pick", json.dumps(waiting))
+    picked = sp.summarize(state, lambda aid: {"revealed": True, "choice": {"label": "chain"},
+                                              "rounds_compared": {"by_voter": [{"by": "companion", "verdict": "stable"}]},
+                                              "control_checks": [{"verdict": "no_preference"}, {"verdict": "split"}]})
+    report(picked["briefs"]["v1"]["choice"] == "chain" and picked["briefs"]["v1"]["controls_held"] is False and
+           picked["briefs"]["v1"]["rounds"]["by_voter"][0]["verdict"] == "stable",
+           "after the pick: the choice, the rounds and a control that did not hold", json.dumps(picked["briefs"]))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print(f"\n{failures} failure(s)")
+sys.exit(1 if failures else 0)

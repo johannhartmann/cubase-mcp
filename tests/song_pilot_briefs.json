@@ -1,0 +1,26 @@
+{
+ "note": "Pilot briefs for tests/song_pilot.py: twelve songs, three per start (sentence, vocal, track, given). They are for finding faults in the methods, not for claims: a comparison worth reporting needs further briefs no method was tuned on. Positions in beats from the passage start, pitches as MIDI numbers (60 = C3). Lyrics are sung in English by the synthetic voice.",
+ "briefs": [
+  {"id": "s1", "start": "sentence", "title": "Second Key", "scene": "Someone still has a key to a flat they moved out of a year ago and stands in front of the door.", "tempo": 104},
+  {"id": "s2", "start": "sentence", "title": "Night Bus", "scene": "Two people take the last bus home after a party and neither wants to get off first.", "tempo": 118},
+  {"id": "s3", "start": "sentence", "title": "Low Battery", "scene": "A phone at two per cent, one message left to send, and the wrong person is online.", "tempo": 96},
+  {"id": "v1", "start": "vocal", "title": "Hold the Line", "scene": "A hummed idea: a rising question that falls back.", "tempo": 100,
+   "motif": [[0, 0.5, 64], [0.5, 0.5, 67], [1, 1, 69], [2, 0.5, 67], [2.5, 1.5, 64]]},
+  {"id": "v2", "start": "vocal", "title": "Paper Planes", "scene": "A hummed idea: a playful figure with a jump.", "tempo": 112,
+   "motif": [[0, 0.25, 62], [0.25, 0.25, 62], [0.5, 0.5, 69], [1, 0.5, 67], [1.5, 0.5, 66], [2, 2, 62]]},
+  {"id": "v3", "start": "vocal", "title": "Slow Down", "scene": "A hummed idea: long notes, mostly one pitch, a sigh at the end.", "tempo": 84,
+   "motif": [[0, 1.5, 60], [1.5, 0.5, 60], [2, 1, 62], [3, 1, 59]]},
+  {"id": "t1", "start": "track", "title": "Neon Rain", "scene": "A driving pop backing; the chorus should lift without getting louder.", "tempo": 120,
+   "chords": ["Am", "F", "C", "G", "Am", "F", "C", "G"]},
+  {"id": "t2", "start": "track", "title": "Kitchen Light", "scene": "A warm, half-time groove for a late conversation.", "tempo": 88,
+   "chords": ["Dmaj7", "Bm7", "Gmaj7", "A", "Dmaj7", "Bm7", "Em7", "A"]},
+  {"id": "t3", "start": "track", "title": "Run It Back", "scene": "A tight funk riff that leaves room for short vocal answers.", "tempo": 108,
+   "chords": ["Em7", "Em7", "A7", "A7", "Em7", "Em7", "C", "B7"]},
+  {"id": "g1", "start": "given", "title": "Small Talk", "scene": "Finished words; the singer pretends not to care.", "tempo": 110,
+   "lyrics": "We talk about the weather / like it matters / you say it might clear up / I say it never does"},
+  {"id": "g2", "start": "given", "title": "Open Window", "scene": "Finished words; a quiet decision made at night.", "tempo": 92,
+   "lyrics": "Leave the window open / let the city in / if you are not coming / I will start again"},
+  {"id": "g3", "start": "given", "title": "Count to Three", "scene": "Finished words; a dare between friends.", "tempo": 124,
+   "lyrics": "Count to three and jump / nobody is watching / count to three and run / we were never stopping"}
+ ]
+}
