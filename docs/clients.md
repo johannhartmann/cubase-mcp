@@ -94,7 +94,8 @@ Gemini chat usually cannot (see below).
 
 2. Open Gemini and click **Antigravity** at the top right. The first time it shows an introduction and asks two
    questions about data and newsletters; both boxes may stay empty.
-3. Ask there, not in the Gemini chat.
+3. Ask there, not in the Gemini chat. Before a tool runs, Antigravity asks **Allow using this MCP tool?** Choose an
+   answer and click **Submit**. If a notice at the bottom right covers that button, dismiss the notice first.
 
 **The normal Gemini chat:** Customize > Connectors > **Custom** accepts only `https://` addresses on the internet for
 most accounts, so it cannot reach Cubase. Google has built a tab **Local MCP** into that window, but does not show it
@@ -205,6 +206,6 @@ More: [Troubleshooting](../README.md#troubleshooting) in the README.
 
 Installing from the public plugin repository, in December 2026: Claude Code 2.1 (also connected to a running Cubase),
 the Codex CLI 0.179 from the ChatGPT app, and Antigravity 1.5 in Gemini for Mac 1.159, which loaded all tools from a
-running Cubase. Updating and removing were tested with the same Claude Code and Codex, removing also with Antigravity.
+running Cubase and answered a question about its status. Updating and removing were tested with the same Claude Code and Codex, removing also with Antigravity.
 Not tested: Gemini CLI, Claude Desktop's plugin settings and Gemini's Local MCP tab; these follow the documentation or
 the app's own texts.
