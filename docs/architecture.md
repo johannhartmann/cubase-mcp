@@ -70,6 +70,13 @@ then.
 A tool call therefore blocks its HTTP request until Cubase has done the work. Typical calls take about 15 ms;
 `export_mix` takes as long as the render.
 
+A timer on the main dispatch queue stamps the time every 250 ms (`Introspect::mainThreadState`). When the stamp is
+older than 10 s, the main thread is busy or blocked: a plug-in waiting for itself, a long export, Cubase loading. A
+new call that needs it is then refused at once with the reason ("nothing was sent to it and nothing was
+changed") instead of queueing behind it with no end, and `cubase_status` answers without the main thread
+(`main_thread.responding`, `silent_s`, and `own_operation_s` while one of cubase-mcp's own operations runs). A call
+already waiting when the stall begins still waits: its work is queued and cannot be withdrawn safely.
+
 During a render Cubase's main thread runs the export loop, which pumps its progress dialog but not the main
 dispatch queue. Run loop timers in the common modes do fire there, so `macui.cpp` reaches the main thread through
 such a timer (`runOnMainAnyMode`). A `RenderWatch` thread beside each render reports progress from the growing WAV

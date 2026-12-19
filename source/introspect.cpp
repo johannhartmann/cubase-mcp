@@ -27,6 +27,7 @@
 #include <sstream>
 #include <mach-o/dyld.h>
 #include <chrono>
+#include <atomic>
 
 using json = nlohmann::json;
 using namespace Steinberg;
@@ -135,12 +136,63 @@ void forgetHandles ()
 //------------------------------------------------------------------------
 // Main thread
 //------------------------------------------------------------------------
-void onMain (void (*fn) (void*), void* ctx)
+// A heartbeat on the main queue: a timer stamps the time whenever the main thread is free to run it. A stamp that is
+// old means the main thread is busy or blocked (a long export, a plug-in waiting for itself), and a call that would
+// queue behind it is refused instead of hanging the client.
+static std::atomic<int64_t> gMainSeenMs {0};
+static std::atomic<int64_t> gOwnJobSinceMs {0};
+static std::once_flag gHeartbeatOnce;
+
+static int64_t monoMs ()
+{
+	return std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+static void startHeartbeat ()
+{
+	std::call_once (gHeartbeatOnce, [] {
+		gMainSeenMs = monoMs ();
+		dispatch_source_t t = dispatch_source_create (DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue ());
+		dispatch_source_set_timer (t, dispatch_time (DISPATCH_TIME_NOW, 0), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+		dispatch_source_set_event_handler_f (t, [] (void*) { gMainSeenMs = monoMs (); });
+		dispatch_resume (t);
+	});
+}
+
+MainThreadState mainThreadState ()
+{
+	startHeartbeat ();
+	MainThreadState s;
+	const int64_t now = monoMs (), seen = gMainSeenMs.load (), own = gOwnJobSinceMs.load ();
+	s.silentMs = seen && now - seen > 500 ? now - seen : 0;
+	s.ownOperationMs = own ? now - own : 0;
+	return s;
+}
+
+std::string mainThreadRefusal ()
+{
+	auto s = mainThreadState ();
+	if (s.silentMs < kMainStalledMs)
+		return "";
+	std::string secs = std::to_string (s.silentMs / 1000);
+	if (s.ownOperationMs > 0)
+		return "Cubase is still busy with an earlier operation of cubase-mcp (" + std::to_string (s.ownOperationMs / 1000) +
+		       " s so far, an export runs as long as the audio): try again when it is done. Nothing was changed.";
+	return "Cubase's main thread has not answered for " + secs + " s (busy or blocked, e.g. a plug-in still computing): "
+	       "nothing was sent to it and nothing was changed. cubase_status shows when it answers again.";
+}
+
+bool onMain (void (*fn) (void*), void* ctx)
 {
 	if (pthread_main_np ())
+	{
 		fn (ctx);
-	else
-		dispatch_sync_f (dispatch_get_main_queue (), ctx, fn);
+		return true;
+	}
+	if (!mainThreadRefusal ().empty ())
+		return false;
+	dispatch_sync_f (dispatch_get_main_queue (), ctx, fn);
+	return true;
 }
 
 //------------------------------------------------------------------------
@@ -369,12 +421,25 @@ struct Job
 {
 	std::function<void ()> fn;
 };
-static void runJob (void* p) { static_cast<Job*> (p)->fn (); }
-/** on the main thread, unguarded: only for the guard itself */
-static void mainSyncRaw (std::function<void ()> fn)
+static void runJob (void* p)
+{
+	const bool outer = gOwnJobSinceMs.load () == 0;
+	if (outer)
+		gOwnJobSinceMs = monoMs ();
+	static_cast<Job*> (p)->fn ();
+	if (outer)
+		gOwnJobSinceMs = 0;
+}
+/** on the main thread, unguarded: only for the guard itself. "" or why it did not run (a stalled main thread). */
+static std::string mainSyncRaw (std::function<void ()> fn)
 {
 	Job j {std::move (fn)};
-	onMain (runJob, &j);
+	if (!onMain (runJob, &j))
+	{
+		std::string why = mainThreadRefusal ();
+		return why.empty () ? "Cubase's main thread did not answer: nothing was changed" : why;
+	}
+	return "";
 }
 static void mainSync (const std::function<void ()>& fn);
 
@@ -774,7 +839,7 @@ void* subobject (const void* iface, const std::string& baseName)
 bool runGuarded (const std::function<void ()>& fn, std::string& error)
 {
 	bool ok = true;
-	mainSyncRaw ([&] {
+	std::string refused = mainSyncRaw ([&] {
 		std::optional<GuardScope> guard (std::in_place);
 		int sig = sigsetjmp (gJmp, 1);
 		if (sig == 0)
@@ -807,6 +872,11 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 			     known ? (img ? img + 1 : di.dli_fname) : "?", known ? (unsigned long long)((char*)gFaultPc - (char*)di.dli_fbase) : 0ULL);
 		}
 	});
+	if (!refused.empty ())
+	{
+		error = refused;
+		return false;
+	}
 	return ok;
 }
 

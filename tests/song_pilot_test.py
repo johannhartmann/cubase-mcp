@@ -98,10 +98,22 @@ print("done", sys.argv[1][:40])
 ''')
     os.environ["CUBASE_MCP_EVAL_SKILLS_DIR"] = os.path.join(".agents", "skills")
     mcp = FakeMcp(render)
-    mcp("add_track", {"type": "instrument", "name": "Pilot v1 chain Voice"})  # as the agent would
+    mcp("add_track", {"type": "instrument", "name": "Pilot v1 chain Leftover"})  # from an aborted run
+    real_clear = sp.clear_prefix
+
+    def clear_then_agent(m, p):  # the stand-in agent cannot add tracks: its voice track appears after the clean-up
+        real_clear(m, p)
+        left.extend(m.tracks)
+        m("add_track", {"type": "instrument", "name": "Pilot v1 chain Voice"})
+    left = []
+    sp.clear_prefix = clear_then_agent
     out = os.path.join(tmp, "out")
     os.makedirs(out)
-    rec = sp.run_one(mcp, bs[3], "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
+    try:
+        rec = sp.run_one(mcp, bs[3], "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
+    finally:
+        sp.clear_prefix = real_clear
+    report(left == [], "a run first removes tracks left over from an aborted run of the same brief and method", json.dumps(left))
     skills = sorted(os.listdir(os.path.join(rec["work"], ".agents", "skills")))
     report(skills == sorted(sp.METHODS["chain"]), "the run's folder holds only the method's skills", json.dumps(skills))
     report(("add_track", {"type": "midi", "name": "Pilot v1 chain Motif"}) in mcp.calls and
@@ -165,6 +177,39 @@ print("done", sys.argv[1][:40])
         sp.run_one = real
     report(calls == [bs[1]["id"]] * 3, "a resumed pilot skips the briefs already run", json.dumps(calls))
     report(at == [2, 3, 4], "a resumed pilot works after the bars already used", json.dumps(at))
+
+    # a run that fails in Cubase is not recorded (a resume runs it again), the pilot goes on, the tracks still go
+    st2 = os.path.join(tmp, "flaky")
+    os.makedirs(st2)
+    cleared, waited = [], []
+
+    def flaky(*a, **k):
+        if a[2] == "chain":
+            raise TimeoutError("timed out")
+        return dict(rec, brief=a[1]["id"], method=a[2], bars=list(sp.region(a[3])))
+    real_wait, real_clear2 = sp.wait_for_cubase, sp.clear
+    sp.run_one, sp.wait_for_cubase, sp.clear = flaky, lambda m: waited.append(1), lambda m, b: cleared.append(b["id"])
+    try:
+        sp.run(argparse.Namespace(out=st2, briefs=f"{bs[0]['id']},{bs[1]['id']}", methods="direct,chain,variants", budget=6,
+                                  timeout=60, keep_tracks=False))
+    finally:
+        sp.run_one, sp.wait_for_cubase, sp.clear = real, real_wait, real_clear2
+    saved = json.load(open(os.path.join(st2, "pilot.json")))
+    report(sorted((r["brief"], r["method"]) for r in saved["runs"]) ==
+           sorted((b["id"], m) for b in bs[:2] for m in ("direct", "variants")) and len(waited) == 2 and
+           cleared == [bs[0]["id"], bs[1]["id"]] and not os.path.exists(os.path.join(st2, "pilot.json.tmp")),
+           "a run that fails in Cubase: not recorded, the pilot goes on, each brief's tracks still go, the state is whole",
+           json.dumps([saved["runs"] and [(r["brief"], r["method"]) for r in saved["runs"]], waited, cleared]))
+
+    class Stalled:
+        def __call__(self, name, args=None, timeout=0):
+            return {"main_thread": {"responding": False}, "note": "not answered for 40 s"}
+    try:
+        sp.wait_for_cubase(Stalled(), patience_s=0, step_s=0)
+        stopped = ""
+    except SystemExit as e:
+        stopped = str(e)
+    report("does not answer" in stopped and "resume" in stopped, "a Cubase that stays blocked stops the pilot, resumable", stopped)
     mcp3 = FakeMcp(render)
     for n_ in ("Pilot v1 chain Voice", "Pilot v1 chain Melody", "Pilot v10 direct Voice", "Other"):
         mcp3("add_track", {"name": n_, "type": "instrument"})

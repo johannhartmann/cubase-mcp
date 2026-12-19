@@ -3235,6 +3235,20 @@ def main():
         tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})
         bad = tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1]
         report("discard" in bad, "sing_melody: a line sung after a removal is not replaced without discard", bad[:160])
+        # lines still synthesizing share the machine: a second voice waits after the first, never instead of it
+        V2 = PREFIX + "Voice2"
+        tool("add_track", {"type": "instrument", "name": V2})
+        created.append(V2)
+        a = tool("sing_melody", {"track": V2, "melody": {"track": M}, "voice": voice})
+        b = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True})
+        report(a.get("voices_in_project") == 2 and b.get("ready_in_s", 0) >= a.get("ready_in_s", 0) + 10,
+               "sing_melody: voices in the project counted, a new line waits after the pending one",
+               json.dumps({k: (a.get(k), b.get(k)) for k in ("voices_in_project", "ready_in_s")}))
+        x = tool("export_mix", {"from": 9, "to": 10}, timeout=240)
+        report(x.get("waited_for_voice_s", 0) > 0 and "tracks" not in x,
+               "export_mix of the whole mix waits for the voices and says so (no tracks entry)", json.dumps(x)[:200])
+        tool("update_track", {"track": V2, "delete": True})
+        created.remove(V2)
     step("sing_melody", sing)
 
     # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------

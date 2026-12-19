@@ -185,6 +185,7 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
     folder = os.path.join(work, "song")
     subprocess.run([sys.executable, SONG_PY, "init", folder, "--title", brief["title"], "--language", "en",
                     "--tempo", str(brief["tempo"])], capture_output=True, check=True)
+    clear_prefix(mcp, prefix(brief, method))  # left over from an aborted run of the same brief and method
     setup(mcp, brief, method, first)
     text = prompt(brief, method, budget, first, last, folder)
     cmd = [x.replace("{dir}", work).replace("{prompt}", text) for x in agent_cmd]
@@ -228,12 +229,21 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
 def clear(mcp, brief):
     """the brief's tracks out of the project once its audition is rendered (the audition plays the files): every
     sung line is a voice instance that keeps synthesizing, and a few dozen of them stall Cubase for minutes"""
-    names = [t["name"] for t in mcp("project_overview")["tracks"] if t["name"].startswith(f"Pilot {brief['id']} ")]
+    clear_prefix(mcp, f"Pilot {brief['id']}")
+
+
+def clear_prefix(mcp, p):
+    """delete the tracks named p or "p ..." (never fails: a track left over costs time, not the result)"""
+    try:
+        names = [t["name"] for t in mcp("project_overview")["tracks"] if t["name"] == p or t["name"].startswith(p + " ")]
+    except Exception as e:  # noqa: BLE001
+        print(f"{p}: tracks not cleared ({e})")
+        return
     for n in reversed(names):
         try:
             mcp("update_track", {"track": n, "delete": True})
-        except Exception as e:  # noqa: BLE001 - a track left over costs time, not the result
-            print(f"brief {brief['id']}: could not delete {n}: {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"{p}: could not delete {n}: {e}")
 
 
 def audition(mcp, recs):
@@ -269,19 +279,54 @@ def run(args):
             if (b["id"], m) in done:
                 recs += [r for r in state["runs"] if (r["brief"], r["method"]) == (b["id"], m)]
                 continue
-            r = run_one(mcp, b, m, index, args.budget, agent_cmd, args.out, args.timeout)
+            try:
+                r = run_one(mcp, b, m, index, args.budget, agent_cmd, args.out, args.timeout)
+            except Exception as e:  # noqa: BLE001 - Cubase or the setup failed, not the method: not recorded, a resume runs it again
+                index += 1
+                print(f"brief {b['id']} {m}: not run ({e}); a resumed pilot runs it again")
+                wait_for_cubase(mcp)
+                continue
             index += 1
             recs.append(r)
             state["runs"].append(r)
-            json.dump(state, open(state_path, "w"), indent=1)
+            save_state(state_path, state)
             print(json.dumps({k: r.get(k) for k in ("brief", "method", "failed", "usable", "ideas", "renders", "seconds")}))
-        au = audition(mcp, recs)
-        if au:
-            state["auditions"][b["id"]] = au
-            print(f"brief {b['id']}: pick in the companion's Auditions page (audition {au['first']}, then {au['second']})")
-        if not args.keep_tracks:
-            clear(mcp, b)
-        json.dump(state, open(state_path, "w"), indent=1)
+        try:
+            au = audition(mcp, recs)
+            if au:
+                state["auditions"][b["id"]] = au
+                print(f"brief {b['id']}: pick in the companion's Auditions page (audition {au['first']}, then {au['second']})")
+        except Exception as e:  # noqa: BLE001 - the runs are kept; only this brief's audition is missing
+            print(f"brief {b['id']}: no audition ({e})")
+            wait_for_cubase(mcp)
+        finally:
+            if not args.keep_tracks:
+                clear(mcp, b)  # also after a failure: sung voices left behind slow every later run
+            save_state(state_path, state)
+
+
+def save_state(path, state):
+    """written whole, then moved into place: a crash while writing never leaves a broken state to resume from"""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, path)
+
+
+def wait_for_cubase(mcp, patience_s=600, step_s=15):
+    """after a failure: go on once Cubase's main thread answers again; stop the pilot (resumable) when it does not"""
+    deadline = time.time() + patience_s
+    while True:
+        try:
+            st = mcp("cubase_status", timeout=20)
+            if st.get("main_thread", {}).get("responding", True):
+                return
+            why = st.get("note", "main thread not answering")
+        except Exception as e:  # noqa: BLE001
+            why = str(e)
+        if time.time() > deadline:
+            sys.exit(f"Cubase does not answer ({why}): the pilot stops here; run it again to resume")
+        time.sleep(step_s)
 
 
 def summarize(state, reveal=None):

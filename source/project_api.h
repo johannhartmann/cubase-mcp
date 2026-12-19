@@ -176,6 +176,7 @@ bool findMarker (const std::string& name, double& startSeconds, double& endSecon
 
 /** MIDI note number <-> name (Cubase convention: C3 = 60). */
 std::string noteName (int pitch);
+nlohmann::json trackIds ();                // ids of the open project's tracks, in order (cheap: no parts)
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one
 std::string projectId ();                 // the open project (changes when another project is active)
 std::string fingerprint (const TimeMap& tm, bool stable = false); // content hash: tracks, parts, notes, markers, tempo, signatures

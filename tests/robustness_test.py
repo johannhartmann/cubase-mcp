@@ -170,6 +170,36 @@ try:
     os.remove(liar)
     os.rmdir(d)
     alive("lying audio files")
+
+    # --- Cubase's main thread blocked (a plug-in waiting for itself): status still answers, calls are refused at once ---
+    stalled = subprocess.Popen([HOST_BIN, str(PORT + 10)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, CUBASE_MCP_TEST_MAIN_SILENT_MS="42000"))
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", PORT + 10), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        main_port, PORT = PORT, PORT + 10
+        try:
+            t0 = time.time()
+            a = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cubase_status", "arguments": {}}})
+            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
+            st = json.loads(json.loads(body)["result"]["content"][0]["text"])
+            check("blocked main thread: cubase_status answers at once and says so",
+                  status(a) == 200 and time.time() - t0 < 3 and st["main_thread"] == {"responding": False, "silent_s": 42}
+                  and "42 s" in st["note"], body[:300])
+            t0 = time.time()
+            a = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "project_overview", "arguments": {}}})
+            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
+            check("blocked main thread: a call that needs Cubase is refused at once, nothing changed",
+                  time.time() - t0 < 3 and "has not answered" in body and "nothing was changed" in body, body[:300])
+        finally:
+            PORT = main_port
+    finally:
+        stalled.terminate()
+        stalled.wait(timeout=5)
 finally:
     proc.terminate()
     try:

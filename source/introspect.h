@@ -60,7 +60,20 @@ bool readSafe (const void* addr, void* out, size_t n);
 /** Run fn on the main thread with a SIGSEGV/SIGBUS guard; false + error if it threw or crashed. */
 bool runGuarded (const std::function<void ()>& fn, std::string& error);
 
-/** Run fn on the main thread and wait (fn must not throw). */
-void onMain (void (*fn) (void*), void* ctx);
+/** Run fn on the main thread and wait (fn must not throw). False without running it when the main thread has not
+ *  answered for kMainStalledMs: a new call is refused at once instead of waiting with no end. */
+bool onMain (void (*fn) (void*), void* ctx);
+
+/** How long Cubase's main thread has been silent (ms; 0 = it answered within the last half second, or not watched
+ *  yet), and for how long one of cubase-mcp's own operations has been running on it (0 = none). Never block. */
+struct MainThreadState
+{
+	int64_t silentMs = 0;
+	int64_t ownOperationMs = 0;
+};
+MainThreadState mainThreadState ();
+constexpr int64_t kMainStalledMs = 10000;
+/** a refusal that explains a stalled main thread ("" while it answers) */
+std::string mainThreadRefusal ();
 
 } // namespace CubaseMcp::Introspect

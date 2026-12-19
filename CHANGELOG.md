@@ -35,7 +35,7 @@ checkout: README, Quick start).
   loads it; nothing is clicked. The skill `cubase-vocal-direction` uses it for sung demos. The voice synthesizes
   in the background; a render that started before it was done blocked Cubase for good, so every render waits
   for the newest sung line first (12 s and 0.6 s per note, at most 90 s; `export_mix` reports
-  `waited_for_voice_s`). The voice turns positions into time with one tempo (the host's where it sings), not with
+  `waited_for_voice_s`, also for a render of the whole mix). The voice turns positions into time with one tempo (the host's where it sings), not with
   the tempo map: after a tempo change earlier in the song it sang 20 s early, so the server gives it the line in that
   tempo's quarter notes (a tempo change inside the line is reported in `tempo_note`). Touching notes could overlap
   by a rounding step, and the voice dropped the later one; note ends are now cut at the next onset. Which tracks
@@ -425,6 +425,20 @@ checkout: README, Quick start).
 
 ### Robustness
 The extension runs inside Cubase, so nothing a client sends may end or freeze Cubase:
+- When Cubase's main thread is blocked (a plug-in waiting for itself, a long export), a new call is refused at once
+  with the reason instead of hanging until the client gives up, and `cubase_status` still answers, with
+  `main_thread` (responding, seconds silent, an own operation still running). A heartbeat timer on the main queue
+  tells.
+- `sing_melody`: a render waits for every sung line still synthesizing, not only the newest (a short line sung after a
+  long one cut the wait short, and a render that starts too early blocks Cubase for good). The wait grows with the
+  sung voices in the project; the result says `ready_in_s` and `voices_in_project`, and warns above 16 voices (a few
+  dozen stalled Cubase for minutes in the songwriting pilot).
+- An audition list that cannot be read is an error that names the file, never an empty list: before, the next
+  `prepare` saved over it and the render cache could delete the takes it played. Beyond 100 open auditions the
+  answer names the ones dropped (`dropped_open`).
+- The songwriting pilot goes on after a run that fails in Cubase (not recorded, so a resume runs it again), waits
+  for a blocked Cubase and stops resumably when it stays blocked, always removes a brief's tracks, writes its state
+  whole, and clears tracks left by an aborted run before it starts one.
 - HTTP server: no exception leaves a connection thread (a malformed JSON-RPC field gets a 400 answer); no SIGPIPE
   when a client goes away mid-answer; at most 64 connections; the whole request must arrive within 30 s and a client
   that stops reading is dropped after 10 s; chunk sizes are checked; JSON nested deeper than 64 levels is refused;

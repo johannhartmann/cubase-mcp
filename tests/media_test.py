@@ -800,6 +800,22 @@ try:
     kept = {x["audition"] for x in ls.get("auditions", [])}
     report(not err and all(o in kept for o in opened) and aid not in kept and aid3 not in kept,
            "25 open auditions are all kept; the decided ones make room", json.dumps(sorted(kept))[:200])
+    dropped = []
+    for k in range(100):
+        err, text, a = tool("audition_takes", {"action": "prepare", "takes": [many[k % 25], many[k % 25 + 1]]})
+        dropped += a.get("dropped_open", [])
+    report(opened[0] in dropped,
+           "beyond 100 open auditions the oldest go, and the answer says which", json.dumps(dropped[:3]))
+
+    # a damaged audition list is never treated as empty: nothing is saved over it
+    lst = os.path.join(support, "auditions.json")
+    with open(lst, "w") as f:
+        f.write('[{"id": "aud_cut_off", "takes": [')
+    err, text, _ = tool("audition_takes", {"action": "prepare", "takes": [many[0], many[1]]})
+    err2, text2, _ = tool("audition_takes", {"action": "list"})
+    report(err and "cannot be read" in text and err2 and open(lst).read() == '[{"id": "aud_cut_off", "takes": [',
+           "a damaged audition list: an error that names it, and the file stays as it was", text[:200])
+    os.remove(lst)
 finally:
     host.terminate()
     try:

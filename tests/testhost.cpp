@@ -49,8 +49,27 @@ Steinberg::FUnknown* lookup (const std::string&) { return nullptr; }
 std::string className (const void*) { return {}; }
 void* subobject (const void*, const std::string&) { return nullptr; }
 bool readSafe (const void*, void*, size_t) { return false; }
+// A blocked main thread is simulated with CUBASE_MCP_TEST_MAIN_SILENT_MS (how long it has been silent)
+MainThreadState mainThreadState ()
+{
+	MainThreadState s;
+	if (const char* e = getenv ("CUBASE_MCP_TEST_MAIN_SILENT_MS"))
+		s.silentMs = atoll (e);
+	return s;
+}
+std::string mainThreadRefusal ()
+{
+	auto s = mainThreadState ();
+	return s.silentMs < kMainStalledMs ? "" : "Cubase's main thread has not answered for " + std::to_string (s.silentMs / 1000) +
+	                                              " s (test host): nothing was sent to it and nothing was changed.";
+}
 bool runGuarded (const std::function<void ()>& fn, std::string& error)
 {
+	if (std::string why = mainThreadRefusal (); !why.empty ())
+	{
+		error = why;
+		return false;
+	}
 	try
 	{
 		fn ();

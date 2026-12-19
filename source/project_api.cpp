@@ -7869,6 +7869,17 @@ static std::string runString (const std::function<json ()>& fn)
 	return r.get<std::string> ();
 }
 
+json trackIds ()
+{
+	return run ([&] {
+		Session s;
+		json ids = json::array ();
+		for (auto t : s.tracks ())
+			ids.push_back (idOf ("trk_", t->po));
+		return ids;
+	});
+}
+
 json projectBrief ()
 {
 	json r = run ([&] {

@@ -521,13 +521,26 @@ static bool sungOn (const std::string& track)
 
 /** The voice synthesizes a new line in the background after sing_melody returns. A render that starts before it is
  *  done blocks Cubase for good (the export waits for the voice, the voice for Cubase's main thread), so a render
- *  waits until the newest line has had its time: 12 s and 0.6 s per note, at most 90 s. */
+ *  waits until every line sung has had its time. Lines still synthesizing share the machine, so a new line's time
+ *  adds to what is pending (never replaces a longer wait), and every other voice in the project slows it: 12 s,
+ *  0.6 s per note and 0.5 s per other voice, at most 180 s per line. */
 static std::atomic<int64_t> gSungAtMs {0};
 static std::atomic<int64_t> gSungReadyMs {0};
+static constexpr size_t kManyVoices = 16; // above this many sung voices in the project, sing_melody warns
 
-static int64_t sungLineWaitMs (size_t notes)
+static int64_t sungLineWaitMs (size_t notes, size_t otherVoices = 0)
 {
-	return std::min<int64_t> (90000, 12000 + 600 * (int64_t)notes);
+	return std::min<int64_t> (180000, 12000 + 600 * (int64_t)notes + 500 * (int64_t)otherVoices);
+}
+
+/** a new line was handed to the voice: the renders wait for it after what is still pending */
+static void sungLineQueued (int64_t waitMs)
+{
+	const int64_t now = nowMs ();
+	int64_t was = gSungReadyMs.load ();
+	while (!gSungReadyMs.compare_exchange_weak (was, std::max (was, now) + waitMs))
+		;
+	gSungAtMs = now;
 }
 
 static void throwIfCancelled ();
@@ -556,6 +569,23 @@ static std::string trackIdOf (const json& track)
 	{
 		return "";
 	}
+}
+
+/** sung voices still in the project (tracks sung on in this session that still exist; a deleted track leaves the
+ *  registry here). Voices from a project opened with lines in it are not counted. */
+static size_t sungVoicesInProject ()
+{
+	json ids = P::trackIds ();
+	if (!ids.is_array ())
+		return 0;
+	std::set<std::string> present;
+	for (auto& i : ids)
+		if (i.is_string ())
+			present.insert (i.get<std::string> ());
+	std::lock_guard<std::mutex> l (gSungMutex);
+	for (auto it = gSungTracks.begin (); it != gSungTracks.end ();)
+		it = present.count (*it) ? std::next (it) : gSungTracks.erase (it);
+	return gSungTracks.size ();
 }
 
 /** the track's instrument was removed or replaced by another tool: no sung line there any more */
@@ -750,10 +780,11 @@ static json singMelody (const json& a)
 			lp["discard"] = true;  // only the voice just chosen is replaced
 		}
 	}
+	const size_t others = sungVoicesInProject () - (sungOn (sungId) ? 1 : 0);
 	json r = checked (P::loadPreset (lp));
 	gInstrumentLoadedAt = nowMs ();
-	gSungAtMs = nowMs ();
-	gSungReadyMs = nowMs () + sungLineWaitMs (notes.size ());
+	const int64_t waitMs = sungLineWaitMs (notes.size (), others);
+	sungLineQueued (waitMs);
 	{
 		std::lock_guard<std::mutex> l (gSungMutex);
 		gSungTracks.insert (sungId);
@@ -769,8 +800,8 @@ static json singMelody (const json& a)
 	            {"from", tm.format (tm.beatsToSeconds (notes.front ().start))},
 	            {"to", tm.format (tm.beatsToSeconds (notes.back ().start + notes.back ().length))},
 	            {"line", line},
-	            {"note", "Synthesizer V renders the voice in the background: wait about 10 s, then listen with export_mix "
-	                     "(tracks: this track) or audition_takes. Editing the line in Synthesizer V's own window is lost "
+	            {"note", "Synthesizer V renders the voice in the background (ready_in_s); export_mix waits for it, so listen "
+	                     "with export_mix (tracks: this track) or audition_takes. Editing the line in Synthesizer V's own window is lost "
 	                     "when sing_melody sings on this track again."}};
 	if (notes.size () > line.size ())
 		out["line_note"] = "the first " + std::to_string (line.size ()) + " notes";
@@ -778,6 +809,12 @@ static json singMelody (const json& a)
 		out["dictionary"] = dictionary;
 	if (!dirs.empty ())
 		out["direction"] = dirs.size ();
+	out["voices_in_project"] = others + 1;
+	out["ready_in_s"] = std::max<int64_t> (0, (gSungReadyMs.load () - nowMs () + 999) / 1000);
+	if (others + 1 > kManyVoices)
+		out["voices_note"] = std::to_string (others + 1) + " sung voices are in the project, and each keeps synthesizing: renders "
+		                     "wait longer, and a few dozen stall Cubase for minutes. Remove the lines you no longer need "
+		                     "(update_track delete, or set_instrument null) before singing more.";
 	if (!steady)
 		out["tempo_note"] = "The tempo changes inside the line; the voice keeps the tempo at its first note (" +
 		                    std::to_string ((int)std::lround (bpm)) + " BPM), so later notes drift. Sing such a line in parts.";
@@ -1019,7 +1056,7 @@ struct Render
  *  working files, not mixdowns: they go to ~/Library/Caches/cubase-mcp/renders, which keeps the newest kKeepRenders,
  *  so the user's project folder stays as it was. */
 static constexpr size_t kKeepRenders = 50;
-static std::set<std::string> auditionFiles (); // the audio the kept auditions play: never pruned (defined below)
+static std::optional<std::set<std::string>> auditionFiles (); // the audio the kept auditions play: never pruned (below)
 
 static std::filesystem::path renderCache ()
 {
@@ -1066,10 +1103,11 @@ static std::string moveToRenderCache (const std::string& rendered)
 			else
 				files.push_back ({e.last_write_time (), e.path ()});
 		}
-	if (files.size () > kKeepRenders)
+	const auto heardOrNot = files.size () > kKeepRenders ? auditionFiles () : std::optional<std::set<std::string>> (std::set<std::string> ());
+	if (files.size () > kKeepRenders && heardOrNot) // an unreadable audition list: prune nothing (its takes may be among them)
 	{
 		// a take of a kept audition stays (the musician may not have listened yet) and does not count
-		const std::set<std::string> heard = auditionFiles ();
+		const std::set<std::string>& heard = *heardOrNot;
 		files.erase (std::remove_if (files.begin (), files.end (), [&] (auto& f) { return heard.count (f.second.string ()) > 0; }), files.end ());
 		std::sort (files.begin (), files.end ());
 		for (size_t i = 0; i + kKeepRenders < files.size (); ++i)
@@ -2483,8 +2521,9 @@ static std::string auditionsPath ()
 
 /** drops the oldest decided auditions beyond kKeepAuditions, and the oldest open ones only beyond kKeepOpenAuditions:
  *  an audition the musician has not decided is work still waiting */
-static void pruneAuditions (json& all)
+static std::vector<std::string> pruneAuditions (json& all)
 {
+	std::vector<std::string> droppedOpen;
 	auto count = [&] (bool decided) {
 		size_t n = 0;
 		for (auto& a : all)
@@ -2498,26 +2537,45 @@ static void pruneAuditions (json& all)
 			for (size_t i = 0; i < all.size (); ++i)
 				if (all[i].contains ("choice") == decided)
 				{
+					if (!decided)
+						droppedOpen.push_back (all[i].value ("id", ""));
 					all.erase (all.begin () + (long)i);
 					break;
 				}
 	}
+	return droppedOpen;
 }
 
+/** the kept auditions; none when the file does not exist yet. A file that cannot be read is an error, never an empty
+ *  list: an empty list would be saved over it and would let the render cache delete the takes it plays. */
 static json loadAuditions ()
 {
+	std::error_code ec;
+	if (!std::filesystem::exists (auditionsPath (), ec))
+		return json::array ();
 	std::ifstream in (auditionsPath ());
 	json j = in ? json::parse (in, nullptr, false) : json ();
-	return j.is_array () ? j : json::array ();
+	if (!j.is_array ())
+		throw std::runtime_error (auditionsPath () + " cannot be read, so the auditions in it are left as they are (and their "
+		                          "takes stay in the render cache). Move the file away to start a new list.");
+	return j;
 }
 
-static std::set<std::string> auditionFiles ()
+/** the audio the kept auditions play; nullopt when the list cannot be read (then nothing may be pruned) */
+static std::optional<std::set<std::string>> auditionFiles ()
 {
 	std::set<std::string> files;
-	for (auto& a : loadAuditions ()) // read only: the file is replaced whole (rename), so no lock is needed
-		for (auto& k : a.value ("takes", json::array ()))
-			if (k.is_object () && k.contains ("file") && k["file"].is_string ())
-				files.insert (k["file"].get<std::string> ());
+	try
+	{
+		for (auto& a : loadAuditions ()) // read only: the file is replaced whole (rename), so no lock is needed
+			for (auto& k : a.value ("takes", json::array ()))
+				if (k.is_object () && k.contains ("file") && k["file"].is_string ())
+					files.insert (k["file"].get<std::string> ());
+	}
+	catch (const std::exception&)
+	{
+		return std::nullopt;
+	}
 	return files;
 }
 
@@ -2868,9 +2926,13 @@ static json auditionTakes (const json& a)
 			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
 		}
 		all.push_back (rec);
-		pruneAuditions (all);
+		const auto droppedOpen = pruneAuditions (all);
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
+		if (!droppedOpen.empty ())
+			out["dropped_open"] = droppedOpen,
+			out["dropped_note"] = "More than " + std::to_string (kKeepOpenAuditions) + " auditions were waiting for a pick: the oldest "
+			                      "of them were dropped (their takes may now leave the render cache).";
 		size_t nControls = 0;
 		for (auto& c : controlInfo)
 			nControls += !c.is_null ();
@@ -8997,8 +9059,8 @@ t.push_back ({"list_presets",
 	              "next note. Without lyrics every note is sung on \"la\". direction shapes the performance over a range "
 	              "(from/to) or the whole line: tension, breathiness and gender -1..1 (0 = the voice as it is), loudness_db "
 	              "-12..12, vibrato 0..2 (1 = the voice's own). One voice sings one note at a time: overlapping notes are "
-	              "refused. The voice follows the project tempo and renders in the background (about 10 s); listen with "
-	              "export_mix. Not an undo step in Cubase: the result's recovery says how to take it back. It replaces the "
+	              "refused. The voice follows the project tempo and renders in the background (ready_in_s); export_mix waits "
+	              "for it. Every sung voice keeps synthesizing: remove lines no longer needed (voices_in_project). Not an undo step in Cubase: the result's recovery says how to take it back. It replaces the "
 	              "track's instrument (refused unless discard: true when one is loaded, also an earlier sung line).",
 	              obj ({{"track", kTrack},
 	                    {"melody", obj ({{"track", kTrack}, {"from", kPos}, {"to", kPos}}, {"track"})},
@@ -9522,9 +9584,9 @@ t.push_back ({"list_presets",
 		              auto r = renderMix (a, timeMap (), a.value ("format", "wav"));
 		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
 		              if (!r.tracks.is_null ())
-			              if (r.waitedForVoiceMs > 0)
+			              out["tracks"] = r.tracks;
+		              if (r.waitedForVoiceMs > 0)
 			              out["waited_for_voice_s"] = std::round (r.waitedForVoiceMs / 100.0) / 10.0;
-		              out["tracks"] = r.tracks;
 		              return out;
 	              }});
 
@@ -10190,7 +10252,19 @@ t.push_back ({"list_presets",
 	              obj (json::object ()),
 	              {true, false, true},
 	              [] (const json&) {
-		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", HostBridge::instance ().hasHost ()}, {"debug_tools", debugEnabled ()}};
+		              // answered even while Cubase's main thread is blocked: then only what needs no main thread
+		              const auto mt = CubaseMcp::Introspect::mainThreadState ();
+		              json main = {{"responding", mt.silentMs < CubaseMcp::Introspect::kMainStalledMs}, {"silent_s", mt.silentMs / 1000}};
+		              if (mt.ownOperationMs > 0)
+			              main["own_operation_s"] = mt.ownOperationMs / 1000;
+		              if (!main["responding"].get<bool> ())
+			              return json {{"version", CUBASE_MCP_VERSION_STR},
+			                           {"connected", HostBridge::instance ().hasHost ()},
+			                           {"main_thread", main},
+			                           {"note", CubaseMcp::Introspect::mainThreadRefusal () +
+			                                        " Calls that need Cubase are refused until it answers; calls on files (audition_takes, "
+			                                        "analyze_audio of a render) still work."}};
+		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", HostBridge::instance ().hasHost ()}, {"debug_tools", debugEnabled ()}, {"main_thread", main}};
 		              r.update (Compat::report ());
 		              r["cubase"].update (editionInfo ());
 		              r["cubase"]["limits"] = editionLimitsJson ();
