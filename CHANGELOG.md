@@ -28,6 +28,13 @@ checkout: README, Quick start).
   choices from the lyric's dramatic task, `cubase-motif-development` a comparison of the sections, `cubase-rhythm-section`
   kick and bass as one part (pedal, decay, ducking, solo renders) and `cubase-arrange-by-ear` a job per layer and
   how a repeated entrance changes from the previous one.
+- `cubase-song-session` and `cubase-song-audition`: a songwriting session from a brief to blind-chosen versions of a
+  song's key moment and a full form, with three gates the musician decides (concept, hook, final), one owning skill
+  per edit and a change set per attempt. The song folder (brief, candidates with notes, syllables and locks,
+  reviews) is checked by `scripts/song.py` (Python standard library; also reads `get_notes` answers and writes notes
+  for `write_notes` and `create_variations`, and groups candidates that are the same idea). The audition compares
+  in passes (audio alone, against the brief, another order with an unchanged control) through `audition_takes`
+  and returns keep, change, equal or undecidable. tests/song_tool_test.py runs in CI.
 - `revert_changes` takes back a change set in which a track started following the chord track and was switched to
   another mode (or off) later, and one in which a sound was loaded on a track the set added. It used to restore the
   newer setting first, which changed the project, so the undo of the older change was refused and the set stayed

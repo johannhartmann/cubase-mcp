@@ -1,7 +1,8 @@
 # Agent skills for listening workflows
 
 `.agents/skills/` holds skills in the [Agent Skills](https://agentskills.io/specification) format: each is a folder
-with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening`, a `scripts/` helper. Nothing in
+with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening` and `cubase-song-session`, a
+`scripts/` helper. Nothing in
 them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and every client
 is assumed to receive audio the same way. A skill decides what to
 listen for, how to read what it hears, and which alternative to try. cubase-mcp itself only provides project
@@ -59,6 +60,8 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-motif-development` | A motif varied through the song instead of repeated |
 | `cubase-performance-realism` | Programmed parts made to sound played: velocity, timing, lengths, controllers |
 | `cubase-score-to-picture` | Cue times from the musician turned into markers, a tempo map and hits on the cues |
+| `cubase-song-session` | A song from a brief: ideas, versions of the key moment, blind choice, full form, kept in a song folder |
+| `cubase-song-audition` | Versions of one song moment compared blind in passes, with a control, a diagnosis and keep/change/equal/undecidable |
 
 ## How they behave
 
@@ -142,6 +145,19 @@ arrangement change. Live: an eight-bar loop of four tracks; the original parts s
 Case `lyrics-melody`, fixture `melody`: the melody is transcribed, with the notes that can carry a stressed
 syllable, before words are set. The words themselves are checked on the note grid only: nobody sings them, and the
 skill says so. The lines go onto markers, since the server cannot write lyrics onto notes.
+
+### cubase-song-session
+
+Case `session-same-idea`, fixture `added_arpeggio` against `original`: two versions of one chorus moment are told
+apart as the same idea with an added part, in the bars where it differs. The song folder is tested without Cubase by
+tests/song_tool_test.py: `song.py` reads `get_notes` answers into ticks, refuses a changed lock the child did not
+release, a syllable on a missing note, a verdict without audio and a critique without a time and something to try,
+and groups a transposed melody with its original as one idea (other words flagged) while a new rhythm stays apart.
+
+### cubase-song-audition
+
+Case `audition-control`, fixture `aa_copy` against `original`: identical versions get no preference; the skill says
+they cannot be told apart instead of inventing a reason. Before the musician's pick, the takes stay blind.
 
 ### cubase-mix-by-ear
 

@@ -291,6 +291,31 @@
     "changed"
    ],
    "compare_with": "original"
+  },
+  {
+   "id": "session-same-idea",
+   "skill": "cubase-song-session",
+   "fixture": "added_arpeggio",
+   "prompt": "These are two versions of the same chorus moment for a song session. Are they the same idea or two ideas? Say what differs and in which bars.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "audition-control",
+   "skill": "cubase-song-audition",
+   "fixture": "aa_copy",
+   "prompt": "Two versions of the chorus. Which one should the song keep, and why? Give times in the clip.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ],
+   "compare_with": "original"
   }
  ]
 }
