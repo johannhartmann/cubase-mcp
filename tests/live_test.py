@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -87,6 +88,52 @@ def step(name, fn):
             import traceback
             traceback.print_exc()
         report(False, name, f"{type(e).__name__}: {e}")
+
+
+# The suite's sounds: Steinberg's factory presets that come with Cubase Pro, chosen by name, so it tests the same
+# sounds on every machine and never whatever third-party library happens to sort first.
+FACTORY = "/Steinberg Media Technologies/"
+PIANOS = ["Jazz Grand Piano A", "Jazz Grand Piano B", "Hard Grand Piano", "Closed Lid"]  # HALion Sonic, sampled from A0
+
+
+def factory_presets(kind, prefer, need, **filters):
+    """the factory presets named in 'prefer' (in that order); others of the factory library only if some are missing,
+    with a warning that says which"""
+    got = [p for p in tool("list_presets", {"kind": kind, "limit": 500, **filters}).get("presets", [])
+           if p["preset"].startswith("vstsound://") and FACTORY in p["preset"]]
+    by = {}
+    for p in got:
+        by.setdefault(p["name"], p)
+    chosen = [by[n] for n in prefer if n in by]
+    if len(chosen) < need:
+        rest = sorted((p for p in got if p not in chosen), key=lambda p: (p["plugin"], p["name"]))[:need - len(chosen)]
+        warn("factory presets", f"not found: {[n for n in prefer if n not in by]}; using {[p['name'] for p in rest]}")
+        chosen += rest
+    return chosen
+
+
+MISSING_DIR = os.path.expanduser("~/Library/Caches/cubase-mcp/test-presets")  # read in debug mode only
+
+
+def missing_plugin_preset():
+    """a preset of a plug-in no Mac has, written by the suite (removed again by cleanup): the refusal of presets
+    whose plug-in Cubase does not offer is tested everywhere, not only where an old library is left over"""
+    d = os.path.join(MISSING_DIR, "Nonexistent Test Synth")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "LiveTest Missing Synth.vstpreset")
+    info = ('<?xml version="1.0" encoding="utf-8"?>\n<MetaInfo>\n'
+            '\t<Attribute id="MediaType" value="VstPreset" type="string" flags="writeProtected"/>\n'
+            '\t<Attribute id="PlugInName" value="Nonexistent Test Synth" type="string" flags="writeProtected"/>\n'
+            '\t<Attribute id="PlugInCategory" value="Instrument|Synth" type="string" flags="writeProtected"/>\n'
+            '</MetaInfo>\n').encode()
+    comp = bytes(16)
+    data = comp + info
+    entries = [(b"Comp", 48, len(comp)), (b"Info", 48 + len(comp), len(info))]
+    lst = b"List" + struct.pack("<i", len(entries)) + b"".join(i + struct.pack("<qq", at, n) for i, at, n in entries)
+    head = b"VST3" + struct.pack("<i", 1) + b"C0BE3A1D5E6F47A8B9C0D1E2F3A4B5C6" + struct.pack("<q", 48 + len(data))
+    with open(path, "wb") as f:
+        f.write(head + data + lst)
+    return path
 
 
 def lufs(frm=1, to=3):
@@ -1047,8 +1094,7 @@ def main():
         created.remove(ta)
         # a sound loaded on a track the same set added: the track's undo takes the sound with it, so the load is not
         # restored first (that would change the project and the undo would be refused)
-        pr = [p for p in tool("list_presets", {"query": "Piano", "kind": "instrument", "limit": 20}).get("presets", [])
-              if p.get("plugin") == "HALion Sonic SE"]
+        pr = factory_presets("instrument", PIANOS, 1, category="Piano")
         if pr:
             csi = tool("begin_changes", {"name": "LiveTest added instrument with sound"})["change_set"]
             ti = tool("add_track", {"type": "instrument", "name": PREFIX + "SelSound"})["id"]
@@ -1063,7 +1109,7 @@ def main():
                 tool("update_track", {"track": ti, "delete": True})
             created.remove(ti)
         else:
-            warn("revert", "no HALion Sonic SE piano preset: the added-instrument case is skipped")
+            warn("revert", "no factory piano preset: the added-instrument case is skipped")
         # an automation lane a call creates has no undo step of its own: the revert removes it once it is empty,
         # as its own undo step (undo brings the lane back); remove_lane takes a lane with its points
         Z = PREFIX + "Lane"
@@ -2495,7 +2541,7 @@ def main():
             return
         tool("add_track", {"type": "instrument", "name": K})
         created.append(K)
-        p = lst["presets"][0]
+        p = factory_presets("instrument", PIANOS, 1, category="Piano")[0]
         r = tool("load_preset", {"track": K, "preset": p["preset"]})
         ins = tool("get_inserts", {"track": K})
         report(r.get("loaded") is True and str(ins.get("instrument") or "").startswith(p["plugin"].split(" ")[0]),
@@ -2513,7 +2559,7 @@ def main():
         fx = tool("list_presets", {"kind": "effect", "limit": 50})
         if not report(fx.get("total", 0) > 0, "list_presets effect", f"{fx.get('total')} {list(fx.get('plugins', {}))[:5]}"):
             return
-        f = fx["presets"][0]
+        f = factory_presets("effect", ["Ballad Piano"], 1, plugin="Compressor")[0]
         r = tool("load_preset", {"track": K, "preset": f["preset"]})
         report(r.get("slot") == 1 and [i["plugin"] for i in r.get("inserts", [])] == [f["plugin"]],
                "load_preset effect into the first free slot", str(r.get("inserts")))
@@ -2532,35 +2578,23 @@ def main():
 
     # --- audition_sounds (issue #55) and find_similar_sounds (issue #56) ----------------------------------
     def sound_audition():
-        lst = tool("list_presets", {"kind": "instrument", "category": "Piano", "limit": 50})
-        if not report(lst.get("total", 0) >= 3, "audition: three piano presets available", str(lst.get("total"))):
+        lst = {"presets": factory_presets("instrument", PIANOS, 3, category="Piano")}
+        if not report(len(lst["presets"]) >= 3, "audition: three factory piano presets available", str([p["name"] for p in lst["presets"]])):
             return
         S = PREFIX + "Phrase"
         tool("add_track", {"type": "instrument", "name": S})
         created.append(S)
         tool("load_preset", {"track": S, "preset": lst["presets"][0]["preset"]})
         # a preset of a plug-in Cubase does not offer is refused before Cubase can block on its error dialog
-        offered = {x.split("/")[-1].lower() for x in tool("list_plugins", {"kind": "instrument", "track": S})["instruments"]}
-        def bundled(name):  # Cubase's own components (Drum Machine) and VST3 bundles count as installed
-            roots = ["/Library/Audio/Plug-Ins/VST3", os.path.expanduser("~/Library/Audio/Plug-Ins/VST3"),
-                     "/Applications/Cubase 16.app/Contents/Components"]
-            stems = set()
-            for r in roots:
-                for d, subs, files in os.walk(r):
-                    for x in subs:
-                        if x.endswith((".vst3", ".bundle")):
-                            stems.add(x.rsplit(".", 1)[0].lower())
-                    subs[:] = [x for x in subs if not x.endswith((".vst3", ".bundle"))]
-                    if d.count(os.sep) - r.count(os.sep) >= 1:
-                        subs[:] = []
-            n = name.lower()
-            return any(st == n or st.startswith(n + " ") or n.startswith(st + " ") for st in stems)
-        lacking = [n for n in tool("list_presets", {"kind": "instrument", "limit": 1})["plugins"]
-                   if not any(o == n.lower() or o.startswith(n.lower() + " ") or n.lower().startswith(o + " ") for o in offered)
-                   and not bundled(n)]
-        missing = (tool("list_presets", {"kind": "instrument", "plugin": lacking[0], "limit": 1})["presets"] or [None])[0] if lacking else None
-        if not missing:
-            warn("load_preset: no preset of a missing plug-in in this library: the refusal was not tested")
+        missing = None
+        if tool("cubase_status").get("debug_tools"):
+            mp = missing_plugin_preset()
+            missing = next((p for p in tool("list_presets", {"kind": "instrument", "query": "LiveTest Missing Synth"})["presets"]
+                            if p["preset"] == mp), None)
+            report(missing is not None and missing["plugin"] == "Nonexistent Test Synth",
+                   "list_presets: a preset file of a plug-in that is not installed is listed with its plug-in", json.dumps(missing))
+        else:
+            warn("load_preset", "the refusal of a missing plug-in's preset needs debug mode (CUBASE_MCP_DEBUG=1): not tested")
         if missing:
             bad, why = tool_error("load_preset", {"track": S, "preset": missing["preset"]})
             report(bad and "does not offer" in why, "load_preset refuses a preset of a plug-in that is not installed", why[:150])
@@ -3601,6 +3635,7 @@ def main():
 
 
 def cleanup():
+    shutil.rmtree(MISSING_DIR, ignore_errors=True)  # the suite's own preset file, never left behind
     if KEEP:
         print(f"\n--keep: left {created}")
         return

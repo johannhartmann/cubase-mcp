@@ -26,6 +26,7 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <set>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -43,6 +44,7 @@ struct Pending
 	bool cancelled = false;
 };
 static std::map<std::string, Pending> gPending; // JSON-RPC id (dumped) -> request in flight
+static std::set<std::string> gEarlyCancel;      // cancelled before its request was sent (each line has its own thread)
 static std::mutex gVersionMutex;
 static std::string gNegotiated; // protocol version from the initialize answer (handshake era)
 static json gClientInfo;        // clientInfo of the client's initialize (under gVersionMutex)
@@ -265,6 +267,12 @@ static void forwardMessage (json msg)
 	{
 		std::lock_guard<std::mutex> lock (gPendingMutex);
 		auto it = gPending.find (params["requestId"].dump ());
+		if (it == gPending.end ())
+		{ // its request may not have been sent yet: it is not sent at all then
+			if (gEarlyCancel.size () >= 256)
+				gEarlyCancel.erase (gEarlyCancel.begin ());
+			gEarlyCancel.insert (params["requestId"].dump ());
+		}
 		if (it != gPending.end ())
 		{
 			it->second.cancelled = true; // no answer goes out for a cancelled request
@@ -280,6 +288,8 @@ static void forwardMessage (json msg)
 	std::string headers = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string (gPort) +
 	                      "\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n" +
 	                      "User-Agent: cubase-mcp-stdio/" CUBASE_MCP_VERSION_STR " (pid " + std::to_string (getpid ()) + ")\r\n";
+	if (const char* key = getenv ("CUBASE_MCP_KEY"); key && *key) // proves the client's name in access.json
+		headers += "X-Cubase-MCP-Key: " + headerValue (key) + "\r\n";
 	if (modern)
 	{
 		headers += "MCP-Protocol-Version: " + headerValue (metaVersion) + "\r\nMcp-Method: " + headerValue (method) + "\r\n";
@@ -294,6 +304,12 @@ static void forwardMessage (json msg)
 	}
 	headers += "Content-Length: " + std::to_string (body.size ()) + "\r\nConnection: close\r\n\r\n";
 
+	if (isRequest)
+	{
+		std::lock_guard<std::mutex> lock (gPendingMutex);
+		if (gEarlyCancel.erase (key))
+			return; // cancelled before it went out: no request, no answer
+	}
 	int fd = connectServer ();
 	if (fd < 0)
 	{
@@ -453,8 +469,34 @@ static void usage ()
 	printf ("cubase-mcp-stdio %s: connects an MCP client that speaks stdio to Cubase MCP inside Cubase.\n\n"
 	        "usage: cubase-mcp-stdio [--port N]\n\n"
 	        "  --port N    port of the extension (default: CUBASE_MCP_PORT or 7720)\n"
+	        "  CUBASE_MCP_KEY  the client's key from access.json, for a mode above the default\n"
 	        "  --version   print the version\n",
 	        CUBASE_MCP_VERSION_STR);
+}
+
+/** the deepest nesting of arrays and objects in a JSON text (strings skipped) */
+static int nesting (const std::string& s)
+{
+	int depth = 0, most = 0;
+	bool inString = false;
+	for (size_t i = 0; i < s.size (); ++i)
+	{
+		char c = s[i];
+		if (inString)
+		{
+			if (c == '\\')
+				++i;
+			else if (c == '"')
+				inString = false;
+		}
+		else if (c == '"')
+			inString = true;
+		else if (c == '[' || c == '{')
+			most = std::max (most, ++depth);
+		else if (c == ']' || c == '}')
+			--depth;
+	}
+	return most;
 }
 
 int main (int argc, char** argv)
@@ -497,10 +539,20 @@ int main (int argc, char** argv)
 	{
 		if (line.find_first_not_of (" \t\r") == std::string::npos)
 			continue;
+		if (nesting (line) > 64) // the copies and dumps below recurse: a deep message would end the bridge
+		{
+			emit (rpcError (nullptr, -32700, "parse error: JSON nested more than 64 levels deep"));
+			continue;
+		}
 		auto msg = json::parse (line, nullptr, false);
 		if (msg.is_discarded ())
 		{
 			emit (rpcError (nullptr, -32700, "parse error"));
+			continue;
+		}
+		if (msg.is_object () && msg.value ("method", json ()) == "initialize")
+		{ // before the next line: the requests after it carry the client's name (and with it its access mode)
+			forward (std::move (msg));
 			continue;
 		}
 		if (msg.is_array ()) // batch (protocol versions before 2025-06-18): one message after the other

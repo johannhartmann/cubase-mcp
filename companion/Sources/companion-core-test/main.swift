@@ -34,7 +34,8 @@ for s in [ConnectionState.cubaseClosed, .extensionInactive, .connectionFailed("x
 
 // --- access.json ---------------------------------------------------------------------------------------------
 var a = AccessFile(raw: ["default": "assist", "clients": ["claude": "full", "claude-code-test": "observe"], "allow": ["run_command", "future_thing"], "note": "mine"])
-check(a.mode(for: "claude-code 2.1") == .full, "access: prefix match")
+let claudeKey = a.ensureKey(for: "claude")
+check(a.mode(for: "claude-code 2.1", key: claudeKey) == .full, "access: prefix match (with the name's key)")
 check(a.mode(for: "Claude-Code-Test 1") == .observe, "access: longest prefix wins, case-insensitive")
 check(a.mode(for: "other") == .assist, "access: default for others")
 a.paused = true
@@ -47,7 +48,19 @@ check(a.mode(for: "revoked-bot/1") == .paused, "access: a revoked client")
 a.setClient("revoked-bot", nil)
 check(a.mode(for: "revoked-bot/1") == .assist, "access: removing a client returns it to the default")
 a.ensureCompanion()
-check(a.mode(for: "Cubase MCP companion") == .assist, "access: the companion keeps assist for Revert")
+let ck = a.key(for: AccessFile.companionClient) ?? ""
+check(a.mode(for: "Cubase MCP companion", key: ck) == .assist && ck.count == 64, "access: the companion keeps assist for Revert, with its key")
+var raise = AccessFile(raw: ["default": "observe", "clients": ["trusted": "full", "limited": "paused"]])
+check(raise.mode(for: "trusted-bot") == .observe && raise.needsKey("trusted"), "access: a name alone never raises a client above the default")
+let tk = raise.ensureKey(for: "trusted")
+check(raise.mode(for: "trusted-bot", key: tk) == .full && raise.mode(for: "trusted-bot", key: "wrong-key-0123456789") == .observe,
+      "access: with its key the client gets its mode, a wrong key gets the default")
+check(raise.mode(for: "limited-x") == .paused && !raise.needsKey("limited"), "access: lowering needs no key")
+raise.setClient("trusted", nil)
+check(raise.key(for: "trusted") == nil, "access: removing a client removes its key")
+check(ClientSetup.claudeCodeCommand(port: 7720, key: "k") .hasSuffix("--header \"X-Cubase-MCP-Key: k\"") &&
+      (ClientSetup.stdioEntry(bridge: "/b", port: 7720, key: "k")["env"] as? [String: String]) == ["CUBASE_MCP_KEY": "k"],
+      "setup: the key goes into the client's configuration")
 let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("companion-test-\(getpid())")
 let file = tmp.appendingPathComponent("cubase-mcp/access.json")
 try? a.save(to: file)

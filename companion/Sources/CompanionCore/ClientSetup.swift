@@ -20,14 +20,22 @@ public enum ClientSetup {
 
     public static func httpURL(port: Int) -> String { "http://127.0.0.1:\(port)/mcp" }
 
-    public static func claudeCodeCommand(port: Int) -> String {
-        "claude mcp add --scope user --transport http \(serverName) \(httpURL(port: port))"
+    /** 'key': the client's key from access.json, for a mode above the default */
+    public static func claudeCodeCommand(port: Int, key: String? = nil) -> String {
+        "claude mcp add --scope user --transport http \(serverName) \(httpURL(port: port))" +
+            (key.map { " --header \"X-Cubase-MCP-Key: \($0)\"" } ?? "")
     }
 
-    public static func httpEntry(port: Int) -> JSON { ["type": "http", "url": httpURL(port: port)] }
+    public static func httpEntry(port: Int, key: String? = nil) -> JSON {
+        var e: JSON = ["type": "http", "url": httpURL(port: port)]
+        if let key { e["headers"] = ["X-Cubase-MCP-Key": key] }
+        return e
+    }
 
-    public static func stdioEntry(bridge: String, port: Int) -> JSON {
-        port == MCPClient.defaultPort ? ["command": bridge] : ["command": bridge, "args": ["--port", "\(port)"]]
+    public static func stdioEntry(bridge: String, port: Int, key: String? = nil) -> JSON {
+        var e: JSON = port == MCPClient.defaultPort ? ["command": bridge] : ["command": bridge, "args": ["--port", "\(port)"]]
+        if let key { e["env"] = ["CUBASE_MCP_KEY": key] }
+        return e
     }
 
     public static func snippet(_ entry: JSON) -> String {

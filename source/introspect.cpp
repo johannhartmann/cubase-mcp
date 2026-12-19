@@ -77,6 +77,18 @@ FUnknown* lookup (const std::string& handle)
 
 std::string store (FUnknown* obj, Ref how)
 {
+	// Cubase's release() runs after the lock is given up: a fault inside it jumps back to the guard (siglongjmp),
+	// past the lock's destructor, and our lock would stay taken for good
+	std::vector<FUnknown*> toRelease;
+	struct ReleaseAfter
+	{
+		std::vector<FUnknown*>& v;
+		~ReleaseAfter ()
+		{
+			for (auto* o : v)
+				o->release ();
+		}
+	} after {toRelease};
 	std::lock_guard<std::mutex> l (gMutex);
 	for (auto& kv : gObjects)
 		if (kv.second == obj)
@@ -86,12 +98,12 @@ std::string store (FUnknown* obj, Ref how)
 				if (numbered (kv.first) && !gOwned.count (kv.first))
 					gOwned.insert (kv.first); // a borrowed handle now holds the caller's reference
 				else
-					obj->release (); // already held: the caller's reference is not needed
+					toRelease.push_back (obj); // already held: the caller's reference is not needed
 			}
 			return kv.first;
 		}
 	if (how == Ref::AddRef && obj)
-		obj->addRef ();
+		obj->addRef (); // a plain counter increment in every Cubase object seen; kept under the lock so the handle is never stored unheld
 	// bounded: the oldest numbered handles go first
 	size_t n = 0;
 	for (auto& kv : gObjects)
@@ -108,7 +120,7 @@ std::string store (FUnknown* obj, Ref how)
 					oldest = it, best = k;
 			}
 		if (gOwned.erase (oldest->first) && oldest->second)
-			oldest->second->release ();
+			toRelease.push_back (oldest->second);
 		gObjects.erase (oldest);
 		--n;
 	}
@@ -141,28 +153,62 @@ void forgetHandles ()
 // queue behind it is refused instead of hanging the client.
 static std::atomic<int64_t> gMainSeenMs {0};
 static std::atomic<int64_t> gOwnJobSinceMs {0};
-static std::once_flag gHeartbeatOnce;
+static std::mutex gHeartbeatMutex;
+static dispatch_source_t gHeartbeat = nullptr;
+static bool gHeartbeatAllowed = true; // off after the last plug-in instance: no timer may point into this code
 
 static int64_t monoMs ()
 {
 	return std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
 }
 
-static void startHeartbeat ()
+/** started on first use; false while it is switched off */
+static bool startHeartbeat ()
 {
-	std::call_once (gHeartbeatOnce, [] {
+	std::lock_guard<std::mutex> l (gHeartbeatMutex);
+	if (!gHeartbeatAllowed)
+		return false;
+	if (!gHeartbeat)
+	{
 		gMainSeenMs = monoMs ();
-		dispatch_source_t t = dispatch_source_create (DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue ());
-		dispatch_source_set_timer (t, dispatch_time (DISPATCH_TIME_NOW, 0), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
-		dispatch_source_set_event_handler_f (t, [] (void*) { gMainSeenMs = monoMs (); });
-		dispatch_resume (t);
-	});
+		gHeartbeat = dispatch_source_create (DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue ());
+		dispatch_source_set_timer (gHeartbeat, dispatch_time (DISPATCH_TIME_NOW, 0), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
+		dispatch_source_set_event_handler_f (gHeartbeat, [] (void*) { gMainSeenMs = monoMs (); });
+		dispatch_resume (gHeartbeat);
+	}
+	return true;
+}
+
+void heartbeat (bool on)
+{
+	std::lock_guard<std::mutex> l (gHeartbeatMutex);
+	gHeartbeatAllowed = on;
+	if (!on && gHeartbeat)
+	{ // cancelled on the main queue's terms: a handler already running finishes, none starts after this
+		dispatch_source_cancel (gHeartbeat);
+		dispatch_release (gHeartbeat);
+		gHeartbeat = nullptr;
+		gMainSeenMs = 0;
+	}
+}
+
+static int gOwnDepth = 0; // main thread only
+void ownOperation (bool begin)
+{
+	if (begin)
+	{
+		if (gOwnDepth++ == 0)
+			gOwnJobSinceMs = monoMs ();
+	}
+	else if (gOwnDepth > 0 && --gOwnDepth == 0)
+		gOwnJobSinceMs = 0;
 }
 
 MainThreadState mainThreadState ()
 {
-	startHeartbeat ();
 	MainThreadState s;
+	if (!startHeartbeat ())
+		return s; // switched off: nothing to tell
 	const int64_t now = monoMs (), seen = gMainSeenMs.load (), own = gOwnJobSinceMs.load ();
 	s.silentMs = seen && now - seen > 500 ? now - seen : 0;
 	s.ownOperationMs = own ? now - own : 0;
@@ -423,12 +469,9 @@ struct Job
 };
 static void runJob (void* p)
 {
-	const bool outer = gOwnJobSinceMs.load () == 0;
-	if (outer)
-		gOwnJobSinceMs = monoMs ();
+	ownOperation (true);
 	static_cast<Job*> (p)->fn ();
-	if (outer)
-		gOwnJobSinceMs = 0;
+	ownOperation (false);
 }
 /** on the main thread, unguarded: only for the guard itself. "" or why it did not run (a stalled main thread). */
 static std::string mainSyncRaw (std::function<void ()> fn)
@@ -1081,21 +1124,28 @@ json watch (const std::string& handle, bool on)
 		FUnknown* key = id ? id : o;
 		tresult res = on ? u->addDependent (key, &gProbe) : u->removeDependent (key, &gProbe);
 		u->release ();
-		{ // a watched object is held, so the dependent can always be removed from a valid object (forgetWatches)
-			std::lock_guard<std::mutex> l (gEventsMutex);
-			bool had = gWatched.count (key) != 0;
-			if (on && res == kResultOk && !had)
+		{ // a watched object is held, so the dependent can always be removed from a valid object (forgetWatches).
+		  // addRef and release run outside the lock: a fault in them must not leave it taken (siglongjmp)
+			bool add = false, drop = false;
 			{
+				std::lock_guard<std::mutex> l (gEventsMutex);
+				bool had = gWatched.count (key) != 0;
+				if (on && res == kResultOk && !had)
+					gWatched[key] = handle, add = true;
+				else if (!on && had)
+					gWatched.erase (key), drop = true;
+			}
+			if (add)
 				key->addRef ();
-				gWatched[key] = handle;
-			}
-			else if (!on && had)
-			{
-				gWatched.erase (key);
+			if (drop)
 				key->release ();
-			}
 		}
-		r = {{"result", res}, {"object", hex ((uint64_t)key)}, {"class", className (key)}, {"watching", gWatched.size ()}};
+		size_t watching;
+		{
+			std::lock_guard<std::mutex> l (gEventsMutex);
+			watching = gWatched.size ();
+		}
+		r = {{"result", res}, {"object", hex ((uint64_t)key)}, {"class", className (key)}, {"watching", watching}};
 	});
 	return r;
 }

@@ -75,5 +75,10 @@ MainThreadState mainThreadState ();
 constexpr int64_t kMainStalledMs = 10000;
 /** a refusal that explains a stalled main thread ("" while it answers) */
 std::string mainThreadRefusal ();
+/** The heartbeat timer on the main queue: off with the last plug-in instance (no timer may point into code Cubase
+ *  can unload), on again with the next. */
+void heartbeat (bool on);
+/** Main thread: one of cubase-mcp's own operations begins or ends (a refusal then says so instead of blaming Cubase). */
+void ownOperation (bool begin);
 
 } // namespace CubaseMcp::Introspect

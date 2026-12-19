@@ -90,7 +90,7 @@ struct Dependent : FUnknown
 static Dependent gDependent;
 
 //------------------------------------------------------------------------
-static std::mutex gStateMutex;      // the watcher's state below
+static std::timed_mutex gStateMutex; // the watcher's state below
 static std::string gProjectId, gProjectName;
 static int gProjectTracks = 0;
 static FUnknown* gWatched = nullptr; // project root we are a dependent of; we hold a reference on it, so it stays a
@@ -674,10 +674,14 @@ static void loop ()
 		if (Tools::paused ())
 			continue;
 		long long now = steadyMs ();
-		std::unique_lock<std::mutex> change (Tools::changeMutex (), std::try_to_lock);
+		// while Cubase renders or its main thread is busy, the reads below would wait for it holding both locks, and
+		// every tool call behind them would wait too: skip the pass (the next one compares with the same baseline)
+		if (Tools::rendering (0) || Introspect::mainThreadState ().silentMs > 1000)
+			continue;
+		std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::try_to_lock);
 		if (!change.owns_lock ())
 			continue; // a tool is changing the project: its own changes are not the user's
-		std::lock_guard<std::mutex> l (gStateMutex);
+		std::lock_guard<std::timed_mutex> l (gStateMutex);
 		if (!gRunning)
 			break; // stop() runs on the main thread: no more calls that need it
 		try
@@ -740,13 +744,29 @@ static void step (long long now, long long& lastProject, long long& lastSelectio
 	}
 }
 
+/** The state lock for a tool's thread: waits while the watcher works, but not without end when the watcher waits
+ *  for a blocked main thread. False: Cubase is blocked (the reason in 'why'). */
+static bool lockStateForTool (std::unique_lock<std::timed_mutex>& l, std::string* why = nullptr)
+{
+	while (!l.try_lock_for (std::chrono::milliseconds (200)))
+		if (std::string w = Introspect::mainThreadRefusal (); !w.empty ())
+		{
+			if (why)
+				*why = w;
+			return false;
+		}
+	return true;
+}
+
 void settleClientChange ()
 {
 	if (pthread_main_np ())
 		return;
 	long long wait = 0;
 	{
-		std::lock_guard<std::mutex> l (gStateMutex);
+		std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
+		if (!lockStateForTool (l))
+			return; // Cubase is blocked: its late notifications will not come before it answers anyway
 		if (gClientChanged)
 			wait = 1000 - (steadyMs () - gClientChangedMs);
 	}
@@ -756,7 +776,9 @@ void settleClientChange ()
 
 unsigned long long handEdits (bool withPending)
 {
-	std::lock_guard<std::mutex> l (gStateMutex);
+	std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
+	if (std::string why; !lockStateForTool (l, &why))
+		throw std::runtime_error (why);
 	// a notification not yet compared: the user's, unless it is a tool's (its window) or a render's (an export marks
 	// the project changed by itself; the comparison right after it counts it if the content changed)
 	bool pending = withPending && gDirty && !gProjectId.empty () && !(gClientChanged && steadyMs () - gClientChangedMs < 1000) &&
@@ -772,7 +794,9 @@ void start ()
 		return;
 	Events::setHooks (
 	    [] { // a tool is about to change the project (it holds the change lock): a pending edit is the user's
-		    std::lock_guard<std::mutex> l (gStateMutex);
+		    std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
+		    if (!lockStateForTool (l))
+			    return; // Cubase is blocked: the next pass takes the baseline
 		    if (!gRunning)
 			    return; // stopping: no more reads that need the main thread
 		    if (gClientChanged)
@@ -800,7 +824,9 @@ void start ()
 	    },
 	    [] { // the tool ended (still under the change lock): its result is the new baseline right away, so a user
 		     // edit made after it is never taken into the baseline unseen, however late the next pass comes
-		    std::lock_guard<std::mutex> l (gStateMutex);
+		    std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
+		    if (!lockStateForTool (l))
+			    return; // Cubase is blocked: the next pass takes the baseline
 		    if (!gRunning)
 			    return;
 		    gDirty = false;
@@ -840,7 +866,7 @@ void stop ()
 	Events::setHooks (nullptr, nullptr);
 	// a tool call's before-change hook may hold the state lock while it waits for this thread: keep the main queue
 	// running while taking the lock
-	std::unique_lock<std::mutex> l (gStateMutex, std::defer_lock);
+	std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
 	for (int i = 0; i < 500 && !l.try_lock (); ++i)
 		CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
 	if (!l.owns_lock ())

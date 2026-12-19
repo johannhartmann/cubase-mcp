@@ -92,6 +92,16 @@ def main():
     check("initialize answered by the server", r and r.get("result", {}).get("serverInfo", {}).get("name") == "cubase-mcp", r)
     check("initialize negotiates 2025-11-25", r and r["result"].get("protocolVersion") == "2025-11-25", r)
     b.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    # a deep message would overflow the bridge's recursion: refused as a parse error, the bridge lives on
+    b.p.stdin.write(b"[" * 5000 + b"]" * 5000 + b"\n")
+    m = b.read()
+    check("a message nested 5000 deep: parse error, the bridge goes on", m and m.get("error", {}).get("code") == -32700 and b.p.poll() is None, m)
+    # a cancellation that arrives before its request was sent: the request is not sent at all
+    b.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 77}})
+    time.sleep(0.2)
+    b.send({"jsonrpc": "2.0", "id": 77, "method": "ping"})
+    r = b.request({"jsonrpc": "2.0", "id": 78, "method": "ping"})
+    check("cancelled before it went out: no answer for it, the next request answered", r and r.get("id") == 78 and b"\"id\":77" not in b.buf, b.buf[:100])
     r = b.request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tools = r.get("result", {}).get("tools", []) if r else []
     check("tools/list returns the tools", len(tools) > 20, r and str(r)[:200])

@@ -75,7 +75,11 @@ older than 10 s, the main thread is busy or blocked: a plug-in waiting for itsel
 new call that needs it is then refused at once with the reason ("nothing was sent to it and nothing was
 changed") instead of queueing behind it with no end, and `cubase_status` answers without the main thread
 (`main_thread.responding`, `silent_s`, and `own_operation_s` while one of cubase-mcp's own operations runs). A call
-already waiting when the stall begins still waits: its work is queued and cannot be withdrawn safely.
+already waiting when the stall begins still waits: its work is queued and cannot be withdrawn safely. A call
+waiting for the change lock behind it does not: it gets the same refusal. The watcher skips its passes while
+Cubase renders or its main thread has been silent for a second, so it never holds the locks while it waits. The
+timer stops with the last plug-in instance (Cubase may unload the code it points to); calls still running then are
+cancelled, those of the handshake revisions included.
 
 During a render Cubase's main thread runs the export loop, which pumps its progress dialog but not the main
 dispatch queue. Run loop timers in the common modes do fire there, so `macui.cpp` reaches the main thread through
@@ -139,13 +143,25 @@ Cubase's internal times are seconds. The tools speak bars and beats:
 - The server listens on the loopback interface only.
 - Requests with a non-local `Host` header or a non-local `Origin` (including `null`) are rejected with 403. This
   protects against DNS rebinding: a web page in a browser cannot drive Cubase through the local port.
+- Requests a browser marks as coming from a page (`Sec-Fetch-Site: cross-site` or `same-site`) are rejected too,
+  also from a web app served on this Mac. The content type must be exactly `application/json` (parameters
+  allowed): `text/plain; x=application/json` is a form a page may send without asking.
 - There is no authentication: every local process can use the endpoint, as with other local MCP servers.
 - What each client may do is set by the user in `access.json` (`paused`, `observe`, `assist`, `full`; matched by
-  the client's name), checked in `Tools::call` before every tool. No tool writes that file. `paused` also stops
+  the client's name), checked in `Tools::call` before every tool. No tool writes that file, and no tool writes
+  into its folder (`outputFolderRefusal`). A client names itself, so a name alone only lowers rights below the
+  default; a mode above it counts only with the key the file holds for that name (header `X-Cubase-MCP-Key`,
+  `CUBASE_MCP_KEY` for the stdio bridge; compared in constant time). This holds against a client that reaches
+  Cubase only through MCP; a program that can read the user's files can read the key too. `paused` also stops
   the delivery of events.
+- Tools that write files into a folder the client names (`export_delivery` with `confirm`, `check_delivery` with
+  its own `preview_folder`) count as changes for `observe`.
 - The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_windows`, `debug_event`) can call arbitrary code in Cubase, read its windows or fake events. They are not listed and refused unless
-  `CUBASE_MCP_DEBUG=1` is set for the Cubase process or the file
-  `~/Library/Application Support/cubase-mcp/debug` exists.
+  `CUBASE_MCP_DEBUG=1` is set for the Cubase process or `~/Library/Application Support/cubase-mcp/debug` is a
+  regular file of the user's (a folder or a link does not count: a tool could make a folder), and even then only
+  for clients in the mode `full`.
+- Request bodies are limited to 16 MB each and 64 MB for all connections together; the names learned at
+  `initialize` are kept for at most 512 connections.
 
 ## Testing
 

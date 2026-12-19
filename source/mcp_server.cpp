@@ -47,6 +47,9 @@ static constexpr const char* kEventsExt = "io.modelcontextprotocol/events";
 static constexpr int kNotFound = -32023, kForbidden = -32024;
 static constexpr long long kListTtlMs = 300000; // the tool list changes only with a new build or the debug flag
 static constexpr size_t kMaxBody = 16u << 20;
+static constexpr size_t kMaxBodiesInFlight = 64u << 20; // all connections together: 64 of them cannot take gigabytes
+static std::atomic<size_t> gBodiesInFlight {0};
+static constexpr size_t kMaxClientNames = 512;          // names learned at initialize; the oldest go beyond that
 static constexpr int kMaxConnections = 64;      // beyond that new connections get 503 (each one is a thread)
 static constexpr int kReadSeconds = 30;         // the whole request (headers and body) must arrive within this
 // The connections being served: counted, so that the server can stop them before the plug-in is unloaded.
@@ -277,6 +280,10 @@ static json handleMessage (const json& msg)
 		if (client.is_object () && client.contains ("name"))
 		{
 			std::lock_guard<std::mutex> l (gClientsMutex);
+			while (gClientNames.size () >= kMaxClientNames) // bounded: endless initializes cannot fill Cubase's memory
+				gClientNames.erase (gClientNames.begin ());
+			while (gClientProtocol.size () >= kMaxClientNames)
+				gClientProtocol.erase (gClientProtocol.begin ());
 			gClientNames[tUserAgent] = clientLabel (client);
 			gClientProtocol[tUserAgent] = supportedVersion (asked) ? asked : kProtocolVersions[0];
 			// also under the plain User-Agent: a client that does not send the session id back is still named
@@ -315,6 +322,22 @@ struct HttpRequest
 	std::string method, path;
 	std::map<std::string, std::string> headers; // lower-case names
 	std::string body;
+	size_t reserved = 0; // of gBodiesInFlight, given back when the request is done
+	HttpRequest () = default;
+	HttpRequest (const HttpRequest&) = delete;
+	HttpRequest& operator= (const HttpRequest&) = delete;
+	~HttpRequest () { gBodiesInFlight -= reserved; }
+	/** room for n more body bytes among all connections */
+	bool reserve (size_t n)
+	{
+		size_t was = gBodiesInFlight.load ();
+		do
+			if (was + n > kMaxBodiesInFlight)
+				return false;
+		while (!gBodiesInFlight.compare_exchange_weak (was, was + n));
+		reserved += n;
+		return true;
+	}
 	std::string header (const char* k) const
 	{
 		auto it = headers.find (k);
@@ -400,17 +423,23 @@ static int readRequest (int fd, HttpRequest& req)
 				break;
 			if (len > kMaxBody - req.body.size ())
 				return 413;
+			if (!req.reserve (len))
+				return 503;
 			while (rest.size () < pos + len + 2)
 				if (!recvMore (fd, rest))
 					return 400;
 			req.body.append (rest, pos, len);
 			pos += len + 2;
+			rest.erase (0, pos); // what was read is in the body: the framing bytes are not kept
+			pos = 0;
 		}
 		return 0;
 	}
 	size_t contentLength = strtoul (req.header ("content-length").c_str (), nullptr, 10);
 	if (contentLength > kMaxBody)
 		return 413;
+	if (!req.reserve (contentLength))
+		return 503;
 	while (rest.size () < contentLength)
 		if (!recvMore (fd, rest))
 			return 400;
@@ -744,9 +773,15 @@ static void serveConnection (int fd)
 	}
 	std::string path = req.path.substr (0, req.path.find ('?'));
 	// DNS rebinding protection: only local hosts and local (or no) browser origins
-	std::string origin = req.header ("origin");
+	std::string origin = req.header ("origin"), fetchSite = req.header ("sec-fetch-site");
+	std::string type = req.header ("content-type");
+	type = type.substr (0, type.find (';'));
+	std::transform (type.begin (), type.end (), type.begin (), [] (unsigned char c) { return (char)tolower (c); });
+	type = trim (type);
+	// a browser marks what a page sends: no page may drive Cubase, not even one served from this Mac (another local
+	// web app with a flaw would otherwise reach it)
 	if (!isLocalHost (hostOf (req.header ("host"))) || (!origin.empty () && origin != "null" && !isLocalHost (hostOf (origin))) ||
-	    origin == "null")
+	    origin == "null" || fetchSite == "cross-site" || fetchSite == "same-site")
 	{
 		log ("rejected request: host '%s', origin '%s'", req.header ("host").c_str (), origin.c_str ());
 		sendResponse (fd, 403, "text/plain", "forbidden");
@@ -755,7 +790,7 @@ static void serveConnection (int fd)
 		sendResponse (fd, 404, "text/plain", "not found; the MCP endpoint is /mcp");
 	else if (req.method != "POST")
 		sendResponse (fd, 405, "text/plain", "this server answers POST requests (no GET stream, no sessions)", "Allow: POST\r\n");
-	else if (req.header ("content-type").find ("application/json") == std::string::npos)
+	else if (type != "application/json") // exactly: "text/plain; x=application/json" is a form a page may send freely
 		sendJsonError (fd, 415, -32700, "Content-Type must be application/json");
 	else
 	{
@@ -765,7 +800,8 @@ static void serveConnection (int fd)
 				throw BadRequest ("JSON nested more than 64 levels deep");
 			return true;
 		}, false);
-		tUserAgent = req.header ("user-agent");
+		tUserAgent = req.header ("user-agent").substr (0, 256);
+		Tools::setClientKey (req.header ("x-cubase-mcp-key"));
 		// two instances of one HTTP client send the same User-Agent: the session id this server hands out with
 		// initialize (Mcp-Session-Id, protocols before 2026-07-28) tells them apart, so each keeps its own name, open
 		// change set, event cursor and cancellations (issue #33). A client that does not send it back is keyed as before.
@@ -1044,6 +1080,12 @@ void mcpServerRelease ()
 		std::lock_guard<std::mutex> l (gConnMutex);
 		for (int c : gConnFds)
 			shutdown (c, SHUT_RDWR);
+	}
+	{ // calls of the handshake revisions do not end when their connection closes: cancel them, or a render would
+	  // keep running in code Cubase is about to unload
+		std::lock_guard<std::mutex> l (gCallsMutex);
+		for (auto& [k, c] : gLegacyCalls)
+			c->cancelled = true;
 	}
 	for (int i = 0; i < 500 && gConnections > 0; ++i)
 	{

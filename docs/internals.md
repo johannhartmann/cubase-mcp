@@ -655,7 +655,8 @@ bundles load.
 ## 8. Debug tools
 
 The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_windows`, `debug_event`) are hidden unless
-debug mode is on (`CUBASE_MCP_DEBUG=1` for the Cubase process, or this file):
+debug mode is on (`CUBASE_MCP_DEBUG=1` for the Cubase process, or this file: a regular file, not a folder or a
+link), and then only for clients in the mode `full`:
 
 ```bash
 mkdir -p ~/Library/Application\ Support/cubase-mcp && touch ~/Library/Application\ Support/cubase-mcp/debug

@@ -4531,13 +4531,19 @@ std::pair<std::string, std::string> presetFileInfo (const std::string& path)
 	return {};
 }
 
-/** .vstpreset files in the VST3 preset folders (user and system), which the MediaBay may not list */
+/** .vstpreset files in the VST3 preset folders (user and system), which the MediaBay may not list. In debug mode
+ *  also ~/Library/Caches/cubase-mcp/test-presets: the live suite's preset of a plug-in no Mac has goes there, since
+ *  the preset folders may not be writable (an installer can leave ~/Library/Audio/Presets owned by root). */
 std::vector<json> presetFiles ()
 {
 	std::vector<json> out;
 	std::vector<std::string> roots = {"/Library/Audio/Presets"};
 	if (const char* home = getenv ("HOME"))
+	{
 		roots.insert (roots.begin (), std::string (home) + "/Library/Audio/Presets");
+		if (Tools::debugEnabled ())
+			roots.push_back (std::string (home) + "/Library/Caches/cubase-mcp/test-presets");
+	}
 	for (auto& r : roots)
 	{
 		std::error_code ec;
@@ -4694,8 +4700,17 @@ json loadPreset (const json& args)
 	std::string preset = args.value ("preset", "");
 	if (preset.empty ())
 		throw std::runtime_error ("preset: a 'preset' value from list_presets (vstsound:// URL or .vstpreset path)");
-	if (preset.rfind ("vstsound://", 0) != 0 && !std::filesystem::exists (preset))
-		throw std::runtime_error ("no preset file " + preset + " (use the 'preset' value from list_presets)");
+	if (preset.rfind ("vstsound://", 0) != 0)
+	{ // only preset files reach Cubase's and the plug-in's state parsers, not whatever file a client names
+		std::error_code ec;
+		std::filesystem::path pp (preset);
+		if (!std::filesystem::is_regular_file (pp, ec))
+			throw std::runtime_error ("no preset file " + preset + " (use the 'preset' value from list_presets)");
+		std::string ext = pp.extension ().string ();
+		std::transform (ext.begin (), ext.end (), ext.begin (), [] (unsigned char c) { return (char)tolower (c); });
+		if (ext != ".vstpreset")
+			throw std::runtime_error ("preset: a .vstpreset file or a vstsound:// URL from list_presets, not " + pp.filename ().string ());
+	}
 	return run ([&] {
 		Session s;
 		Node& t = s.track (args.value ("track", json ()));

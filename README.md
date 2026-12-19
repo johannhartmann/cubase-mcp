@@ -372,16 +372,17 @@ The agent and listening evaluations: [docs/evaluation.md](docs/evaluation.md).
 
 ## Security
 
-The server listens on 127.0.0.1 only and rejects requests from web pages (DNS-rebinding protection). It has no
-authentication: any local process can reach it. What a client may do is your decision, in
-`~/Library/Application Support/cubase-mcp/access.json` (no tool writes this file, so a client cannot give itself
-more rights; changes apply to the next call without a restart; the companion's Access page edits it):
+The server listens on 127.0.0.1 only and rejects requests from web pages, also from web apps on this Mac
+(DNS-rebinding protection). It has no authentication: any local process can reach it. What a client may do is
+your decision, in `~/Library/Application Support/cubase-mcp/access.json` (no tool writes this file or its folder;
+changes apply to the next call without a restart; the companion's Access page edits it):
 
 ```json
 {
   "paused": false,
   "default": "assist",
   "clients": {"claude-code": "full", "some-experiment": "observe", "old-script": "paused"},
+  "keys": {"claude-code": "<64 hex digits; the companion makes them>"},
   "allow": ["run_command"]
 }
 ```
@@ -394,7 +395,13 @@ more rights; changes apply to the next call without a restart; the companion's A
 | `full` | everything (the default without the file) |
 
 Clients are matched by the start of their name (from `initialize` `clientInfo`, otherwise the HTTP User-Agent),
-the longest match wins.
+the longest match wins. A client chooses its name, so a name alone can only lower its rights below the default.
+A mode above the default counts only with the client's key from `"keys"` (at least 16 characters): sent as the
+header `X-Cubase-MCP-Key` (`claude mcp add ... --header "X-Cubase-MCP-Key: <key>"`, or `"headers"` in an HTTP
+entry), or as `CUBASE_MCP_KEY` in the stdio bridge's environment (`"env"`). Without it the client gets the
+default, and `cubase_status` says why (`access.unproven`). The companion's Access page makes and copies keys.
+This keeps a client that reaches Cubase only through MCP (an assistant steered by text it read) to its own mode;
+a program that can read your files can read the key too.
 
 <img src="docs/images/companion-access.png" width="380" alt="The companion's Access page: pause, default mode, consents in Assist and a mode per assistant">
 
@@ -402,7 +409,7 @@ the longest match wins.
 partial file) and stops delivering events. A file that is not valid JSON lets clients only read. Events
 ([docs/events.md](docs/events.md)) tell every client that is not paused what you and other clients did in the open
 project, with track and client names. `CUBASE_MCP_ACCESS=observe` (etc.) sets the default for headless setups.
-The debug tools that can call arbitrary code in Cubase are off by default
+The debug tools that can call arbitrary code in Cubase are off by default and need the mode `full`
 ([docs/internals.md](docs/internals.md#8-debug-tools)).
 
 ## License

@@ -44,6 +44,8 @@ Result call (const std::string& name, const nlohmann::json& args, CallContext* c
  *  running instances of the same client apart (two stdio bridges both calling themselves "AppC 1": each has its
  *  own User-Agent with its process id); it owns open change sets, events and request ids (issue #33). */
 void setClient (const std::string& name, const std::string& connection = "");
+/** The key this thread's request carried (header X-Cubase-MCP-Key): proves a client's name in access.json. */
+void setClientKey (const std::string& key);
 /** The client named for this thread (its display name). */
 std::string client ();
 /** The connection of this thread's client: the key for open change sets, own events and request ids. */
@@ -51,7 +53,7 @@ std::string clientKey ();
 
 /** Held by every call that changes the project (the Cubase watcher takes it to tell the user's edits from the
  *  clients'). */
-std::mutex& changeMutex ();
+std::timed_mutex& changeMutex ();
 /** ProjectApi::digest of the open project with the project's time map. */
 nlohmann::json digestNow ();
 /** Change sets (ids) of the project whose calls named one of these tracks. */

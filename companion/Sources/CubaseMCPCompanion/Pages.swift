@@ -251,12 +251,26 @@ struct AccessPage: View {
                     }
                     .labelsHidden().frame(width: 130)
                 }
+                if a.needsKey(name) {
+                    HStack {
+                        Text(a.key(for: name) == nil ? "Above the default: counts only with this assistant's key."
+                                                     : "Key set: give it to this assistant (Connect page).")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(a.key(for: name) == nil ? "Make key" : "Copy key") {
+                            var k = ""
+                            model.updateAccess { k = $0.ensureKey(for: name) }
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(k, forType: .string)
+                        }
+                    }
+                }
             }
             HStack {
                 TextField("Assistant name (start of its name)", text: $uiNewClient.v)
                 Button("Add") { model.updateAccess { $0.setClient(uiNewClient.v, .observe) }; uiNewClient.v = "" }.disabled(uiNewClient.v.isEmpty)
             }
-            Text("Saved in ~/Library/Application Support/cubase-mcp/access.json. The extension checks it before every call, for every kind of client; assistants cannot change it. The companion keeps itself in Assist so Revert works.")
+            Text("Saved in ~/Library/Application Support/cubase-mcp/access.json. The extension checks it before every call, for every kind of client; assistants cannot change it. An assistant names itself, so a mode above the default needs its key (an assistant without one gets the default). The companion keeps itself in Assist so Revert works.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -294,6 +308,8 @@ struct ConnectPage: View {
                     CopyBox(text: ClientSetup.snippet(ClientSetup.stdioEntry(bridge: bridge.path, port: port)), hint: "stdio: the bridge as a command")
                 }
                 Text(choice.explanation).font(.caption).foregroundStyle(choice.warning ? .primary : .secondary).fixedSize(horizontal: false, vertical: true)
+                Text("For a mode above the default (Access page), add the assistant's key: the header X-Cubase-MCP-Key for HTTP, or CUBASE_MCP_KEY in the bridge's environment.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Button("Test both connections") { model.testConnections() }
             ForEach(model.testResult, id: \.self) { Text($0).font(.callout).textSelection(.enabled) }

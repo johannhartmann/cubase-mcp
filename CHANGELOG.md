@@ -425,6 +425,26 @@ checkout: README, Quick start).
 
 ### Robustness
 The extension runs inside Cubase, so nothing a client sends may end or freeze Cubase:
+- **Security:** a client could switch the debug tools on for itself: `export_delivery` and `check_delivery` created
+  any folder they were given, and a folder named `debug` in cubase-mcp's settings folder was the switch. The switch
+  is now a regular file of the user's, no tool writes into that folder, and the debug tools need the mode `full`.
+- **Security:** access modes counted the name a client gives itself, so any client could take a trusted client's
+  rights by its name. A mode above the default now needs the client's key from `access.json` (`"keys"`; header
+  `X-Cubase-MCP-Key`, or `CUBASE_MCP_KEY` for the stdio bridge); the companion makes the keys, sends its own, and
+  keeps the file readable for the user only. Lowering by name needs none.
+- **Security:** `export_delivery` with `confirm` and `check_delivery` into a folder of the client's choosing write
+  the user's files: refused in `observe`. The delivery manifest is written through a temporary file of its own.
+- **Security:** requests browsers mark as a page's are refused, also from web apps on this Mac; the content type
+  must be exactly `application/json`.
+- A call that changes the project no longer waits without end behind one that hangs in a blocked Cubase: it gets
+  the same refusal. The watcher skips its passes while Cubase renders or its main thread is busy, instead of
+  holding its locks while it waits. Exports count as cubase-mcp's own operation in that refusal.
+- The heartbeat timer stops with the last plug-in instance; calls of the handshake revisions still running are
+  cancelled then; Cubase code (`release`, `addRef`) no longer runs while one of cubase-mcp's locks is held, where
+  a fault would have left it taken.
+- Request bodies are limited for all connections together (64 MB), not only each (16 MB); the names learned at
+  `initialize` are bounded. The stdio bridge sends `initialize` before the requests after it, drops a request
+  cancelled before it went out, and refuses JSON nested more than 64 levels instead of crashing.
 - When Cubase's main thread is blocked (a plug-in waiting for itself, a long export), a new call is refused at once
   with the reason instead of hanging until the client gives up, and `cubase_status` still answers, with
   `main_thread` (responding, seconds silent, an own operation still running). A heartbeat timer on the main queue
@@ -812,6 +832,10 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - Git hooks (`scripts/install_hooks.sh`): pre-commit checks the staged files (whitespace, YAML and workflows,
   shell and Python syntax, JSON, plists, Agent Skills front matter, the compatibility table, forbidden files);
   pre-push builds and runs the offline tests. CI runs the pre-commit checks over every file.
+- The live suite no longer depends on what is installed on the machine: its sounds are Steinberg factory presets
+  chosen by name, and the refusal of a preset whose plug-in is missing is tested with a preset the suite writes
+  itself (`~/Library/Caches/cubase-mcp/test-presets`, listed by `list_presets` in debug mode only) instead of an old
+  library that happens to be left over. Its audition check now reaches the "silent" path on every machine.
 - CI: a run whose macOS job got no runner from GitHub is started again (at most twice, `retry.yml`); the macOS
   job has a 60-minute limit.
 - Listening evaluation (issue #80): a first live baseline with Claude Code under the measurements and helper

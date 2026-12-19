@@ -100,7 +100,13 @@ you close it without saving. Never run the suites in a real song: they add and d
 2. Create an empty project and activate **Cubase MCP** under Project Plug-ins (right zone).
 3. Run the live suite (about four minutes; keep Cubase in front, some Cubase commands only run in the active app).
    It needs bars 1-3 to be silent and 120 BPM (a new project), renders the mix to check every change by its sound,
-   checks the events (no tool edit may come out as the user's), and removes what it created:
+   checks the events (no tool edit may come out as the user's), and removes what it created. Its sounds are
+   Steinberg's factory presets that come with Cubase Pro, chosen by name (HALion Sonic's sampled grand pianos, a
+   Compressor preset), never whatever library sorts first; a missing one falls back to another factory preset with
+   a warning. Third-party plug-ins are optional: Synthesizer V is tested only where it is installed (a warning
+   otherwise). For the refusal of a preset whose plug-in is not installed, the suite writes its own preset of a
+   plug-in no Mac has into `~/Library/Caches/cubase-mcp/test-presets` (read in debug mode only, so start Cubase
+   with `CUBASE_MCP_DEBUG=1`) and removes it again:
 
    ```bash
    python3 tests/live_test.py

@@ -58,7 +58,8 @@ public:
 			log ("host context does not provide IProjectPluginHost");
 		mcpServerAcquire ();
 		acquired = true;
-		++sInstances;
+		if (++sInstances == 1)
+			Introspect::heartbeat (true);
 		Watch::start ();
 		return kResultOk;
 	}
@@ -83,6 +84,7 @@ public:
 			{ // the last instance: nothing may use the host after this, and nothing may point into this code
 				Introspect::forgetWatches ();
 				Introspect::forgetHandles ();
+				Introspect::heartbeat (false);
 				Introspect::unregisterRoot ("host");
 				HostBridge::instance ().setHost (nullptr);
 			}

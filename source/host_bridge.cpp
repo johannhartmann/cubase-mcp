@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "host_bridge.h"
+#include "introspect.h"
 
 #include <dispatch/dispatch.h>
 #include <atomic>
@@ -189,7 +190,9 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 		}
 		const char* s = c->json.c_str ();
 		uint64 id = 0;
+		Introspect::ownOperation (true); // an export blocks the main thread: our own operation, not a stalled Cubase
 		c->result = c->host->request (s, c->pending, id);
+		Introspect::ownOperation (false);
 		c->pending->id = id;
 		log ("host->request returned %d, id %llu", c->result, id);
 		if (c->result != kResultOk)

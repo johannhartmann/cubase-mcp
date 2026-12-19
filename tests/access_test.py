@@ -27,15 +27,18 @@ def report(ok, name, detail=""):
     print(f"{'ok  ' if ok else 'FAIL'} {name}" + (f": {detail}" if detail else ""))
 
 
-def call(name, args=None, client="access-test"):
+def call(name, args=None, client="access-test", key=None):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}}
-    req = urllib.request.Request(URL, json.dumps(body).encode(), {"Content-Type": "application/json", "User-Agent": client})
+    headers = {"Content-Type": "application/json", "User-Agent": client}
+    if key:
+        headers["X-Cubase-MCP-Key"] = key
+    req = urllib.request.Request(URL, json.dumps(body).encode(), headers)
     r = json.load(urllib.request.urlopen(req, timeout=30))["result"]
     return r.get("isError", False), r["content"][0]["text"], r.get("structuredContent")
 
 
-def refused(name, args=None, client="access-test"):
-    err, text, _ = call(name, args, client)
+def refused(name, args=None, client="access-test", key=None):
+    err, text, _ = call(name, args, client, key)
     return err and ("Refused by" in text or "paused" in text), text
 
 
@@ -105,9 +108,23 @@ try:
     report(not refused("run_command", {"command": "Edit/Undo"})[0], "assist + allow run_command: allowed")
     report(refused("transport", {"action": "record"})[0], "assist + allow run_command: recording still needs consent")
 
-    write({"default": "observe", "clients": {"trusted": "full", "trusted-but-careful": "assist", "revoked": "paused"}})
-    report(not refused("run_command", {"command": "Edit/Undo"}, client="Trusted 1.2")[0], "a client by name prefix gets its own mode (full)")
-    report(refused("run_command", {"command": "Edit/Undo"}, client="trusted-but-careful 3")[0], "the longest matching name wins (assist)")
+    K1, K2 = "k" * 8 + "0123456789abcdef", "c" * 8 + "fedcba9876543210"
+    write({"default": "observe", "clients": {"trusted": "full", "trusted-but-careful": "assist", "revoked": "paused"},
+           "keys": {"trusted": K1, "trusted-but-careful": K2}})
+    report(not refused("run_command", {"command": "Edit/Undo"}, client="Trusted 1.2", key=K1)[0], "a client by name prefix gets its own mode (full), with its key")
+    report(refused("run_command", {"command": "Edit/Undo"}, client="trusted-but-careful 3", key=K2)[0], "the longest matching name wins (assist)")
+    # a name is what the client says: alone it never raises a client above the default
+    r, text = refused("set_tempo", {"bpm": 120}, client="Trusted 1.2")
+    report(r and "X-Cubase-MCP-Key" in text, "a trusted name without its key gets the default (observe), and is told why", text[:240])
+    report(refused("set_tempo", {"bpm": 120}, client="Trusted 1.2", key=K2)[0], "another client's key does not prove the name")
+    report(refused("set_tempo", {"bpm": 120}, client="Trusted 1.2", key=K1[:-1] + "x")[0], "a wrong key gets the default")
+    _, _, st = call("cubase_status", client="Trusted 1.2")
+    report(st["access"]["mode"] == "observe" and "unproven" in st["access"], "cubase_status says the mode needs the key",
+           json.dumps(st["access"])[:200])
+    write({"default": "observe", "clients": {"trusted": "full"}, "keys": {"trusted": "short"}})
+    report(refused("set_tempo", {"bpm": 120}, client="Trusted 1.2", key="short")[0], "a key shorter than 16 characters proves nothing")
+    write({"default": "observe", "clients": {"trusted": "full", "trusted-but-careful": "assist", "revoked": "paused"},
+           "keys": {"trusted": K1, "trusted-but-careful": K2}})
     report(refused("set_tempo", {"bpm": 120}, client="someone")[0], "other clients get the default (observe)")
     r, text = refused("get_notes", {"track": 1}, client="revoked/1.0")
     report(r and "paused for this client" in text, "a revoked client may do nothing", text[:120])
@@ -136,7 +153,9 @@ try:
     err, text, _ = call("transport", {"action": 1})
     report(err and "Refused" not in text, "assist: transport with a numeric action is an argument error, not a crash", text[:100])
 
-    write({"default": "observe", "clients": {"stdio-access-test": "assist"}})
+    SK = "s" * 8 + "0123456789abcdef"
+    write({"default": "observe", "clients": {"stdio-access-test": "assist"}, "keys": {"stdio-access-test": SK}})
+    os.environ["CUBASE_MCP_KEY"] = SK  # the bridges below send it (the observer's name has no entry: observe)
     # stdio bridge: the client is named by its initialize
     p = subprocess.Popen([BRIDGE, "--port", str(PORT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -179,6 +198,53 @@ try:
     for b in (a1, a2):
         b.stdin.close()
         b.wait(5)
+
+    os.environ.pop("CUBASE_MCP_KEY", None)
+    # a bridge without the key: the name in its initialize alone does not give it assist
+    b = subprocess.Popen([BRIDGE, "--port", str(PORT)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for m in ({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stdio-access-test", "version": "1"}}},
+              {"jsonrpc": "2.0", "method": "notifications/initialized"},
+              {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "set_tempo", "arguments": {"bpm": 120}}}):
+        b.stdin.write(json.dumps(m) + "\n")
+    b.stdin.flush()
+    answers = [json.loads(b.stdout.readline()) for _ in range(2)]
+    t3 = [a for a in answers if a.get("id") == 2][0]["result"]["content"][0]["text"]
+    report("Refused" in t3 and "X-Cubase-MCP-Key" in t3, "stdio without CUBASE_MCP_KEY: the name alone gets the default", t3[:160])
+    b.stdin.close()
+    b.wait(5)
+
+    # the debug tools: only the user switches them on, never a client through a tool
+    write({"default": "full"})
+    sup = os.path.join(home, "Library", "Application Support", "cubase-mcp")
+    for tool_name, args in (("export_delivery", {"folder": os.path.join(sup, "debug"), "confirm": True, "from": 1, "to": 2, "versions": [{"name": "Final"}]}),
+                            ("check_delivery", {"files": ["/nonexistent.wav"], "encode": ["aac"], "preview_folder": os.path.join(sup, "debug")})):
+        err, text, _ = call(tool_name, args)
+        report("own settings folder" in text and not os.path.exists(os.path.join(sup, "debug")),
+               f"{tool_name} cannot write into cubase-mcp's settings folder (no debug switch made)", text[:160])
+    err, text, _ = call("export_delivery", {"folder": os.path.join(sup, "x", "..", "debug"), "confirm": True, "from": 1, "to": 2, "versions": [{"name": "Final"}]})
+    report("own settings folder" in text, "... nor by a path with '..'", text[:120])
+    os.makedirs(os.path.join(sup, "debug"))
+    listed = lambda: [t["name"] for t in json.load(urllib.request.urlopen(urllib.request.Request(
+        URL, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(),
+        {"Content-Type": "application/json"}), timeout=30))["result"]["tools"]]
+    report("debug_inspect" not in listed(), "a folder named debug does not switch the debug tools on")
+    os.rmdir(os.path.join(sup, "debug"))
+    open(os.path.join(sup, "debug"), "w").close()
+    report("debug_inspect" in listed(), "the user's file does")
+    write({"default": "observe", "clients": {"dbg": "assist"}, "keys": {"dbg": K1}})
+    r, text = refused("debug_inspect", {"action": "roots"})
+    report(r and "mode full" in text, "observe: the debug tools are refused", text[:120])
+    report(refused("debug_inspect", {"action": "roots"}, client="dbg", key=K1)[0], "assist: the debug tools are refused too")
+    os.remove(os.path.join(sup, "debug"))
+    # observe may listen, but not write into the user's folders
+    out = tmpdirs.mkdtemp(prefix="cubase-mcp-out-")
+    r, text = refused("export_delivery", {"folder": out, "confirm": True, "from": 1, "to": 2, "versions": [{"name": "Final"}]})
+    report(r and "writes files" in text, "observe: export_delivery (confirm) is refused", text[:120])
+    report(not refused("export_delivery", {"folder": out, "from": 1, "to": 2, "versions": [{"name": "Final"}]})[0], "observe: its preview is allowed")
+    report(refused("check_delivery", {"files": ["/x.wav"], "encode": ["aac"], "preview_folder": out})[0],
+           "observe: check_delivery writing previews into a folder of the client's choosing is refused")
+    report(not refused("check_delivery", {"files": ["/x.wav"], "encode": ["aac"]})[0], "observe: check_delivery into its own cache is allowed")
 
     os.remove(cfg)
     report(not refused("set_tempo", {"bpm": 120})[0], "access.json removed: back to full")

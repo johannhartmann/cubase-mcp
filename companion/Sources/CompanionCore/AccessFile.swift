@@ -3,6 +3,7 @@
 // ~/Library/Application Support/cubase-mcp/access.json, the file the extension reads before every call (see the
 // README, Security). The companion is the user's own editor for it; keys it does not know are kept.
 import Foundation
+import Security
 
 public enum AccessMode: String, CaseIterable, Identifiable {
     case paused, observe, assist, full
@@ -66,6 +67,7 @@ public struct AccessFile {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: raw, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: url, options: .atomic) // the extension never sees half a file
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) // it holds keys
     }
 
     public var paused: Bool {
@@ -90,7 +92,39 @@ public struct AccessFile {
         guard !key.isEmpty else { return }
         c[key] = mode?.rawValue
         raw["clients"] = c
+        if mode == nil { setKey(key, nil) }
     }
+
+    /** keys prove a client's name: a mode above the default counts only with the key (header X-Cubase-MCP-Key, or
+     *  CUBASE_MCP_KEY for the stdio bridge), or any client could call itself by a trusted name */
+    public func key(for name: String) -> String? {
+        (raw["keys"] as? [String: Any])?[name.lowercased().trimmingCharacters(in: .whitespaces)] as? String
+    }
+
+    mutating func setKey(_ name: String, _ value: String?) {
+        var k = raw["keys"] as? [String: Any] ?? [:]
+        k[name.lowercased().trimmingCharacters(in: .whitespaces)] = value
+        raw["keys"] = k
+    }
+
+    /** the client's key, made now if it has none (32 random bytes, hex) */
+    @discardableResult
+    public mutating func ensureKey(for name: String) -> String {
+        if let k = key(for: name), k.count >= 16 { return k }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let k = bytes.map { String(format: "%02x", $0) }.joined()
+        setKey(name, k)
+        return k
+    }
+
+    /** a mode above the default: the client needs its key for it */
+    public func needsKey(_ name: String) -> Bool {
+        guard let m = clients.first(where: { $0.name == name.lowercased() })?.mode else { return false }
+        return Self.rank(m) > Self.rank(defaultMode)
+    }
+
+    static func rank(_ m: AccessMode) -> Int { [.paused, .observe, .assist, .full].firstIndex(of: m) ?? 0 }
 
     public var allowed: Set<Consent> {
         get { Set((raw["allow"] as? [String] ?? []).compactMap(Consent.init(rawValue:))) }
@@ -100,12 +134,15 @@ public struct AccessFile {
         }
     }
 
-    /** the mode a client gets: as the extension decides it (paused wins, longest name prefix, else the default) */
-    public func mode(for client: String) -> AccessMode {
+    /** the mode a client gets, as the extension decides it: paused wins, then the longest name prefix; a mode above
+     *  the default only with that name's key, else the default */
+    public func mode(for client: String, key: String? = nil) -> AccessMode {
         if paused { return .paused }
         let l = client.lowercased()
-        let match = clients.filter { l.hasPrefix($0.name) }.max { $0.name.count < $1.name.count }
-        return match?.mode ?? defaultMode
+        guard let match = clients.filter({ l.hasPrefix($0.name) }).max(by: { $0.name.count < $1.name.count }) else { return defaultMode }
+        if Self.rank(match.mode) <= Self.rank(defaultMode) { return match.mode }
+        if let key, let k = self.key(for: match.name), k.count >= 16, k == key { return match.mode }
+        return defaultMode
     }
 
     /** before the first change through the companion: Revert and comparisons keep working under observe */
@@ -113,5 +150,6 @@ public struct AccessFile {
         if (raw["clients"] as? [String: Any])?[Self.companionClient] == nil {
             setClient(Self.companionClient, .assist)
         }
+        ensureKey(for: Self.companionClient) // assist above an observe default counts only with it
     }
 }

@@ -1064,6 +1064,22 @@ static std::filesystem::path renderCache ()
 	return std::filesystem::path (home ? home : "/tmp") / "Library/Caches/cubase-mcp/renders";
 }
 
+/** An output folder a client names: absolute, and never cubase-mcp's own settings folder (access.json, the debug
+ *  switch, auditions): a tool that writes there could change what clients may do. Empty: allowed. */
+static std::string outputFolderRefusal (const std::filesystem::path& folder, const char* arg)
+{
+	namespace fs = std::filesystem;
+	if (folder.is_relative ())
+		return std::string (arg) + ": an absolute path";
+	const char* home = getenv ("HOME");
+	std::error_code ec;
+	auto canon = [&] (const fs::path& p) { auto c = fs::weakly_canonical (p, ec); return (ec ? p.lexically_normal () : c).string (); };
+	std::string f = canon (folder) + "/", own = canon (fs::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp") + "/";
+	if (f.rfind (own, 0) == 0)
+		return std::string (arg) + ": not cubase-mcp's own settings folder (" + own + ")";
+	return "";
+}
+
 /** a render deleted on purpose (a probe, a cancelled export): its sidecar goes with it (cache eviction lists audio only) */
 static void removeRender (const std::string& file)
 {
@@ -7104,6 +7120,8 @@ static json checkDelivery (const json& a)
 	double expected = a.contains ("expected_seconds") ? a["expected_seconds"].get<double> () : 0.0;
 	json codecs = a.value ("encode", json::array ());
 	std::string previewDir = a.value ("preview_folder", (renderCache ().parent_path () / "previews").string ());
+	if (std::string why = outputFolderRefusal (previewDir, "preview_folder"); !why.empty ())
+		throw std::runtime_error (why);
 	json versions = json::array ();
 	for (auto& f : a["files"])
 	{
@@ -7140,11 +7158,19 @@ static void writeManifest (const std::filesystem::path& path, const std::string&
 				v[k] = r[k];
 		m["versions"].push_back (v);
 	}
-	std::ofstream f (path.string () + ".tmp");
-	f << m.dump (2) << "\n";
-	f.close ();
+	// a temporary file of its own (mkstemp: never an existing file or a link someone placed), then renamed over
+	std::string tmp = path.string () + ".XXXXXX";
+	int fd = mkstemp (tmp.data ());
+	if (fd < 0)
+		return;
+	std::string text = m.dump (2) + "\n";
+	bool ok = write (fd, text.data (), text.size ()) == (ssize_t)text.size ();
+	close (fd);
 	std::error_code ec;
-	std::filesystem::rename (path.string () + ".tmp", path, ec);
+	if (ok)
+		std::filesystem::rename (tmp, path, ec);
+	if (!ok || ec)
+		std::filesystem::remove (tmp, ec);
 }
 
 /** The mixer state a delivery must leave as it found it: mute and solo per channel. */
@@ -7197,8 +7223,8 @@ static json exportDelivery (const json& a)
 	const char* home = getenv ("HOME");
 	fs::path folder = a.contains ("folder") ? fs::path (a["folder"].get<std::string> ())
 	                                         : fs::path (home ? home : "/tmp") / "Music" / "Cubase MCP Deliveries" / Delivery::safeFileName (project.empty () ? "Project" : project);
-	if (folder.is_relative ())
-		setErrors.push_back ("folder: an absolute path");
+	if (std::string why = outputFolderRefusal (folder, "folder"); !why.empty ())
+		setErrors.push_back (why);
 	std::error_code ec;
 	if (folder.lexically_normal ().string ().rfind (renderCache ().string (), 0) == 0)
 		setErrors.push_back ("folder: not the rolling render cache (its files are deleted after 50 renders)");
@@ -11970,7 +11996,7 @@ static bool changesProject (const Tool& t, const json& a)
 }
 
 /** One change at a time: undo steps counted across a call belong to it. */
-static std::mutex gChangeMutex;
+static std::timed_mutex gChangeMutex;
 
 //------------------------------------------------------------------------
 bool debugEnabled ()
@@ -11981,8 +12007,11 @@ bool debugEnabled ()
 	const char* home = getenv ("HOME");
 	if (!home)
 		return false;
+	// a regular file of the user's (not a folder, not a link): no tool can create one there (outputFolderRefusal),
+	// so a client cannot switch the debug tools on for itself
 	struct stat st {};
-	return stat ((std::string (home) + "/Library/Application Support/cubase-mcp/debug").c_str (), &st) == 0;
+	return lstat ((std::string (home) + "/Library/Application Support/cubase-mcp/debug").c_str (), &st) == 0 && S_ISREG (st.st_mode) &&
+	       st.st_uid == getuid ();
 }
 
 json list ()
@@ -12041,6 +12070,8 @@ static std::map<std::string, std::string> gOpenSet; // client connection (client
 static int gSeq = 0, gSetSeq = 0;
 thread_local std::string tClient = "unknown client";
 thread_local std::string tConnection;
+static thread_local std::string tClientKey;
+void setClientKey (const std::string& key) { tClientKey = key; }
 static std::mutex gConnectionsMutex;
 static std::map<std::string, std::string> gLastConnection; // client label -> the connection that called last
 void setClient (const std::string& name, const std::string& connection)
@@ -13579,7 +13610,9 @@ static json revertChanges (const json& a)
 
 //------------------------------------------------------------------------
 // Access modes (issue #8). The user sets them in ~/Library/Application Support/cubase-mcp/access.json; no tool
-// writes that file, so a client cannot raise its own rights. Checked on every call, for HTTP and stdio alike.
+// writes that file. Checked on every call, for HTTP and stdio alike. A client names itself, so a name alone may
+// only lower its rights below the default: a mode above the default needs the key the file holds for that name
+// (header X-Cubase-MCP-Key), or any client could call itself "claude-code" and take its rights.
 //------------------------------------------------------------------------
 enum class Access { Paused, Observe, Assist, Full };
 
@@ -13599,6 +13632,7 @@ struct AccessConfig
 	bool paused = false;
 	Access fallback = Access::Full;
 	std::vector<std::pair<std::string, Access>> clients; // lower-case name prefix -> mode
+	std::map<std::string, std::string> keys;             // lower-case name prefix -> key proving it
 	std::set<std::string> allow;                         // consent in assist: "run_command", "record", "discard"
 	std::string source = "default (no access.json)", error;
 };
@@ -13672,6 +13706,10 @@ static AccessConfig accessConfig ()
 					}
 			// longest prefix first
 			std::sort (c.clients.begin (), c.clients.end (), [] (auto& x, auto& y) { return x.first.size () > y.first.size (); });
+			if (j.contains ("keys") && j["keys"].is_object ())
+				for (auto& [k, v] : j["keys"].items ())
+					if (v.is_string () && v.get<std::string> ().size () >= 16) // a short key could be guessed
+						c.keys[lower (k)] = v.get<std::string> ();
 			for (auto& a : j.value ("allow", json::array ()))
 				if (a.is_string ())
 					c.allow.insert (a.get<std::string> ());
@@ -13684,25 +13722,49 @@ static AccessConfig accessConfig ()
 	return cached;
 }
 
-static Access accessFor (const AccessConfig& c, const std::string& client)
+/** compares in constant time: how long a wrong key took tells nothing about the right one */
+static bool sameKey (const std::string& a, const std::string& b)
+{
+	unsigned char diff = a.size () != b.size ();
+	for (size_t i = 0; i < a.size (); ++i)
+		diff |= (unsigned char)(a[i] ^ (i < b.size () ? b[i] : 0));
+	return diff == 0;
+}
+
+/** 'unproven' (if given): the name has a mode above the default in the file, but the request lacks its key */
+static Access accessFor (const AccessConfig& c, const std::string& client, const std::string& key, std::string* unproven = nullptr)
 {
 	if (c.paused)
 		return Access::Paused;
 	std::string l = lower (client);
 	for (auto& [k, a] : c.clients)
 		if (l.rfind (k, 0) == 0)
-			return a;
+		{
+			if (a <= c.fallback) // lowering needs no proof: a client that renames itself only gets the default
+				return a;
+			auto it = c.keys.find (k);
+			if (it != c.keys.end () && !key.empty () && sameKey (key, it->second))
+				return a;
+			if (unproven)
+				*unproven = "access.json gives '" + k + "' the mode " + accessName (a) + ", but a mode above the default (" +
+				            accessName (c.fallback) + ") counts only with that client's key (header X-Cubase-MCP-Key, " +
+				            "or CUBASE_MCP_KEY for the stdio bridge; README, Security)" +
+				            (it == c.keys.end () ? ": the file has no key for it yet" : "");
+			return c.fallback;
+		}
 	return c.fallback;
 }
 
 static bool accessPaused () { return accessConfig ().paused; }
 bool paused () { return accessPaused (); }
-bool pausedFor (const std::string& client) { return accessFor (accessConfig (), client) == Access::Paused; }
+bool pausedFor (const std::string& client) { return accessFor (accessConfig (), client, client == tClient ? tClientKey : "") == Access::Paused; }
 
 static json accessJson ()
 {
 	auto c = accessConfig ();
-	json j = {{"client", tClient}, {"mode", accessName (accessFor (c, tClient))}, {"paused", c.paused}, {"set_in", c.source},
+	std::string unproven;
+	Access mode = accessFor (c, tClient, tClientKey, &unproven);
+	json j = {{"client", tClient}, {"mode", accessName (mode)}, {"paused", c.paused}, {"set_in", c.source},
 	          {"modes", {{"paused", "nothing but cubase_status and diagnostics"},
 	                     {"observe", "read and listen (renders, analysis); no changes"},
 	                     {"assist", "changes that can be taken back (undo or restore); arbitrary Cubase commands, recording "
@@ -13712,6 +13774,8 @@ static json accessJson ()
 		j["allow"] = c.allow;
 	if (!c.error.empty ())
 		j["error"] = c.error;
+	if (!unproven.empty ())
+		j["unproven"] = unproven;
 	return j;
 }
 
@@ -13728,14 +13792,22 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 	if (t.name == "cubase_status" || t.name == "diagnostics")
 		return "";
 	auto c = accessConfig ();
-	Access mode = accessFor (c, tClient);
+	std::string unproven;
+	Access mode = accessFor (c, tClient, tClientKey, &unproven);
 	std::string who = "the access mode '" + std::string (accessName (mode)) + "' the user set for this client (" + tClient + ")";
-	std::string fix = " Nothing was changed. The user decides this in " + accessPath () + ".";
+	std::string fix = " Nothing was changed. The user decides this in " + accessPath () + "." + (unproven.empty () ? "" : " Note: " + unproven + ".");
 	if (mode == Access::Paused)
 		return std::string ("cubase-mcp is paused") + (c.paused ? " by the user" : " for this client (" + tClient + ")") + "." + fix;
 	bool reads = !changes;
+	if (t.debug && mode != Access::Full) // arbitrary calls into Cubase: as much as any change, and more
+		return "Refused by " + who + ": the debug tools need the mode full." + fix;
 	if (mode == Access::Observe && !reads)
 		return "Refused by " + who + ": " + t.name + " changes the project; this client may only read and listen." + fix;
+	// files written where the client says (not cubase-mcp's own caches): the user's files, so not for observe
+	bool writesFiles = (t.name == "export_delivery" && flagArg (a, "confirm")) ||
+	                   (t.name == "check_delivery" && a.is_object () && a.contains ("preview_folder") && a.contains ("encode"));
+	if (mode == Access::Observe && writesFiles)
+		return "Refused by " + who + ": " + t.name + " writes files into a folder of yours; this client may only read and listen." + fix;
 	if (mode == Access::Assist)
 	{
 		std::string need;
@@ -13874,7 +13946,7 @@ static json waitForEvent (const json& a)
 	return r;
 }
 
-std::mutex& changeMutex () { return gChangeMutex; }
+std::timed_mutex& changeMutex () { return gChangeMutex; }
 
 bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRenderEndMs < graceMs; }
 
@@ -13986,10 +14058,20 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		log ("tool %s refused: access mode", name.c_str ());
 		return r;
 	}
-	std::unique_lock<std::mutex> changeLock (gChangeMutex, std::defer_lock);
+	std::unique_lock<std::timed_mutex> changeLock (gChangeMutex, std::defer_lock);
 	if (changes)
 	{
-		changeLock.lock ();
+		// one change at a time; but never waiting without end behind a call that hangs in a blocked Cubase
+		while (!changeLock.try_lock_for (std::chrono::milliseconds (200)))
+		{
+			std::string why = Introspect::mainThreadRefusal ();
+			if (why.empty () && !(ctx && ctx->cancelled))
+				continue;
+			r.isError = true;
+			r.text = why.empty () ? "cancelled before it started: nothing was changed" : why;
+			log ("tool %s refused: %s", name.c_str (), why.empty () ? "cancelled" : "main thread blocked");
+			return r;
+		}
 		Events::beforeClientChange (); // an edit the user made just before is recorded as theirs
 	}
 	int stepsBefore = P::undoStepsRecorded ();

@@ -66,6 +66,10 @@ public final class MCPClient: ToolCalling, @unchecked Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         req.setValue(clientName, forHTTPHeaderField: "User-Agent") // the extension names the client by it
+        if let key = (try? AccessFile.load())??.key(for: AccessFile.companionClient),
+           clientName.lowercased().hasPrefix(AccessFile.companionClient) {
+            req.setValue(key, forHTTPHeaderField: "X-Cubase-MCP-Key") // its mode in access.json counts only with it
+        }
         if let timeout { req.timeoutInterval = timeout }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data

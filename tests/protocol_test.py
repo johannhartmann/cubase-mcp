@@ -147,6 +147,16 @@ st, _ = rpc("ping", headers={"Host": f"evil.example:{u.port}"})
 check("foreign Host -> 403", st == 403, st)
 st, _ = rpc("ping", headers={"Origin": f"http://localhost:{u.port}"})
 check("local Origin allowed", st == 200, st)
+# a page's request (browsers mark them) is refused, also from another local web app; a simple-request content type
+# that merely contains application/json is not JSON
+st, _ = rpc("ping", headers={"Origin": "http://localhost:8080", "Sec-Fetch-Site": "same-site"})
+check("a page from another local web app -> 403", st == 403, st)
+st, _ = rpc("ping", headers={"Sec-Fetch-Site": "cross-site"})
+check("a cross-site page -> 403", st == 403, st)
+st, _ = rpc("ping", headers={"Content-Type": "text/plain; x=application/json"})
+check("text/plain naming application/json -> 415", st == 415, st)
+st, _ = rpc("ping", headers={"Content-Type": "Application/JSON; charset=utf-8"})
+check("application/json with parameters, any case -> 200", st == 200, st)
 
 # --- 2026-07-28: stateless requests (no initialize, version in _meta, standard headers) -------
 V = "2026-07-28"
