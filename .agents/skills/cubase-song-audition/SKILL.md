@@ -20,15 +20,18 @@ repair is an order to the skill that owns that decision (`cubase-song-session`, 
 - Render each in context: `create_variations` with `preview` and `listen: "mix"` (each candidate written, rendered
   and undone), or `export_mix` over the window after writing a version inside its own change set. For a vocal next
   to an arrangement, `render_contexts` gives the mix, the part alone and the mix without it.
-- Add one **control**: a second render of one version, unchanged. Two renders of the same passage can differ a
-  little (free-running synths, random modulation): measure that spread with `measure_render_variation` over the same
-  range before calling any difference real.
+- Add **controls** when you prepare (step 1): an identical copy of one version, and a copy that differs only in
+  level. The listener should prefer neither over its source.
+- Two renders of the same passage can differ a little (free-running synths, random modulation): before calling a
+  difference between two versions real, measure that spread with `measure_render_variation` on two unchanged renders.
 - Give every version the same number of plays. Note the first impression apart from the impression after repetition.
 
 ## 1. Prepare blind
 
 `audition_takes` `prepare` with the renders (file and revision, and for previews the candidate with its proposal
-revision), `anonymous: true` and the control among them. The server matches levels (it only turns down), shuffles
+revision), `anonymous: true` and `controls`, for example `[{"kind": "copy", "of": 1}, {"kind": "gain", "of": 2,
+"gain_db": -3}]` (two to seven versions plus controls, at most eight takes). The server makes the controls, hides
+them among the takes, matches levels (it only turns down, so a level-only copy plays at its source's level), shuffles
 once and names the takes only by number and letter. Hear each take with `preview_audio` (audition, take). Do not
 match levels again, and do not look up which file a take is.
 
@@ -63,10 +66,12 @@ Record your preference per take with `audition_takes` `vote` and its feedback: o
 
 ## 4. Pass three: another order, and the control
 
-- Prepare the same renders again (`prepare` shuffles anew) and judge in a fresh pass, without reading pass two.
-- After the musician's pick, `reveal` both auditions. If your preference follows the order rather than the version,
-  mark the comparison unstable. If the control pair got a preference, or you described a difference between them
-  beyond the measured spread, discard the whole run and say so.
+- Prepare another round with `round_of` and the first audition's id: the same takes and controls, every one in
+  another place. Judge it in a fresh pass, without reading pass two, and vote again.
+- After the musician's pick (in any round), `reveal` a round. `rounds_compared` says per voter whether the same
+  version was preferred in every round (stable) or the preference followed the place (unstable): an unstable
+  comparison decides nothing. `control_checks` shows each control against its source: a split vote, or a
+  difference you described between two takes that are the same music, discards the whole run. Say so.
 
 ## 5. Diagnose with one counter-test
 

@@ -948,6 +948,26 @@ static void listening ()
 	auto sorted = p1;
 	std::sort (sorted.begin (), sorted.end ());
 	check ("audition: the shuffle is a permutation, fixed by its seed", p1 == p2 && sorted == std::vector<int> ({0, 1, 2, 3, 4}) && p1 != p3);
+	bool moved = true;
+	for (uint64_t seed = 1; seed < 200 && moved; ++seed)
+		for (size_t n = 2; n <= 8 && moved; ++n)
+		{
+			auto prev = L::shuffle (n, seed * 7 + n), next = L::reorder (prev, seed);
+			auto s1 = prev, s2 = next;
+			std::sort (s1.begin (), s1.end ()), std::sort (s2.begin (), s2.end ());
+			for (size_t i = 0; i < n; ++i)
+				moved = moved && next[i] != prev[i];
+			moved = moved && s1 == s2;
+		}
+	check ("audition round: every take moves to another place (2 to 8 takes), the takes stay the same", moved);
+	check ("audition round: two takes swap", L::reorder ({1, 0}, 5) == std::vector<int> ({0, 1}));
+	// takes 0, 1, 2; take 3 is a control of take 0
+	std::vector<int> ctl = {-1, -1, -1, 0};
+	check ("audition round: a vote for a control counts for its source", L::preferredSource ({3, 3, 1}, ctl) == 0);
+	check ("audition round: a tie or no vote has no preference", L::preferredSource ({1, 2}, ctl) == -1 && L::preferredSource ({}, ctl) == -1);
+	check ("audition round: the same take in every round is stable", L::roundsVerdict ({0, 0}) == "stable" && L::roundsVerdict ({2, -1, 2}) == "stable");
+	check ("audition round: another take in another round is unstable", L::roundsVerdict ({0, 1}) == "unstable");
+	check ("audition round: fewer than two clear rounds is too few", L::roundsVerdict ({0, -1}) == "too_few" && L::roundsVerdict ({}) == "too_few");
 }
 
 static void delivery ()

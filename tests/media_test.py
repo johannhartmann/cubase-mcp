@@ -661,6 +661,74 @@ try:
             n, ch = w.getnframes(), w.getnchannels()
             smp = struct.unpack(f"<{n * ch}h", w.readframes(n))
         return 20 * math.log10(max(1e-9, math.sqrt(sum(x * x for x in smp) / len(smp)) / 32768)), base64.b64decode(data)
+    # --- song auditions: controls (an identical copy, a level-only copy) and rounds in another order -----------------
+    rt = [render("3020-0", 2.0, tone(440, -9, 0)), render("3021-0", 2.0, tone(550, -9, 0)), render("3022-0", 2.0, tone(660, -9, 0))]
+    base_takes = [{"file": f, "label": f"song {i + 1}"} for i, f in enumerate(rt)]
+    rt = [os.path.realpath(f) for f in rt]  # the server names renders by their canonical path (/var is /private/var)
+    for bad, want, what in (([{"kind": "gain", "of": 1, "gain_db": 3}], "only quieter", "a louder gain control"),
+                            ([{"kind": "copy", "of": 1, "gain_db": -3}], "identical audio", "a copy with a gain"),
+                            ([{"kind": "copy", "of": 4}], "1 to 3", "a control of a take not listed"),
+                            ([{"kind": "echo", "of": 1}], "copy (the identical", "an unknown kind"),
+                            ([{"kind": "copy", "of": 1}] * 6, "at most 8", "more than 8 takes in all")):
+        err, text, _ = tool("audition_takes", {"action": "prepare", "takes": base_takes, "controls": bad})
+        report(err and want in text, f"controls: {what} is refused", text[:160])
+    err, text, _ = tool("audition_takes", {"action": "prepare", "blind": False, "takes": base_takes, "controls": [{"kind": "copy", "of": 1}]})
+    report(err and "blind" in text, "controls: refused in an open audition", text[:160])
+    err, text, ca = tool("audition_takes", {"action": "prepare", "anonymous": True, "takes": base_takes,
+                                            "controls": [{"kind": "copy", "of": 1}, {"kind": "gain", "of": 2, "gain_db": -6}]})
+    aidc = ca.get("audition", "")
+    report(not err and len(ca["takes"]) == 5 and ca.get("controls") == 2 and "song" not in text and "control (" not in text and "render-" not in text,
+           "controls: added as hidden takes, only their number is said", text[:300])
+    audio = {}
+    for k in range(1, 6):
+        r = legacy("preview_audio", {"audition": aidc, "take": k, "kind": "audio", "length_s": 1, "media": True})
+        audio[k] = rms_db(r["content"][1]["data"]) if not r.get("isError") else None
+    hashes = [hashlib.sha256(v[1]).hexdigest() for v in audio.values() if v]
+    lv = sorted(round(v[0], 1) for v in audio.values() if v)
+    report(len(hashes) == 5 and len(set(hashes)) == 3 and lv[-1] - lv[0] < 0.3,
+           "controls: the copy plays the same audio as its take, the level-only copy matched to it (three different sounds, one level)",
+           f"{len(set(hashes))} {lv}")
+    err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aidc})
+    report(err and "after the choice" in text, "controls: no reveal before the pick")
+    # rounds: blind (not anonymous) shows the file per place, so the new order can be checked
+    err, text, r1 = tool("audition_takes", {"action": "prepare", "takes": base_takes, "controls": [{"kind": "copy", "of": 3}]})
+    aid_r1 = r1.get("audition", "")
+    err, text, _ = tool("audition_takes", {"action": "prepare", "round_of": aid_r1, "takes": base_takes})
+    report(err and "leave out takes" in text, "round_of: takes given again are refused", text[:160])
+    err, text, r2 = tool("audition_takes", {"action": "prepare", "round_of": aid_r1})
+    aid_r2 = r2.get("audition", "")
+    f1, f2 = [t["file"] for t in r1.get("takes", [])], [t["file"] for t in r2.get("takes", [])]
+    report(not err and r2.get("round") == 2 and r2.get("round_of") == aid_r1 and sorted(f1) == sorted(f2) and len(f1) == 4 and
+           all(a != b for a, b in zip(f1, f2)), "round_of: the same four takes (control included), every one in another place", text[:300])
+    err, text, r3 = tool("audition_takes", {"action": "prepare", "round_of": aid_r2})
+    report(not err and r3.get("round") == 3 and r3.get("round_of") == aid_r1, "round_of a round: the third round of the same group", text[:200])
+    err, text, _ = tool("audition_takes", {"action": "reveal", "audition": aid_r2})
+    report(err and "after the choice" in text, "round_of: no reveal of any round before the musician's pick")
+    # the model prefers 'song 2' in round 1 and the control of 'song 3' in round 2 (by source: song 3): unstable
+    k1 = next(t["take"] for t in r1["takes"] if t["file"] == rt[1])
+    ctl_file = next(f for f in f1 if f not in rt)
+    k2 = next(t["take"] for t in r2["takes"] if t["file"] == ctl_file)
+    tool("audition_takes", {"action": "vote", "audition": aid_r1, "take": k1, "feedback": "song 2 lands"})
+    tool("audition_takes", {"action": "vote", "audition": aid_r2, "take": k2, "feedback": "this one"})
+    k3 = next(t["take"] for t in r3["takes"] if t["file"] == rt[1])
+    tool("audition_takes", {"action": "vote", "audition": r3["audition"], "take": k3})
+    with open(os.path.join(choices, aid_r1 + ".json"), "w") as f:
+        json.dump({"audition": aid_r1, "take": k1, "revision": next(t["revision"] for t in r1["takes"] if t["take"] == k1), "by": "companion",
+                   "at": "2026-12-19T12:00:00"}, f)
+    err, text, rv2 = tool("audition_takes", {"action": "reveal", "audition": aid_r2})
+    rc = rv2.get("rounds_compared", {})
+    model = [v for v in rc.get("by_voter", []) if v["by"] != "companion"]
+    musician = [v for v in rc.get("by_voter", []) if v["by"] == "companion"]
+    report(not err and rc.get("auditions") == [aid_r1, aid_r2, r3["audition"]] and model and
+           model[0]["preferred"] == ["song 2", "song 3", "song 2"] and model[0]["verdict"] == "unstable" and
+           musician and musician[0]["verdict"] == "too_few",
+           "rounds: revealed after the pick in round 1; per voter, by source (a control counts for its take): unstable, too few", text[:500])
+    cc = rv2.get("control_checks", [])
+    ctl_take = next(t for t in rv2.get("takes", []) if t.get("control"))
+    report(len(cc) == 1 and cc[0]["verdict"] == "split" and cc[0]["votes_control"] == 1 and ctl_take["control"]["kind"] == "copy" and
+           ctl_take["control"]["of_take"] == next(t["take"] for t in rv2["takes"] if t.get("file") == rt[2]) and "control (copy) of song 3" == ctl_take.get("label"),
+           "controls: revealed with what they copy; a vote on only one of the identical pair is a split", json.dumps(cc) + json.dumps(ctl_take)[:200])
+
     an = [render("3100-0", 2.0, tone(440, -6, 0)), render("3101-0", 2.0, tone(440, -12, 0)),   # gain-only duplicates
           render("3102-0", 2.0, tone(550, -9, 0)), render("3103-0", 2.0, tone(550, -9, 0)), SILENCE]  # identical A/A, silence
     err, text, aa = tool("audition_takes", {"action": "prepare", "anonymous": True,

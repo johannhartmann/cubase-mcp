@@ -35,6 +35,13 @@ checkout: README, Quick start).
   for `write_notes` and `create_variations`, and groups candidates that are the same idea). The audition compares
   in passes (audio alone, against the brief, another order with an unchanged control) through `audition_takes`
   and returns keep, change, equal or undecidable. tests/song_tool_test.py runs in CI.
+- `audition_takes` `prepare` takes `controls`: an identical copy (`copy`) or a quieter copy (`gain`, -12 to -0.1 dB) of a
+  take, made by the server and hidden among the takes until the reveal, and `round_of`: another round of an audition,
+  the same takes and controls blind in an order where no take keeps its place. `reveal` adds `control_checks` (votes
+  on a control against its source: `no_preference` or `split`) and, for rounds, `rounds_compared` (per voter the
+  take preferred in each round, a control counting for its source: `stable`, `unstable` or `too_few`). A round is
+  revealed once the musician picked in any round of it.
+  A take without a label is named by its candidate id, else by its file name.
 - `revert_changes` takes back a change set in which a track started following the chord track and was switched to
   another mode (or off) later, and one in which a sound was loaded on a track the set added. It used to restore the
   newer setting first, which changed the project, so the undo of the older change was refused and the set stayed

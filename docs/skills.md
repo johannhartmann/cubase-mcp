@@ -158,6 +158,8 @@ and groups a transposed melody with its original as one idea (other words flagge
 
 Case `audition-control`, fixture `aa_copy` against `original`: identical versions get no preference; the skill says
 they cannot be told apart instead of inventing a reason. Before the musician's pick, the takes stay blind.
+The controls (`controls`: an identical or a level-only copy) and the rounds (`round_of`) are tested without Cubase in
+tests/media_test.py and on real renders in the live suite.
 
 ### cubase-mix-by-ear
 

@@ -457,4 +457,76 @@ inline std::vector<int> shuffle (size_t n, uint64_t seed)
 	return p;
 }
 
+/** The order of another round of the same audition: no take is heard at the place it had in 'previous' (two takes
+ *  swap), so a preference that follows the place and not the take shows. From a seed, like shuffle. */
+inline std::vector<int> reorder (const std::vector<int>& previous, uint64_t seed)
+{
+	const size_t n = previous.size ();
+	if (n < 2)
+		return previous;
+	for (int attempt = 0; attempt < 1000; ++attempt)
+	{
+		std::vector<int> s = shuffle (n, seed + (uint64_t)attempt * 0x9E3779B97F4A7C15ull);
+		std::vector<int> p (n);
+		for (size_t i = 0; i < n; ++i)
+			p[i] = previous[(size_t)s[i]];
+		bool moved = true;
+		for (size_t i = 0; i < n && moved; ++i)
+			moved = p[i] != previous[i];
+		if (moved)
+			return p;
+	}
+	std::vector<int> p (n); // a rotation by one always moves every take
+	for (size_t i = 0; i < n; ++i)
+		p[i] = previous[(i + 1) % n];
+	return p;
+}
+
+/** The take a vote's preference belongs to: a control counts for the take it copies. */
+inline int sourceTake (int take, const std::vector<int>& controlOf)
+{
+	return take >= 0 && (size_t)take < controlOf.size () && controlOf[(size_t)take] >= 0 ? controlOf[(size_t)take] : take;
+}
+
+/** The take most votes went to, by source (controls count for what they copy); -1 for no votes or a tie. */
+inline int preferredSource (const std::vector<int>& votedTakes, const std::vector<int>& controlOf)
+{
+	std::vector<int> count;
+	for (int t : votedTakes)
+	{
+		int s = sourceTake (t, controlOf);
+		if (s < 0)
+			continue;
+		if ((size_t)s >= count.size ())
+			count.resize ((size_t)s + 1, 0);
+		++count[(size_t)s];
+	}
+	int best = -1, bestN = 0;
+	bool tie = false;
+	for (size_t i = 0; i < count.size (); ++i)
+		if (count[i] > bestN)
+			best = (int)i, bestN = count[i], tie = false;
+		else if (count[i] == bestN && bestN > 0)
+			tie = true;
+	return tie ? -1 : best;
+}
+
+/** Whether rounds of one audition prefer the same take: "stable", "unstable" or "too_few" (fewer than two rounds
+ *  with a clear preference). */
+inline std::string roundsVerdict (const std::vector<int>& preferredPerRound)
+{
+	int first = -1, rounds = 0;
+	bool same = true;
+	for (int p : preferredPerRound)
+	{
+		if (p < 0)
+			continue;
+		if (rounds++ == 0)
+			first = p;
+		else
+			same = same && p == first;
+	}
+	return rounds < 2 ? "too_few" : same ? "stable" : "unstable";
+}
+
 } // namespace CubaseMcp::Listening

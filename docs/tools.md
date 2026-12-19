@@ -1249,7 +1249,7 @@ Keep a track's sound available while the user tweaks a plug-in by hand, then com
 
 **Audition takes blind**
 
-Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C ... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; it does not reveal. reveal: what each take was, with its votes; a blind audition is revealed only after the musician's pick in the companion. status: the same without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in the project.
+Compare 2 to 8 existing renders of one passage (the original and alternatives) by ear. prepare: binds each take to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C ... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; it does not reveal. round_of prepares another round of an audition (the same takes, every one in another place); controls adds an identical copy or a level-only copy of a take, hidden among the takes. reveal: what each take was, with its votes, the control checks and, for rounds, whether each voter preferred the same take in every round; a blind audition is revealed only after the musician's pick in the companion (in any round of it). status: the same without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in the project.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1257,8 +1257,13 @@ Compare 2 to 8 existing renders of one passage (the original and alternatives) b
 | `anonymous` | boolean |  | prepare, blind: the answer names takes only by number and letter (no file, revision, gain or metrics); preview_audio with audition and take plays one as the musician hears it |
 | `audition` | string |  | vote, reveal, status: the audition id |
 | `blind` | boolean |  | prepare: hide names and metrics until reveal (default true) |
+| `controls` | array of objects |  | prepare, blind: controls added as further takes, hidden until the reveal; takes and controls together at most 8 |
+| `controls[].gain_db` | number |  | gain: -12 to -0.1 |
+| `controls[].kind` | `copy` \| `gain` | yes | copy: the identical audio; gain: the same audio quieter |
+| `controls[].of` | integer | yes | the take's number in takes (1 = first) |
 | `feedback` | string |  | vote: optional words about the choice |
 | `level_match` | boolean |  | prepare: match loudness by playback gain (default true) |
+| `round_of` | string |  | prepare: an earlier audition's id: the same takes and controls again, blind, in an order where no take is where it was (another round, to see whether a preference follows the place) |
 | `take` | integer |  | vote: the number of the take heard |
 | `takes` | array of ['object', 'string'] |  | prepare: 2 to 8 renders of the same passage |
 

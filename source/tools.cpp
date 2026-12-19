@@ -2292,18 +2292,116 @@ static json auditionTakes (const json& a)
 	};
 	if (action == "prepare")
 	{
-		if (!a.contains ("takes") || !a["takes"].is_array () || a["takes"].size () < 2 || a["takes"].size () > 8)
+		// another round of an earlier audition (the same takes and controls in another order), or controls added to new takes
+		json takesIn = a.value ("takes", json ());
+		std::vector<json> controlInfo; // per take: null, or {kind, of (take index), gain_db}
+		const json* base = nullptr;
+		if (a.contains ("round_of"))
+		{
+			if (a.contains ("takes") || a.contains ("controls"))
+				throw std::runtime_error ("round_of repeats that audition's takes and controls in another order: leave out takes and controls");
+			const std::string bid = a["round_of"].is_string () ? a["round_of"].get<std::string> () : "";
+			for (auto& x : all)
+				if (x.value ("id", "") == bid)
+					base = &x;
+			if (!base)
+				throw std::runtime_error ("unknown audition '" + bid + "' for round_of (the newest " + std::to_string (kKeepAuditions) + " are kept)");
+			takesIn = json::array ();
+			for (auto& t : (*base)["takes"])
+			{
+				takesIn.push_back ({{"file", t["file"]}, {"revision", t["revision"]}, {"label", t["label"]}, {"candidate", t["candidate"]},
+				                    {"proposal_revision", t.value ("proposal_revision", json (nullptr))}});
+				controlInfo.push_back (t.value ("control", json (nullptr)));
+			}
+		}
+		if (!takesIn.is_array () || takesIn.size () < 2 || takesIn.size () > 8)
 			throw std::runtime_error ("'takes' lists 2 to 8 renders (3 or more for an audition beyond A/B)");
-		const bool blind = a.value ("blind", true), match = a.value ("level_match", true), anonymous = a.value ("anonymous", false);
+		const bool blind = a.value ("blind", base ? (*base).value ("blind", true) : true),
+		           match = a.value ("level_match", base ? (*base).value ("level_matched", true) : true),
+		           anonymous = a.value ("anonymous", base ? (*base).value ("anonymous", false) : false);
 		if (anonymous && !blind)
 			throw std::runtime_error ("anonymous is a blind audition whose takes the assistant hears by handle: leave blind on");
+		if (base && !blind)
+			throw std::runtime_error ("a round of an audition is blind: its point is that the order is not known");
+		if (!base)
+			controlInfo.assign (takesIn.size (), json (nullptr));
+		if (a.contains ("controls"))
+		{ // issue: a control the listener should not prefer: an exact copy of a take, or a copy that differs only in level
+			const json& cs = a["controls"];
+			if (!cs.is_array () || cs.empty ())
+				throw std::runtime_error ("controls is a list of {kind: copy or gain, of: the take's number in takes (1 = first), gain_db for gain}");
+			if (takesIn.size () + cs.size () > 8)
+				throw std::runtime_error ("takes and controls together are at most 8");
+			if (!blind)
+				throw std::runtime_error ("controls belong in a blind audition: a control the listener can see is no control");
+			const size_t given = takesIn.size ();
+			for (auto& c : cs)
+			{
+				const std::string kind = c.is_object () ? c.value ("kind", "") : "";
+				const int of = c.is_object () && c.contains ("of") && c["of"].is_number_integer () ? c["of"].get<int> () : 0;
+				if (kind != "copy" && kind != "gain")
+					throw std::runtime_error ("a control's kind is copy (the identical audio) or gain (the same audio at another level)");
+				if (of < 1 || of > (int)given)
+					throw std::runtime_error ("a control's 'of' is the number of a take in takes, 1 to " + std::to_string (given));
+				double g = 0;
+				if (kind == "gain")
+				{
+					if (!c.contains ("gain_db") || !c["gain_db"].is_number ())
+						throw std::runtime_error ("a gain control needs gain_db, -12 to -0.1 (only quieter, so nothing clips)");
+					g = c["gain_db"].get<double> ();
+					if (g < -12 || g > -0.1)
+						throw std::runtime_error ("gain_db of a gain control is -12 to -0.1 (only quieter, so nothing clips)");
+				}
+				else if (c.contains ("gain_db"))
+					throw std::runtime_error ("gain_db is for a gain control; a copy is the identical audio");
+				const json& src = takesIn[(size_t)(of - 1)];
+				const std::string srcFile = cachedRender (src.is_object () ? src.value ("file", json ()) : src, "take");
+				if (src.is_object () && src.contains ("revision") && src["revision"] != fileRevision (srcFile))
+					throw std::runtime_error ("take " + std::to_string (of) + " was replaced since it was named: render it again");
+				namespace fs = std::filesystem;
+				std::error_code ec;
+				fs::create_directories (renderCache (), ec);
+				const fs::path tmp = renderCache () / ("control-" + hex64 (fnv64 (srcFile + nowIso () + std::to_string (rand ()))).substr (0, 10) + ".wav");
+				if (kind == "copy")
+				{
+					fs::copy_file (srcFile, tmp, fs::copy_options::overwrite_existing, ec);
+					if (ec)
+						throw std::runtime_error ("could not copy take " + std::to_string (of) + " for a control: " + ec.message ());
+				}
+				else
+					Audio::writeFloatWav (tmp.string (), Audio::withGain (Audio::read (srcFile), g));
+				const std::string file = moveToRenderCache (tmp.string ());
+				if (file == tmp.string ())
+				{
+					fs::remove (tmp, ec);
+					throw std::runtime_error ("could not put a control into the render cache");
+				}
+				const std::string rev = fileRevision (file);
+				json m = renderMeta (srcFile);
+				if (m.is_object ())
+				{
+					m["revision"] = rev;
+					std::ofstream (file + ".json") << m.dump ();
+				}
+				const std::string srcLabel = src.is_object () && src.contains ("label") && src["label"].is_string ()           ? src["label"].get<std::string> ()
+				                             : src.is_object () && src.contains ("candidate") && src["candidate"].is_string () ? src["candidate"].get<std::string> ()
+				                                                                                                               : fs::path (srcFile).filename ().string ();
+				takesIn.push_back ({{"file", file}, {"revision", rev}, {"label", "control (" + kind + ") of " + srcLabel},
+				                    {"candidate", src.is_object () ? src.value ("candidate", json (nullptr)) : json (nullptr)},
+				                    {"proposal_revision", src.is_object () ? src.value ("proposal_revision", json (nullptr)) : json (nullptr)}});
+				json ci = {{"kind", kind}, {"of", of - 1}};
+				if (kind == "gain")
+					ci["gain_db"] = g;
+				controlInfo.push_back (ci);
+			}
+		}
 		json takes = json::array ();
 		std::vector<Listening::Take> lt;
 		std::set<std::string> seen;
 		json ranges = json::array ();
-		for (size_t i = 0; i < a["takes"].size (); ++i)
+		for (size_t i = 0; i < takesIn.size (); ++i)
 		{
-			const json& t = a["takes"][i];
+			const json& t = takesIn[i];
 			json f = t.is_object () ? t.value ("file", json ()) : t;
 			std::string file = cachedRender (f, "take");
 			if (!seen.insert (file).second)
@@ -2313,8 +2411,9 @@ static json auditionTakes (const json& a)
 				throw std::runtime_error ("take '" + file + "' was replaced: revision " + t["revision"].dump () + " was asked for, it is now " + rev);
 			Audio::Buffer b = Audio::read (file);
 			json an = Audio::analyze (b);
-			std::string label = t.is_object () && t.contains ("label") && t["label"].is_string () ? t["label"].get<std::string> ()
-			                                                                                        : std::filesystem::path (file).filename ().string ();
+			std::string label = t.is_object () && t.contains ("label") && t["label"].is_string ()           ? t["label"].get<std::string> ()
+			                    : t.is_object () && t.contains ("candidate") && t["candidate"].is_string () ? t["candidate"].get<std::string> ()
+			                                                                                                : std::filesystem::path (file).filename ().string ();
 			Listening::Take x;
 			x.label = blind ? "take " + takeLetter ((int)i + 1) : label; // renamed below to the letter heard
 			if (an["loudness"]["integrated_lufs"].is_number () && !an.value ("silent", false))
@@ -2342,7 +2441,12 @@ static json auditionTakes (const json& a)
 		}
 		std::random_device rd;
 		uint64_t seed = ((uint64_t)rd () << 32) ^ rd ();
+		for (size_t i = 0; i < takes.size (); ++i)
+			if (!controlInfo[i].is_null ())
+				takes[i]["control"] = controlInfo[i];
 		std::vector<int> order = blind ? Listening::shuffle (takes.size (), seed) : Listening::shuffle (0, 0);
+		if (base)
+			order = Listening::reorder ((*base)["order"].get<std::vector<int>> (), seed);
 		if (!blind)
 			for (size_t i = 0; i < takes.size (); ++i)
 				order.push_back ((int)i);
@@ -2390,6 +2494,13 @@ static json auditionTakes (const json& a)
 		            {"level_note", matching.note},
 		            {"notes", notes},
 		            {"votes", json::array ()}};
+		{ // rounds of one audition share a group; a first audition is its own group
+			const std::string group = base ? (*base).value ("group", (*base)["id"].get<std::string> ()) : audId;
+			int round = 1;
+			for (auto& x : all)
+				round += x.value ("group", x.value ("id", std::string ())) == group;
+			rec["group"] = group, rec["round"] = base ? round : 1;
+		}
 		if (sameRange && !ranges.empty ())
 		{ // the passage every take renders (issue #51): project, tracks and range, shown in the companion too
 			json m = renderMeta (takes[0]["file"].get<std::string> ());
@@ -2401,6 +2512,19 @@ static json auditionTakes (const json& a)
 			all.erase (all.begin ());
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
+		size_t nControls = 0;
+		for (auto& c : controlInfo)
+			nControls += !c.is_null ();
+		if (base)
+			out["round"] = rec["round"], out["round_of"] = rec["group"],
+			out["round_note"] = "The same takes in another order: no take is where it was before. Judge it fresh, without the earlier "
+			                    "pass; after the musician's pick, reveal compares the rounds (a preference that follows the place is unstable).";
+		if (nControls)
+			out["controls"] = nControls,
+			out["controls_note"] = std::to_string (nControls) + " of the takes are controls (an identical copy, or a copy that differs only in "
+			                       "level, which level matching plays at the same level as its source). Which ones stays hidden until the reveal. "
+			                       "A preference between a control and its source, or a difference described between them, means the run cannot "
+			                       "tell versions apart.";
 		if (anonymous)
 		{
 			out["anonymous"] = true;
@@ -2471,7 +2595,14 @@ static json auditionTakes (const json& a)
 	if (action == "reveal" || action == "status")
 	{
 		json& rec = find ();
-		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && !rec.contains ("choice"))
+		const std::string group = rec.value ("group", rec["id"].get<std::string> ());
+		bool groupChose = rec.contains ("choice");
+		std::vector<const json*> rounds;
+		for (auto& x : all)
+			if (x.value ("group", x.value ("id", std::string ())) == group)
+				rounds.push_back (&x), groupChose = groupChose || x.contains ("choice");
+		std::sort (rounds.begin (), rounds.end (), [] (const json* p, const json* q) { return p->value ("round", 1) < q->value ("round", 1); });
+		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && !groupChose)
 			throw std::runtime_error ("audition " + rec["id"].get<std::string> () +
 			                          " is blind and the musician has not picked yet: the reveal comes after the choice in the companion "
 			                          "(Auditions page), so it cannot sway it. Votes are recorded but do not reveal; status shows the state "
@@ -2491,8 +2622,20 @@ static json auditionTakes (const json& a)
 			if (rec.value ("anonymous", false) && !open)
 				h.erase ("gain_db"); // issue #76: the gain tells the takes apart
 			if (open)
+			{
 				h["label"] = t["label"], h["candidate"] = t["candidate"], h["file"] = t["file"], h["revision"] = t["revision"], h["metrics"] = t["metrics"],
 				h["proposal_revision"] = t.value ("proposal_revision", json (nullptr));
+				if (t.contains ("control"))
+				{
+					json c = {{"kind", t["control"]["kind"]}};
+					for (size_t j = 0; j < rec["order"].size (); ++j)
+						if (rec["order"][j] == t["control"]["of"])
+							c["of_take"] = j + 1;
+					if (t["control"].contains ("gain_db"))
+						c["gain_db"] = t["control"]["gain_db"];
+					h["control"] = c;
+				}
+			}
 			int votes = 0, outdated = 0;
 			for (auto& v : rec["votes"])
 				if (v["take"] == (int)k + 1)
@@ -2503,8 +2646,76 @@ static json auditionTakes (const json& a)
 			list.push_back (h);
 		}
 		json out = {{"audition", rec["id"]}, {"blind", rec["blind"]}, {"revealed", open}, {"takes", list}, {"level_match", rec["level_note"]}, {"notes", rec["notes"]}};
+		size_t nControls = 0;
+		for (auto& t : rec["takes"])
+			nControls += t.contains ("control");
+		if (nControls && !open)
+			out["controls"] = nControls;
+		if (rounds.size () > 1 || rec.value ("round", 1) > 1)
+			out["round"] = rec.value ("round", 1), out["rounds"] = rounds.size ();
 		if (open)
+		{
 			out["votes"] = rec["votes"];
+			if (nControls)
+			{ // each control against its source: votes on each (a vote for one of two identical takes carries no information)
+				json checks = json::array ();
+				for (size_t k = 0; k < rec["order"].size (); ++k)
+				{
+					const json& t = rec["takes"][(size_t)rec["order"][k].get<int> ()];
+					if (!t.contains ("control"))
+						continue;
+					int src = 0, vc = 0, vs = 0;
+					for (size_t j = 0; j < rec["order"].size (); ++j)
+						if (rec["order"][j] == t["control"]["of"])
+							src = (int)j + 1;
+					for (auto& v : rec["votes"])
+						vc += v["take"] == (int)k + 1, vs += v["take"] == src;
+					checks.push_back ({{"control", k + 1}, {"of_take", src}, {"kind", t["control"]["kind"]}, {"votes_control", vc}, {"votes_source", vs},
+					                   {"verdict", vc == vs ? "no_preference" : "split"}});
+				}
+				out["control_checks"] = checks;
+				out["control_note"] = "split: the votes fell on one of two takes that are the same music. Read the feedback: if it describes a "
+				                      "difference between them, the run cannot tell versions apart and its verdict is discarded.";
+			}
+			if (rounds.size () > 1)
+			{ // per voter: the take preferred in each round, by source (a control counts for what it copies)
+				std::map<std::string, std::vector<int>> pref;
+				for (size_t r = 0; r < rounds.size (); ++r)
+				{
+					const json& x = *rounds[r];
+					std::vector<int> controlOf;
+					for (auto& t : x["takes"])
+						controlOf.push_back (t.contains ("control") ? t["control"]["of"].get<int> () : -1);
+					std::map<std::string, std::vector<int>> voted;
+					for (auto& v : x["votes"])
+					{
+						int k = v.value ("take", 0);
+						if (k >= 1 && k <= (int)x["order"].size ())
+							voted[v.value ("client", std::string ("?"))].push_back (x["order"][(size_t)(k - 1)].get<int> ());
+					}
+					for (auto& [who, takes] : voted)
+					{
+						auto& p = pref[who];
+						p.resize (rounds.size (), -1);
+						p[r] = Listening::preferredSource (takes, controlOf);
+					}
+				}
+				json byVoter = json::array ();
+				for (auto& [who, p] : pref)
+				{
+					json labels = json::array ();
+					for (int s : p)
+						labels.push_back (s >= 0 ? rec["takes"][(size_t)s]["label"] : json (nullptr));
+					byVoter.push_back ({{"by", who}, {"preferred", labels}, {"verdict", Listening::roundsVerdict (p)}});
+				}
+				json ids = json::array ();
+				for (auto* x : rounds)
+					ids.push_back ((*x)["id"]);
+				out["rounds_compared"] = {{"auditions", ids}, {"by_voter", byVoter},
+				                          {"note", "stable: the same take preferred in every round with a clear preference; unstable: the preference "
+				                                   "followed the order; too_few: fewer than two rounds with a clear preference (null: no vote or a tie)."}};
+			}
+		}
 		if (rec.contains ("choice_refused"))
 			out["choice_refused"] = rec["choice_refused"];
 		if (rec.contains ("choice"))
@@ -9116,14 +9327,17 @@ t.push_back ({"list_presets",
 	              "... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, "
 	              "level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a "
 	              "preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; "
-	              "it does not reveal. reveal: what each take was, with its votes; a blind audition is revealed only after "
-	              "the musician's pick in the companion. status: the same "
+	              "it does not reveal. round_of prepares another round of an audition (the same takes, every one in another place); "
+	              "controls adds an identical copy or a level-only copy of a take, hidden among the takes. reveal: what each take "
+	              "was, with its votes, the control checks and, for rounds, whether each voter preferred the same take in every "
+	              "round; a blind audition is revealed only after the musician's pick in the companion (in any round of it). "
+	              "status: the same "
 	              "without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in "
 	              "the project.",
 	              obj ({{"action", oneOf ({"prepare", "vote", "reveal", "status", "list"}, "")},
 	                    {"takes", {{"type", "array"},
 	                               {"items", {{"type", {"object", "string"}},
-	                                          {"description", "a render path, or {file, revision, label, candidate, proposal_revision}: label names it (e.g. "
+	                                          {"description", "a render path, or {file, revision, label, candidate, proposal_revision}: label names it (default: the candidate, else the file name; e.g. "
 	                                                          "\"original\"), candidate is a create_variations candidate id and proposal_revision the "
 	                                                          "revision that proposal gave (to keep the chosen take with create_variations apply)"}}},
 	                               {"description", "prepare: 2 to 8 renders of the same passage"}}},
@@ -9131,6 +9345,15 @@ t.push_back ({"list_presets",
 	                    {"level_match", boolean ("prepare: match loudness by playback gain (default true)")},
 	                    {"anonymous", boolean ("prepare, blind: the answer names takes only by number and letter (no file, revision, "
 	                                           "gain or metrics); preview_audio with audition and take plays one as the musician hears it")},
+	                    {"round_of", str ("prepare: an earlier audition's id: the same takes and controls again, blind, in an order where no take "
+	                                      "is where it was (another round, to see whether a preference follows the place)")},
+	                    {"controls", {{"type", "array"},
+	                                  {"items", obj ({{"kind", oneOf ({"copy", "gain"}, "copy: the identical audio; gain: the same audio quieter")},
+	                                                  {"of", integer ("the take's number in takes (1 = first)")},
+	                                                  {"gain_db", number ("gain: -12 to -0.1")}},
+	                                                 {"kind", "of"})},
+	                                  {"description", "prepare, blind: controls added as further takes, hidden until the reveal; takes and controls "
+	                                                  "together at most 8"}}},
 	                    {"audition", str ("vote, reveal, status: the audition id")},
 	                    {"take", integer ("vote: the number of the take heard")},
 	                    {"feedback", str ("vote: optional words about the choice")}},

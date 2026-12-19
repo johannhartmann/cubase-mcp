@@ -3142,6 +3142,19 @@ def main():
             st = tool("audition_takes", {"action": "status", "audition": au2["audition"]})
             report(st["revealed"] and st["choice"]["letter"] == "B" and st["choice"]["label"].startswith("MidGain")
                    and "revealed only after the choice" in st["next"], "the companion's pick is read, revealed and explained", json.dumps(st)[:300])
+            # controls and rounds on real renders: a copy and a level-only copy hidden among the takes, a second round
+            au3 = tool("audition_takes", {"action": "prepare", "takes": files[:2], "anonymous": True,
+                                          "controls": [{"kind": "copy", "of": 1}, {"kind": "gain", "of": 2, "gain_db": -3}]})
+            au4 = tool("audition_takes", {"action": "prepare", "round_of": au3["audition"]})
+            report(len(au3["takes"]) == 4 and au3.get("controls") == 2 and "MidGain" not in json.dumps(au3) and au4.get("round") == 2,
+                   "audition_takes: controls hidden among real renders, and a second round", json.dumps(au4)[:300])
+            report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au4["audition"]})[1],
+                   "a round is not revealed before a pick")
+            with open(os.path.join(d, au3["audition"] + ".json"), "w") as f:
+                json.dump({"audition": au3["audition"], "take": 1, "revision": "", "by": "companion", "at": "live"}, f)
+            st3 = tool("audition_takes", {"action": "status", "audition": au3["audition"]})
+            report("another render" in st3.get("choice_refused", {}).get("why", "") and not st3["revealed"],
+                   "a pick that names no exact render reveals nothing", json.dumps(st3)[:200])
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("audition_takes", auditions)
