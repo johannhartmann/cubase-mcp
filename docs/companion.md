@@ -20,7 +20,7 @@ nothing for connected clients. It talks to the extension through the same MCP en
 | Listen | A/B comparison of an edit and the demo song (below) |
 | Auditions | Blind auditions of several takes an assistant prepared with `audition_takes` (below) |
 | Access | Pause, the default mode, consents in Assist, a mode per assistant (`access.json`, see the README, Security) |
-| Connect | Install in Claude Desktop (the bundled `.mcpb`), add the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing Cubase MCP entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`), the commands for Claude Code, Codex, Antigravity and Gemini CLI (plugin or connection alone), HTTP and stdio configurations to copy, and a test of both transports |
+| Connect | Install in Claude Desktop (the bundled `.mcpb`), add the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing Cubase MCP entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`), the commands for Claude Code, Codex, Gemini for Mac, Antigravity and Gemini CLI (plugin or connection alone), HTTP and stdio configurations to copy, and a test of both transports |
 | Updates | Installed and loaded versions, the version kept for rollback, the latest release and its notes on request, **Roll back** |
 
 <img src="images/companion-overview.png" width="380" alt="The Overview page: project, Cubase and extension versions, the endpoint and Test connection"> <img src="images/companion-activity-dark.png" width="380" alt="The Activity page in dark mode: change sets with their recovery and Revert">

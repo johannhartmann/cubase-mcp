@@ -11,8 +11,7 @@ run inside Cubase.
 
 ## Installing
 
-With the plugin, with `install.sh --skills`, or over MCP from the running server: README,
-[Agent Skills](../README.md#agent-skills). For a client with a skills folder of its own, copy or link the folders
+They come with the plugin ([clients.md](clients.md)), with `install.sh --skills`, or over MCP from the running server. For a client with a skills folder of its own, copy or link the folders
 there, for example from the installed extension:
 
 ```bash
@@ -20,7 +19,7 @@ for d in ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills/
 ```
 
 (`/Library/Audio/…` after the `.pkg`.) Take `cubase-listening` with any other skill: they rely on its rules. The agent
-also needs cubase-mcp connected as an MCP server (README, Connect a client).
+also needs cubase-mcp connected as an MCP server.
 
 ### The listening helper
 

@@ -1,0 +1,210 @@
+# Connect your assistant
+
+How to connect an AI assistant to Cubase MCP, check that it works, keep it up to date and remove it again. One
+section per assistant; you need only yours.
+
+**First:** Cubase MCP itself must be installed and switched on in Cubase ([Quick start](../README.md#quick-start),
+steps 1 to 3), and Cubase must be running with a project open.
+
+| Your assistant | What to do | Server | Skills |
+|---|---|---|---|
+| [Claude Code](#claude-code) | plugin | yes | yes |
+| [Claude Desktop](#claude-desktop) | open `cubase-mcp.mcpb` | yes | from the plugin |
+| [Codex and the ChatGPT desktop app](#codex-and-the-chatgpt-desktop-app) | plugin | yes | yes |
+| [Gemini for Mac](#gemini-for-mac) | plugin, used through its **Antigravity** button | yes | yes |
+| [Antigravity](#antigravity) | plugin | yes | yes |
+| [Gemini CLI](#gemini-cli) | extension | yes | yes |
+| [Another MCP client](#other-clients) | add the URL | yes | depends |
+| Gemini, ChatGPT or Claude in a browser or on a phone | not possible | | |
+
+**Server** and **skills** are two things. The server gives the assistant the tools: read notes, write notes, render.
+The 25 [skills](skills.md) teach it how to use them well: how to judge a mix by ear, write a bass line, compare
+versions. The tools work without the skills. The
+[plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings both.
+
+An assistant in a browser or on a phone reaches only servers on the internet. Cubase MCP listens on your own Mac
+only, so that nobody else can reach your project.
+
+## Check that it works
+
+Start a **new** chat in your assistant (running chats do not pick up new tools) and ask:
+
+> Which project is open in Cubase, and what sections does it contain? Leave it unchanged.
+
+It should name your project. Some assistants ask before they use a tool for the first time; allow it. If it does not
+work, see [When it does not work](#when-it-does-not-work).
+
+## Claude Code
+
+In a terminal:
+
+```bash
+claude plugin marketplace add johannhartmann/cubase-mcp-plugin
+```
+
+```bash
+claude plugin install cubase-mcp@cubase-mcp
+```
+
+Restart Claude Code. `claude mcp list` then shows `cubase-mcp … Connected` while Cubase runs. Ask in plain words and
+the fitting skill loads by itself, or name one: `/cubase-mcp:cubase-mix-by-ear`.
+
+- **Update:** `claude plugin marketplace update cubase-mcp`, then `claude plugin update cubase-mcp@cubase-mcp`
+- **Remove:** `claude plugin uninstall cubase-mcp@cubase-mcp`, then `claude plugin marketplace remove cubase-mcp`
+
+## Claude Desktop
+
+1. **Server:** open `cubase-mcp.mcpb` from the [release](https://github.com/johannhartmann/cubase-mcp/releases) and
+   confirm the installation. The menu bar companion has a button for it: Connect > **Install in Claude Desktop…**
+2. **Skills:** in the plugin settings, add the marketplace `johannhartmann/cubase-mcp-plugin` and install
+   `cubase-mcp`. The chat takes the skills from it and ignores its server entry, which is why step 1 is needed.
+
+Remove both where you added them, in Claude Desktop's settings.
+
+## Codex and the ChatGPT desktop app
+
+Both use the same configuration (`~/.codex`), so one installation serves both. In a terminal:
+
+```bash
+codex plugin marketplace add johannhartmann/cubase-mcp-plugin
+```
+
+```bash
+codex plugin add cubase-mcp@cubase-mcp
+```
+
+**`codex: command not found`?** The ChatGPT app brings the command along. Use
+`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` instead of `codex`.
+
+Restart the ChatGPT app. `codex mcp list` shows `cubase-mcp … enabled`; the skills are named `cubase-mcp:cubase-…`.
+
+- **Update:** `codex plugin marketplace upgrade cubase-mcp`, then `codex plugin add cubase-mcp@cubase-mcp`
+- **Remove:** `codex plugin remove cubase-mcp@cubase-mcp`, then `codex plugin marketplace remove cubase-mcp`
+
+## Gemini for Mac
+
+The desktop app contains Antigravity, Google's agent, and that is the part that can work with Cubase. The normal
+Gemini chat usually cannot (see below).
+
+1. In a terminal, with the command that comes inside the app:
+
+   ```bash
+   /Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin
+   ```
+
+2. Open Gemini and click **Antigravity** at the top right. The first time it shows an introduction and asks two
+   questions about data and newsletters; both boxes may stay empty.
+3. Ask there, not in the Gemini chat.
+
+**The normal Gemini chat:** Customize > Connectors > **Custom** accepts only `https://` addresses on the internet for
+most accounts, so it cannot reach Cubase. Google has built a tab **Local MCP** into that window, but does not show it
+to everyone. If you have it, enter `http://127.0.0.1:7720/mcp` as the command there. Such servers then run in Task
+mode, or in a new chat when you mention them with @.
+
+- **Update:** run the command from step 1 again.
+- **Remove:** `/Applications/Gemini.app/Contents/Helpers/agy plugin uninstall cubase-mcp`
+
+## Antigravity
+
+```bash
+agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin
+```
+
+Without `agy` in your terminal, use the one inside Gemini for Mac (above); both write to `~/.gemini/config`.
+`agy plugin list` shows `25 skills, 1 MCP server`.
+
+- **Update:** run the command again.
+- **Remove:** `agy plugin uninstall cubase-mcp`
+
+## Gemini CLI
+
+```bash
+gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin
+```
+
+- **Update:** `gemini extensions update cubase-mcp`
+- **Remove:** `gemini extensions uninstall cubase-mcp`
+
+## Other clients
+
+Add a server with the URL `http://127.0.0.1:7720/mcp` (Streamable HTTP, no login). Many clients take a configuration
+like this; the names of the keys differ (`url`, `serverUrl`, `httpUrl`), see your client's documentation:
+
+```json
+{
+  "mcpServers": {
+    "cubase-mcp": { "type": "http", "url": "http://127.0.0.1:7720/mcp" }
+  }
+}
+```
+
+**A client that only starts programs** (stdio) uses the bridge, which forwards everything to the same address. Write
+the full path, `~` does not work in JSON. After the `.pkg`:
+
+```json
+{
+  "mcpServers": {
+    "cubase-mcp": { "command": "/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio" }
+  }
+}
+```
+
+After `install.sh` the path is `/Users/YOU/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio`. The bridge
+may start before Cubase: it announces the tools as soon as Cubase is there. Options: `--port N`, `--version`.
+
+**Skills:** a client with MCP's [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension) gets
+them from the server. For one that reads `~/.agents/skills`, see the next section.
+
+## Without the plugin
+
+Use this if you want only the server, a port other than 7720, or an [access key](../README.md#security); the plugin
+has a fixed address and no key. Do not combine it with the plugin, or every tool appears twice.
+
+```bash
+claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp    # Claude Code
+codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp                             # Codex, ChatGPT app
+agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp                         # Antigravity, Gemini for Mac
+gemini mcp add --transport http --scope user cubase-mcp http://127.0.0.1:7720/mcp    # Gemini CLI
+```
+
+The installer runs these for you and can add the skills as links to the installed extension, in `~/.agents/skills`
+(Codex, Antigravity, Gemini CLI) and `~/.claude/skills` (Claude Code). The links follow its updates:
+
+```bash
+curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash -s -- --connect claude-code,codex --skills
+```
+
+`--connect` takes any of `claude-code`, `codex`, `antigravity`, `gemini-cli`. After the `.pkg` it only connects and
+links. With `--uninstall` in addition it removes the entries and links, and an installation by `install.sh`.
+
+## Can the assistant hear the music?
+
+That depends on the client, not on Cubase MCP. The server sends a render as audio when the assistant asks for it
+(`preview_audio`), but a client may not pass it on to the model. Claude Code 2.1 does not: it saves the audio as a
+file. The other clients have not been tested ([how to test yours](evaluation.md#audio-delivery-issue-72)).
+
+Without audio the assistant still measures loudness, frequency bands, stereo image and timing (`analyze_audio` and
+others) and can see spectrograms. The skills tell it to say so then, instead of claiming that it listened.
+
+## When it does not work
+
+| What you see | Why, and what to do |
+|---|---|
+| The assistant knows no Cubase tools | The chat is older than the installation: restart the assistant, start a new chat |
+| `Connection refused`, `Failed to connect` | Cubase is not running, or **Cubase MCP** is off in the right zone (Project Plug-ins). Test: the call in [Quick start](../README.md#quick-start), step 3 |
+| It connects but finds no project | Open a project in Cubase |
+| Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
+| Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
+| The assistant says a tool from a skill is missing | Plugin and Cubase MCP are of different versions: update both |
+| A change is refused with the name of an access mode | Your own setting: companion, Access page, or `access.json` ([Security](../README.md#security)) |
+| Everything waits | Cubase shows a dialog: close it |
+
+More: [Troubleshooting](../README.md#troubleshooting) in the README.
+
+## What has been tested
+
+Installing from the public plugin repository, in December 2026: Claude Code 2.1 (also connected to a running Cubase),
+the Codex CLI 0.179 from the ChatGPT app, and Antigravity 1.5 in Gemini for Mac 1.159, which loaded all tools from a
+running Cubase. Updating and removing were tested with the same Claude Code and Codex, removing also with Antigravity.
+Not tested: Gemini CLI, Claude Desktop's plugin settings and Gemini's Local MCP tab; these follow the documentation or
+the app's own texts.

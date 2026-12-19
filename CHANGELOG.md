@@ -18,8 +18,8 @@ checkout: README, Quick start).
   skill that is not ours is left alone. `--connect` also takes `antigravity` and `gemini-cli`.
 - The server serves its skills over MCP (Skills extension, SEP-2640, in both protocol eras; the stdio bridge also
   without Cubase): `skills/list`, `skills/get`, and every file as a resource with its SHA-256.
-- The README has a section per client, Gemini for Mac included, and says which cannot be connected (assistants in a
-  browser or on a phone).
+- `docs/clients.md`: how to connect, check, update and remove each assistant, Gemini for Mac (through its Antigravity
+  button) included, and which cannot be connected (assistants in a browser or on a phone).
 - `cubase_status` and `diagnostics` report the running Cubase edition (`cubase.edition`), read from the
   application menu ("Cubase Pro beenden") in every language; the window titles only as a fallback.
 - In Cubase Artist, Elements, AI and LE the Expression Map tools refuse with the reason (Expression Maps are a

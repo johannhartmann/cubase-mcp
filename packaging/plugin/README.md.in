@@ -1,36 +1,47 @@
 # Cubase MCP plugin
 
-Lets an AI assistant work in the project that is open in **Cubase 16** (macOS, Apple silicon): the Cubase MCP server
-and @SKILL_COUNT@ [Agent Skills](https://agentskills.io) for arranging, mixing by ear, writing melodies and lyrics, sound
-choice and more, in one package for several assistants.
+Work with an AI assistant in the project that is open in **Cubase 16**: *"Write a bass line under the chorus"*, *"Why is
+the vocal hard to understand?"*, *"Take that back"*. This plugin connects your assistant to
+[Cubase MCP](https://github.com/johannhartmann/cubase-mcp) and adds @SKILL_COUNT@ [Agent Skills](https://agentskills.io) for
+arranging, mixing, melodies and lyrics, and sound choice.
 
-**Install Cubase MCP itself first** (the extension that runs inside Cubase):
-[github.com/johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp#quick-start). This plugin only
-connects your assistant to it, at `http://127.0.0.1:7720/mcp` on your own Mac. Without Cubase running there are skills
-but no tools.
+## Install
 
-| Assistant | Install |
+**1. Cubase MCP itself.** It runs inside Cubase, on a Mac with Apple silicon and macOS 15 or later. Follow steps 1 to 3 of
+its [Quick start](https://github.com/johannhartmann/cubase-mcp#quick-start). Without it, this plugin has skills but no
+tools.
+
+**2. This plugin**, with the command for your assistant, in a terminal:
+
+| Assistant | Command |
 |---|---|
 | Claude Code | `claude plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`claude plugin install cubase-mcp@cubase-mcp` |
 | Codex, ChatGPT desktop app | `codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` |
+| Gemini for Mac (its Antigravity button) | `/Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
 
-**Gemini for Mac** takes the server and the skills separately:
-[how](https://github.com/johannhartmann/cubase-mcp#connect-a-client).
+**3. Try it.** Restart the assistant, open a project in Cubase, start a new chat and ask: *"Which project is open in
+Cubase, and what sections does it contain? Leave it unchanged."*
 
-If you added the server to the assistant by hand before, remove that entry (or keep it and leave the plugin's server
-off): otherwise the assistant may list the same tools twice.
+Claude Desktop, other clients, updating, removing, and what to do when it does not work:
+**[Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md)**.
 
-## What is in it
+Good to know: the connection goes to `http://127.0.0.1:7720/mcp` on your own Mac. If you added that server by hand
+before, remove that entry, or every tool appears twice. Save your project before you let an assistant change it.
+
+## The skills
+
+You need not call them: ask for what you want, and the assistant loads the skill that fits.
 
 @SKILL_TABLE@
 
-The skills are unchanged copies from the main repository. `plugin.json` and `mcp.json` follow the
-[Agent Plugins](https://agent-plugins.org) format; `.claude-plugin/`, `.mcp.json`, `mcp_config.json` and `gemini-extension.json` say the
-same for clients with a format of their own.
+## About this repository
 
-This repository is generated (version @VERSION@). Issues and changes belong in
-[johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp). License: Apache-2.0.
+It is generated from [johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp) (version @VERSION@); issues and
+changes belong there. The skills are unchanged copies. `plugin.json` and `mcp.json` follow the
+[Agent Plugins](https://agent-plugins.org) format; `.claude-plugin/`, `.mcp.json`, `mcp_config.json` and
+`gemini-extension.json` say the same for clients with a format of their own.
 
-Cubase is a trademark of Steinberg Media Technologies GmbH. This project is not affiliated with Steinberg.
+License: Apache-2.0. Cubase is a trademark of Steinberg Media Technologies GmbH. This project is not affiliated with
+Steinberg.

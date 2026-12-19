@@ -304,7 +304,8 @@ struct ConnectPage: View {
                 }
                 let plugin = port == MCPClient.defaultPort ? ClientSetup.pluginCommands(client.v) : nil // the plugin's address is fixed
                 if let plugin {
-                    CopyBox(text: plugin, hint: "The plugin: the connection and the Agent Skills. Paste into a terminal once.")
+                    CopyBox(text: plugin, hint: "The plugin: the connection and the Agent Skills. Paste into a terminal once." +
+                        (client.v == .geminiMac ? " Then use Gemini's Antigravity button (top right), not its normal chat." : ""))
                 }
                 CopyBox(text: ClientSetup.serverCommand(client.v, port: port), hint: plugin != nil ? "Or the connection alone, without skills" : "Paste into a terminal once.")
             }

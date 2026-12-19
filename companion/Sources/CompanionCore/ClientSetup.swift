@@ -33,14 +33,14 @@ public enum ClientSetup {
     }
 
     /** the same commands as in the README (Connect a client) */
-    public static func pluginCommands(_ client: PluginClient) -> String? {
+    public static func pluginCommands(_ client: PluginClient) -> String {
         let repo = "johannhartmann/cubase-mcp-plugin", url = "https://github.com/\(repo)", plugin = "\(serverName)@\(serverName)"
         switch client {
         case .claudeCode: return "claude plugin marketplace add \(repo) && claude plugin install \(plugin)"
         case .codex: return "codex plugin marketplace add \(repo) && codex plugin add \(plugin)"
         case .antigravity: return "agy plugin install \(url)"
         case .geminiCLI: return "gemini extensions install \(url)"
-        case .geminiMac: return nil // takes servers, not plugins
+        case .geminiMac: return "/Applications/Gemini.app/Contents/Helpers/agy plugin install \(url)" // then its Antigravity button
         }
     }
 

@@ -33,9 +33,13 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
    curl -s http://127.0.0.1:7720/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cubase_status","arguments":{}}}'
    ```
-4. **Connect your assistant**: for Claude Code, Codex, ChatGPT, Antigravity and Gemini CLI one plugin brings the
-   connection and the skills; any other client takes the MCP endpoint `http://127.0.0.1:7720/mcp`
-   ([Connect a client](#connect-a-client)). Then ask, read-only: *"Which project is open and what sections does it contain? Leave it unchanged."*
+4. **Connect your assistant.** For Claude Code:
+   ```bash
+   claude plugin marketplace add johannhartmann/cubase-mcp-plugin
+   claude plugin install cubase-mcp@cubase-mcp
+   ```
+   Codex, ChatGPT, Gemini, Claude Desktop and others: [Connect your assistant](docs/clients.md). Then open a new chat
+   and ask: *"Which project is open in Cubase, and what sections does it contain? Leave it unchanged."*
 5. **Try an edit you can hear** ([First things to try](#first-things-to-try)).
 
 <img src="docs/images/companion-setup.png" width="380" alt="The companion's setup page: five steps, each checked"> <img src="docs/images/companion-listen.png" width="380" alt="The Listen page: A rendered, changes arrived, render B">
@@ -63,123 +67,33 @@ needs no MIDI Remote scripts and opens no dialogs.
 
 ## Connect a client
 
-The extension is an ordinary MCP server (Streamable HTTP, no login) at `http://127.0.0.1:7720/mcp`. Cubase must be
-running with the extension active. With the server alone an assistant has the tools; the 25
-[Agent Skills](#agent-skills) teach it how to work with them by ear. The plugin
-([cubase-mcp-plugin](https://github.com/johannhartmann/cubase-mcp-plugin)) brings both. Install the extension first
-([Quick start](#quick-start)); no client needs a checkout of this repository.
+**[docs/clients.md](docs/clients.md)** has the steps for each assistant, with check, update, removal and what to do
+when it does not work. In short:
 
-**Claude Code**
+| Assistant | Command or step |
+|---|---|
+| Claude Code | `claude plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`claude plugin install cubase-mcp@cubase-mcp` |
+| Codex, ChatGPT desktop app | `codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` |
+| Gemini for Mac (its Antigravity button) | `/Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
+| Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
+| Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
+| Claude Desktop | open `cubase-mcp.mcpb` from the release ([skills](docs/clients.md#claude-desktop)) |
+| Any other MCP client | add `http://127.0.0.1:7720/mcp` (Streamable HTTP, no login), or the [stdio bridge](docs/clients.md#other-clients) |
+| In a browser or on a phone | not possible: the server listens on your own Mac only |
 
-```bash
-claude plugin marketplace add johannhartmann/cubase-mcp-plugin
-claude plugin install cubase-mcp@cubase-mcp
-```
-
-**Codex** (the same plugin then works in the ChatGPT desktop app, which shares Codex's configuration)
-
-```bash
-codex plugin marketplace add johannhartmann/cubase-mcp-plugin
-codex plugin add cubase-mcp@cubase-mcp
-```
-
-**Antigravity** (app and CLI)
-
-```bash
-agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin
-```
-
-**Gemini CLI**
-
-```bash
-gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin
-```
-
-**Claude Desktop**: open `cubase-mcp.mcpb` from the release, or press Install in Claude Desktop in the companion app
-(Connect); that is the server. Its chat ignores local servers in plugins but loads their skills: add the marketplace
-`johannhartmann/cubase-mcp-plugin` in its plugin settings for those.
-
-**Gemini for Mac** (the desktop app): in its settings, Custom Apps > Local MCP > Add custom app, enter
-`http://127.0.0.1:7720/mcp` as the command. Or let the Antigravity CLI inside the app write the entry; both read the
-same file, `~/.gemini/config/mcp_config.json`:
-
-```bash
-/Applications/Gemini.app/Contents/Helpers/agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp
-```
-
-Gemini uses local servers in Task mode, or in a new chat when you mention the server with @. For the skills, add the
-folder `/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills` (with `~` in front after `install.sh`)
-under Skills Folders; ⌘⇧G in the dialog takes the path.
-
-**Assistants in a browser or on a phone** (gemini.google.com, chatgpt.com, claude.ai) cannot be connected: they reach
-only servers on the internet, and this one listens on your own Mac only.
-
-Tested with Claude Code 2.1, the Codex CLI 0.179 that comes with the ChatGPT app, and the Antigravity CLI 1.5 that
-comes with Gemini for Mac: installing adds the server and all skills. The steps inside Gemini for Mac come from its
-version 1.159 and have not been tried end to end; Gemini CLI follows its documentation.
-
-**Only the server, without the plugin:**
-
-```bash
-claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp    # Claude Code
-codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp                             # Codex, ChatGPT
-agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp                         # Antigravity, Gemini for Mac
-gemini mcp add --transport http --scope user cubase-mcp http://127.0.0.1:7720/mcp    # Gemini CLI
-```
-
-The installer can run these for you: `install.sh --connect claude-code,codex,antigravity,gemini-cli` (also after the
-`.pkg`, then it only connects; see [Install, update, uninstall](#per-user-without-admin-rights-installsh)). Use
-either this or the plugin, or the tools show up twice.
-
-In other clients, add a server with that URL. A configuration in the common `mcpServers` style (the key names,
-such as `type` and `url`, differ between clients; see your client's documentation):
-
-```json
-{
-  "mcpServers": {
-    "cubase-mcp": { "type": "http", "url": "http://127.0.0.1:7720/mcp" }
-  }
-}
-```
-
-**Optional: the stdio bridge**, only for clients that start local servers as a process and cannot connect to a
-URL. `cubase-mcp-stdio` forwards every message unchanged to the same endpoint, including progress and
-cancellation. `install.sh` puts it in `~/Library/Application Support/cubase-mcp/bin/`, the `.pkg` in
-`/Library/Application Support/cubase-mcp/bin/` (and links the per-user path to it). Use the full path; `~` is not
-expanded in JSON:
-
-```json
-{
-  "mcpServers": {
-    "cubase-mcp": {
-      "command": "/Users/YOU/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
-    }
-  }
-}
-```
-
-The bridge takes `--port N` (default: `CUBASE_MCP_PORT` or 7720) and `--version`. When Cubase is not running it
-starts anyway with an empty tool list and announces the tools as soon as the extension is reachable. Claude Desktop
-can also install it from `cubase-mcp.mcpb` (from the release, or `dist/` after `package_release.sh`).
-
-**Optional: the companion app** (**Cubase MCP** > Connect) shows these commands to copy, sets up Claude Desktop and
-tests both transports; it adds nothing a client needs.
+The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the connection and the 25
+[Agent Skills](#agent-skills). Cubase must be running with the extension active. The optional companion app
+(**Cubase MCP** > Connect) shows the same commands to copy and tests the connection.
 
 ### Agent Skills
 
 The 25 skills are workflows in the [Agent Skills](https://agentskills.io) format: render, hear, compare, change,
-revert. Which skill is for what: [docs/skills.md](docs/skills.md). There are three ways to get them; use one:
+revert. You need not call them; ask for what you want, and the assistant loads the skill that fits. What each is for:
+[docs/skills.md](docs/skills.md).
 
-- **The plugin** (above).
-- **The installer**, for every client that reads `~/.agents/skills` (Codex, Antigravity, Gemini CLI and others), and
-  for Claude Code (`~/.claude/skills`). It links the skills of the installed extension, so they change with its
-  updates; `--uninstall` removes the links:
-  ```bash
-  curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash -s -- --skills
-  ```
-- **From the server itself**, for clients that support MCP's
-  [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension): nothing to install, they always
-  match the running version.
+They come with the plugin. Other ways, for clients without it: `install.sh --skills` links them into the folders
+clients read ([Without the plugin](docs/clients.md#without-the-plugin)), and the server itself offers them to clients
+with MCP's [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension). Use one way only.
 
 ## First things to try
 
@@ -421,6 +335,7 @@ The skills are in [.agents/skills/](.agents/skills/), where agents that work on 
 - **Cubase MCP is not listed among the Project Plug-ins:** check that `CubaseMCP.vst3` is in
   `~/Library/Audio/Plug-Ins/VST3/` (or `/Library/…` after the `.pkg`), that Cubase does not run under Rosetta, and
   that a hand-unpacked zip is not quarantined (install it with `install.sh --from`). Restart Cubase after installing.
+- **The assistant has no Cubase tools, has them twice, or misses one:** [docs/clients.md](docs/clients.md#when-it-does-not-work).
 - **`not connected` / host not available:** the extension is not active in Cubase.
 - **Calls hang or fail while Cubase shows a dialog:** a modal dialog in Cubase (an error message, a command that
   opens a dialog) blocks its main thread, and every tool waits for it. Close the dialog. Commands run with
