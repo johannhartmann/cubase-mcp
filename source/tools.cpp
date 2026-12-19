@@ -1019,6 +1019,7 @@ struct Render
  *  working files, not mixdowns: they go to ~/Library/Caches/cubase-mcp/renders, which keeps the newest kKeepRenders,
  *  so the user's project folder stays as it was. */
 static constexpr size_t kKeepRenders = 50;
+static std::set<std::string> auditionFiles (); // the audio the kept auditions play: never pruned (defined below)
 
 static std::filesystem::path renderCache ()
 {
@@ -1067,6 +1068,9 @@ static std::string moveToRenderCache (const std::string& rendered)
 		}
 	if (files.size () > kKeepRenders)
 	{
+		// a take of a kept audition stays (the musician may not have listened yet) and does not count
+		const std::set<std::string> heard = auditionFiles ();
+		files.erase (std::remove_if (files.begin (), files.end (), [&] (auto& f) { return heard.count (f.second.string ()) > 0; }), files.end ());
 		std::sort (files.begin (), files.end ());
 		for (size_t i = 0; i + kKeepRenders < files.size (); ++i)
 		{
@@ -2463,9 +2467,12 @@ static json watchSound (const json& a)
 
 //------------------------------------------------------------------------
 // Auditions of several takes (issue #51): level-matched, optionally blind, votes bound to the exact audio. Kept in
-// ~/Library/Application Support/cubase-mcp/auditions.json (the newest kKeepAuditions), so a restart keeps them.
+// ~/Library/Application Support/cubase-mcp/auditions.json, so a restart keeps them: every audition still waiting for
+// the musician's pick (up to kKeepOpenAuditions) and the newest decided ones (kKeepAuditions in all). Their audio
+// stays in the render cache as long as they are kept.
 //------------------------------------------------------------------------
 static constexpr size_t kKeepAuditions = 20;
+static constexpr size_t kKeepOpenAuditions = 100;
 static std::mutex gAuditionMutex;
 
 static std::string auditionsPath ()
@@ -2474,11 +2481,44 @@ static std::string auditionsPath ()
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/auditions.json";
 }
 
+/** drops the oldest decided auditions beyond kKeepAuditions, and the oldest open ones only beyond kKeepOpenAuditions:
+ *  an audition the musician has not decided is work still waiting */
+static void pruneAuditions (json& all)
+{
+	auto count = [&] (bool decided) {
+		size_t n = 0;
+		for (auto& a : all)
+			n += a.contains ("choice") == decided;
+		return n;
+	};
+	for (bool decided : {true, false})
+	{
+		const size_t keep = decided ? (count (false) >= kKeepAuditions ? 0 : kKeepAuditions - count (false)) : kKeepOpenAuditions;
+		for (size_t n = count (decided); n > keep; --n)
+			for (size_t i = 0; i < all.size (); ++i)
+				if (all[i].contains ("choice") == decided)
+				{
+					all.erase (all.begin () + (long)i);
+					break;
+				}
+	}
+}
+
 static json loadAuditions ()
 {
 	std::ifstream in (auditionsPath ());
 	json j = in ? json::parse (in, nullptr, false) : json ();
 	return j.is_array () ? j : json::array ();
+}
+
+static std::set<std::string> auditionFiles ()
+{
+	std::set<std::string> files;
+	for (auto& a : loadAuditions ()) // read only: the file is replaced whole (rename), so no lock is needed
+		for (auto& k : a.value ("takes", json::array ()))
+			if (k.is_object () && k.contains ("file") && k["file"].is_string ())
+				files.insert (k["file"].get<std::string> ());
+	return files;
 }
 
 static void saveAuditions (const json& list)
@@ -2608,7 +2648,7 @@ static json auditionTakes (const json& a)
 		for (auto& x : all)
 			if (x.value ("id", "") == id)
 				return x;
-		throw std::runtime_error ("unknown audition '" + id + "' (the newest " + std::to_string (kKeepAuditions) + " are kept)");
+		throw std::runtime_error ("unknown audition '" + id + "' (auditions waiting for a pick are kept, decided ones the newest " + std::to_string (kKeepAuditions) + ")");
 	};
 	if (action == "prepare")
 	{
@@ -2625,7 +2665,7 @@ static json auditionTakes (const json& a)
 				if (x.value ("id", "") == bid)
 					base = &x;
 			if (!base)
-				throw std::runtime_error ("unknown audition '" + bid + "' for round_of (the newest " + std::to_string (kKeepAuditions) + " are kept)");
+				throw std::runtime_error ("unknown audition '" + bid + "' for round_of (auditions waiting for a pick are kept, decided ones the newest " + std::to_string (kKeepAuditions) + ")");
 			takesIn = json::array ();
 			for (auto& t : (*base)["takes"])
 			{
@@ -2828,8 +2868,7 @@ static json auditionTakes (const json& a)
 			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
 		}
 		all.push_back (rec);
-		while (all.size () > kKeepAuditions)
-			all.erase (all.begin ());
+		pruneAuditions (all);
 		saveAuditions (all);
 		json out = {{"audition", rec["id"]}, {"blind", blind}, {"takes", heardList}, {"level_match", matching.note}, {"notes", notes}};
 		size_t nControls = 0;
@@ -2910,7 +2949,7 @@ static json auditionTakes (const json& a)
 			list.push_back (e);
 		}
 		return {{"auditions", list},
-		        {"note", "Newest first, the newest " + std::to_string (kKeepAuditions) + " are kept. status <id> shows one; names stay hidden until a choice."}};
+		        {"note", "Newest first. Auditions waiting for a pick are kept, decided ones the newest " + std::to_string (kKeepAuditions) + ". status <id> shows one; names stay hidden until a choice."}};
 	}
 	if (action == "reveal" || action == "status")
 	{
@@ -3155,7 +3194,7 @@ static json auditionPreview (const json& a)
 			if (x.value ("id", "") == audId)
 				rec = &x;
 		if (!rec)
-			throw std::runtime_error ("unknown audition '" + audId + "' (the newest " + std::to_string (kKeepAuditions) + " are kept): nothing was sent");
+			throw std::runtime_error ("unknown audition '" + audId + "' (auditions waiting for a pick are kept, decided ones the newest " + std::to_string (kKeepAuditions) + "): nothing was sent");
 		const int n = (int)(*rec)["order"].size ();
 		const json& tk = a.value ("take", json ());
 		if (tk.is_number_integer ())

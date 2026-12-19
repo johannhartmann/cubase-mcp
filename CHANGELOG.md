@@ -461,6 +461,10 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- An audition still waiting for the musician's pick is no longer dropped, nor the audio it plays: the server kept
+  the newest 20 auditions and the newest 50 renders, so a long session (the songwriting pilot made 60 renders and
+  24 auditions) lost the first ones before anyone listened. Auditions waiting for a pick are kept (up to 100),
+  decided ones make room first, and the takes of a kept audition stay in the render cache.
 - `write_notes` refused a note right at a part's start ("starts outside the part being written (9.1.1.0 on)") at
   tempos Cubase stores inexactly (100 BPM is 99.999992): its seconds differ from Cubase's musical time in the last
   digits. Positions within 0.1 ms now count as the same. Found by the songwriting pilot.

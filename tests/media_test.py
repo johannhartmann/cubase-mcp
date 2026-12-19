@@ -789,6 +789,17 @@ try:
             errs.append(text)
     report(len(errs) == 1 and "re-rendered" in errs[0] and "render-" not in errs[0] and "rv_" not in errs[0],
            "a take re-rendered at the same path is refused, naming only its letter", (errs or [""])[0][:160])
+
+    # --- an audition still waiting for the pick is kept: a long session makes more than the decided ones kept ------
+    many = [render(f"4{k:03d}-0", 0.5, tone(300 + 10 * k, -9, 0)) for k in range(26)]
+    opened = []
+    for k in range(25):
+        err, text, a = tool("audition_takes", {"action": "prepare", "takes": [many[k], many[k + 1]]})
+        opened.append(a.get("audition"))
+    err, text, ls = tool("audition_takes", {"action": "list"})
+    kept = {x["audition"] for x in ls.get("auditions", [])}
+    report(not err and all(o in kept for o in opened) and aid not in kept and aid3 not in kept,
+           "25 open auditions are all kept; the decided ones make room", json.dumps(sorted(kept))[:200])
 finally:
     host.terminate()
     try:

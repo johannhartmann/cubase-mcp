@@ -225,6 +225,17 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
     return rec
 
 
+def clear(mcp, brief):
+    """the brief's tracks out of the project once its audition is rendered (the audition plays the files): every
+    sung line is a voice instance that keeps synthesizing, and a few dozen of them stall Cubase for minutes"""
+    names = [t["name"] for t in mcp("project_overview")["tracks"] if t["name"].startswith(f"Pilot {brief['id']} ")]
+    for n in reversed(names):
+        try:
+            mcp("update_track", {"track": n, "delete": True})
+        except Exception as e:  # noqa: BLE001 - a track left over costs time, not the result
+            print(f"brief {brief['id']}: could not delete {n}: {e}")
+
+
 def audition(mcp, recs):
     """the brief's final hooks, blind, with an identical and a level-only control, and a second round"""
     takes = [{"file": r["hook"]["file"], "revision": r["hook"]["revision"], "label": r["method"]}
@@ -268,6 +279,8 @@ def run(args):
         if au:
             state["auditions"][b["id"]] = au
             print(f"brief {b['id']}: pick in the companion's Auditions page (audition {au['first']}, then {au['second']})")
+        if not args.keep_tracks:
+            clear(mcp, b)
         json.dump(state, open(state_path, "w"), indent=1)
 
 
@@ -325,6 +338,7 @@ def main():
     r.add_argument("--methods", default="direct,chain,variants")
     r.add_argument("--budget", type=int, default=6)
     r.add_argument("--timeout", type=int, default=3600)
+    r.add_argument("--keep-tracks", action="store_true", help="leave each brief's tracks in the project")
     p = sub.add_parser("report")
     p.add_argument("--out", required=True)
     a = ap.parse_args()

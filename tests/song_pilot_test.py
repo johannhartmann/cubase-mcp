@@ -64,6 +64,9 @@ class FakeMcp:
             return {"id": "trk_x"}
         if name == "project_overview":
             return {"tracks": [{"name": n, "type": self.types[n]} for n in self.tracks] + [{"name": "Stereo Out", "type": "output"}]}
+        if name == "update_track" and args.get("delete"):
+            self.tracks.remove(args["track"])
+            return {}
         if name == "export_mix":
             return {"file": self.render, "revision": "rv_1", "length_s": 8.0}
         if name == "analyze_audio":
@@ -157,11 +160,16 @@ print("done", sys.argv[1][:40])
     try:
         mcp2 = FakeMcp(render)
         sp.Mcp = lambda: mcp2
-        sp.run(argparse.Namespace(out=st, briefs=f"{bs[0]['id']},{bs[1]['id']}", methods="direct,chain,variants", budget=6, timeout=60))
+        sp.run(argparse.Namespace(out=st, briefs=f"{bs[0]['id']},{bs[1]['id']}", methods="direct,chain,variants", budget=6, timeout=60, keep_tracks=False))
     finally:
         sp.run_one = real
     report(calls == [bs[1]["id"]] * 3, "a resumed pilot skips the briefs already run", json.dumps(calls))
     report(at == [2, 3, 4], "a resumed pilot works after the bars already used", json.dumps(at))
+    mcp3 = FakeMcp(render)
+    for n_ in ("Pilot v1 chain Voice", "Pilot v1 chain Melody", "Pilot v10 direct Voice", "Other"):
+        mcp3("add_track", {"name": n_, "type": "instrument"})
+    sp.clear(mcp3, bs[3])
+    report(mcp3.tracks == ["Pilot v10 direct Voice", "Other"], "after its audition a brief's tracks leave the project, no others", json.dumps(mcp3.tracks))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
