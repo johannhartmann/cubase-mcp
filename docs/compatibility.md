@@ -123,9 +123,11 @@ depends on the client and the protocol version it agreed:
   out keeps the MCP contract.
 - A client that hands the raw tool result to code can take the block itself, with
   `result.content.find(b => b.type === 'audio')`, and needs neither option.
-- Some clients drop an audio block without a word. So an audio excerpt is also saved as a WAV, named in `media.file`
+- Some clients drop an audio block without a word. So an audio excerpt is also saved as a file, named in `media.file`
   (the newest 50, in `~/Library/Caches/cubase-mcp/excerpts`): a client that passes sound files to the model hears it
-  by opening that file.
+  by opening that file. It is compressed (AAC, `.m4a`, 128 kbit/s), because such a client sends every file again with
+  each request: Antigravity ends the turn with an error at 24 MiB, which seven WAVs of 20 s reach. The content block
+  stays WAV.
 - The extension never guesses a client from its name. The client, or the assistant following these notes,
   chooses the mode on each call.
 - Both modes keep the same checks:

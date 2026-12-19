@@ -71,7 +71,7 @@ smtg_add_vst3plugin(CubaseMCP
     ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
 )
 target_include_directories(CubaseMCP PRIVATE third_party)
-target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation")
+target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
 smtg_target_set_bundle(CubaseMCP
     BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
     COMPANY_NAME "cubase-mcp"
@@ -118,7 +118,7 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     )
     target_include_directories(cubase-mcp-testhost PRIVATE source third_party ${CUBASE_MCP_GENERATED})
     add_dependencies(cubase-mcp-testhost cubase-mcp-source-hash)
-    target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces cubase-mcp-skills sqlite3 objc "-framework CoreFoundation")
+    target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
     target_compile_definitions(cubase-mcp-testhost PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 
     # Code-fingerprint resolver against simulated Cubase updates (shifted vtables, changed code)

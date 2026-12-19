@@ -193,9 +193,20 @@ try:
         report("data" not in blocks[0]["text"] and len(blocks[0]["text"]) < 4000 and r["structuredContent"]["media"]["bytes"] == len(wav),
                "the text block and structured content carry no recording, only its size", str(len(blocks[0]["text"])))
         saved = r["structuredContent"]["media"].get("file", "")
-        report(os.path.dirname(saved).endswith("/Library/Caches/cubase-mcp/excerpts") and saved.startswith(home) and open(saved, "rb").read() == wav
+        report(os.path.dirname(saved).endswith("/Library/Caches/cubase-mcp/excerpts") and saved.startswith(home) and saved.endswith(".m4a")
                and "media.file" in r["structuredContent"]["media"]["note"],
-               "the excerpt is saved as media.file too, byte for byte the block, and the note says when to open it", saved)
+               "the excerpt is saved as media.file too, compressed, and the note says when to open it", saved)
+        # afconvert decodes it as any player would: the same second of the same tone, far smaller than the block
+        back = os.path.join(home, "excerpt_back.wav")
+        subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16", saved, back], check=True)
+        with wave.open(back) as w:
+            n, ch, rate = w.getnframes(), w.getnchannels(), w.getframerate()
+            s = struct.unpack(f"<{n * ch}h", w.readframes(n))
+        left = s[0::ch]
+        crossings = sum(1 for i in range(1, len(left)) if (left[i - 1] < 0) != (left[i] < 0))
+        report(abs(n - RATE) <= 64 and ch == 2 and rate == RATE and 1980 <= crossings <= 2020 and max(left) > 15000 and os.path.getsize(saved) < len(wav) / 2,
+               "media.file holds the same 1 s of the 1 kHz tone, at less than half the size (the .m4a container alone is about 48 kB)", f"{n} {ch} {rate} {crossings} {max(left)} {os.path.getsize(saved)}/{len(wav)}")
+        report(not any(f.endswith(".wav") for f in os.listdir(os.path.dirname(saved))), "no WAV is left beside it")
         # only the newest 50 are kept, and nothing else in the folder is touched
         folder = os.path.dirname(saved)
         for i in range(60):

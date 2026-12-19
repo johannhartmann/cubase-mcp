@@ -40,6 +40,8 @@
 #include <sys/sysctl.h>
 #include <libproc.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <AudioToolbox/AudioConverter.h>
+#include <AudioToolbox/ExtendedAudioFile.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1608,8 +1610,72 @@ static constexpr size_t kPreviewMaxBytes = 4u << 20; // encoded file, before bas
 
 static constexpr size_t kKeepExcerpts = 50;
 
+/** Encode a WAV as AAC (.m4a, 128 kbit/s, at most 48 kHz). False when any step fails; `to` may then be incomplete. */
+static bool encodeAac (const std::filesystem::path& from, const std::filesystem::path& to)
+{
+	struct File
+	{
+		ExtAudioFileRef ref = nullptr;
+		~File () { if (ref) ExtAudioFileDispose (ref); }
+	} in, out;
+	struct Url
+	{
+		CFURLRef ref;
+		explicit Url (const std::string& p) : ref (CFURLCreateFromFileSystemRepresentation (nullptr, (const UInt8*)p.data (), (CFIndex)p.size (), false)) {}
+		~Url () { if (ref) CFRelease (ref); }
+	} src (from.string ()), dst (to.string ());
+	AudioStreamBasicDescription file {};
+	UInt32 size = sizeof (file);
+	if (!src.ref || !dst.ref || ExtAudioFileOpenURL (src.ref, &in.ref) != noErr ||
+	    ExtAudioFileGetProperty (in.ref, kExtAudioFileProperty_FileDataFormat, &size, &file) != noErr || file.mChannelsPerFrame < 1 || file.mChannelsPerFrame > 2)
+		return false;
+	AudioStreamBasicDescription pcm {}, aac {};
+	pcm.mFormatID = kAudioFormatLinearPCM;
+	pcm.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+	pcm.mSampleRate = file.mSampleRate;
+	pcm.mChannelsPerFrame = file.mChannelsPerFrame;
+	pcm.mBitsPerChannel = 32;
+	pcm.mFramesPerPacket = 1;
+	pcm.mBytesPerFrame = pcm.mBytesPerPacket = 4 * pcm.mChannelsPerFrame;
+	aac.mFormatID = kAudioFormatMPEG4AAC;
+	aac.mSampleRate = std::min (file.mSampleRate, 48000.0);
+	aac.mChannelsPerFrame = file.mChannelsPerFrame;
+	if (ExtAudioFileCreateWithURL (dst.ref, kAudioFileM4AType, &aac, nullptr, kAudioFileFlags_EraseFile, &out.ref) != noErr ||
+	    ExtAudioFileSetProperty (in.ref, kExtAudioFileProperty_ClientDataFormat, sizeof (pcm), &pcm) != noErr ||
+	    ExtAudioFileSetProperty (out.ref, kExtAudioFileProperty_ClientDataFormat, sizeof (pcm), &pcm) != noErr)
+		return false;
+	// the encoder keeps its own default when it cannot do this rate (low sample rates)
+	AudioConverterRef conv = nullptr;
+	size = sizeof (conv);
+	UInt32 bits = 128000;
+	if (ExtAudioFileGetProperty (out.ref, kExtAudioFileProperty_AudioConverter, &size, &conv) == noErr && conv &&
+	    AudioConverterSetProperty (conv, kAudioConverterEncodeBitRate, sizeof (bits), &bits) == noErr)
+	{
+		CFArrayRef config = nullptr; // tells ExtAudioFile that its converter changed
+		ExtAudioFileSetProperty (out.ref, kExtAudioFileProperty_ConverterConfig, sizeof (config), &config);
+	}
+	std::vector<float> buf (8192 * pcm.mChannelsPerFrame);
+	for (;;)
+	{
+		AudioBufferList l;
+		l.mNumberBuffers = 1;
+		l.mBuffers[0] = {pcm.mChannelsPerFrame, (UInt32)(buf.size () * 4), buf.data ()};
+		UInt32 frames = 8192;
+		if (ExtAudioFileRead (in.ref, &frames, &l) != noErr)
+			return false;
+		if (frames == 0)
+			break;
+		if (ExtAudioFileWrite (out.ref, frames, &l) != noErr)
+			return false;
+	}
+	const OSStatus closed = ExtAudioFileDispose (out.ref); // writes the index: only now is the file complete
+	out.ref = nullptr;
+	return closed == noErr;
+}
+
 /** An audio excerpt as a file of its own, beside the content block: some clients drop MCP audio but hand a sound file
- *  they open to the model (Antigravity). The name says nothing about the source (a blind audition stays blind).
+ *  they open to the model (Antigravity). AAC, because such a client sends every file again with each request and stops
+ *  at a limit (Antigravity: 24 MiB, seven WAVs of 20 s); a WAV when that fails. The name says nothing about the source (a blind audition stays blind).
  *  Only the newest kKeepExcerpts are kept. Empty when it cannot be written: the block is sent all the same. */
 static std::string saveExcerpt (const std::string& bytes)
 {
@@ -1621,7 +1687,7 @@ static std::string saveExcerpt (const std::string& bytes)
 	const fs::path dir = renderCache ().parent_path () / "excerpts";
 	fs::create_directories (dir, ec);
 	const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ()).count ();
-	const fs::path file = dir / ("excerpt-" + std::to_string (stamp) + "-" + std::to_string (counter++) + ".wav");
+	fs::path file = dir / ("excerpt-" + std::to_string (stamp) + "-" + std::to_string (counter++) + ".wav");
 	{
 		std::ofstream f (file, std::ios::binary);
 		f.write (bytes.data (), (std::streamsize)bytes.size ());
@@ -1633,12 +1699,23 @@ static std::string saveExcerpt (const std::string& bytes)
 			return "";
 		}
 	}
+	if (fs::path small = fs::path (file).replace_extension (".m4a"); encodeAac (file, small))
+	{
+		fs::remove (file, ec);
+		file = small;
+	}
+	else
+	{
+		log ("preview_audio: %s stays a WAV, it cannot be encoded as AAC", file.string ().c_str ());
+		fs::remove (small, ec);
+	}
 	std::vector<std::pair<fs::file_time_type, fs::path>> all;
 	fs::directory_iterator it (dir, ec), end;
 	for (; !ec && it != end; it.increment (ec))
 	{
 		std::error_code e2;
-		if (it->path () != file && it->path ().filename ().string ().rfind ("excerpt-", 0) == 0 && it->path ().extension () == ".wav")
+		if (it->path () != file && it->path ().filename ().string ().rfind ("excerpt-", 0) == 0 &&
+		    (it->path ().extension () == ".m4a" || it->path ().extension () == ".wav"))
 			all.push_back ({it->last_write_time (e2), it->path ()});
 	}
 	std::sort (all.rbegin (), all.rend ());
@@ -1910,7 +1987,7 @@ static json previewAudioCore (const json& a, double gainDb, bool external)
 		if (std::string saved = saveExcerpt (bytes); !saved.empty ())
 		{
 			m["file"] = saved;
-			heardAs = " If no audio block reached you, open media.file (exactly this excerpt) with your own tool for reading files: some "
+			heardAs = " If no audio block reached you, open media.file (this excerpt, compressed) with your own tool for reading files: some "
 			          "clients pass sound to the model only that way.";
 			m["note"] = m["note"].get<std::string> () + heardAs;
 		}

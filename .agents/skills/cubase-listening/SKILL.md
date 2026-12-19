@@ -19,7 +19,7 @@ Only an **audio content block** that reached you counts. Each of these is *not* 
 - your own description of a clip.
 
 If no audio block arrived, open `media.file` from the same answer once, with your client's own tool for reading
-files: it is exactly this excerpt as a WAV on this computer, and some clients pass sound to the model only that way.
+files: it is this excerpt, compressed, on this computer, and some clients pass sound to the model only that way.
 That counts if the audio itself arrives, not text about it or bytes a script reads. If it works, hear every further
 excerpt the same way. If nothing arrives that way either, say so, work from measurements only, and name what remains
 unheard.
