@@ -114,7 +114,10 @@ def prompt(brief, method, budget, first, last, folder):
     else:
         lines.append(f"The song folder is {folder}: keep the brief, the candidates and the reviews there.")
         lines.append("Follow cubase-song-session: open several ideas, version the key moment, choose blind with"
-                     " cubase-song-audition (the musician picks), then deliver the hook sung.")
+                     " cubase-song-audition, then deliver the hook sung.")
+        lines.append("This run is unattended: the musician listens to your audition after it ends. Do not wait for"
+                     " a pick: deliver the candidate your reviews rank first as the sung hook, and add"
+                     " \"audition\": its id to result.json.")
     return "\n".join(lines)
 
 
@@ -244,7 +247,8 @@ def run(args):
     methods = args.methods.split(",")
     state_path = os.path.join(args.out, "pilot.json")
     state = json.load(open(state_path)) if os.path.exists(state_path) else {"runs": [], "auditions": {}}
-    index = len(state["runs"])
+    # after the bars every earlier run used (a run dropped from the state to run again keeps its old bars)
+    index = max((r["bars"][0] - 1) // BARS + 1 for r in state["runs"]) if state["runs"] else 0
     done = {(r["brief"], r["method"]) for r in state["runs"]}
     for b in chosen:
         if all((b["id"], m) in done for m in methods):

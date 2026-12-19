@@ -151,7 +151,8 @@ print("done", sys.argv[1][:40])
               open(os.path.join(st, "pilot.json"), "w"))
     calls = []
     real = sp.run_one
-    sp.run_one = lambda *a, **k: calls.append(a[1]["id"]) or dict(rec, brief=a[1]["id"], method=a[2])
+    at = []
+    sp.run_one = lambda *a, **k: calls.append(a[1]["id"]) or at.append(a[3]) or dict(rec, brief=a[1]["id"], method=a[2])
     os.environ["CUBASE_MCP_EVAL_AGENT"] = json.dumps([sys.executable, agent, "{prompt}"])
     try:
         mcp2 = FakeMcp(render)
@@ -160,6 +161,7 @@ print("done", sys.argv[1][:40])
     finally:
         sp.run_one = real
     report(calls == [bs[1]["id"]] * 3, "a resumed pilot skips the briefs already run", json.dumps(calls))
+    report(at == [2, 3, 4], "a resumed pilot works after the bars already used", json.dumps(at))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
