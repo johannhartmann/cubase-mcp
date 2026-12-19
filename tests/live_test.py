@@ -3201,8 +3201,9 @@ def main():
         report(r.get("notes") == 5 and r["line"][0]["pos"] == "9.1.1.0" and r["line"][0]["lyric"] == "la" and r.get("recovery", {}).get("kind") == "restore",
                "sing_melody: the MIDI track's line, on la, undone by removing the instrument", json.dumps(r)[:300])
         report("discard" in tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1], "sing_melody: singing again asks for discard")
-        time.sleep(10)
-        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
+        # right after the line: export_mix waits for the voice (a render before it is done would block Cubase)
+        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]}, timeout=240)
+        report(x.get("waited_for_voice_s", 0) > 0, "sing_melody: a render right after waits for the voice", json.dumps(x)[:200])
         got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
         report(got == [60, 62, 64, 65, 67], "sing_melody: the voice sings the written pitches in time", got)
         before = tool("analyze_audio", {"file": x["file"]})["loudness"]["integrated_lufs"]

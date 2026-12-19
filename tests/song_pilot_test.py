@@ -52,16 +52,17 @@ report(sp.chord_pitches("Am") == [57, 60, 64] and sp.chord_pitches("Dmaj7") == [
 class FakeMcp:
     def __init__(self, render):
         self.calls, self.render = [], render
-        self.tracks = []
+        self.tracks, self.types = [], {}
 
     def __call__(self, name, args=None, timeout=0):
         args = args or {}
         self.calls.append((name, args))
         if name == "add_track":
             self.tracks.append(args["name"])
+            self.types[args["name"]] = args["type"]
             return {"id": "trk_x"}
         if name == "project_overview":
-            return {"tracks": [{"name": n} for n in self.tracks + ["Stereo Out"]]}
+            return {"tracks": [{"name": n, "type": self.types[n]} for n in self.tracks] + [{"name": "Stereo Out", "type": "output"}]}
         if name == "export_mix":
             return {"file": self.render, "revision": "rv_1", "length_s": 8.0}
         if name == "analyze_audio":
@@ -85,6 +86,7 @@ notes = {{"parts": [{{"notes": [{{"id": "a", "pitch": 60 + i, "start": i * 0.5, 
 json.dump(notes, open("n.json", "w"))
 up = {{"parts": [{{"notes": [{{"id": "a", "pitch": 65 + i, "start": i * 0.5, "length": 0.5}} for i in range(6)]}}]}}
 json.dump(up, open("u.json", "w"))
+import urllib.request
 subprocess.run([sys.executable, {sp.SONG_PY!r}, "new", song, "A01", "--notes", "n.json"], check=True, capture_output=True)
 subprocess.run([sys.executable, {sp.SONG_PY!r}, "new", song, "A02", "--notes", "u.json"], check=True, capture_output=True)
 json.dump({{"candidate": "A01", "voice_track": "Pilot v1 chain Voice", "from": 26, "to": 30}}, open("result.json", "w"))
@@ -92,19 +94,21 @@ print("done", sys.argv[1][:40])
 ''')
     os.environ["CUBASE_MCP_EVAL_SKILLS_DIR"] = os.path.join(".agents", "skills")
     mcp = FakeMcp(render)
+    mcp("add_track", {"type": "instrument", "name": "Pilot v1 chain Voice"})  # as the agent would
     out = os.path.join(tmp, "out")
     os.makedirs(out)
     rec = sp.run_one(mcp, bs[3], "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
     skills = sorted(os.listdir(os.path.join(rec["work"], ".agents", "skills")))
     report(skills == sorted(sp.METHODS["chain"]), "the run's folder holds only the method's skills", json.dumps(skills))
     report(("add_track", {"type": "midi", "name": "Pilot v1 chain Motif"}) in mcp.calls and
+           any(c[0] == "create_part" and c[1]["start"] == 26 for c in mcp.calls) and
            any(c[0] == "write_notes" and c[1]["track"] == "Pilot v1 chain Motif" and c[1]["start"] == 26 for c in mcp.calls),
            "the hummed motif is written at the run's bars", json.dumps(mcp.calls[:4]))
     report(rec["exit"] == 0 and not rec["failed"] and rec["usable"] and rec["candidates"] == 2 and rec["ideas"] == 1,
            "the run record: done, usable, two candidates, one idea (a transposition is the same idea)",
            json.dumps({k: rec.get(k) for k in ("exit", "failed", "usable", "candidates", "ideas", "errors")}))
     ex = [c for c in mcp.calls if c[0] == "export_mix"]
-    report(ex and ex[0][1]["from"] == 26 and ex[0][1]["tracks"] == ["Pilot v1 chain Motif"], "the hook is rendered from the run's tracks only", json.dumps(ex))
+    report(ex and ex[0][1]["from"] == 26 and ex[0][1]["tracks"] == ["Pilot v1 chain Voice"], "the hook is rendered from the run's sounding tracks only", json.dumps(ex))
     # a lock broken by the agent counts
     edit = os.path.join(rec["work"], "song", "candidates", "A01", "song.json")
     s = json.load(open(edit))

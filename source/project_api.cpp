@@ -365,6 +365,10 @@ using namespace CubaseAbi;
 
 namespace {
 
+/** how far a position may be off in seconds and still count as the same: a tenth of a millisecond, well under a tick
+ *  at any tempo and well over the rounding between Cubase's musical time and seconds */
+constexpr double kPositionSlackS = 1e-4;
+
 const TUID kHostClassesIID = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
 const TUID kProjectInfoCID = INLINE_UID (0x3D7C2813, 0x8ABF4AAE, 0xA23A11BF, 0x37214C36); // MProject singleton
 const TUID kProjectEditCID = INLINE_UID (0x3F322518, 0x90F4462A, 0xB9E9535C, 0x454C265E); // PProjectEdit
@@ -1468,7 +1472,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 					continue;
 				bool inPart = false;
 				for (auto p : midiParts (t))
-					inPart = inPart || (Session::start (p->po, tctx) <= d.start + 1e-9 && d.start < Session::end (p->po, tctx) - 1e-9);
+					inPart = inPart || (Session::start (p->po, tctx) <= d.start + kPositionSlackS && d.start < Session::end (p->po, tctx) - 1e-9);
 				if (!inPart)
 					throw std::runtime_error ("a note at " + tm.format (d.start) + " starts " + (d.start < startS ? "before 'start' (" + tm.format (startS) + ")" : "after the next part (" + tm.format (capAfter) + ")") +
 					                          " and in no part, so it would not play. Nothing was changed; write it with its own 'start'.");
@@ -1498,12 +1502,20 @@ json writeNotes (const json& args, const TimeMap& tm)
 				cap = std::min (cap, Session::start (p->po, tctx));
 		auto containing = [&] (double sec) -> FUnknown* {
 			for (auto p : midiParts (t))
-				if (p->po != part && Session::start (p->po, tctx) <= sec + 1e-9 && sec < Session::end (p->po, tctx) - 1e-9)
+				if (p->po != part && Session::start (p->po, tctx) <= sec + kPositionSlackS && sec < Session::end (p->po, tctx) - 1e-9)
 					return p->po;
 			return nullptr;
 		};
 		std::vector<FUnknown*> home (notes.size (), part);
 		double needEndB = rangeEndB;
+		// Cubase keeps part positions in its own musical time; seconds from a tempo such as 99.999992 BPM differ from
+		// ours in the last digits, so a note written right at the part's start can come out a hair before it
+		for (auto& d : notes)
+			if (d.start < partStart && d.start > partStart - kPositionSlackS)
+			{
+				d.end += partStart - d.start;
+				d.start = partStart;
+			}
 		for (size_t i = 0; i < notes.size (); ++i)
 		{
 			const auto& d = notes[i];
@@ -2340,7 +2352,7 @@ json writeControllers (const json& args, const TimeMap& tm)
 					continue;
 				bool inPart = false;
 				for (auto p : midiParts (t))
-					inPart = inPart || (Session::start (p->po, tctx) <= d.start + 1e-9 && d.start < Session::end (p->po, tctx) - 1e-9);
+					inPart = inPart || (Session::start (p->po, tctx) <= d.start + kPositionSlackS && d.start < Session::end (p->po, tctx) - 1e-9);
 				if (!inPart)
 					throw std::runtime_error ("an event at " + tm.format (d.start) + " starts " + (d.start < startS ? "before 'start' (" + tm.format (startS) + ")" : "after the next part (" + tm.format (capAfter) + ")") +
 					                          " and in no part, so it would not play. Nothing was changed; write it with its own 'start'.");

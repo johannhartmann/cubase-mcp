@@ -32,7 +32,10 @@ checkout: README, Quick start).
   voice) on an instrument track sings the notes of a MIDI track or given notes, one syllable per note ("ne-ver", a
   lone "-" holds a vowel), in english, japanese, mandarin, cantonese, spanish or korean, with a direction over ranges
   (tension, breathiness, gender, loudness_db, vibrato). The server writes the plug-in's state as a .vstpreset and
-  loads it; nothing is clicked. The skill `cubase-vocal-direction` uses it for sung demos.
+  loads it; nothing is clicked. The skill `cubase-vocal-direction` uses it for sung demos. The voice synthesizes
+  in the background; a render that started before it was done blocked Cubase for good, so every render waits
+  for the newest sung line first (12 s and 0.6 s per note, at most 90 s; `export_mix` reports
+  `waited_for_voice_s`).
 - `cubase-song-session` and `cubase-song-audition`: a songwriting session from a brief to blind-chosen versions of a
   song's key moment and a full form, with three gates the musician decides (concept, hook, final), one owning skill
   per edit and a change set per attempt. The song folder (brief, candidates with notes, syllables and locks,
@@ -454,6 +457,9 @@ The extension runs inside Cubase, so nothing a client sends may end or freeze Cu
 
 ### Correctness
 A review of what the tools answer and do (not whether they hold up) found these, all fixed:
+- `write_notes` refused a note right at a part's start ("starts outside the part being written (9.1.1.0 on)") at
+  tempos Cubase stores inexactly (100 BPM is 99.999992): its seconds differ from Cubase's musical time in the last
+  digits. Positions within 0.1 ms now count as the same. Found by the songwriting pilot.
 - Found by working through the skills' scenarios in Cubase (issues #81–#92):
   load_preset refuses a preset of a plug-in Cubase does not offer (MediaBay still lists, say, HALion 4 presets):
   Cubase answered it with a modal "The preset could not be loaded" dialog that blocked every later call.

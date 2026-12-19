@@ -519,6 +519,32 @@ static bool sungOn (const std::string& track)
 	return gSungTracks.count (track) > 0;
 }
 
+/** The voice synthesizes a new line in the background after sing_melody returns. A render that starts before it is
+ *  done blocks Cubase for good (the export waits for the voice, the voice for Cubase's main thread), so a render
+ *  waits until the newest line has had its time: 12 s and 0.6 s per note, at most 90 s. */
+static std::atomic<int64_t> gSungAtMs {0};
+static std::atomic<int64_t> gSungReadyMs {0};
+
+static int64_t sungLineWaitMs (size_t notes)
+{
+	return std::min<int64_t> (90000, 12000 + 600 * (int64_t)notes);
+}
+
+static void throwIfCancelled ();
+
+/** before a render: wait (cancellable) until the newest sung line is synthesized; returns the ms waited */
+static int64_t waitForSungLine ()
+{
+	int64_t waited = 0;
+	while (nowMs () < gSungReadyMs.load ())
+	{
+		throwIfCancelled ();
+		std::this_thread::sleep_for (std::chrono::milliseconds (250));
+		waited += 250;
+	}
+	return waited;
+}
+
 /** the track's instrument was removed or replaced by another tool: no sung line there any more */
 static void forgetSung (const std::string& track)
 {
@@ -691,6 +717,8 @@ static json singMelody (const json& a)
 	}
 	json r = checked (P::loadPreset (lp));
 	gInstrumentLoadedAt = nowMs ();
+	gSungAtMs = nowMs ();
+	gSungReadyMs = nowMs () + sungLineWaitMs (notes.size ());
 	{
 		std::lock_guard<std::mutex> l (gSungMutex);
 		gSungTracks.insert (r.value ("track", ""));
@@ -946,6 +974,7 @@ struct Render
 	double from = 0, to = 0; // project seconds
 	nlohmann::json tracks;   // the tracks heard, when not the whole mix
 	std::string revision;    // fileRevision of the file in the cache (issue #62)
+	int64_t waitedForVoiceMs = 0; // waited for a sung line to be synthesized first
 };
 
 /** Cubase always renders into the project's MixDown folder (a path in the request is ignored). Renders are
@@ -1039,6 +1068,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 		throw std::runtime_error ("'to' must be after 'from'");
 	if (r.to - r.from > 4 * 3600)
 		throw std::runtime_error ("a render is at most four hours long; give a shorter range");
+	r.waitedForVoiceMs = waitForSungLine ();
 	// Cubase hands some edits to the engine on its next idle pass (audio event fades, undo of event volume):
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
 	std::this_thread::sleep_for (std::chrono::milliseconds (150));
@@ -9413,7 +9443,9 @@ t.push_back ({"list_presets",
 		              auto r = renderMix (a, timeMap (), a.value ("format", "wav"));
 		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
 		              if (!r.tracks.is_null ())
-			              out["tracks"] = r.tracks;
+			              if (r.waitedForVoiceMs > 0)
+			              out["waited_for_voice_s"] = std::round (r.waitedForVoiceMs / 100.0) / 10.0;
+		              out["tracks"] = r.tracks;
 		              return out;
 	              }});
 

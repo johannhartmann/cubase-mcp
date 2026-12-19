@@ -124,6 +124,8 @@ def setup(mcp, brief, method, first):
     mcp("set_tempo", {"bpm": brief["tempo"], "at": first, "until": first + BARS})
     if brief["start"] == "vocal":
         mcp("add_track", {"type": "midi", "name": p + " Motif"})
+        # the part first: notes written right at a tempo change could land just before a part write_notes makes
+        mcp("create_part", {"track": p + " Motif", "start": first + 1, "end": first + 3})
         mcp("write_notes", {"track": p + " Motif", "start": first + 1,
                             "notes": [{"start": s, "length": l, "pitch": n} for s, l, n in brief["motif"]]})
     if brief["start"] == "track":
@@ -204,7 +206,9 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
     rec["result"] = result
     rec["failed"] = exit_code != 0 or not result or not result.get("voice_track")
     if not rec["failed"]:
-        tracks = [t["name"] for t in mcp("project_overview")["tracks"] if t["name"].startswith(prefix(brief, method))]
+        # what sounds: instrument and audio tracks (a MIDI track has no mixer channel of its own)
+        tracks = [t["name"] for t in mcp("project_overview")["tracks"]
+                  if t["name"].startswith(prefix(brief, method)) and t.get("type") in ("instrument", "audio", "sampler")]
         try:
             x = mcp("export_mix", {"from": result["from"], "to": result["to"], "tracks": tracks})
             a = mcp("analyze_audio", {"file": x["file"]})
