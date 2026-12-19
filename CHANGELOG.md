@@ -35,7 +35,11 @@ checkout: README, Quick start).
   loads it; nothing is clicked. The skill `cubase-vocal-direction` uses it for sung demos. The voice synthesizes
   in the background; a render that started before it was done blocked Cubase for good, so every render waits
   for the newest sung line first (12 s and 0.6 s per note, at most 90 s; `export_mix` reports
-  `waited_for_voice_s`).
+  `waited_for_voice_s`). The voice turns positions into time with one tempo (the host's where it sings), not with
+  the tempo map: after a tempo change earlier in the song it sang 20 s early, so the server gives it the line in that
+  tempo's quarter notes (a tempo change inside the line is reported in `tempo_note`). Touching notes could overlap
+  by a rounding step, and the voice dropped the later one; note ends are now cut at the next onset. Which tracks
+  were sung on is kept by track id, so a new track with a deleted one's name is a new track.
 - `cubase-song-session` and `cubase-song-audition`: a songwriting session from a brief to blind-chosen versions of a
   song's key moment and a full form, with three gates the musician decides (concept, hook, final), one owning skill
   per edit and a change set per attempt. The song folder (brief, candidates with notes, syllables and locks,

@@ -1023,6 +1023,18 @@ static void listening ()
 		       f.substr (0, 4) == "VST3" && f.substr (8, 32) == V::kClassId && f.substr (listAt, 4) == "List" && f.substr (listAt + 8, 4) == "Comp" &&
 		           f.substr (compAt, compSize) == st && f.find ("Synthesizer V Studio Plugin") != std::string::npos);
 		check ("vocal: the same line gives the same group id", V::project (line, "SOLARIA", "english", "", {})["tracks"][0]["mainGroup"]["uuid"] == V::project (line, "SOLARIA", "english", "", {})["tracks"][0]["mainGroup"]["uuid"]);
+		{ // touching notes from a tempo conversion (ends a hair after the next start): never a blick of overlap
+			std::vector<V::Note> legato;
+			double at = 37.123456789;
+			for (int i = 0; i < 5; ++i, at += 0.8333333333)
+				legato.push_back ({at, 0.8333333334, 60 + i, "la"});
+			auto nn = V::project (legato, "SOLARIA", "english", "", {})["tracks"][0]["mainGroup"]["notes"];
+			bool apart = true;
+			for (size_t i = 1; i < nn.size (); ++i)
+				apart = apart && nn[i - 1]["onset"].get<int64_t> () + nn[i - 1]["duration"].get<int64_t> () <= nn[i]["onset"].get<int64_t> ();
+			check ("vocal: touching notes never overlap in blicks", apart && nn.size () == 5);
+		}
+		check ("vocal: the tempo goes into the voice's project", V::project (line, "SOLARIA", "english", "", {}, 118)["time"]["tempo"][0]["bpm"] == 118.0);
 	}
 }
 

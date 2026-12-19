@@ -5,8 +5,10 @@
 //
 // The plug-in's state (read from a project that used it) is a JSON object {"projectPath", "projectContent":
 // the plug-in's own project as a JSON string, "sessionConfiguration"} followed by the JUCE wrapper's private
-// data (bypass off). Time is in blicks, 705600000 per quarter note, from the host's project start; the plug-in
-// follows the host's tempo.
+// data (bypass off). Time is in blicks, 705600000 per quarter note, from the host's project start. The plug-in
+// turns them into time with one tempo, the host's tempo where it plays (measured: a line at bar 73 after 72 bars
+// at 104 BPM, in a 118 BPM passage, sang 20 s early), not with the host's tempo map: positions are given in that
+// tempo's quarter notes from the project start (seconds * bpm / 60).
 #pragma once
 #include "nlohmann/json.hpp"
 
@@ -185,7 +187,7 @@ inline nlohmann::json curves (const std::vector<Direction>& dirs, double lineFro
 
 /** The plug-in's project for one sung line */
 inline nlohmann::json project (const std::vector<Note>& notes, const std::string& voice, const std::string& language,
-                               const std::string& dictionary, const std::vector<Direction>& dirs)
+                               const std::string& dictionary, const std::vector<Direction>& dirs, double bpm = 120.0)
 {
 	using nlohmann::json;
 	if (notes.empty ())
@@ -193,10 +195,17 @@ inline nlohmann::json project (const std::vector<Note>& notes, const std::string
 	const std::string ph = phoneset (language);
 	json ns = json::array ();
 	std::string seed = voice + language;
-	for (auto& n : notes)
+	for (size_t i = 0; i < notes.size (); ++i)
 	{
-		ns.push_back ({{"onset", (int64_t)std::llround (n.start * kBlicksPerBeat)},
-		               {"duration", std::max<int64_t> (1, (int64_t)std::llround (n.length * kBlicksPerBeat))},
+		const Note& n = notes[i];
+		// The voice drops a note that overlaps the one before, even by a blick: the end is rounded on its own (not the
+		// length) and cut at the next onset (notes that touch, or overlap within firstOverlap's tolerance)
+		const int64_t onset = std::llround (n.start * kBlicksPerBeat);
+		int64_t end = std::llround ((n.start + n.length) * kBlicksPerBeat);
+		if (i + 1 < notes.size ())
+			end = std::min<int64_t> (end, std::llround (notes[i + 1].start * kBlicksPerBeat));
+		ns.push_back ({{"onset", onset},
+		               {"duration", std::max<int64_t> (1, end - onset)},
 		               {"lyrics", n.lyric},
 		               {"phonemes", ""},
 		               {"pitch", n.pitch},
@@ -222,7 +231,7 @@ inline nlohmann::json project (const std::vector<Note>& notes, const std::string
 	                {"voice", {{"vocalModeInherited", true}, {"vocalModePreset", ""}, {"vocalModeParams", json::object ()}}}}},
 	              {"groups", json::array ()}};
 	return {{"version", 130},
-	        {"time", {{"meter", json::array ({{{"index", 0}, {"numerator", 4}, {"denominator", 4}}})}, {"tempo", json::array ({{{"position", 0}, {"bpm", 120.0}}})}}},
+	        {"time", {{"meter", json::array ({{{"index", 0}, {"numerator", 4}, {"denominator", 4}}})}, {"tempo", json::array ({{{"position", 0}, {"bpm", bpm}}})}}},
 	        {"library", json::array ()},
 	        {"tracks", json::array ({track})},
 	        {"renderConfig", {{"destination", "./"}, {"filename", "untitled"}, {"numChannels", 1}, {"aspirationFormat", "noAspiration"}, {"bitDepth", 16}, {"sampleRate", 44100}, {"exportMixDown", true}}},

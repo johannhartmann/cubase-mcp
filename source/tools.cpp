@@ -508,8 +508,8 @@ static std::vector<std::string> svDictionaries ()
 	return out;
 }
 
-/** tracks a line was sung on in this session (by name): Cubase can read such a slot as empty (after an earlier
- *  set_instrument null), so a second line there asks for discard whatever the slot shows */
+/** tracks a line was sung on in this session, by track id (a new track of the same name is another track): a
+ *  second line there asks for discard whatever the slot shows */
 static std::mutex gSungMutex;
 static std::set<std::string> gSungTracks;
 
@@ -543,6 +543,19 @@ static int64_t waitForSungLine ()
 		waited += 250;
 	}
 	return waited;
+}
+
+/** the id of a track given by id, index or name ("" when there is none: a later call says why) */
+static std::string trackIdOf (const json& track)
+{
+	try
+	{
+		return P::getInserts ({{"track", track}}).value ("track_id", "");
+	}
+	catch (const std::exception&)
+	{
+		return "";
+	}
 }
 
 /** the track's instrument was removed or replaced by another tool: no sung line there any more */
@@ -672,7 +685,27 @@ static json singMelody (const json& a)
 		dirs.push_back (x);
 	}
 
-	json proj = V::project (notes, voice, language, dictionary, dirs);
+	// The voice places its notes with one tempo (the host's where it sings), not with the tempo map: give it the
+	// line's positions in that tempo's quarter notes from the project start, so it sings where the notes are.
+	auto bpmAt = [&] (double beats) { return 0.01 * 60.0 / (tm.beatsToSeconds (beats + 0.01) - tm.beatsToSeconds (beats)); };
+	const double lineFrom = notes.front ().start, lineTo = notes.back ().start + notes.back ().length;
+	const double bpm = bpmAt (lineFrom);
+	bool steady = true;
+	for (double b = lineFrom; b < lineTo; b += 0.5)
+		steady = steady && std::fabs (bpmAt (b) - bpm) < 0.05;
+	auto voiceBeats = [&] (double beats) { return tm.beatsToSeconds (beats) * bpm / 60.0; };
+	std::vector<V::Note> sung = notes;
+	for (auto& n : sung)
+	{
+		double s = voiceBeats (n.start), e = voiceBeats (n.start + n.length);
+		n.start = s;
+		n.length = e - s;
+	}
+	std::vector<V::Direction> sungDirs = dirs;
+	for (auto& d : sungDirs)
+		if (d.to > d.from) // to <= from: the whole line, nothing to place
+			d.from = voiceBeats (d.from), d.to = voiceBeats (d.to);
+	json proj = V::project (sung, voice, language, dictionary, sungDirs, bpm);
 	std::string bytes = V::vstPreset (V::state (proj));
 	fs::path dir = fs::path (getenv ("HOME") ? getenv ("HOME") : "/tmp") / "Library/Caches/cubase-mcp/vocals";
 	std::error_code ec;
@@ -696,12 +729,14 @@ static json singMelody (const json& a)
 			fs::remove (all[i].second, ec);
 	}
 	json lp = {{"track", a.at ("track")}, {"preset", file.string ()}};
+	std::string sungId;
 	if (a.contains ("discard"))
 		lp["discard"] = a["discard"];
 	{
 		json ins = P::getInserts ({{"track", a.at ("track")}});
 		std::string name = ins.value ("track", "");
-		if (sungOn (name) && a.value ("discard", false) != true)
+		sungId = ins.value ("track_id", "");
+		if (sungOn (sungId) && a.value ("discard", false) != true)
 			throw std::runtime_error ("this would replace the line sung on '" + name + "' before, and it cannot be restored afterwards (Cubase "
 			                          "has no undo step for it). Pass discard: true to replace it");
 		// The voice goes into the instrument slot first, the sung line comes as its state. A plug-in that only a preset
@@ -721,7 +756,7 @@ static json singMelody (const json& a)
 	gSungReadyMs = nowMs () + sungLineWaitMs (notes.size ());
 	{
 		std::lock_guard<std::mutex> l (gSungMutex);
-		gSungTracks.insert (r.value ("track", ""));
+		gSungTracks.insert (sungId);
 	}
 	json line = json::array ();
 	for (size_t i = 0; i < notes.size () && i < 64; ++i)
@@ -743,6 +778,9 @@ static json singMelody (const json& a)
 		out["dictionary"] = dictionary;
 	if (!dirs.empty ())
 		out["direction"] = dirs.size ();
+	if (!steady)
+		out["tempo_note"] = "The tempo changes inside the line; the voice keeps the tempo at its first note (" +
+		                    std::to_string ((int)std::lround (bpm)) + " BPM), so later notes drift. Sing such a line in parts.";
 	return out;
 }
 
@@ -8904,9 +8942,10 @@ t.push_back ({"list_presets",
 	              {false, true, false},
 	              [] (const json& a) {
 		              presetPluginAvailable (a);
+		              std::string id = trackIdOf (a.at ("track"));
 		              json r = checked (P::loadPreset (a));
 		              if (!r.contains ("slot"))
-			              forgetSung (r.value ("track", ""));
+			              forgetSung (id);
 		              return noteInstrumentLoad (r);
 	              }});
 
@@ -8948,9 +8987,10 @@ t.push_back ({"list_presets",
 	                   {"track", "plugin"}),
 	              {false, true, true},
 	              [] (const json& a) {
+		              std::string id = trackIdOf (a.at ("track"));
 		              json r = checked (P::setInstrument (a));
 		              if (!r.value ("unchanged", false))
-			              forgetSung (r.value ("track", ""));
+			              forgetSung (id);
 		              return noteInstrumentLoad (r);
 	              }});
 
@@ -11487,7 +11527,7 @@ static const std::map<std::string, Recovery>& recoveries ()
 	    {"sing_melody",
 	     {[] (const json& a) {
 		      json b = P::getInserts ({{"track", a["track"]}});
-		      b["sung_before"] = sungOn (b.value ("track", ""));
+		      b["sung_before"] = sungOn (b.value ("track_id", ""));
 		      return b;
 	      },
 	      [] (const json& a, const json& b, const json&, json& rec) {

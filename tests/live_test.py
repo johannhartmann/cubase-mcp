@@ -3217,6 +3217,16 @@ def main():
                                  "direction": [{"from": 9, "to": 10, "breathiness": 0.5}]})
         report([n["lyric"] for n in r["line"]] == ["ne", "ver", "let", "-", "go"] and r.get("direction") == 1,
                "sing_melody: syllables, a held note and a direction over a range", json.dumps(r)[:300])
+        # a tempo change before the line: the voice places notes with one tempo, so the server converts
+        bpm = tool("project_overview")["tempo"][0]["bpm"]
+        tool("set_tempo", {"bpm": bpm * 0.75, "at": 5, "until": 9})
+        try:
+            tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True})
+            x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]}, timeout=240)
+            got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
+            report(got == [60, 62, 64, 65, 67], "sing_melody: after a slower section the voice still sings on its notes", got)
+        finally:
+            tool("set_tempo", {"bpm": bpm})
         tool("set_instrument", {"track": V, "plugin": None, "discard": True})
         x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
         gone = tool("analyze_audio", {"file": x["file"]})

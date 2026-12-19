@@ -3,6 +3,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 """CI tests of the songwriting pilot runner (tests/song_pilot.py), without Cubase or a model: briefs, prompts,
 the run record from a stand-in agent and a stand-in server, the blind audition and the summary."""
+import argparse
 import json
 import os
 import shutil
@@ -143,6 +144,22 @@ print("done", sys.argv[1][:40])
     report(picked["briefs"]["v1"]["choice"] == "chain" and picked["briefs"]["v1"]["controls_held"] is False and
            picked["briefs"]["v1"]["rounds"]["by_voter"][0]["verdict"] == "stable",
            "after the pick: the choice, the rounds and a control that did not hold", json.dumps(picked["briefs"]))
+    # a resumed run never pays twice: briefs already run are skipped, their records kept for the audition
+    st = os.path.join(tmp, "resume")
+    os.makedirs(st)
+    json.dump({"runs": [dict(rec, brief=b["id"], method=m) for b in bs[:1] for m in sp.METHODS], "auditions": {}},
+              open(os.path.join(st, "pilot.json"), "w"))
+    calls = []
+    real = sp.run_one
+    sp.run_one = lambda *a, **k: calls.append(a[1]["id"]) or dict(rec, brief=a[1]["id"], method=a[2])
+    os.environ["CUBASE_MCP_EVAL_AGENT"] = json.dumps([sys.executable, agent, "{prompt}"])
+    try:
+        mcp2 = FakeMcp(render)
+        sp.Mcp = lambda: mcp2
+        sp.run(argparse.Namespace(out=st, briefs=f"{bs[0]['id']},{bs[1]['id']}", methods="direct,chain,variants", budget=6, timeout=60))
+    finally:
+        sp.run_one = real
+    report(calls == [bs[1]["id"]] * 3, "a resumed pilot skips the briefs already run", json.dumps(calls))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

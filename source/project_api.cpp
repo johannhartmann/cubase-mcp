@@ -4363,7 +4363,7 @@ json getInserts (const json& args)
 		Session s;
 		Node* t = nullptr;
 		void* ctl = insertController (s, args, &t);
-		json out = {{"track", Session::name (t->po)}, {"inserts", insertsJson (ctl)}};
+		json out = {{"track", Session::name (t->po)}, {"track_id", idOf ("trk_", t->po)}, {"inserts", insertsJson (ctl)}};
 		for (auto& j : out["inserts"])
 		{
 			json a = {{"track", args.value ("track", json ())}, {"slot", j["slot"]}};

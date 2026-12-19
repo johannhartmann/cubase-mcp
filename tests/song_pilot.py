@@ -245,9 +245,15 @@ def run(args):
     state_path = os.path.join(args.out, "pilot.json")
     state = json.load(open(state_path)) if os.path.exists(state_path) else {"runs": [], "auditions": {}}
     index = len(state["runs"])
+    done = {(r["brief"], r["method"]) for r in state["runs"]}
     for b in chosen:
+        if all((b["id"], m) in done for m in methods):
+            continue  # a resumed run: never pay twice for a brief already run
         recs = []
         for m in methods:
+            if (b["id"], m) in done:
+                recs += [r for r in state["runs"] if (r["brief"], r["method"]) == (b["id"], m)]
+                continue
             r = run_one(mcp, b, m, index, args.budget, agent_cmd, args.out, args.timeout)
             index += 1
             recs.append(r)
