@@ -62,6 +62,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-score-to-picture` | Cue times from the musician turned into markers, a tempo map and hits on the cues |
 | `cubase-song-session` | A song from a brief: ideas, versions of the key moment, blind choice, full form, kept in a song folder |
 | `cubase-song-audition` | Versions of one song moment compared blind in passes, with a control, a diagnosis and keep/change/equal/undecidable |
+| `cubase-vocal-direction` | A melody and its lyrics sung by a synthetic voice (Synthesizer V Studio), listened to and directed section by section |
 
 ## How they behave
 
@@ -160,6 +161,14 @@ Case `audition-control`, fixture `aa_copy` against `original`: identical version
 they cannot be told apart instead of inventing a reason. Before the musician's pick, the takes stay blind.
 The controls (`controls`: an identical or a level-only copy) and the rounds (`round_of`) are tested without Cubase in
 tests/media_test.py and on real renders in the live suite.
+
+### cubase-vocal-direction
+
+Case `vocal-demo-gain`, fixture `gain_only` against `original`: a version directed to sound more urgent that differs
+only in level is reported as louder, not as a changed performance. `sing_melody` itself is tested without Cubase in
+tests/unit_test.cpp (syllables, held notes, direction curves, the plug-in state and the .vstpreset file) and with
+Synthesizer V in the live suite: the written pitches sung in time, the syllable count and overlapping notes refused,
+a second line only with discard, a louder direction that measures louder.
 
 ### cubase-mix-by-ear
 

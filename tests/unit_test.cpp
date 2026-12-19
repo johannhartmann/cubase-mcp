@@ -16,6 +16,7 @@
 #include "time_batch.h"
 #include "tune_search.h"
 #include "variations.h"
+#include "vocal.h"
 #include "verified_builds.h"
 #include "window_choice.h"
 #include "edition.h"
@@ -968,6 +969,61 @@ static void listening ()
 	check ("audition round: the same take in every round is stable", L::roundsVerdict ({0, 0}) == "stable" && L::roundsVerdict ({2, -1, 2}) == "stable");
 	check ("audition round: another take in another round is unstable", L::roundsVerdict ({0, 1}) == "unstable");
 	check ("audition round: fewer than two clear rounds is too few", L::roundsVerdict ({0, -1}) == "too_few" && L::roundsVerdict ({}) == "too_few");
+	{ // a sung line (Synthesizer V state)
+		namespace V = CubaseMcp::Vocal;
+		auto s = V::syllables ("Ich dreh noch 'ne Run-de, - ne-ver!");
+		check ("vocal: syllables split at spaces and hyphens, a lone - holds",
+		       s == std::vector<std::string> {"Ich", "dreh", "noch", "'ne", "Run", "de", "-", "ne", "ver"});
+		check ("vocal: phonesets", V::phoneset ("english") == "arpabet" && V::phoneset ("japanese") == "romaji" && V::phoneset ("korean") == "xsampa");
+		bool threw = false;
+		try { V::phoneset ("german"); } catch (const std::exception&) { threw = true; }
+		check ("vocal: an unsupported language is refused", threw);
+		std::vector<V::Note> line = {{0, 1, 60, "la"}, {1, 1, 62, "la"}, {2, 2, 64, "sing"}};
+		check ("vocal: a single line has no overlap", V::firstOverlap (line) == -1);
+		auto chord = line;
+		chord[1].start = 0.5;
+		check ("vocal: overlapping notes are found", V::firstOverlap (chord) == 1);
+		V::Direction breathy;
+		breathy.from = 1;
+		breathy.to = 2;
+		breathy.breathiness = 0.6;
+		V::Direction whole;
+		whole.loudnessDb = 3;
+		auto p = V::project (line, "SOLARIA", "english", "", {breathy, whole});
+		auto& g = p["tracks"][0]["mainGroup"];
+		check ("vocal: onsets in blicks per quarter note", g["notes"][1]["onset"] == V::kBlicksPerBeat && g["notes"][2]["duration"] == 2 * V::kBlicksPerBeat);
+		auto& b = g["parameters"]["breathiness"]["points"];
+		check ("vocal: a direction is a plateau with ramps", b.size () == 8 && b[1] == 0.0 && b[2] == V::kBlicksPerBeat && b[3] == 0.6 && b[4] == 2 * V::kBlicksPerBeat && b[7] == 0.0);
+		auto& l = g["parameters"]["loudness"]["points"];
+		check ("vocal: a direction without a range covers the whole line", l.size () >= 6 && l[2].get<int64_t> () < 0 && l[4].get<int64_t> () > 4 * V::kBlicksPerBeat);
+		check ("vocal: unset parameters stay flat", g["parameters"]["tension"]["points"].empty ());
+		auto& db = p["tracks"][0]["mainRef"]["database"];
+		check ("vocal: voice and phoneset", db["name"] == "SOLARIA" && db["phonesetOverride"] == "arpabet");
+		V::Direction loud;
+		loud.loudnessDb = 20;
+		threw = false;
+		try { V::project (line, "SOLARIA", "english", "", {loud}); } catch (const std::exception&) { threw = true; }
+		check ("vocal: a value out of range is refused", threw);
+		V::Direction t1, t2;
+		t1.from = 0; t1.to = 2; t1.tension = 0.5;
+		t2.from = 1; t2.to = 3; t2.tension = -0.5;
+		threw = false;
+		try { V::project (line, "SOLARIA", "english", "", {t1, t2}); } catch (const std::exception&) { threw = true; }
+		check ("vocal: two ranges setting one parameter at once are refused", threw);
+		std::string st = V::state (p);
+		auto inner = nlohmann::json::parse (st.substr (0, st.find ('\0')));
+		check ("vocal: the state holds the plug-in's project as a string", nlohmann::json::parse (inner["projectContent"].get<std::string> ()) == p);
+		check ("vocal: the state ends with the JUCE private data", st.size () > 15 && st.substr (st.size () - 15) == "JUCEPrivateData");
+		std::string f = V::vstPreset (st);
+		int64_t listAt = 0, compAt = 0, compSize = 0;
+		memcpy (&listAt, f.data () + 40, 8);
+		memcpy (&compAt, f.data () + listAt + 12, 8);
+		memcpy (&compSize, f.data () + listAt + 20, 8);
+		check ("vocal: a .vstpreset with the plug-in's class and the state as its Comp chunk",
+		       f.substr (0, 4) == "VST3" && f.substr (8, 32) == V::kClassId && f.substr (listAt, 4) == "List" && f.substr (listAt + 8, 4) == "Comp" &&
+		           f.substr (compAt, compSize) == st && f.find ("Synthesizer V Studio Plugin") != std::string::npos);
+		check ("vocal: the same line gives the same group id", V::project (line, "SOLARIA", "english", "", {})["tracks"][0]["mainGroup"]["uuid"] == V::project (line, "SOLARIA", "english", "", {})["tracks"][0]["mainGroup"]["uuid"]);
+	}
 }
 
 static void delivery ()

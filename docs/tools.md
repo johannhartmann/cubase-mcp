@@ -67,6 +67,7 @@ Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. D
 | [`audition_sounds`](#audition_sounds) | Hear a phrase with other sounds | destructive |
 | [`find_similar_sounds`](#find_similar_sounds) | Find sounds that sound like a reference |  |
 | [`load_preset`](#load_preset) | Load an instrument sound or an effect preset | destructive |
+| [`sing_melody`](#sing_melody) | Sing a melody with lyrics | destructive |
 | [`set_instrument`](#set_instrument) | Load the instrument of an instrument track | destructive, idempotent |
 | [`get_plugin_params`](#get_plugin_params) | Read effect parameters | read-only, idempotent |
 | [`set_plugin_params`](#set_plugin_params) | Set effect parameters | destructive, idempotent |
@@ -780,6 +781,35 @@ Load a preset from list_presets, as dropping it in Cubase does. An instrument pr
 | `preset` | string | yes | The 'preset' value from list_presets |
 | `slot` | integer |  | Effect presets: insert slot 1..16; default the first free slot |
 | `track` | string or integer | yes | Track id, index or name |
+
+## sing_melody
+
+**Sing a melody with lyrics**
+
+Let a synthetic voice sing a line, to hear a melody and its words as a vocal demo: Synthesizer V Studio (Dreamtonics, installed with at least one voice) on the instrument track 'track' sings the notes of a MIDI track (melody: track, optionally from/to) or the given notes, one syllable of lyrics per note. lyrics: words split at spaces, a word into syllables at hyphens ("ne-ver"); a lone "-" holds the syllable before over the next note. Without lyrics every note is sung on "la". direction shapes the performance over a range (from/to) or the whole line: tension, breathiness and gender -1..1 (0 = the voice as it is), loudness_db -12..12, vibrato 0..2 (1 = the voice's own). One voice sings one note at a time: overlapping notes are refused. The voice follows the project tempo and renders in the background (about 10 s); listen with export_mix. Not an undo step in Cubase: the result's recovery says how to take it back. It replaces the track's instrument (refused unless discard: true when one is loaded, also an earlier sung line).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `dictionary` | string |  | A user dictionary of Synthesizer V (e.g. words of another language spelled with this language's sounds) |
+| `direction` | array of objects |  |  |
+| `direction[].breathiness` | number |  | -1..1 |
+| `direction[].from` | number or string |  | Position (format: see instructions) |
+| `direction[].gender` | number |  | -1..1 |
+| `direction[].loudness_db` | number |  | -12..12 |
+| `direction[].tension` | number |  | -1..1 |
+| `direction[].to` | number or string |  | Position (format: see instructions) |
+| `direction[].vibrato` | number |  | 0..2 |
+| `discard` | boolean |  | Confirm that settings which cannot be restored may be thrown away (see the description) |
+| `language` | `english` \| `japanese` \| `mandarin` \| `cantonese` \| `spanish` \| `korean` |  | Language the lyrics are in (default english) |
+| `lyrics` | string |  | One syllable per note, in order: "Ich dreh noch 'ne Run-de" |
+| `melody` | object |  |  |
+| `notes` | array of objects |  |  |
+| `notes[].length` | number | yes | Beats (1 = quarter note) |
+| `notes[].lyric` | string |  | The syllable sung on this note |
+| `notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `notes[].start` | number or string | yes | Position (format: see instructions) |
+| `track` | string or integer | yes | Track id, index or name |
+| `voice` | string |  | An installed voice (an error lists them); default: the only one |
 
 ## set_instrument
 

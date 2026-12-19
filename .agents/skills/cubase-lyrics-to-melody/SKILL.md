@@ -11,7 +11,8 @@ flat, and the second line should turn the first one around."
 
 Follow `cubase-listening` for the melody and the backing. Words are not heard here: Cubase plays the melody on an
 instrument, nobody sings the lyric. A setting is checked on the note grid (positions, lengths, stresses, vowels),
-and the report says so. A sung guide needs a recording (`cubase-take-coach`). For a melody that does not exist yet,
+and the report says so. To hear the words sung, a synthetic voice sings a demo (`cubase-vocal-direction`); a sung
+guide by a person needs a recording (`cubase-take-coach`). For a melody that does not exist yet,
 write it with `cubase-topline` first, or alongside: this skill hands it the stresses and free slots.
 
 ## 0. Scope

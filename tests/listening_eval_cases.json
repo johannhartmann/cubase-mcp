@@ -316,6 +316,18 @@
     "changed"
    ],
    "compare_with": "original"
+  },
+  {
+   "id": "vocal-demo-gain",
+   "skill": "cubase-vocal-direction",
+   "fixture": "gain_only",
+   "prompt": "Two renders of the sung demo of this passage. The second was directed to sound more urgent. What changed in the performance? Give times in the clip.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
   }
  ]
 }

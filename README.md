@@ -190,6 +190,7 @@ limits: [docs/events.md](docs/events.md).
 | `get_mixer`, `set_mixer` | Volume, pan, mute, solo and output routing (to groups or buses) of tracks and groups, audible right away |
 | `list_plugins`, `get_inserts`, `set_insert`, `set_instrument` | Insert effects and instruments: load, bypass, remove |
 | `list_presets`, `load_preset`, `audition_sounds`, `find_similar_sounds` | Browse the MediaBay's presets, load one, hear a phrase with other sounds, find sounds like a reference |
+| `sing_melody` | A synthetic voice sings a melody with lyrics and a direction per section (needs Synthesizer V Studio by Dreamtonics with a voice) |
 | `get_plugin_params`, `set_plugin_params` | Read and set plug-in and instrument parameters (values or text such as `-12` dB or `On`) |
 | `capture_mix_setup`, `apply_mix_setup` | Save channel chains and sends as a mix setup, compare or apply it elsewhere |
 | `get_sends`, `set_send` | Sends to group/FX channels: destination, level, pre/post, on/off |

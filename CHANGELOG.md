@@ -28,6 +28,11 @@ checkout: README, Quick start).
   choices from the lyric's dramatic task, `cubase-motif-development` a comparison of the sections, `cubase-rhythm-section`
   kick and bass as one part (pedal, decay, ducking, solo renders) and `cubase-arrange-by-ear` a job per layer and
   how a repeated entrance changes from the previous one.
+- `sing_melody`: a synthetic voice sings a melody with lyrics. Synthesizer V Studio (Dreamtonics, when installed with a
+  voice) on an instrument track sings the notes of a MIDI track or given notes, one syllable per note ("ne-ver", a
+  lone "-" holds a vowel), in english, japanese, mandarin, cantonese, spanish or korean, with a direction over ranges
+  (tension, breathiness, gender, loudness_db, vibrato). The server writes the plug-in's state as a .vstpreset and
+  loads it; nothing is clicked. The skill `cubase-vocal-direction` uses it for sung demos.
 - `cubase-song-session` and `cubase-song-audition`: a songwriting session from a brief to blind-chosen versions of a
   song's key moment and a full form, with three gates the musician decides (concept, hook, final), one owning skill
   per edit and a change set per attempt. The song folder (brief, candidates with notes, syllables and locks,

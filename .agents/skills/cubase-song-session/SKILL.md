@@ -83,7 +83,8 @@ or the words unless the order releases them. A general "make it better" pass is 
 
 After the skill finishes: read the notes back (`get_notes`), write a new candidate with `--parent` (or raise the
 revision), run the check. A change of words means the sung version (if any) is out of date: set the candidate's
-sung evidence back to missing.
+sung evidence back to missing. A sung render comes from `cubase-vocal-direction` (a synthetic voice: evidence
+`rendered`); a recording from `cubase-take-coach` (`recorded`).
 
 ## 5. Choose
 

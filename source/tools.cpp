@@ -27,6 +27,7 @@
 #include "version.h"
 #include "watch.h"
 #include "listening.h"
+#include "vocal.h"
 
 #include <fstream>
 #include <fcntl.h>
@@ -464,6 +465,257 @@ static void hintIfLoading (json& out)
 	if (gInstrumentLoadedAt.load () != 0 && since < kSampleLoadMs)
 		out["hint"] = "Silent, but an instrument was loaded " + std::to_string (since / 1000) +
 		              " s ago and may still be loading its samples: wait a few seconds and render again.";
+}
+
+//------------------------------------------------------------------------
+// A sung demo line (Synthesizer V Studio)
+//------------------------------------------------------------------------
+static std::vector<std::filesystem::path> svRoots (const char* sub)
+{
+	std::vector<std::filesystem::path> r = {std::filesystem::path ("/Library/Application Support/Dreamtonics/Synthesizer V Studio") / sub};
+	if (const char* home = getenv ("HOME"))
+		r.push_back (std::filesystem::path (home) / "Library/Application Support/Dreamtonics/Synthesizer V Studio" / sub);
+	return r;
+}
+
+/** installed voice databases (folder names) */
+static std::vector<std::string> svVoices ()
+{
+	std::vector<std::string> out;
+	for (auto& root : svRoots ("databases"))
+	{
+		std::error_code ec;
+		for (auto& e : std::filesystem::directory_iterator (root, ec))
+			if (e.is_directory (ec) && e.path ().filename ().string ()[0] != '.')
+				out.push_back (e.path ().filename ().string ());
+	}
+	std::sort (out.begin (), out.end ());
+	out.erase (std::unique (out.begin (), out.end ()), out.end ());
+	return out;
+}
+
+static std::vector<std::string> svDictionaries ()
+{
+	std::vector<std::string> out;
+	for (auto& root : svRoots ("dicts"))
+	{
+		std::error_code ec;
+		for (auto& e : std::filesystem::directory_iterator (root, ec))
+			if (e.is_regular_file (ec) && e.path ().extension () == ".json")
+				out.push_back (e.path ().stem ().string ());
+	}
+	std::sort (out.begin (), out.end ());
+	return out;
+}
+
+/** tracks a line was sung on in this session (by name): Cubase can read such a slot as empty (after an earlier
+ *  set_instrument null), so a second line there asks for discard whatever the slot shows */
+static std::mutex gSungMutex;
+static std::set<std::string> gSungTracks;
+
+static bool sungOn (const std::string& track)
+{
+	std::lock_guard<std::mutex> l (gSungMutex);
+	return gSungTracks.count (track) > 0;
+}
+
+/** the track's instrument was removed or replaced by another tool: no sung line there any more */
+static void forgetSung (const std::string& track)
+{
+	std::lock_guard<std::mutex> l (gSungMutex);
+	gSungTracks.erase (track);
+}
+
+static json singMelody (const json& a)
+{
+	namespace V = CubaseMcp::Vocal;
+	namespace fs = std::filesystem;
+	bool installed = false;
+	for (fs::path dir : {fs::path ("/Library/Audio/Plug-Ins/VST3"), fs::path (getenv ("HOME") ? getenv ("HOME") : "/") / "Library/Audio/Plug-Ins/VST3"})
+		for (const char* n : {"Synthesizer V Studio Pro.vst3", "Synthesizer V Studio Basic.vst3", "Synthesizer V Studio.vst3"})
+			installed = installed || fs::exists (dir / n);
+	if (!installed)
+		throw std::runtime_error ("Synthesizer V Studio (Dreamtonics) is not installed: sing_melody needs its VST3 plug-in and a voice database");
+	const auto voices = svVoices ();
+	if (voices.empty ())
+		throw std::runtime_error ("Synthesizer V Studio has no voice database installed (Dreamtonics' installer adds voices)");
+	std::string voice = a.value ("voice", "");
+	if (voice.empty ())
+	{
+		if (voices.size () > 1)
+			throw std::runtime_error ("voice: one of the installed voices: " + json (voices).dump ());
+		voice = voices[0];
+	}
+	else
+	{
+		auto it = std::find_if (voices.begin (), voices.end (), [&] (const std::string& v) { return lower (v) == lower (voice); });
+		if (it == voices.end ())
+			throw std::runtime_error ("no voice '" + voice + "'; installed: " + json (voices).dump ());
+		voice = *it;
+	}
+	const std::string language = a.value ("language", "english");
+	V::phoneset (language); // checks the language
+	std::string dictionary = a.value ("dictionary", "");
+	if (!dictionary.empty ())
+	{
+		auto d = svDictionaries ();
+		if (std::find (d.begin (), d.end (), dictionary) == d.end ())
+			throw std::runtime_error ("no user dictionary '" + dictionary + "'; installed: " + json (d).dump ());
+	}
+
+	auto tm = timeMap ();
+	auto beatsAt = [&] (const json& pos) { return tm.secondsToBeats (tm.parsePosition (pos)); };
+	std::vector<V::Note> notes;
+	if (a.contains ("notes"))
+	{
+		if (a.contains ("melody"))
+			throw std::runtime_error ("give either notes or melody, not both");
+		for (auto& n : a["notes"])
+		{
+			V::Note x;
+			x.start = beatsAt (n.at ("start"));
+			x.length = n.at ("length").get<double> ();
+			x.pitch = n.at ("pitch").is_number () ? n["pitch"].get<int> () : P::parsePitch (n["pitch"]);
+			x.lyric = n.value ("lyric", "");
+			if (x.length <= 0)
+				throw std::runtime_error ("notes: length must be above 0 beats");
+			notes.push_back (x);
+		}
+	}
+	else if (a.contains ("melody"))
+	{
+		const json& m = a["melody"];
+		json args = {{"track", m.at ("track")}};
+		double from = m.contains ("from") ? beatsAt (m["from"]) : -1e18, to = m.contains ("to") ? beatsAt (m["to"]) : 1e18;
+		json got = checked (P::getNotes (args, tm));
+		for (auto& part : got.value ("parts", json::array ()))
+			for (auto& n : part.value ("notes", json::array ()))
+			{
+				double s = n.value ("start", 0.0);
+				if (s < from - 1e-9 || s >= to - 1e-9)
+					continue;
+				V::Note x;
+				x.start = s;
+				x.length = n.value ("length", 0.0);
+				x.pitch = n["pitch"].is_number () ? n["pitch"].get<int> () : n["pitch"].value ("number", 60);
+				notes.push_back (x);
+			}
+	}
+	else
+		throw std::runtime_error ("give melody (a MIDI track to sing, optionally from/to) or notes");
+	std::sort (notes.begin (), notes.end (), [] (const V::Note& x, const V::Note& y) { return x.start < y.start; });
+	if (notes.empty ())
+		throw std::runtime_error ("no notes to sing in that range");
+	if (notes.size () > 2000)
+		throw std::runtime_error ("at most 2000 notes in one line");
+	int ov = V::firstOverlap (notes);
+	if (ov >= 0)
+		throw std::runtime_error ("one voice sings one note at a time, but two notes overlap at " + tm.format (tm.beatsToSeconds (notes[ov].start)) +
+		                          ": sing a single line (one MIDI track per voice)");
+	if (a.contains ("lyrics"))
+	{
+		auto syl = V::syllables (a["lyrics"].get<std::string> ());
+		if (syl.size () != notes.size ())
+			throw std::runtime_error ("lyrics: " + std::to_string (syl.size ()) + " syllables for " + std::to_string (notes.size ()) +
+			                          " notes; one syllable per note (\"ne-ver\" is two, a lone \"-\" holds the syllable before)");
+		if (!syl.empty () && syl[0] == "-")
+			throw std::runtime_error ("lyrics: the first note needs a syllable, not \"-\"");
+		for (size_t i = 0; i < notes.size (); ++i)
+			notes[i].lyric = syl[i];
+	}
+	for (auto& n : notes)
+		if (n.lyric.empty ())
+			n.lyric = "la";
+
+	std::vector<V::Direction> dirs;
+	for (auto& d : a.value ("direction", json::array ()))
+	{
+		V::Direction x;
+		if (d.contains ("from"))
+			x.from = beatsAt (d["from"]);
+		if (d.contains ("to"))
+			x.to = beatsAt (d["to"]);
+		if (d.contains ("from") != d.contains ("to") || (d.contains ("from") && x.to <= x.from))
+			throw std::runtime_error ("direction: give both from and to (to after from), or neither for the whole line");
+		auto num = [&] (const char* k) { return d.contains (k) ? d[k].get<double> () : NAN; };
+		x.tension = num ("tension");
+		x.breathiness = num ("breathiness");
+		x.gender = num ("gender");
+		x.loudnessDb = num ("loudness_db");
+		x.vibrato = num ("vibrato");
+		dirs.push_back (x);
+	}
+
+	json proj = V::project (notes, voice, language, dictionary, dirs);
+	std::string bytes = V::vstPreset (V::state (proj));
+	fs::path dir = fs::path (getenv ("HOME") ? getenv ("HOME") : "/tmp") / "Library/Caches/cubase-mcp/vocals";
+	std::error_code ec;
+	fs::create_directories (dir, ec);
+	char name[64];
+	snprintf (name, sizeof name, "sung-%016llx.vstpreset", (unsigned long long)std::hash<std::string> {}(bytes));
+	fs::path file = dir / name;
+	{
+		std::ofstream f (file, std::ios::binary);
+		f.write (bytes.data (), (std::streamsize)bytes.size ());
+		if (!f)
+			throw std::runtime_error ("cannot write " + file.string ());
+	}
+	{ // keep the newest 20
+		std::vector<std::pair<fs::file_time_type, fs::path>> all;
+		for (auto& e : fs::directory_iterator (dir, ec))
+			if (e.path ().extension () == ".vstpreset")
+				all.push_back ({e.last_write_time (ec), e.path ()});
+		std::sort (all.rbegin (), all.rend ());
+		for (size_t i = 20; i < all.size (); ++i)
+			fs::remove (all[i].second, ec);
+	}
+	json lp = {{"track", a.at ("track")}, {"preset", file.string ()}};
+	if (a.contains ("discard"))
+		lp["discard"] = a["discard"];
+	{
+		json ins = P::getInserts ({{"track", a.at ("track")}});
+		std::string name = ins.value ("track", "");
+		if (sungOn (name) && a.value ("discard", false) != true)
+			throw std::runtime_error ("this would replace the line sung on '" + name + "' before, and it cannot be restored afterwards (Cubase "
+			                          "has no undo step for it). Pass discard: true to replace it");
+		// The voice goes into the instrument slot first, the sung line comes as its state. A plug-in that only a preset
+		// put on an empty track stays loaded when the slot is later set to no instrument; one chosen in the slot goes.
+		if (!ins["instrument"].is_string () || ins["instrument"].get<std::string> () != Vocal::kPluginName)
+		{
+			json si = {{"track", a.at ("track")}, {"plugin", Vocal::kPluginName}};
+			if (a.contains ("discard"))
+				si["discard"] = a["discard"];
+			checked (P::setInstrument (si));
+			lp["discard"] = true;  // only the voice just chosen is replaced
+		}
+	}
+	json r = checked (P::loadPreset (lp));
+	gInstrumentLoadedAt = nowMs ();
+	{
+		std::lock_guard<std::mutex> l (gSungMutex);
+		gSungTracks.insert (r.value ("track", ""));
+	}
+	json line = json::array ();
+	for (size_t i = 0; i < notes.size () && i < 64; ++i)
+		line.push_back ({{"pos", tm.format (tm.beatsToSeconds (notes[i].start))}, {"pitch", notes[i].pitch}, {"lyric", notes[i].lyric}});
+	json out = {{"track", r.value ("track", json ())},
+	            {"sung_by", "Synthesizer V Studio"},
+	            {"voice", voice},
+	            {"language", language},
+	            {"notes", notes.size ()},
+	            {"from", tm.format (tm.beatsToSeconds (notes.front ().start))},
+	            {"to", tm.format (tm.beatsToSeconds (notes.back ().start + notes.back ().length))},
+	            {"line", line},
+	            {"note", "Synthesizer V renders the voice in the background: wait about 10 s, then listen with export_mix "
+	                     "(tracks: this track) or audition_takes. Editing the line in Synthesizer V's own window is lost "
+	                     "when sing_melody sings on this track again."}};
+	if (notes.size () > line.size ())
+		out["line_note"] = "the first " + std::to_string (line.size ()) + " notes";
+	if (!dictionary.empty ())
+		out["dictionary"] = dictionary;
+	if (!dirs.empty ())
+		out["direction"] = dirs.size ();
+	return out;
 }
 
 //------------------------------------------------------------------------
@@ -8622,8 +8874,40 @@ t.push_back ({"list_presets",
 	              {false, true, false},
 	              [] (const json& a) {
 		              presetPluginAvailable (a);
-		              return noteInstrumentLoad (checked (P::loadPreset (a)));
+		              json r = checked (P::loadPreset (a));
+		              if (!r.contains ("slot"))
+			              forgetSung (r.value ("track", ""));
+		              return noteInstrumentLoad (r);
 	              }});
+
+	t.push_back ({"sing_melody",
+	              "Sing a melody with lyrics",
+	              "Let a synthetic voice sing a line, to hear a melody and its words as a vocal demo: Synthesizer V Studio "
+	              "(Dreamtonics, installed with at least one voice) on the instrument track 'track' sings the notes of a MIDI track "
+	              "(melody: track, optionally from/to) or the given notes, one syllable of lyrics per note. lyrics: words split "
+	              "at spaces, a word into syllables at hyphens (\"ne-ver\"); a lone \"-\" holds the syllable before over the "
+	              "next note. Without lyrics every note is sung on \"la\". direction shapes the performance over a range "
+	              "(from/to) or the whole line: tension, breathiness and gender -1..1 (0 = the voice as it is), loudness_db "
+	              "-12..12, vibrato 0..2 (1 = the voice's own). One voice sings one note at a time: overlapping notes are "
+	              "refused. The voice follows the project tempo and renders in the background (about 10 s); listen with "
+	              "export_mix. Not an undo step in Cubase: the result's recovery says how to take it back. It replaces the "
+	              "track's instrument (refused unless discard: true when one is loaded, also an earlier sung line).",
+	              obj ({{"track", kTrack},
+	                    {"melody", obj ({{"track", kTrack}, {"from", kPos}, {"to", kPos}}, {"track"})},
+	                    {"notes", {{"type", "array"},
+	                               {"items", obj ({{"start", kPos}, {"length", number ("Beats (1 = quarter note)")}, {"pitch", kPitch}, {"lyric", str ("The syllable sung on this note")}},
+	                                              {"start", "length", "pitch"})}}},
+	                    {"lyrics", str ("One syllable per note, in order: \"Ich dreh noch 'ne Run-de\"")},
+	                    {"voice", str ("An installed voice (an error lists them); default: the only one")},
+	                    {"language", {{"type", "string"}, {"enum", CubaseMcp::Vocal::languages ()}, {"description", "Language the lyrics are in (default english)"}}},
+	                    {"dictionary", str ("A user dictionary of Synthesizer V (e.g. words of another language spelled with this language's sounds)")},
+	                    {"direction", {{"type", "array"},
+	                                   {"items", obj ({{"from", kPos}, {"to", kPos}, {"tension", number ("-1..1")}, {"breathiness", number ("-1..1")},
+	                                                   {"gender", number ("-1..1")}, {"loudness_db", number ("-12..12")}, {"vibrato", number ("0..2")}})}}},
+	                    {"discard", boolean ("Confirm that settings which cannot be restored may be thrown away (see the description)")}},
+	                   {"track"}),
+	              {false, true, false},
+	              [] (const json& a) { return singMelody (a); }});
 
 		t.push_back ({"set_instrument",
 	              "Load the instrument of an instrument track",
@@ -8633,7 +8917,12 @@ t.push_back ({"list_presets",
 	              obj ({{"track", kTrack}, {"plugin", {{"type", {"string", "null"}}, {"description", "Instrument name, or null"}}}, {"discard", boolean ("Confirm that settings which cannot be restored may be thrown away (see the description)")}},
 	                   {"track", "plugin"}),
 	              {false, true, true},
-	              [] (const json& a) { return noteInstrumentLoad (checked (P::setInstrument (a))); }});
+	              [] (const json& a) {
+		              json r = checked (P::setInstrument (a));
+		              if (!r.value ("unchanged", false))
+			              forgetSung (r.value ("track", ""));
+		              return noteInstrumentLoad (r);
+	              }});
 
 	t.push_back ({"get_plugin_params",
 	              "Read effect parameters",
@@ -10193,7 +10482,7 @@ static const std::vector<Feature>& features ()
 	      "capture_mix_setup", "apply_mix_setup"},
 	     {"VstParamValue::plugin", "VstParamValue::index", "PlugIn::parameterHost", "ParameterHost::editController", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::listPlugins (json::object ()); }},
-	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset", "audition_sounds", "find_similar_sounds"},
+	    {"presets", "Sounds and effect presets (MediaBay)", {"list_presets", "load_preset", "audition_sounds", "find_similar_sounds", "sing_melody"},
 	     {"FNPath::FNPath", "FNPath::size", "PathToVstPresetMedium::convert", "VstPresetMedium::VstPresetMedium", "VstPresetMedium::size",
 	      "VstPresetMedium::kind", "ObjectList::init", "ObjectList::append", "ObjectList::destroy", "MediaApplier::instance", "MediaApplier::apply",
 	      "VSTChannel::ofTrack", "VSTChannel::inserts", "InsertSlots::firstFree", "InsertSlots::loadPreset"},
@@ -11159,6 +11448,21 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      json was = b.value ("instrument", json ());
 		      if (!was.is_null ())
+			      addLost (rec, "the instrument " + was.get<std::string> () + " and its sound");
+		      else
+			      addRestore (rec, restoreCall ("set_instrument", {{"track", a["track"]}, {"plugin", nullptr}, {"discard", true}}));
+	      }}},
+	    {"sing_melody",
+	     {[] (const json& a) {
+		      json b = P::getInserts ({{"track", a["track"]}});
+		      b["sung_before"] = sungOn (b.value ("track", ""));
+		      return b;
+	      },
+	      [] (const json& a, const json& b, const json&, json& rec) {
+		      json was = b.value ("instrument", json ());
+		      if (was.is_null () && b.value ("sung_before", false))
+			      addLost (rec, "the line sung on this track before");
+		      else if (!was.is_null ())
 			      addLost (rec, "the instrument " + was.get<std::string> () + " and its sound");
 		      else
 			      addRestore (rec, restoreCall ("set_instrument", {{"track", a["track"]}, {"plugin", nullptr}, {"discard", true}}));

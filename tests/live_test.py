@@ -115,6 +115,26 @@ def tone_hz(path, frm=0.1, to=0.9):
     return ups / ((b - a) / sr)
 
 
+def sung_midi(path, t, win=2048):
+    """MIDI pitch a voice sings at t seconds (YIN on the left channel), None in silence"""
+    import wave
+    with wave.open(path) as w:
+        n, ch, sw, sr = w.getnframes(), w.getnchannels(), w.getsampwidth(), w.getframerate()
+        w.setpos(min(n - 1, int(t * sr)))
+        raw = w.readframes(win)
+    s = [int.from_bytes(raw[o:o + sw], "little", signed=True) / float(1 << (8 * sw - 1)) for o in range(0, len(raw) - sw * ch + 1, sw * ch)]
+    if len(s) < win or sum(v * v for v in s) < 1e-4:
+        return None
+    lo, hi, half = int(sr / 800), int(sr / 70), win // 2
+    d = [0.0] + [sum((s[i] - s[i + k]) ** 2 for i in range(0, half, 2)) for k in range(1, hi + 1)]
+    run, cm = 0.0, [1.0] * (hi + 1)
+    for k in range(1, hi + 1):
+        run += d[k]
+        cm[k] = d[k] * k / run if run else 1.0
+    best = next((k for k in range(lo, hi) if cm[k] < 0.15 and cm[k] <= cm[k + 1]), None) or min(range(lo, hi), key=lambda k: cm[k])
+    return round(69 + 12 * math.log2(sr / best / 440))
+
+
 def flutter_db(path, win=0.01, skip=0.5):
     """How much the level moves: mean change of the left channel's RMS (dB) between successive windows after skip s"""
     import wave
@@ -3158,6 +3178,53 @@ def main():
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
     step("audition_takes", auditions)
+
+    # --- a sung demo line (Synthesizer V Studio, when installed) ------------------------------------------------
+    def sing():
+        sv = "/Library/Audio/Plug-Ins/VST3/Synthesizer V Studio Pro.vst3"
+        if not os.path.exists(sv) and not os.path.exists(os.path.expanduser("~/Library/Audio/Plug-Ins/VST3/Synthesizer V Studio Pro.vst3")):
+            warn("sing_melody", "Synthesizer V Studio is not installed: not tested")
+            return
+        M, V = PREFIX + "Melody", PREFIX + "Voice"
+        tool("add_track", {"type": "midi", "name": M})
+        created.append(M)
+        tool("add_track", {"type": "instrument", "name": V})
+        created.append(V)
+        tool("write_notes", {"track": M, "start": 9, "notes": [{"pitch": p, "start": i, "length": 2 if i == 4 else 1} for i, p in enumerate([60, 62, 64, 65, 67])]})
+        voice = (re.search(r'installed: \[\"([^"]+)\"', tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": "no such voice"})[1]) or [None, None])[1]
+        report(bool(voice), "sing_melody: an unknown voice is refused with the installed ones", voice)
+        bad = tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "lyrics": "one two three"})[1]
+        report("3 syllables for 5 notes" in bad, "sing_melody: one syllable per note", bad[:160])
+        bad = tool_error("sing_melody", {"track": V, "voice": voice, "notes": [{"start": 9, "length": 2, "pitch": 60}, {"start": "9.2.1.0", "length": 1, "pitch": 64}]})[1]
+        report("one note at a time" in bad, "sing_melody: overlapping notes are refused", bad[:160])
+        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})
+        report(r.get("notes") == 5 and r["line"][0]["pos"] == "9.1.1.0" and r["line"][0]["lyric"] == "la" and r.get("recovery", {}).get("kind") == "restore",
+               "sing_melody: the MIDI track's line, on la, undone by removing the instrument", json.dumps(r)[:300])
+        report("discard" in tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1], "sing_melody: singing again asks for discard")
+        time.sleep(10)
+        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
+        got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
+        report(got == [60, 62, 64, 65, 67], "sing_melody: the voice sings the written pitches in time", got)
+        before = tool("analyze_audio", {"file": x["file"]})["loudness"]["integrated_lufs"]
+        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True, "direction": [{"loudness_db": 6}]})
+        report(r.get("recovery", {}).get("kind") == "lost", "sing_melody: replacing a sung line says it is lost", json.dumps(r.get("recovery")))
+        time.sleep(10)
+        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
+        after = tool("analyze_audio", {"file": x["file"]})["loudness"]["integrated_lufs"]
+        report(after > before + 4, "sing_melody: direction loudness_db +6 sings louder", f"{before} -> {after} LUFS")
+        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "lyrics": "ne-ver let - go", "discard": True,
+                                 "direction": [{"from": 9, "to": 10, "breathiness": 0.5}]})
+        report([n["lyric"] for n in r["line"]] == ["ne", "ver", "let", "-", "go"] and r.get("direction") == 1,
+               "sing_melody: syllables, a held note and a direction over a range", json.dumps(r)[:300])
+        tool("set_instrument", {"track": V, "plugin": None, "discard": True})
+        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
+        gone = tool("analyze_audio", {"file": x["file"]})
+        report(gone.get("silent"), "sing_melody: removing the instrument silences the voice (the recovery holds)",
+               json.dumps(gone.get("loudness")))
+        tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})
+        bad = tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1]
+        report("discard" in bad, "sing_melody: a line sung after a removal is not replaced without discard", bad[:160])
+    step("sing_melody", sing)
 
     # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------
     def review():
