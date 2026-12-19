@@ -18,9 +18,11 @@ Only an **audio content block** that reached you counts. Each of these is *not* 
 - a text summary;
 - your own description of a clip.
 
-If no audio block arrived, try the file once: `file` is a WAV on this computer, and some clients hand audio to the
-model when you open it with their own tool for reading files. That counts only if the audio itself arrives, not text about it or bytes a script reads. If nothing arrives that way either, say so, work from
-measurements only, and name what remains unheard.
+If no audio block arrived, open `media.file` from the same answer once, with your client's own tool for reading
+files: it is exactly this excerpt as a WAV on this computer, and some clients pass sound to the model only that way.
+That counts if the audio itself arrives, not text about it or bytes a script reads. If it works, hear every further
+excerpt the same way. If nothing arrives that way either, say so, work from measurements only, and name what remains
+unheard.
 
 ## Setup
 
@@ -35,7 +37,7 @@ measurements only, and name what remains unheard.
    - Check that an audio block arrived. If your client keeps only structured content, add
      `result_mode: "content_only"`.
    - In Code Mode, take the block with `result.content.find(b => b.type === 'audio')` and pass it to `audio(...)`.
-     If there is none, try the file as above, or report the missing block. Never infer from your own
+     If there is none, open `media.file` as above, or report the missing block. Never infer from your own
      answer that the audio was delivered.
 
 ## The Cubase edition
@@ -60,7 +62,7 @@ Read `cubase_status` once before you plan. The server checks the edition; the pl
    and `revision` it returns.
 3. **Hear it.** Call `preview_audio` with `file`, `revision`, `kind: "audio"`, `media: true`, and `from_bar` /
    `to_bar` or `offset_s` / `length_s` (up to 30 s).
-   - Forward only the audio block to the model.
+   - Forward only the audio block to the model. No block: open `media.file`, as above.
    - The text gives the bar lines inside the clip: use them to say *where* something happens.
 4. **Measure what you heard.**
    - `analyze_audio` gives levels and bands.

@@ -252,7 +252,9 @@ log for the audio as above.
 | 2026-12-18 | Claude Code 2.1.347 (`claude -p`, HTTP) | direct, direct + structuredContent, control | no, no, n/a | The client saves MCP audio as a file in `tool-results/` and tells the model the path; the model hears nothing and abstained in all three runs (as the prompt asks) |
 | 2026-12-18 | Codex | all | skipped | not run yet; the ChatGPT app contains the CLI |
 | 2026-12-19 | Antigravity in Gemini for Mac 1.159 (gemini-4-neon-high, HTTP), by hand with Cubase | `preview_audio` with `media: true`, `mixed` and `content_only` | no, no | The session log holds only the text; the model said that no audio block came |
-| 2026-12-19 | the same | the client's `read_file` on the render's `file` | **yes** | The session log holds the WAV as a media item of that step. 8 of 8 random tone pairs (up or down) named correctly, 1 in 256 by guessing; the notes were removed from the project before, and no other tool was called. One clip, no missing-audio control |
+| 2026-12-19 | the same | the client's `read_file` on the render's `file` | **yes** | The session log holds the WAV as a media item of that step. 8 of 8 random tone pairs (up or down) named correctly, 1 in 256 by guessing; the notes were removed from the project before, and no other tool was called. One clip |
+| 2026-12-19 | the same, agy 1.5.31 | a probe server in the place of Cubase, one call each in random order: audio block, resource link to a WAV, embedded WAV (365 kB and 2 MB), image block, nothing (control) | image only | The audio block and the link vanish without a note. An embedded WAV is saved to disk and the model gets only its path. The model named the picture's colors and said "nothing received" for the other five, the control included |
+| 2026-12-19 | the same, with Cubase | `preview_audio` with `media: true`, which now also saves the excerpt as `media.file` | **yes**, by the file | Not told about the file, the model opened it because the answer's note says so. The session log holds the WAV. 8 of 8 new random tone pairs correct |
 
 
 

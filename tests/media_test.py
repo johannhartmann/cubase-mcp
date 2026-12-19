@@ -192,6 +192,24 @@ try:
                "the excerpt is 1 s of the 1 kHz tone at the render's rate", f"{n} {ch} {rate} {crossings} {max(left)}")
         report("data" not in blocks[0]["text"] and len(blocks[0]["text"]) < 4000 and r["structuredContent"]["media"]["bytes"] == len(wav),
                "the text block and structured content carry no recording, only its size", str(len(blocks[0]["text"])))
+        saved = r["structuredContent"]["media"].get("file", "")
+        report(os.path.dirname(saved).endswith("/Library/Caches/cubase-mcp/excerpts") and saved.startswith(home) and open(saved, "rb").read() == wav
+               and "media.file" in r["structuredContent"]["media"]["note"],
+               "the excerpt is saved as media.file too, byte for byte the block, and the note says when to open it", saved)
+        # only the newest 50 are kept, and nothing else in the folder is touched
+        folder = os.path.dirname(saved)
+        for i in range(60):
+            old = os.path.join(folder, f"excerpt-1-{i}.wav")
+            open(old, "wb").write(b"old")
+            os.utime(old, (1000 + i, 1000 + i))
+        open(os.path.join(folder, "mine.wav"), "wb").write(b"x")
+        again = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True})["structuredContent"]["media"]["file"]
+        left_over = os.listdir(folder)
+        report(len([f for f in left_over if f.startswith("excerpt-")]) == 50 and "mine.wav" in left_over and os.path.exists(again)
+               and os.path.exists(saved) and "excerpt-1-59.wav" in left_over and "excerpt-1-0.wav" not in left_over,
+               "the newest 50 excerpts are kept, other files stay", str(len(left_over)))
+    for a in ({"file": TONE, "kind": "audio", "length_s": 1}, {"file": TONE, "kind": "waveform", "media": True}):
+        report("file" not in legacy("preview_audio", a)["structuredContent"]["media"], "no excerpt file without media: true, nor for a picture")
     r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True, "mono": True})
     report(not r["isError"] and r["structuredContent"]["media"]["channels"] == 1 and len(base64.b64decode(r["content"][1]["data"])) == 44 + RATE * 2,
            "mono: one channel, half the size")
@@ -216,6 +234,7 @@ try:
         report(not r.get("isError") and "structuredContent" not in r and len(c) == 2 and c[1]["type"] == "audio" and c[1]["mimeType"] == "audio/wav"
                and wav_check(c[1]["data"]), f"{name}: content_only sends the text and the audio block (1 kHz tone, decoded), no structuredContent",
                json.dumps({k: v for k, v in r.items() if k != "content"})[:200])
+        report(os.path.isfile(body.get("media", {}).get("file", "")) and "media.file" in body["media"]["note"], f"{name}: content_only names the saved excerpt too")
         report(body.get("result_mode") == "content_only" and body.get("media", {}).get("bytes") == len(base64.b64decode(c[1]["data"])) and
                body.get("revision") == rev and "\n" not in c[0]["text"] and "data" not in body.get("media", {}),
                f"{name}: content_only text is the whole answer, compact, without the recording", c[0]["text"][:200] if c else "")
@@ -245,8 +264,8 @@ try:
     report(not r["isError"] and not any(b["type"] == "audio" for b in r["content"]) and any("no audio content" in b.get("text", "") for b in r["content"]),
            "a 2024-11-05 client gets no audio block, only a note saying why", json.dumps([b["type"] for b in r["content"]]))
     note = [b["text"] for b in r["content"] if "no audio content" in b.get("text", "")]
-    report(note and "structuredContent" not in note[0] and TONE.split("/")[-1] in note[0],
-           "the 2024-11-05 note names the render itself, not a field that client may not read", (note or [""])[0][:200])
+    report(note and "structuredContent" not in note[0] and TONE.split("/")[-1] in note[0] and "/excerpts/excerpt-" in note[0],
+           "the 2024-11-05 note names the render itself and the saved excerpt, not a field that client may not read", (note or [""])[0][:200])
     r = legacy("preview_audio", {"file": TONE, "kind": "audio", "length_s": 1, "media": True, "result_mode": "content_only"}, client="old-client")
     report(not r["isError"] and "structuredContent" not in r and [b["type"] for b in r["content"]] == ["text", "text"],
            "2024-11-05 with content_only: the text and the note, no audio, no structuredContent", json.dumps([b["type"] for b in r["content"]]))

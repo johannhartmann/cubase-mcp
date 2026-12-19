@@ -186,7 +186,7 @@ That depends on the client, not on Cubase MCP. The server sends a render as audi
 
 | Assistant | Does it hear a render? |
 |---|---|
-| Gemini for Mac (Antigravity) | **Yes**, by opening the rendered file: in a blind test it named 8 of 8 tone pairs correctly. The audio sent by the server does not reach it. If it only measures, ask it to *"open the rendered file and listen"* |
+| Gemini for Mac (Antigravity) | **Yes**, by opening the excerpt that the server saves for it: in two blind tests it named 16 of 16 tone pairs correctly (higher or lower). Audio sent directly does not reach it. If it only measures, ask it to *"open the excerpt file and listen"* |
 | Claude Code 2.1 | No: it saves the audio as a file, and the model does not hear it |
 | Others | Not tested ([how to test yours](evaluation.md#audio-delivery-issue-72)) |
 

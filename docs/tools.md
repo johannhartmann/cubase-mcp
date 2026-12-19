@@ -1220,7 +1220,7 @@ Measure a rendered section so changes can be judged by numbers: loudness (integr
 
 **Show or play part of a render**
 
-An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; nothing is rendered) as a short audio excerpt (WAV, at most 30 s), a waveform or a spectrogram (PNG, at most 600 s) for clients that can show images or play audio. The range is offset_s / length_s in seconds of the render, or from_bar / to_bar when the render's bar lines are known. media: true attaches it as an MCP image or audio content block, which then enters the chat context; without it only the text answer comes back: scope (mix or tracks), range, bar lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. revision pins the exact render (a replaced file is refused). Only renders of the open project.
+An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; nothing is rendered) as a short audio excerpt (WAV, at most 30 s), a waveform or a spectrogram (PNG, at most 600 s) for clients that can show images or play audio. The range is offset_s / length_s in seconds of the render, or from_bar / to_bar when the render's bar lines are known. media: true attaches it as an MCP image or audio content block, which then enters the chat context, and saves an audio excerpt as media.file, for clients that hear only files they open; without it only the text answer comes back: scope (mix or tracks), range, bar lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. revision pins the exact render (a replaced file is refused). Only renders of the open project.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

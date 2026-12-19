@@ -1606,6 +1606,47 @@ static std::string cachedRender (const json& v, const char* what)
 static constexpr double kPreviewAudioMaxS = 30, kPreviewImageMaxS = 600;
 static constexpr size_t kPreviewMaxBytes = 4u << 20; // encoded file, before base64 (about 5.6 MB as base64)
 
+static constexpr size_t kKeepExcerpts = 50;
+
+/** An audio excerpt as a file of its own, beside the content block: some clients drop MCP audio but hand a sound file
+ *  they open to the model (Antigravity). The name says nothing about the source (a blind audition stays blind).
+ *  Only the newest kKeepExcerpts are kept. Empty when it cannot be written: the block is sent all the same. */
+static std::string saveExcerpt (const std::string& bytes)
+{
+	namespace fs = std::filesystem;
+	static std::mutex m;
+	std::lock_guard<std::mutex> l (m);
+	static unsigned counter = 0;
+	std::error_code ec;
+	const fs::path dir = renderCache ().parent_path () / "excerpts";
+	fs::create_directories (dir, ec);
+	const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ()).count ();
+	const fs::path file = dir / ("excerpt-" + std::to_string (stamp) + "-" + std::to_string (counter++) + ".wav");
+	{
+		std::ofstream f (file, std::ios::binary);
+		f.write (bytes.data (), (std::streamsize)bytes.size ());
+		f.close ();
+		if (!f)
+		{
+			log ("preview_audio: the excerpt cannot be written to %s", file.string ().c_str ());
+			fs::remove (file, ec);
+			return "";
+		}
+	}
+	std::vector<std::pair<fs::file_time_type, fs::path>> all;
+	fs::directory_iterator it (dir, ec), end;
+	for (; !ec && it != end; it.increment (ec))
+	{
+		std::error_code e2;
+		if (it->path () != file && it->path ().filename ().string ().rfind ("excerpt-", 0) == 0 && it->path ().extension () == ".wav")
+			all.push_back ({it->last_write_time (e2), it->path ()});
+	}
+	std::sort (all.rbegin (), all.rend ());
+	for (size_t i = kKeepExcerpts - 1; i < all.size (); ++i)
+		fs::remove (all[i].second, ec);
+	return file.string ();
+}
+
 static json previewAudioCore (const json& a, double gainDb, bool external = false);
 static json auditionPreview (const json& a);
 static json referencePreview (const json& a);
@@ -1864,6 +1905,15 @@ static json previewAudioCore (const json& a, double gainDb, bool external)
 	m["bytes"] = bytes.size ();
 	m["note"] = "The " + kind + " follows this text as an MCP " + type + " content block and enters this client's chat context. A client that cannot show it "
 	            "has the summary above.";
+	std::string heardAs;
+	if (kind == "audio")
+		if (std::string saved = saveExcerpt (bytes); !saved.empty ())
+		{
+			m["file"] = saved;
+			heardAs = " If no audio block reached you, open media.file (exactly this excerpt) with your own tool for reading files: some "
+			          "clients pass sound to the model only that way.";
+			m["note"] = m["note"].get<std::string> () + heardAs;
+		}
 	out["media"] = m;
 	tMedia.push_back ({{"type", type}, {"data", Audio::base64 (bytes)}, {"mimeType", mime}});
 	if (mode == "content_only")
@@ -1871,7 +1921,7 @@ static json previewAudioCore (const json& a, double gainDb, bool external)
 		tContentOnly = true;
 		out["result_mode"] = "content_only";
 		m["note"] = "The " + kind + " follows this text as an MCP " + type + " content block (no structuredContent in this mode: this text is the "
-		            "whole answer).";
+		            "whole answer)." + heardAs;
 		out["media"] = m;
 	}
 	return out;
@@ -9733,7 +9783,7 @@ t.push_back ({"list_presets",
 	              "audio excerpt (WAV, at most 30 s), a waveform or a spectrogram (PNG, at most 600 s) for clients that can "
 	              "show images or play audio. The range is offset_s / length_s in seconds of the render, or from_bar / to_bar "
 	              "when the render's bar lines are known. media: true attaches it as an MCP image or audio content block, which "
-	              "then enters the chat context; without it only the text answer comes back: scope (mix or tracks), range, bar "
+	              "then enters the chat context, and saves an audio excerpt as media.file, for clients that hear only files they open; without it only the text answer comes back: scope (mix or tracks), range, bar "
 	              "lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. "
 	              "revision pins the exact render (a replaced file is refused). Only renders of the open project.",
 	              obj ({{"file", str ("A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders)")},

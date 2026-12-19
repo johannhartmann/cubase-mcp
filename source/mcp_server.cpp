@@ -160,6 +160,9 @@ static json toolResult (const Tools::Result& r)
 				content.push_back ({{"type", "text"},
 				                    {"text", "(The audio clip is left out: protocol 2024-11-05 has no audio content. The excerpt is of the render " +
 				                                 r.structured.value ("file", std::string ("named above")) +
+				                                 (r.structured.value ("media", json::object ()).contains ("file")
+				                                      ? ", saved as " + r.structured["media"]["file"].get<std::string> ()
+				                                      : std::string ()) +
 				                                 "; the text above gives its range, loudness, peaks and onsets. Ask for kind: waveform or "
 				                                 "spectrogram to see it as an image.)"}});
 	json result = {{"content", std::move (content)}, {"isError", r.isError}};

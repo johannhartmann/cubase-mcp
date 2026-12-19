@@ -326,6 +326,9 @@ checkout: README, Quick start).
   block, no duplicate `structuredContent`, for clients that drop media when structured content is present
   (issue #73). The default (`mixed`) is unchanged. The 2024-11-05 note for a left-out audio clip names the render
   instead of a field such a client may not read. docs/compatibility.md lists what each protocol and mode sends.
+- `preview_audio` with `media: true` also saves the audio excerpt as a WAV and names it in `media.file`. Antigravity
+  (Gemini for Mac) drops MCP audio but passes a sound file to the model when it opens one. The newest 50 excerpts are
+  kept in `~/Library/Caches/cubase-mcp/excerpts`; a blind audition's file name gives nothing away.
 - `map_project_time` converts up to 2000 times in one read-only call, against one snapshot of the tempo and time
   signatures Cubase plays (ramps, meter changes, a disabled tempo track). The times can be seconds, samples from a
   clip origin, beats or positions. A note's start and end are converted separately, and `beats_after` a position

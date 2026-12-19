@@ -123,6 +123,9 @@ depends on the client and the protocol version it agreed:
   out keeps the MCP contract.
 - A client that hands the raw tool result to code can take the block itself, with
   `result.content.find(b => b.type === 'audio')`, and needs neither option.
+- Some clients drop an audio block without a word. So an audio excerpt is also saved as a WAV, named in `media.file`
+  (the newest 50, in `~/Library/Caches/cubase-mcp/excerpts`): a client that passes sound files to the model hears it
+  by opening that file.
 - The extension never guesses a client from its name. The client, or the assistant following these notes,
   chooses the mode on each call.
 - Both modes keep the same checks:
