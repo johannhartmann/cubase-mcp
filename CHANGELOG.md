@@ -6,7 +6,15 @@ release.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-20
+
 ### Added
+- **Windows x64 (partial support):** Cubase 16 on Windows x64 with a per-user setup program
+  (`CubaseMCP-windows-x64-Setup.exe`, German and English) or a ZIP with `install.ps1`. The setup needs no administrator
+  rights, finds Cubase 16, can register the server with Codex CLI or Claude Code and offers read-only access. Checked
+  live with Cubase Pro 16.0.10.208: the HTTP and stdio server, MIDI editing and MIDI files, track duplication, project
+  saves, mixer, automation, plug-in parameters and WAV rendering. Other tools are untested there; see
+  [docs/windows.md](docs/windows.md). Cubase 15 is experimental.
 - `import_midi`: a Standard MIDI File (.mid, format 0 or 1) onto new instrument or MIDI tracks, one per track of the file
   (or per channel), or into one new part on an existing track: notes, controllers, pitch bend, aftertouch, program
   changes and track names. Placed by beats in the project's tempo; `tempo: true` also writes the file's tempo and time
