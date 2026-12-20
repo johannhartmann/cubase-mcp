@@ -187,7 +187,7 @@ static void trackRefs ()
 
 static void verifiedBuilds ()
 {
-	const Compat::Verified& v = Compat::kVerified[0];
+	const Compat::Verified& v = *std::prev (std::end (Compat::kVerified)); // the latest row: the one named for other versions
 	check ("verified: the checked pair", Compat::verifiedFor (true, v.uuid, v.edition, v.extension, v.source) == &v &&
 	                                     Compat::verifiedWithOtherVersion (true, v.uuid, v.edition, v.extension, v.source) == nullptr);
 	check ("verified: the same Cubase build with a newer extension is not verified", Compat::verifiedFor (true, v.uuid, v.edition, "99.0.0", v.source) == nullptr);
