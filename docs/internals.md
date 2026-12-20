@@ -470,6 +470,15 @@ steps of its own that no tool call returns. The pointer is only compared, never 
 Exact restores: the recovery reads mixer, send, EQ and plug-in values unrounded (internal `_exact`, not in the
 schemas; EQ bands carry `_normalized` freq/gain/q, applied after the shown numbers), so a restore sets the very value.
 
+### Copying a whole track — verified
+
+`MTrackEvent::clone (0)` (slot 26; 0x100128674 audio, 0x1008f2218 the others) writes the track into a memory archive and
+reads a new one from it: parts, automation, mixer channel, plug-ins with their state, sends, instrument. "Duplicate
+Tracks" (0x101c7c6dc) uses it, but works on the selection of the project window. `duplicate_track` takes the copy of one
+track, names it before it is inserted and adds `MTrackList::insertCommand (track, list, index, 0, 0)` (0x100912514, what
+`IProjectEdit::insert` builds with index -1 for the end) to an edit: one undo step. The list is the parent's track node.
+The copy of an instrument track has its own instrument instance and sounds alike (render check).
+
 ### Group channels — verified
 `IProject::createTrack("group")` + IProjectEdit insert gives a group track whose channel the audio engine never
 processes (sends and outputs into it are silent; its track memory lacks the channel configuration the Add Track

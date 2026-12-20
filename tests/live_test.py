@@ -1879,6 +1879,145 @@ def main():
                     created.remove(t)
     step("midi_file", midi_file)
 
+    def export_midi():
+        """what export_midi writes comes back through import_midi as it was"""
+        import tempfile
+        X, Y = PREFIX + "ExpLead", PREFIX + "ExpBack"
+        tool("add_track", {"type": "midi", "name": X})
+        created.append(X)
+        tool("write_notes", {"track": X, "start": 3, "notes": [{"pitch": 60, "start": 0, "length": 1, "velocity": 90}, {"pitch": 60, "start": 1, "length": 0.5, "velocity": 70},
+                                                              {"pitch": 67, "start": 2.25, "length": 1.5, "velocity": 110}]})
+        tool("write_controllers", {"track": X, "start": 3, "events": [{"type": "cc", "controller": 1, "value": 64, "start": 0}, {"type": "pitchbend", "value": 4096, "start": 1}]})
+
+        def content(t):
+            return ([(n["pitch"], n["velocity"], n["pos"], n["length"]) for p in tool("get_notes", {"track": t})["parts"] for n in p["notes"]],
+                    [(e["type"], e.get("controller"), e["value"], e["start"]) for e in tool("get_controllers", {"track": t})["events"]])
+
+        changes = tool("list_changes", {"limit": 1}).get("total")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "out.mid")
+            r = tool("export_midi", {"path": path, "tracks": [X], "dry_run": True})
+            report(not os.path.exists(path) and r["tracks"][0]["notes"] == 3 and r["tracks"][0]["range"] == ["C3", "G3"], "export_midi dry_run writes nothing", json.dumps(r)[:250])
+            r = tool("export_midi", {"path": os.path.join(d, "out"), "tracks": [X]})
+            report(r["path"] == path and os.path.getsize(path) == r["bytes"] and open(path, "rb").read(4) == b"MThd", "export_midi writes the file", json.dumps(r)[:250])
+            first = open(path, "rb").read()
+            err, text = tool_error("export_midi", {"path": path, "tracks": [X]})
+            report(err and "exists already" in text and open(path, "rb").read() == first, "export_midi never replaces a file", text[:120])
+            report(tool("list_changes", {"limit": 1}).get("total") == changes, "export_midi changes nothing in the project")
+            o = tool("project_overview")
+            f = tool("import_midi", {"path": path, "dry_run": True})["file"]
+            num, den = o["time_signature"][0]["signature"].split("/")
+            report(abs(f["tempo"][0]["bpm"] - o["tempo"][0]["bpm"]) < 0.01 and f"{num}/{den}" in json.dumps(f), "export_midi: the project's tempo and time signature", json.dumps(f)[:300])
+            want = content(X)
+            back = tool("import_midi", {"path": path, "pos": 1, "type": "midi"})["tracks"][0]["track_id"]
+            tool("update_track", {"track": back, "name": Y})
+            created.append(Y)
+            report(content(Y) == want and len(want[0]) == 3 and len(want[1]) == 2, "export_midi and import_midi: notes and controllers as they were", json.dumps([content(Y), want]))
+            # a passage starts the file; a note that sounds across its end is cut, muted parts stay out
+            r = tool("export_midi", {"path": os.path.join(d, "passage.mid"), "tracks": [X], "from": "3.2.1.0", "to": "3.4.1.0", "controllers": False})
+            report(r["tracks"][0]["notes"] == 2 and r["tracks"][0]["controllers"] == 0 and r["length_beats"] == 2, "export_midi: a passage", json.dumps(r)[:250])
+            # a tempo ramp becomes steps that take exactly as long
+            steps = tool("set_tempo", {"bpm": 60, "at": 4, "ramp": True})["recovery"].get("undo_steps", 1)
+            o = tool("project_overview")
+            tool("export_midi", {"path": os.path.join(d, "ramp.mid"), "tracks": [X]})
+            steps_in_file = tool("import_midi", {"path": os.path.join(d, "ramp.mid"), "dry_run": True})["file"]["tempo"]
+            ends = [t["beat"] for t in steps_in_file[1:]] + [11.75]
+            seconds = sum((b - t["beat"]) * 60 / t["bpm"] for t, b in zip(steps_in_file, ends))
+            exact = -12 * math.log(1 - 11.75 / 24)  # 120 to 60 bpm over 12 beats, linear in beats
+            report(any(t.get("ramp") for t in o["tempo"]) and len(steps_in_file) == 47 and abs(seconds - exact) < 0.005, "export_midi: a tempo ramp in steps that take as long",
+                   f"{len(steps_in_file)} steps, {seconds:.4f} s, exact {exact:.4f} s")
+            tool("undo", {"steps": steps})
+            part = tool("get_notes", {"track": X})["parts"][0]["id"]
+            tool("update_events", {"changes": [{"id": part, "muted": True}]})
+            err, text = tool_error("export_midi", {"path": os.path.join(d, "muted.mid"), "tracks": [X]})
+            report(err and "not muted" in text and not os.path.exists(os.path.join(d, "muted.mid")), "export_midi: muted parts are left out", text[:120])
+            err, text = tool_error("export_midi", {"path": os.path.join(d, "audio.mid"), "tracks": [A]})
+            report(err and "not a MIDI" in text, "export_midi refuses an audio track", text[:120])
+    step("export_midi", export_midi)
+
+    # --- a whole track copied -----------------------------------------------------------------------
+    def duplicate_track():
+        T, G = PREFIX + "DupTrack", PREFIX + "DupFx"
+        tool("add_track", {"type": "instrument", "name": T})
+        created.append(T)
+        tool("add_track", {"type": "fx", "name": G})
+        created.append(G)
+        tool("load_preset", {"track": T, "preset": factory_presets("instrument", PIANOS, 1, category="Piano")[0]["preset"]})
+        tool("write_notes", {"track": T, "start": 3, "notes": [{"pitch": 60, "start": 0, "length": 2}, {"pitch": 64, "start": 2, "length": 1}]})
+        tool("set_insert", {"track": T, "slot": 2, "plugin": "DJ-Eq"})
+        tool("set_channel_eq", {"track": T, "bands": [{"band": 2, "on": True, "type": "Parametric II", "freq_hz": 700, "gain_db": -5, "q": 2}]})
+        tool("set_send", {"track": T, "slot": 1, "destination": G, "on": True, "volume_db": -10})
+        tool("set_mixer", {"track": T, "volume_db": -6, "pan": 30})
+        tool("write_automation", {"track": T, "param": "volume", "points": [{"pos": 3, "value": -6}, {"pos": 5, "value": -12}]})
+
+        def without_ids(x):
+            if isinstance(x, dict):
+                return {k: without_ids(v) for k, v in x.items() if k not in ("id", "track", "track_id", "name", "lane", "lane_id", "channel", "revision", "part", "debug_plugin_object")}
+            return [without_ids(v) for v in x] if isinstance(x, list) else x
+
+        def state(t):
+            return {"notes": [(n["pitch"], n["velocity"], n["pos"], n["length"]) for p in tool("get_notes", {"track": t})["parts"] for n in p["notes"]],
+                    "mixer": without_ids(tool("get_mixer", {"track": t})), "inserts": without_ids(tool("get_inserts", {"track": t})),
+                    "sends": without_ids(tool("get_sends", {"track": t})), "strip": without_ids(tool("get_channel_strip", {"track": t})),
+                    "automation": without_ids(tool("get_automation", {"track": t, "param": "volume"}))}
+
+        def loudness(t):
+            level = None
+            for _ in range(10):  # the samples load in the background
+                level = tool("analyze_audio", {"from": 3, "to": 4, "tracks": [t]})["loudness"]["momentary_max_lufs"]
+                if level is not None and level > -60:
+                    break
+                time.sleep(2)
+            return level
+
+        order = [t["name"] for t in tool("project_overview")["tracks"]]
+        before, heard = state(T), loudness(T)
+        r = tool("duplicate_track", {"track": T})
+        C = r["name"]
+        created.append(C)
+        now = [t["name"] for t in tool("project_overview")["tracks"]]
+        report(C == T + " (D)" and now == order[:order.index(T) + 1] + [C] + order[order.index(T) + 1:] and now[r["index"] - 1] == C and r["undo_steps"] == 1,
+               "duplicate_track: the copy sits right below", json.dumps(r))
+        after = state(C)
+        for k in before:
+            report(after[k] == before[k], f"duplicate_track: {k} as on the original", "" if after[k] == before[k] else json.dumps([before[k], after[k]])[:600])
+        report(state(T) == before, "duplicate_track: the original is unchanged")
+        copy = loudness(C)
+        report(heard is not None and copy is not None and heard > -60 and abs(heard - copy) < 1.5, "duplicate_track: the copy sounds like the original", f"{heard} / {copy} LUFS")
+        # independent of each other
+        note = tool("get_notes", {"track": C})["parts"][0]["notes"][0]["id"]
+        tool("edit_notes", {"changes": [{"id": note, "pitch": 48}]})
+        tool("set_mixer", {"track": C, "pan": -50})
+        report(state(T) == before and state(C)["notes"][0][0] == 48, "duplicate_track: changes on the copy do not reach the original")
+        tool("update_track", {"track": C, "delete": True})
+        created.remove(C)
+        r = tool("duplicate_track", {"track": T, "name": T + "Sound", "parts": False})
+        created.append(T + "Sound")
+        s2 = state(T + "Sound")
+        report(not s2["notes"] and s2["inserts"] == before["inserts"] and r["undo_steps"] == 2, "duplicate_track parts: false copies the track and its sound only", json.dumps(r))
+        tool("undo", {"steps": r["undo_steps"]})
+        created.remove(T + "Sound")
+        report([t["name"] for t in tool("project_overview")["tracks"]] == order and state(T) == before, "duplicate_track: undo takes it back")
+        # in a folder the copy stays in the folder, below the original
+        H = PREFIX + "DupFolder"
+        tool("add_track", {"type": "folder", "name": H})
+        created.append(H)
+        tool("update_track", {"track": T, "folder": H})
+        r = tool("duplicate_track", {"track": T})
+        inside = [t["name"] for t in tool("project_overview")["tracks"] if t.get("folder") == H]
+        report(inside == [T, r["name"]], "duplicate_track: in a folder", str(inside))
+        tool("undo", {"steps": r["undo_steps"]})
+        tool("update_track", {"track": T, "folder": None})
+        # an audio track; folders and effect channels are refused
+        events = len(next(t for t in tool("project_overview")["tracks"] if t["name"] == A).get("parts", []))
+        r = tool("duplicate_track", {"track": A})
+        copy = next(t for t in tool("project_overview")["tracks"] if t["id"] == r["id"])
+        report(events > 0 and len(copy.get("parts", [])) == events, "duplicate_track: an audio track with its events", json.dumps(r))
+        tool("undo", {"steps": r["undo_steps"]})
+        err, text = tool_error("duplicate_track", {"track": G})
+        report(err and "only audio, MIDI and instrument" in text, "duplicate_track refuses an FX channel", text[:120])
+    step("duplicate_track", duplicate_track)
+
     def save_project():
         """writes three files into the scratch project's folder and removes exactly those"""
         s0 = tool("save_project", {"dry_run": True})

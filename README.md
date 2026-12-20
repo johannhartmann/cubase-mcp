@@ -154,7 +154,7 @@ limits: [docs/events.md](docs/events.md).
 | `get_chords_and_keys`, `write_chords`, `follow_chord_track` | Chord track and key signature events; write native chords; make tracks follow the chord track |
 | `get_arranger`, `write_arranger`, `write_arranger_chain` | Arranger sections and chains (play orders), arranger mode |
 | `get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations` | Expression maps and articulations on notes |
-| `add_track`, `update_track` | Add (MIDI, instrument, audio, folder, group or FX channel), rename, move into folders, delete tracks or switch their Track Version |
+| `add_track`, `duplicate_track`, `update_track` | Add (MIDI, instrument, audio, folder, group or FX channel), copy with parts, channel and sound, rename, move into folders, delete tracks or switch their Track Version |
 | `get_mixer`, `set_mixer` | Volume, pan, mute, solo and output routing (to groups or buses) of tracks and groups, audible right away |
 | `list_plugins`, `get_inserts`, `set_insert`, `set_instrument` | Insert effects and instruments: load, bypass, remove |
 | `list_presets`, `load_preset`, `audition_sounds`, `find_similar_sounds` | Browse the MediaBay's presets, load one, hear a phrase with other sounds, find sounds like a reference |
@@ -173,6 +173,7 @@ limits: [docs/events.md](docs/events.md).
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
 | `save_project` | Save the open project, or write a copy of it next to it before bigger changes; never replaces another file |
 | `import_midi` | A MIDI file (.mid) onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
+| `export_midi` | Notes and controllers of the project or a passage as a MIDI file (.mid) with tempo and time signatures, for other programs or notation |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem, or an arranger chain) to a file to listen to |
 | `render_contexts` | The same passage as full mix, solo and mix-minus views, sample-aligned, ready to preview |
 | `preview_audio` | Part of a render (or an approved reference) as an audio excerpt, waveform or spectrogram, on request (`media: true`) |

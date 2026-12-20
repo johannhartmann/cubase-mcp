@@ -100,6 +100,8 @@ try:
 
     report(refused("save_project", {"copy": True})[0] and not refused("save_project", {"dry_run": True})[0],
            "observe: saving and copying are refused, asking where the project is saved is not")
+    report(refused("export_midi", {"path": "x"})[0] and not refused("export_midi", {"path": "x", "dry_run": True})[0],
+           "observe: writing a MIDI file is refused, its preview is not")
 
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")

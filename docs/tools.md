@@ -57,6 +57,7 @@ Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. D
 | [`quantize_audio`](#quantize_audio) | Quantize audio (slice at attacks) | destructive |
 | [`humanize_notes`](#humanize_notes) | Humanize notes | destructive |
 | [`add_track`](#add_track) | Add a track |  |
+| [`duplicate_track`](#duplicate_track) | Duplicate a track |  |
 | [`update_track`](#update_track) | Rename, move, delete a track or switch its Track Version | destructive |
 | [`get_mixer`](#get_mixer) | Read the mixer | read-only, idempotent |
 | [`set_mixer`](#set_mixer) | Set volume, pan, mute, solo, output | destructive, idempotent |
@@ -92,6 +93,7 @@ Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. D
 | [`update_events`](#update_events) | Rename, trim, mute, volume, fades, pitch and time stretch of parts and audio events | destructive |
 | [`import_audio`](#import_audio) | Import audio files |  |
 | [`import_midi`](#import_midi) | Import a MIDI file |  |
+| [`export_midi`](#export_midi) | Export a MIDI file |  |
 | [`save_project`](#save_project) | Save the project or a copy | destructive |
 | [`undo`](#undo) | Undo or redo | destructive |
 | [`export_mix`](#export_mix) | Render audio to listen |  |
@@ -643,6 +645,18 @@ Add an empty track at the end of the track list (one undo step). A group channel
 | `name` | string |  | Track name |
 | `type` | `midi` \| `instrument` \| `audio` \| `folder` \| `group` \| `fx` |  | default midi |
 
+## duplicate_track
+
+**Duplicate a track**
+
+Copy an audio, MIDI or instrument track right below it, with everything: parts, automation, volume, pan, EQ, strip, inserts, sends and routing, and an instrument track's own instrument with its sound. For layering (then give the copy another sound) or trying something on a copy (mute the original). parts: false copies only the track and its sound. Both tracks sound together: the same content twice is louder. One undo step (two with parts: false).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | string |  | Name of the copy (default: the track's name with " (D)") |
+| `parts` | boolean |  | Copy its parts and events too (default true) |
+| `track` | string or integer | yes | Track id, index or name |
+
 ## update_track
 
 **Rename, move, delete a track or switch its Track Version**
@@ -1192,6 +1206,22 @@ Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers
 | `tempo` | boolean |  | Also write the file's tempo and time signatures (default false) |
 | `track` | string or integer |  | Track id, index or name |
 | `type` | `instrument` \| `midi` |  | Kind of the new tracks (default instrument); not together with 'track' |
+
+## export_midi
+
+**Export a MIDI file**
+
+Write the notes, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a Standard MIDI File (.mid, format 1): one track each with its name, plus the project's tempo and time signatures. For another program, a notation editor or a musician. Muted parts and notes are left out; track mutes, sounds and the mixer do not matter. from / to: only this passage, which then starts the file. Never replaces a file. dry_run: what would be written. The project is not changed.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `controllers` | boolean |  | false: only the notes (default true) |
+| `dry_run` | boolean |  | Only say what would be written where |
+| `from` | number or string |  | Position (format: see instructions) |
+| `path` | string | yes | File name (it goes into the project folder) or absolute path; .mid is added when missing |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Position (format: see instructions) |
+| `tracks` | array of ['string', 'integer'] |  | Only these tracks: ids, names or indexes (default: all with MIDI parts) |
 
 ## save_project
 

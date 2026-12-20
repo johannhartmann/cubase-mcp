@@ -301,6 +301,38 @@ double TimeMap::parsePositionRaw (const json& v) const
 	return beatsToSeconds (barToBeats (parts[0], parts[1], parts[2], parts[3]));
 }
 
+/** The tempo and time signatures from a beat on into a file whose notes and end are set. Returns the number of ramps. */
+int TimeMap::writeTo (MidiFile::File& f, double fromB) const
+{
+	const double endB = fromB + f.end;
+	int ramps = 0;
+	for (size_t i = 0; i < tempi.size (); ++i)
+	{
+		const bool last = i + 1 == tempi.size ();
+		const double a = i ? std::max (fromB, tempi[i].beat) : fromB, b = last ? std::max (endB, a + 1) : std::min (endB, tempi[i + 1].beat);
+		if (b <= a + 1e-9 || (i && tempi[i].beat >= endB))
+			continue;
+		if (last || !tempi[i + 1].ramp)
+		{
+			f.tempi.push_back ({a - fromB, tempi[i].bpm});
+			continue;
+		}
+		++ramps; // a MIDI file has no ramps: steps of a sixteenth that take exactly as long
+		const int steps = (int)std::clamp (std::ceil ((b - a) * 4 - 1e-6), 1.0, 4096.0);
+		for (int k = 0; k < steps; ++k)
+		{
+			const double x = a + (b - a) * k / steps, y = a + (b - a) * (k + 1) / steps;
+			f.tempi.push_back ({x - fromB, 60.0 * (y - x) / (beatsToSeconds (y) - beatsToSeconds (x))});
+		}
+	}
+	const auto& first = sigAtBeats (fromB);
+	f.signatures.push_back ({0, first.num, first.den});
+	for (auto& g : sigs)
+		if (g.beat > fromB + 1e-9 && g.beat < endB)
+			f.signatures.push_back ({g.beat - fromB, g.num, g.den});
+	return ramps;
+}
+
 json TimeMap::describe () const
 {
 	json t = json::array (), g = json::array ();
@@ -824,6 +856,23 @@ struct Edit
 		void* cmd = make (event, list);
 		if (!cmd)
 			throw std::runtime_error ("Cubase refused to remove the automation lane");
+		add (objectTop (e), cmd);
+		++changes;
+	}
+	/** a track into the list of 'parent' (a folder track or the project's root) at an index, as Cubase's own insert
+	 *  does it at the end */
+	void insertTrackAt (void* track, FUnknown* parent, int32 index)
+	{
+		using Make = void* (*) (void* event, void* list, int32 index, int64_t, int64_t);
+		using Add = void (*) (void* edit, void* command);
+		auto make = (Make)Abi::function ("MTrackList::insertCommand");
+		auto add = (Add)Abi::function ("ProjectEdit::addCommand");
+		void* list = vcall<void*> (objectTop (parent), NodeSlot::TrackNode);
+		if (Introspect::className (track).find ("TrackEvent") == std::string::npos || Introspect::className (list) != "Steinberg::MTrackList")
+			throw std::runtime_error ("internal: unexpected objects for inserting a track");
+		void* cmd = make (track, list, index, 0, 0);
+		if (!cmd)
+			throw std::runtime_error ("Cubase refused to insert the track");
 		add (objectTop (e), cmd);
 		++changes;
 	}
@@ -1977,6 +2026,81 @@ json updateTrack (const json& args)
 	});
 }
 
+json duplicateTrack (const json& args)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (args.value ("track", json ()));
+		const std::string was = Session::name (t.po);
+		if (t.kind != Kind::Track || (t.type != "audio" && t.type != "midi" && t.type != "instrument"))
+			throw std::runtime_error ("'" + was + "' is a " + (t.kind == Kind::Folder ? std::string ("folder") : t.type) +
+			                          " track: only audio, MIDI and instrument tracks can be duplicated. Nothing was changed");
+		std::set<std::string> names;
+		int count = 0;
+		for (auto k : s.tracks ())
+		{
+			names.insert (Session::name (k->po));
+			count += k->kind == Kind::Track && k->type == t.type;
+		}
+		if (std::string why = Edition::trackLimitRefusal (editionNow (), t.type, count); Edition::trackLimit (Edition::limits (editionNow ()), t.type) >= 0 && !why.empty ())
+			throw std::runtime_error (why);
+		std::string name = args.value ("name", std::string ());
+		for (int n = 1; name.empty (); ++n) // as Cubase names them, but no two alike
+			if (std::string x = was + (n == 1 ? " (D)" : " (D" + std::to_string (n) + ")"); !names.count (x))
+				name = x;
+
+		void* top = topOf (t.po);
+		void* copy = vcall<void*> (top, NodeSlot::CloneTrack, (int32)0);
+		if (!copy || Introspect::className (copy) != Introspect::className (top))
+			throw std::runtime_error ("Cubase did not copy the track. Nothing was changed");
+		auto po = (FUnknown*)Introspect::subobject (copy, "Steinberg::IProjectObject2");
+		if (!po)
+			throw std::runtime_error ("internal: the copied track was not recognized");
+		auto u = utf16 (name);
+		vcall<int32> (po, Slot::SetName, s.context (nullptr), u.c_str (), (FUnknown*)nullptr);
+		Node* parent = t.parent ? t.parent : &s.root;
+		auto siblings = Session::children (parent->po);
+		const auto at = std::find (siblings.begin (), siblings.end (), t.po) - siblings.begin ();
+		{
+			Edit e (s);
+			e.insertTrackAt (copy, parent->po, at < (ptrdiff_t)siblings.size () ? (int32)at + 1 : -1);
+			e.commit ("MCP: Spur duplizieren");
+		}
+		int steps = 1;
+		Session s2;
+		Node* made = nullptr;
+		for (auto k : s2.tracks ())
+			if (k->po == po)
+				made = k;
+		if (!made)
+			throw std::runtime_error ("Cubase did not insert the copied track");
+		if (made->kids.size () != t.kids.size ())
+			throw std::runtime_error ("the copy has " + std::to_string (made->kids.size ()) + " parts instead of " + std::to_string (t.kids.size ()) + " (undo to restore)");
+		if (!args.value ("parts", true) && !made->kids.empty ())
+		{
+			Edit e (s2);
+			for (auto& k : made->kids)
+				e.remove (s2.context (po), k.po);
+			e.commit ("MCP: Spur duplizieren (ohne Parts)");
+			++steps;
+			Session s3;
+			for (auto k : s3.tracks ())
+				if (k->po == po && !k->kids.empty ())
+					throw std::runtime_error ("Cubase did not remove the parts of the copy (undo to restore)");
+		}
+		json parts = json::array ();
+		if (steps == 1)
+			for (auto& k : made->kids)
+				parts.push_back (idOf ("prt_", k.po));
+		json out = {{"id", idOf ("trk_", po)}, {"name", Session::name (po)}, {"type", t.type}, {"source", idOf ("trk_", t.po)}, {"parts", parts}, {"undo_steps", steps}};
+		int index = 0;
+		for (auto k : s2.tracks ())
+			if (++index; k->po == po)
+				out["index"] = index;
+		return out;
+	});
+}
+
 json editTime (const json& args, const TimeMap& tm)
 {
 	std::vector<Probe> probes;
@@ -2665,6 +2789,141 @@ json copyParts (const json& copies, const json& target, bool move, const TimeMap
 	});
 	settle (probes, r);
 	return r;
+}
+
+MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& toPos, bool controllers, const TimeMap& tm, json& report)
+{
+	MidiFile::File f;
+	report = run ([&] {
+		Session s;
+		std::vector<Node*> chosen;
+		if (tracks.is_null ())
+		{
+			for (auto t : s.tracks ())
+				if (t->kind == Kind::Track && !midiParts (*t).empty ())
+					chosen.push_back (t);
+		}
+		else
+		{
+			std::set<Node*> seen;
+			for (auto& sel : tracks)
+			{
+				Node& t = s.track (sel);
+				if (t.kind != Kind::Track || (t.type != "midi" && t.type != "instrument"))
+					throw std::runtime_error ("'" + Session::name (t.po) + "' is not a MIDI or instrument track");
+				if (!seen.insert (&t).second)
+					throw std::runtime_error ("the track '" + Session::name (t.po) + "' appears twice");
+				chosen.push_back (&t);
+			}
+		}
+		const double from = fromPos.is_null () ? tm.beatsToSeconds (0) : tm.parsePosition (fromPos);
+		const double to = toPos.is_null () ? 1e18 : tm.parsePosition (toPos);
+		if (to <= from)
+			throw std::runtime_error ("'to' must be after 'from'");
+		const double fromB = tm.secondsToBeats (from), toB = toPos.is_null () ? 1e18 : tm.secondsToBeats (to);
+		json rows = json::array ();
+		int total = 0, mutedParts = 0, mutedNotes = 0, other = 0, overlapping = 0, cutIn = 0;
+		for (auto t : chosen)
+		{
+			MidiFile::Track out;
+			out.name = Session::name (t->po);
+			auto tctx = s.context (t->po);
+			int lo = 128, hi = -1;
+			for (auto p : midiParts (*t))
+			{
+				// a part plays what starts within its borders
+				const double a = std::max (from, Session::start (p->po, tctx)), b = std::min (to, Session::end (p->po, tctx));
+				if (b <= a)
+					continue;
+				if (vcall<int32> (p->po, Slot::IsMuted) & 1)
+				{
+					++mutedParts;
+					continue;
+				}
+				auto pctx = partCtx (s, p->po);
+				for (auto ev : Session::children (p->po))
+				{
+					const Ev type = evType (ev);
+					if (type == Ev::Note)
+					{
+						auto d = readNote (ev, pctx);
+						if (d.start >= b - 1e-6)
+							continue;
+						if (d.start < a - 1e-6)
+						{
+							cutIn += d.end > a + 1e-6 && a == from && from > Session::start (p->po, tctx);
+							continue;
+						}
+						if (vcall<int32> (ev, Slot::IsMuted) & 1)
+						{
+							++mutedNotes;
+							continue;
+						}
+						MidiFile::Note n;
+						n.beat = tm.secondsToBeats (d.start) - fromB;
+						n.length = std::min (tm.secondsToBeats (d.end), toB) - fromB - n.beat;
+						n.pitch = d.pitch, n.velocity = d.velocity, n.channel = d.channel;
+						lo = std::min (lo, n.pitch), hi = std::max (hi, n.pitch);
+						out.channels.insert (n.channel);
+						f.end = std::max (f.end, n.beat + n.length);
+						out.notes.push_back (n);
+					}
+					else if (!isController (type))
+						++other;
+					else if (controllers)
+					{
+						auto d = readCtl (ev, pctx);
+						if (d.start < a - 1e-6 || d.start >= b - 1e-6)
+							continue;
+						MidiFile::Ctl c;
+						c.type = type == Ev::CC ? MidiFile::CtlType::CC : type == Ev::PitchBend ? MidiFile::CtlType::PitchBend :
+						         type == Ev::Aftertouch ? MidiFile::CtlType::Aftertouch : type == Ev::PolyPressure ? MidiFile::CtlType::PolyPressure :
+						         MidiFile::CtlType::Program;
+						c.beat = tm.secondsToBeats (d.start) - fromB;
+						c.controller = d.controller, c.value = d.value, c.channel = d.channel;
+						out.channels.insert (c.channel);
+						f.end = std::max (f.end, c.beat);
+						out.ctls.push_back (c);
+					}
+				}
+			}
+			if (out.notes.empty () && out.ctls.empty () && tracks.is_null ())
+				continue;
+			overlapping += MidiFile::overlaps (out);
+			total += (int)(out.notes.size () + out.ctls.size ());
+			json ch = json::array ();
+			for (int c : out.channels)
+				ch.push_back (c + 1);
+			json row = {{"track", out.name}, {"track_id", idOf ("trk_", t->po)}, {"notes", out.notes.size ()}, {"controllers", out.ctls.size ()}, {"channels", ch}};
+			if (hi >= 0)
+				row["range"] = {noteName (lo), noteName (hi)};
+			rows.push_back (row);
+			f.tracks.push_back (std::move (out));
+		}
+		if (!total)
+			throw std::runtime_error (std::string ("there are no MIDI notes ") + (controllers ? "or controllers " : "") + "to export there" +
+			                          (mutedParts || mutedNotes ? " that are not muted" : ""));
+		if (!toPos.is_null ())
+			f.end = toB - fromB;
+		const int ramps = tm.writeTo (f, fromB);
+		json left = json::object ();
+		if (mutedParts) left["muted_parts"] = mutedParts;
+		if (mutedNotes) left["muted_notes"] = mutedNotes;
+		if (cutIn) left["notes_started_before_from"] = cutIn;
+		if (other) left["sysex_and_text"] = other;
+		json out = {{"from", tm.format (from)}, {"length_beats", std::round (f.end * 1000) / 1000}, {"tracks", rows}};
+		if (!left.empty ())
+			out["left_out"] = left;
+		json notes = json::array ();
+		if (ramps)
+			notes.push_back ("tempo ramps are written as small steps: a MIDI file has no ramps");
+		if (overlapping)
+			notes.push_back (std::to_string (overlapping) + " notes start while the same pitch still sounds; another program may swap the two lengths");
+		if (!notes.empty ())
+			out["notes"] = notes;
+		return out;
+	});
+	return f;
 }
 
 json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target, const std::string& targetType, double startBeat,

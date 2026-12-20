@@ -16,6 +16,11 @@ release.
   saved and whether it has unsaved changes. It never replaces another file. In the mode `assist`, saving over the
   project's file needs the consent `save`.
 - `edit_arrangement`: `track` moves or copies parts and audio events onto another track, at the same time or at `to`.
+- `duplicate_track`: copies an audio, MIDI or instrument track right below it, with parts, automation, mixer channel,
+  plug-ins, sends and the instrument with its sound; `parts: false` copies only the track and its sound.
+- `export_midi`: writes the notes and controllers of MIDI and instrument tracks, or of a passage, into a Standard MIDI File
+  with track names, tempo and time signatures. Muted parts and notes are left out; it never replaces a file. Refused in
+  the mode `observe` (`dry_run` is allowed).
 
 ### Changed
 - Copies of MIDI parts are made by Cubase itself: they keep the part's name, colour, part parameters and every kind of

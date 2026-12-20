@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// Reads Standard MIDI Files (.mid, also in a RIFF "RMID" wrapper) for import_midi. No Cubase, no Apple dependencies.
-// The file is untrusted input: every length is checked against what is there, and what cannot be read is refused.
+// Reads Standard MIDI Files (.mid, also in a RIFF "RMID" wrapper) for import_midi and writes them for export_midi.
+// No Cubase, no Apple dependencies. A file to read is untrusted input: every length is checked against what is there, and what cannot be read is refused.
 #pragma once
 
 #include <algorithm>
@@ -389,6 +389,98 @@ inline std::vector<Signature> signaturePlan (const File& f)
 		out.push_back (s);
 	}
 	return out;
+}
+
+constexpr int kWritePpq = 480; // Cubase's own resolution
+
+/** A format 1 file at 480 ticks per quarter note: a conductor track with the name, tempo and time signatures, then one
+ *  track per Track with its notes and controllers. Each track ends at f.end at the earliest. */
+inline std::string write (const File& f, const std::string& name)
+{
+	using Event = std::pair<std::pair<uint64_t, int>, std::string>; // (tick, order within the tick), bytes
+	auto be = [] (uint64_t v, int n) { std::string s; while (n--) s += (char)((v >> (8 * n)) & 0xFF); return s; };
+	auto varlen = [] (uint64_t v) {
+		if (v >= (1u << 28))
+			throw std::runtime_error ("the range is too long for a MIDI file");
+		std::string s (1, (char)(v & 0x7F));
+		while (v >>= 7)
+			s.insert (s.begin (), (char)(0x80 | (v & 0x7F)));
+		return s;
+	};
+	auto tickOf = [] (double beat) { return (uint64_t)std::llround (std::max (0.0, beat) * kWritePpq); };
+	auto meta = [&] (int type, const std::string& d) { return std::string ("\xFF") + (char)type + varlen (d.size ()) + d; };
+	std::string out = "MThd" + be (6, 4) + be (1, 2) + be (f.tracks.size () + 1, 2) + be (kWritePpq, 2);
+	auto chunk = [&] (const std::string& title, std::vector<Event>& ev) {
+		std::stable_sort (ev.begin (), ev.end (), [] (const Event& a, const Event& b) { return a.first < b.first; });
+		std::string body = varlen (0) + meta (0x03, cleanText (title));
+		uint64_t at = 0;
+		for (auto& [when, bytes] : ev)
+			body += varlen (when.first - at) + bytes, at = when.first;
+		body += varlen (std::max (at, tickOf (f.end)) - at) + meta (0x2F, "");
+		out += "MTrk" + be (body.size (), 4) + body;
+	};
+	std::vector<Event> ev;
+	for (auto& s : f.signatures)
+	{
+		int power = 0;
+		while ((1 << power) < s.den)
+			++power;
+		ev.push_back ({{tickOf (s.beat), 0}, meta (0x58, std::string ({(char)s.num, (char)power, 24, 8}))});
+	}
+	for (auto& t : f.tempi)
+		ev.push_back ({{tickOf (t.beat), 1}, meta (0x51, be ((uint64_t)std::clamp (60000000.0 / t.bpm + 0.5, 1.0, 16777215.0), 3))});
+	chunk (name, ev);
+	for (auto& t : f.tracks)
+	{
+		ev.clear ();
+		for (auto& c : t.ctls)
+		{
+			std::string b;
+			switch (c.type)
+			{
+				case CtlType::PolyPressure: b = {(char)(0xA0 | c.channel), (char)(c.controller & 0x7F), (char)(c.value & 0x7F)}; break;
+				case CtlType::CC: b = {(char)(0xB0 | c.channel), (char)(c.controller & 0x7F), (char)(c.value & 0x7F)}; break;
+				case CtlType::Program: b = {(char)(0xC0 | c.channel), (char)(c.value & 0x7F)}; break;
+				case CtlType::Aftertouch: b = {(char)(0xD0 | c.channel), (char)(c.value & 0x7F)}; break;
+				case CtlType::PitchBend:
+				{
+					const int v = std::clamp (c.value, -8192, 8191) + 8192;
+					b = {(char)(0xE0 | c.channel), (char)(v & 0x7F), (char)(v >> 7)};
+					break;
+				}
+			}
+			ev.push_back ({{tickOf (c.beat), 1}, b});
+		}
+		for (auto& n : t.notes)
+		{ // within a tick: ends, then controllers, then starts
+			const uint64_t a = tickOf (n.beat), b = std::max (a + 1, tickOf (n.beat + n.length));
+			ev.push_back ({{a, 2}, {(char)(0x90 | n.channel), (char)(n.pitch & 0x7F), (char)std::clamp (n.velocity, 1, 127)}});
+			ev.push_back ({{b, 0}, {(char)(0x80 | n.channel), (char)(n.pitch & 0x7F), 64}});
+		}
+		chunk (t.name, ev);
+	}
+	if (out.size () > kMaxFileBytes)
+		throw std::runtime_error ("the MIDI file would be larger than 16 MB: export fewer tracks or a shorter range");
+	return out;
+}
+
+/** Notes that start while one of the same pitch and channel still sounds: a MIDI file cannot say which of the two an
+ *  end belongs to. */
+inline int overlaps (const Track& t)
+{
+	std::vector<const Note*> v;
+	for (auto& n : t.notes)
+		v.push_back (&n);
+	std::sort (v.begin (), v.end (), [] (auto a, auto b) { return a->beat < b->beat; });
+	std::map<int, double> until;
+	int count = 0;
+	for (auto n : v)
+	{
+		double& u = until[(n->channel << 7) | n->pitch];
+		count += n->beat < u - 0.5 / kWritePpq;
+		u = std::max (u, n->beat + n->length);
+	}
+	return count;
 }
 
 } // namespace MidiFile

@@ -66,6 +66,8 @@ constexpr Abi::Method TrackNode {"MTrackEvent::node", 75};         // () -> MLis
 // (int mode) -> new MMidiPartEvent, not inserted. 0: its own copy of the content, name, colour and part parameters;
 // 1: empty content; 2: shares the content (Cubase's shared copies)
 constexpr Abi::Method ClonePart {"MMidiPartEvent::clone", 26};
+// (int mode 0) -> new track with its events, automation, channel settings, plug-ins and sound, not inserted
+constexpr Abi::Method CloneTrack {"MTrackEvent::clone", 26};
 constexpr Abi::Method TimeFormat {"MDataNode::timeFormat", 33};    // () -> const format* (node +0x38)
 constexpr Abi::Method SetTimeFormat {"MDataNode::setTimeFormat", 35}; // (const format*): copied, references kept
 } // namespace NodeSlot

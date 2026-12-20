@@ -40,17 +40,18 @@ inline std::string join (const std::string& folder, const std::string& file)
 {
 	return folder.empty () || folder.back () == '/' ? folder + file : folder + "/" + file;
 }
-inline bool isCpr (const std::string& p)
+inline bool hasExtension (const std::string& p, const std::string& ext)
 {
-	if (p.size () < 4)
+	if (p.size () < ext.size ())
 		return false;
-	std::string e = p.substr (p.size () - 4);
+	std::string e = p.substr (p.size () - ext.size ());
 	std::transform (e.begin (), e.end (), e.begin (), [] (char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; });
-	return e == ".cpr";
+	return e == ext;
 }
+inline bool isCpr (const std::string& p) { return hasExtension (p, ".cpr"); }
 
-/** A path, or a bare file name in 'folder', as the absolute path of a .cpr file. */
-inline std::string target (const std::string& given, const std::string& folder)
+/** A path, or a bare file name in 'folder', as the absolute path of a file with this extension (added when missing). */
+inline std::string target (const std::string& given, const std::string& folder, const std::string& ext = ".cpr")
 {
 	if (given.empty ())
 		throw std::runtime_error ("'path' is empty: a file name or an absolute path");
@@ -60,15 +61,15 @@ inline std::string target (const std::string& given, const std::string& folder)
 		throw std::runtime_error ("'path' is too long");
 	for (unsigned char c : given)
 		if (c < 32 || c == 127 || c == ':')
-			throw std::runtime_error ("'path' holds a character that cannot be in a project's name (':' or a control character)");
+			throw std::runtime_error ("'path' holds a character that cannot be in a file name (':' or a control character)");
 	std::string file = fileOf (given), dir = given[0] == '/' ? folderOf (given) : folder;
 	if (("/" + dir + "/").find ("/../") != std::string::npos || ("/" + dir + "/").find ("/./") != std::string::npos)
 		throw std::runtime_error ("'path' must not contain . or .. as a folder");
 	if (dir.empty ())
 		throw std::runtime_error ("this project has no folder yet: give an absolute path");
-	if (!isCpr (file))
-		file += ".cpr";
-	if (file[0] == '.' || file == ".cpr")
+	if (!hasExtension (file, ext))
+		file += ext;
+	if (file[0] == '.')
 		throw std::runtime_error ("'path' needs a file name that does not start with a dot");
 	if (file.size () > 250)
 		throw std::runtime_error ("the file name is too long");

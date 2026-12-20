@@ -44,6 +44,7 @@ public:
 	/** start of the bar containing the position (beats) */
 	double barStartBeats (double beats) const;
 	nlohmann::json describe () const;
+	int writeTo (MidiFile::File& f, double fromBeat) const; // tempo and time signatures from there on
 
 private:
 	struct Tempo { double sec, bpm, beat; bool ramp = false; }; // ramp: from the event before to this one, linear in beats
@@ -65,6 +66,9 @@ nlohmann::json writeNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json editNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json addTrack (const nlohmann::json& args);
 nlohmann::json updateTrack (const nlohmann::json& args);
+/** A copy of an audio, MIDI or instrument track right below it: parts (or parts: false), automation, channel, plug-ins,
+ *  sound. One undo step, two without the parts. */
+nlohmann::json duplicateTrack (const nlohmann::json& args);
 nlohmann::json editTime (const nlohmann::json& args, const TimeMap& tm);
 /** Parts and audio events as a whole: move ([{id, to}]) and delete, one undo step each. */
 nlohmann::json moveEvents (const nlohmann::json& moves, const TimeMap& tm);
@@ -92,6 +96,10 @@ nlohmann::json setTimeSignature (const nlohmann::json& args, const TimeMap& tm);
  *  whether it can work. Undo steps: new tracks, parts, content. */
 nlohmann::json importMidi (const std::vector<MidiFile::Track>& tracks, const nlohmann::json& target, const std::string& targetType,
                            double startBeat, const TimeMap& tm, bool check);
+/** Notes and controllers of MIDI and instrument tracks (null: all that have some) as they play, from 'from' to 'to'
+ *  (positions; null: bar 1, the end), with tempo and time signatures. 'report' gets what is in it and what is not. */
+MidiFile::File exportMidi (const nlohmann::json& tracks, const nlohmann::json& from, const nlohmann::json& to, bool controllers,
+                           const TimeMap& tm, nlohmann::json& report);
 /** The project's file: path (null: never saved), folder (the project folder), modified, other_version (the file was
  *  written by another Cubase version, so Cubase's own save asks first), dialog_open. Reads only. */
 nlohmann::json projectFile ();

@@ -8446,6 +8446,61 @@ static json saveProjectTool (const json& a)
 }
 
 //------------------------------------------------------------------------
+// export_midi
+//------------------------------------------------------------------------
+static json exportMidi (const json& a)
+{
+	const json project = P::projectFile ();
+	const std::string path = SavePlan::target (a.value ("path", std::string ()), project.value ("folder", ""), ".mid");
+	const std::string dir = SavePlan::folderOf (path);
+	struct stat st {};
+	if (std::string why = outputFolderRefusal (dir, "path"); !why.empty ())
+		throw std::runtime_error (why);
+	if (stat (dir.c_str (), &st) != 0 || !S_ISDIR (st.st_mode))
+		throw std::runtime_error ("there is no folder " + dir);
+	if (lstat (path.c_str (), &st) == 0)
+		throw std::runtime_error (path + " exists already, and export_midi never replaces a file: give another name");
+	if (a.contains ("tracks") && a["tracks"].empty ())
+		throw std::runtime_error ("'tracks' is empty: leave it out for all tracks with MIDI parts");
+	json out;
+	const auto file = P::exportMidi (a.value ("tracks", json ()), a.value ("from", json ()), a.value ("to", json ()), a.value ("controllers", true), timeMap (), out);
+	out = checked (out); // a refusal comes back as its answer: nothing is written then
+	std::string title = project["path"].is_string () ? SavePlan::fileOf (project["path"].get<std::string> ()) : "";
+	if (SavePlan::isCpr (title))
+		title.resize (title.size () - 4);
+	const std::string data = MidiFile::write (file, title);
+	out["path"] = path;
+	out["bytes"] = data.size ();
+	if (flagArg (a, "dry_run"))
+	{
+		out["dry_run"] = true;
+		return out;
+	}
+	const int fd = open (path.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); // never an existing file
+	if (fd < 0)
+		throw std::runtime_error ("cannot write " + path + ": " + strerror (errno));
+	size_t done = 0;
+	int failed = 0;
+	while (done < data.size () && !failed)
+	{
+		const ssize_t n = ::write (fd, data.data () + done, data.size () - done);
+		if (n > 0)
+			done += (size_t)n;
+		else if (n == 0 || errno != EINTR)
+			failed = n == 0 ? EIO : errno;
+	}
+	if (close (fd) != 0 && !failed)
+		failed = errno;
+	if (failed)
+	{
+		unlink (path.c_str ()); // the incomplete file made above
+		throw std::runtime_error ("cannot write " + path + ": " + strerror (failed));
+	}
+	out["written"] = true;
+	return out;
+}
+
+//------------------------------------------------------------------------
 // import_midi
 //------------------------------------------------------------------------
 static MidiFile::File readMidiFile (const std::string& path)
@@ -9331,6 +9386,20 @@ static std::vector<Tool> makeTools ()
 	              {false, false, false},
 	              [] (const json& a) { return checked (P::addTrack (a)); }});
 
+	t.push_back ({"duplicate_track",
+	              "Duplicate a track",
+	              "Copy an audio, MIDI or instrument track right below it, with everything: parts, automation, volume, pan, "
+	              "EQ, strip, inserts, sends and routing, and an instrument track's own instrument with its sound. For "
+	              "layering (then give the copy another sound) or trying something on a copy (mute the original). parts: "
+	              "false copies only the track and its sound. Both tracks sound together: the same content twice is louder. "
+	              "One undo step (two with parts: false).",
+	              obj ({{"track", kTrack},
+	                    {"name", str ("Name of the copy (default: the track's name with \" (D)\")")},
+	                    {"parts", boolean ("Copy its parts and events too (default true)")}},
+	                   {"track"}),
+	              {false, false, false},
+	              [] (const json& a) { return checked (P::duplicateTrack (a)); }});
+
 	t.push_back ({"update_track",
 	              "Rename, move, delete a track or switch its Track Version",
 	              "Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any "
@@ -10034,6 +10103,23 @@ t.push_back ({"list_presets",
 	                   {"path"}),
 	              {false, false, false},
 	              [] (const json& a) { return importMidi (a); }});
+
+	t.push_back ({"export_midi",
+	              "Export a MIDI file",
+	              "Write the notes, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a "
+	              "Standard MIDI File (.mid, format 1): one track each with its name, plus the project's tempo and time "
+	              "signatures. For another program, a notation editor or a musician. Muted parts and notes are left out; track "
+	              "mutes, sounds and the mixer do not matter. from / to: only this passage, which then starts the file. Never "
+	              "replaces a file. dry_run: what would be written. The project is not changed.",
+	              obj ({{"path", str ("File name (it goes into the project folder) or absolute path; .mid is added when missing")},
+	                    {"tracks", {{"type", "array"}, {"items", {{"type", {"string", "integer"}}}}, {"description", "Only these tracks: ids, names or indexes (default: all with MIDI parts)"}}},
+	                    {"from", kPos},
+	                    {"to", kPos},
+	                    {"controllers", boolean ("false: only the notes (default true)")},
+	                    {"dry_run", boolean ("Only say what would be written where")}},
+	                   {"path"}),
+	              {false, false, false},
+	              [] (const json& a) { return exportMidi (a); }});
 
 	t.push_back ({"save_project",
 	              "Save the project or a copy",
@@ -11124,7 +11210,7 @@ struct Feature
 static const std::vector<Feature>& features ()
 {
 	static const std::vector<Feature> f = {
-	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger"},
+	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger", "export_midi"},
 	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch"},
 	     [] { P::overview (timeMap ()); }},
 	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations", "import_midi"},
@@ -11145,7 +11231,7 @@ static const std::vector<Feature>& features ()
 	      "USlotVisuals::display", "USlotVisuals::text", "USlotVisuals::kind", "USlotVisuals::description", "USlotVisuals::group",
 	      "CmArray::count", "CmArray::items", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove"},
 	     [] { P::expressionMaps (); }},
-	    {"tracks", "Add, rename, move and delete tracks", {"add_track", "update_track"},
+	    {"tracks", "Add, duplicate, rename, move and delete tracks", {"add_track", "duplicate_track", "update_track"},
 	     {"MMacroCommand::MMacroCommand", "MMacroCommand::size", "FolderGroup::Services::createTrack", "CommandManager::registerExecuted",
 	      "projectOf(MTrackEvent)", "ResourceString::get", "AddTrack FX Channel drop", "AddTrack undo name", "GAction::GAction", "GAction::setInt",
 	      "GAction::interpret", "GAction::size", "IProject4::createTrack"},
@@ -12464,7 +12550,7 @@ static bool changesProject (const Tool& t, const json& a)
 	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
 	                                         "measure_render_variation", "watch_sound", "audition_takes",
 	                                         "compare_structure", "export_delivery", "render_contexts", "check_delivery", "review_passage",
-	                                         "capture_mix_setup", "review_mix",
+	                                         "capture_mix_setup", "review_mix", "export_midi",
 	                                             "begin_changes", "end_changes", "debug_event"};
 	if (t.hints.readOnly || t.debug || no.count (t.name))
 		return false;
@@ -14295,7 +14381,7 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 	if (mode == Access::Observe && !reads)
 		return "Refused by " + who + ": " + t.name + " changes the project; this client may only read and listen." + fix;
 	// files written where the client says (not cubase-mcp's own caches): the user's files, so not for observe
-	bool writesFiles = (t.name == "export_delivery" && flagArg (a, "confirm")) ||
+	bool writesFiles = (t.name == "export_delivery" && flagArg (a, "confirm")) || (t.name == "export_midi" && !flagArg (a, "dry_run")) ||
 	                   (t.name == "check_delivery" && a.is_object () && a.contains ("preview_folder") && a.contains ("encode"));
 	if (mode == Access::Observe && writesFiles)
 		return "Refused by " + who + ": " + t.name + " writes files into a folder of yours; this client may only read and listen." + fix;

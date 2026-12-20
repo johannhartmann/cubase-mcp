@@ -51,6 +51,7 @@ METHODS = [
     ("IProject4::createTrack", "N9Steinberg9IProject4E", 17),
     ("MMidiPartEvent::node", "N9Steinberg14MMidiPartEventE", 75),
     ("MTrackEvent::node", "N9Steinberg11MTrackEventE", 75),
+    ("MTrackEvent::clone", "N9Steinberg11MTrackEventE", 26),
     ("MDataNode::timeFormat", "N9Steinberg9MDataNodeE", 33),
     ("MDataNode::setTimeFormat", "N9Steinberg9MDataNodeE", 35),
     ("IProject4::tempoTrack", "N9Steinberg9IProject4E", 13),
@@ -164,6 +165,9 @@ FUNCTIONS = [
     # PProjectEdit::remove builds for a track event, with the context's track list. An automation lane's list is
     # its track's MAutomationNode (an MTrackList), which no edit context hands out.
     ("MTrackList::removeCommand", 0x100912a88),
+    # (MEvent* track, MTrackList* list, int index or -1 for the end, 0, 0) -> new MMacroCommand that inserts it there:
+    # what PProjectEdit::insert builds for a track event, with -1
+    ("MTrackList::insertCommand", 0x100912514),
     ("projectOf(MTrackEvent)", 0x1008a7f14),
     ("ResourceString::get", 0x103212ebc),
     # MixConsole: a plug-in dropped on empty space becomes an FX channel. Builds the GAction "AddTrack" /

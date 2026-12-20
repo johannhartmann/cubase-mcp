@@ -2139,6 +2139,37 @@ static void midiFile ()
 		check ("midi file: overlapping notes of one pitch", f.tracks[0].notes.size () == 3 && near (f.tracks[0].notes[0].length, 1) && near (f.tracks[0].notes[1].length, 1));
 		check ("midi file: no note of length 0", near (f.tracks[0].notes[2].length, 1.0 / 96));
 	}
+	{ // what export_midi writes reads back as it was
+		MidiFile::File f;
+		f.tempi = {{0, 100}, {4, 133.7}};
+		f.signatures = {{0, 3, 4}, {3, 7, 8}};
+		MidiFile::Track t;
+		t.name = "B\xC3\xA4ss\n";
+		t.notes = {{1, 1, 60, 100, 2}, {0, 1, 60, 1, 2}, {0, 200, 127, 127, 15}, {2, 0, 0, 200, 0}};
+		t.ctls = {{0, MidiFile::CtlType::CC, 0, 5, 2}, {0, MidiFile::CtlType::Program, 0, 33, 2}, {0.5, MidiFile::CtlType::PitchBend, 0, -8192, 2},
+		          {0.5, MidiFile::CtlType::PitchBend, 0, 8191, 2}, {1, MidiFile::CtlType::Aftertouch, 0, 9, 2}, {1, MidiFile::CtlType::PolyPressure, 60, 8, 2}};
+		MidiFile::Track empty;
+		f.tracks = {t, empty};
+		f.end = 8;
+		const std::string bytes = MidiFile::write (f, "Song");
+		auto r = readSmf (bytes);
+		check ("midi write: format 1, 480 ppq, conductor and one chunk per track", r.format == 1 && r.ppq == 480 && (unsigned char)bytes[11] == 3 && r.tracks.size () == 1 && r.tracks[0].name == "B\xC3\xA4ss");
+		check ("midi write: tempo and time signatures", r.tempi.size () == 2 && std::fabs (r.tempi[0].bpm - 100) < 1e-3 && std::fabs (r.tempi[1].bpm - 133.7) < 1e-3 && near (r.tempi[1].beat, 4) &&
+		       r.signatures.size () == 2 && r.signatures[1].num == 7 && r.signatures[1].den == 8 && near (r.signatures[1].beat, 3));
+		auto& n = r.tracks[0].notes;
+		auto has = [&] (double beat, double len, int pitch, int vel, int ch) {
+			return std::any_of (n.begin (), n.end (), [&] (auto& x) { return near (x.beat, beat) && near (x.length, len) && x.pitch == pitch && x.velocity == vel && x.channel == ch && !x.unended; });
+		};
+		check ("midi write: notes, repeated without a gap, long, shortest", n.size () == 4 && has (0, 1, 60, 1, 2) && has (1, 1, 60, 100, 2) && has (0, 200, 127, 127, 15) && has (2, 1.0 / 480, 0, 127, 0));
+		auto& c = r.tracks[0].ctls;
+		check ("midi write: controllers in their order", c.size () == 6 && c[0].type == MidiFile::CtlType::CC && c[1].type == MidiFile::CtlType::Program && c[1].value == 33 && c[2].value == -8192 &&
+		       c[3].value == 8191 && c[4].type == MidiFile::CtlType::Aftertouch && c[4].value == 9 && c[5].controller == 60 && c[5].value == 8);
+		check ("midi write: overlapping notes of one pitch are counted", MidiFile::overlaps (t) == 0 && [&] { t.notes[1].length = 1.5; return MidiFile::overlaps (t); }() == 1);
+		f.end = 1e9;
+		bool tooLong = false;
+		try { MidiFile::write (f, ""); } catch (const std::runtime_error&) { tooLong = true; }
+		check ("midi write: a range no MIDI file can hold is refused", tooLong);
+	}
 	check ("midi file: SMPTE time is refused", refusedSmf (smf (1, 0xE728, {bass})).find ("SMPTE") != std::string::npos);
 	check ("midi file: format 2 is refused", refusedSmf (smf (2, 96, {bass})).find ("format 2") != std::string::npos);
 	check ("midi file: another file is refused", refusedSmf ("RIFF....WAVEfmt ....").find ("not a Standard MIDI File") != std::string::npos);
