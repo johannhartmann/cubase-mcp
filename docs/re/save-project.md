@@ -38,3 +38,18 @@ bit 1 of the global flags 0x104b4bb74 set. The project keeps its path. If it had
 ## Not used
 - The command File / Save (`run_command`): it acts on the window in front and can open the file dialog.
 - `ServiceAction` / `SaveDocument` (application slot 47): its base implementation is the only one and was not needed.
+
+## Windows x64
+
+Cubase Pro 16.0.10.208 uses the same save sequence. The Windows profile in
+`source/windows_host.cpp` checks the executable and the concrete virtual methods.
+The command handler at RVA `0x36d2b80` reads the active document at slot 56,
+sets its path at slot 27 and saves at application slot 57. The modal check uses
+desktop slot 117. The backup routine at RVA `0x1d39da0` checks the modified state
+and brackets the same save call with bit 1 of the save flags. The version check
+in the writer at RVA `0x1d580d0` uses the document's version at offset `0x100`.
+The active document's project at `0x108` must match the track owner.
+
+The host allocates the reference-counted path. The file name and folder are
+UTF-16 strings. The shared save routine checks the reconstructed native path
+before changing the document and verifies the written container after saving.

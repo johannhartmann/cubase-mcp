@@ -15,7 +15,8 @@ This works without an insert on Windows x64 with Cubase Pro 16.0.10.208.
 Cubase 15 support is experimental.
 The [compatibility matrix](docs/compatibility.md#cubase-15-and-16) separates live results from
 development targets. The [Windows x64 setup and live tests](docs/windows.md) cover the shared HTTP
-and stdio server, MIDI editing, mixer, automation, plug-in parameters and WAV rendering.
+and stdio server, MIDI editing and file exchange, track duplication, project saves,
+mixer, automation, plug-in parameters and WAV rendering.
 Windows support is partial. The following installation instructions are for macOS.
 
 ## Quick start

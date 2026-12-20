@@ -112,6 +112,27 @@ $env:PYTHONUTF8='1'
 python -u tests/live_test.py http://127.0.0.1:7720/mcp
 ```
 
+### MIDI files and project saves
+
+Use an absolute drive path such as `C:\Sessions\Demo\Lead.mid` for `import_midi`.
+`export_midi` and `save_project` also accept a file name in the current project folder.
+Forward slashes and backslashes work. UNC and device paths are unsupported.
+MIDI export creates a new file exclusively. A first project save needs a name.
+Subsequent saves without a name update the active project. Use `copy: true` to
+write a sibling copy while retaining the active file and its unsaved changes.
+Check the proposed path with `dry_run: true` before writing.
+
+To repeat the focused tests, create a new empty project in a **fresh subfolder**
+of `cubase-mcp-scratch`. Run the save test last. It writes and removes three CPR
+files and leaves Cubase pointing at the removed test file. Close the test project
+without saving it again.
+
+```powershell
+$env:PYTHONUTF8='1'
+python -u tests/live_test.py '--only=midi,midi_file,export_midi,duplicate_track,arrangement'
+python -u tests/live_test.py '--only=save_project'
+```
+
 ### Optional instrument tests
 
 The test target is excluded from the release package. To exercise instrument tracks
@@ -186,12 +207,16 @@ reported `connected=true`, `cubase.entry="project"`, `project.count=1` and `proj
 All four interface checks succeeded, including `IProjectPluginHost`, `IHostClasses`,
 `IProjectInformation` and `IProjectObject2`. Automatic selection and `--cubase 16` reached
 the same process. With only 16 running, `--cubase 15` reported a disconnected host.
-The shared HTTP and stdio transports exposed 92 tools. Live tests covered MIDI track and
+The shared HTTP and stdio transports exposed 96 tools. Live tests covered MIDI track and
 part creation, note edits, controllers, markers, undo, tempo, locators, transport position,
 timing and harmony analysis, WAV import, export, preview and analysis. Lowering a channel
 by 6 dB changed the rendered peak from -27.3 to -33.3 dBFS. Restoring it restored the peak.
 Additional checks covered the strip, sends, volume automation, StudioEQ discovery and loading,
 and the named OutputL parameter. The extension remained available after restarting Cubase.
+The MIDI file tests checked round trips with notes and controllers, tempo changes,
+undo, copying and moving parts across tracks and duplicating audio, instrument and
+MIDI tracks. Save tests verified first save, saving changes in place and copying
+both clean and modified projects.
 
 This is partial coverage of a private interface. The Windows adapter checks the executable
 version, PE timestamp and image size before using the x64 method table. It has no arm64

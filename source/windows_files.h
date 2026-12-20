@@ -28,6 +28,63 @@ inline bool winFileStat (const std::string& path, WinFileStat& st)
 #undef interface
 #undef small
 #include <vector>
+
+namespace WinFiles {
+struct Handle
+{
+	HANDLE value;
+	explicit Handle (HANDLE h) : value (h) {}
+	Handle (const Handle&) = delete;
+	Handle& operator= (const Handle&) = delete;
+	~Handle () { if (value != INVALID_HANDLE_VALUE) CloseHandle (value); }
+	explicit operator bool () const { return value != INVALID_HANDLE_VALUE; }
+};
+
+inline bool missing (DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+inline bool writable (const std::string& path, bool directory)
+{
+	auto p = std::filesystem::u8path (path);
+	Handle h (CreateFileW (p.c_str (), directory ? FILE_ADD_FILE : FILE_WRITE_DATA,
+	                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+	                       directory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+	if (!h) return !directory && missing (GetLastError ());
+	BY_HANDLE_FILE_INFORMATION info {};
+	return directory || (GetFileInformationByHandle (h.value, &info) &&
+	                     !(info.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)));
+}
+
+inline HANDLE openRead (const std::filesystem::path& path)
+{
+	// Open directories too, so the caller can distinguish "not a file" from a missing path.
+	return CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+	                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+}
+
+inline bool regular (HANDLE h, BY_HANDLE_FILE_INFORMATION& info)
+{
+	return GetFileType (h) == FILE_TYPE_DISK && GetFileInformationByHandle (h, &info) &&
+	       !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+
+inline uint64_t combine (DWORD high, DWORD low) { return (uint64_t (high) << 32) | low; }
+
+inline void writeNew (const std::string& path, const std::string& data)
+{
+	Handle h (CreateFileW (std::filesystem::u8path (path).c_str (), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+	if (!h) throw std::runtime_error ("cannot create " + path + " (Windows error " + std::to_string (GetLastError ()) + ")");
+	DWORD n = 0;
+	if (data.size () > MAXDWORD || !WriteFile (h.value, data.data (), DWORD (data.size ()), &n, nullptr) ||
+	    n != data.size () || !FlushFileBuffers (h.value))
+	{
+		// Delete only the file created by this handle, even if a parent folder was renamed.
+		FILE_DISPOSITION_INFO remove {TRUE};
+		SetFileInformationByHandle (h.value, FileDispositionInfo, &remove, sizeof remove);
+		throw std::runtime_error ("cannot write " + path);
+	}
+}
+} // namespace WinFiles
+
 inline std::vector<std::filesystem::path> windowsPluginRoots ()
 {
 	using std::filesystem::path;

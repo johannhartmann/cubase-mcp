@@ -2201,14 +2201,41 @@ static void midiFile ()
 static void savePlan ()
 {
 	using namespace SavePlan;
+#ifdef _WIN32
+	check ("save: native path", target ("Piano", "C:\\m\\Song") == "C:\\m\\Song\\Piano.cpr");
+	check ("save: Windows drive root", target ("D:/Song", "") == "D:\\Song.cpr");
+	check ("save: absolute MIDI path", target ("C:/Musik/Grüße.MID", "", ".mid") == "C:\\Musik\\Grüße.MID");
+	for (std::string bad : {"C:rel", "/rel", "d/rel", "D:\\..\\Song", "D:/./Song", "CON", "nul.mid", "COM1.ext", "file:stream", "\\\\host\\x", "x?", "D:\\x.\\a"})
+	{
+		bool rejected = false;
+		try { target (bad, "C:\\m\\Song"); }
+		catch (const std::runtime_error&) { rejected = true; }
+		check ("save: invalid Windows path", rejected);
+	}
+#endif
+	// Use the same save policy examples on both platforms. The fixture disk
+	// spells its absolute paths with a leading slash and no drive.
+	auto native = [] (std::string p) {
+#ifdef _WIN32
+		if (!p.empty () && p.front () == '/') p = "C:" + p;
+#endif
+		return nativePath (p);
+	};
+	auto fixture = [] (std::string p) {
+#ifdef _WIN32
+		if (p.rfind ("C:\\", 0) == 0) p.erase (0, 2);
+		std::replace (p.begin (), p.end (), '\\', '/');
+#endif
+		return p;
+	};
 	std::set<std::string> disk;
-	auto exists = [&] (const std::string& p) { return disk.count (p) > 0; };
+	auto exists = [&] (const std::string& p) { return disk.count (fixture (p)) > 0; };
 	auto got = [&] (const State& s, const char* path, bool copy) -> std::string {
-		std::string p = path ? path : "";
+		std::string p = path ? native (path) : "";
 		try
 		{
-			auto r = plan (s, path ? &p : nullptr, copy, exists);
-			return std::string (r.kind == Kind::InPlace ? "save " : r.kind == Kind::First ? "first " : "copy ") + r.path;
+			auto r = plan ({native (s.path), native (s.folder), s.otherVersion}, path ? &p : nullptr, copy, exists);
+			return std::string (r.kind == Kind::InPlace ? "save " : r.kind == Kind::First ? "first " : "copy ") + fixture (r.path);
 		}
 		catch (const std::runtime_error& e)
 		{

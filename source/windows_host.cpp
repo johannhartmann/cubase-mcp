@@ -63,6 +63,12 @@ static const std::map<std::string, uint32_t> functions {
 	{"operator new", 0x3ba2fd4},
 	{"ProjectEdit::addCommand", 0x2727bd0},
 	{"MTrackList::removeCommand", 0x277bef0},
+	{"MTrackList::insertCommand", 0x277be20},
+	{"MProject::folder", 0x275e3f0},
+	{"PArrangement::isModified", 0x1cfa740},
+	{"PAppVersion::programName", 0x3639910},
+	{"PAppVersion::programVersion", 0x3639a90},
+	{"PAppVersion::isSame", 0x1cfa180},
 	{"MAudioEvent::setVolume", 0x16722d0},
 	{"MAudioEvent::pitchFactor", 0x166e2c0},
 	{"MAudioEvent::stretchFactor", 0x166e720},
@@ -122,6 +128,8 @@ static const std::map<std::string, uint32_t> functions {
 	{"MediaApplier::apply", 0x2029f50},
 };
 static const std::map<std::string, uint32_t> resources {
+	{"GApplication::instance", 0x5980b60}, {"UDesktop::instance", 0x59811b0},
+	{"SaveMode::flags", 0x58cf500},
 	{"AddTrack undo name", 0x58cf660},
 	{"Switch to Version undo name", 0x58ebc98},
 };
@@ -135,6 +143,8 @@ static const std::map<std::string, size_t> fields {
 	{"MMacroCommand::size", 0x58}, {"TrackVersions::activateSize", 0x38},
 	{"GAction::size", 0xc0},
 	{"FNPath::size", 0xe8}, {"VstPresetMedium::size", 0x48}, {"VSTChannel::inserts", 0x1620},
+	{"FNPath::name", 0x20}, {"FNPath::folder", 0xd0}, {"GDocument::path", 0x30},
+	{"PArrangement::project", 0x108}, {"PArrangement::fileVersion", 0x100},
 	{"MPlayRangeTrackEvent::chains", 0x1b0}, {"MPlayRangeTrackEvent::activeChain", 0x1d8},
 	{"MPlayRangeListItem::event", 0x10}, {"MPlayRangeListItem::repeats", 0x18},
 	{"MPlayRangeListItem::fraction", 0x20}, {"MPlayOrderChangeActiveListCommand::size", 0x38},
@@ -232,6 +242,20 @@ static int nodeSlot (const void* obj, std::string_view id)
 	return memcmp (pattern, bytes, 5) == 0 ? n : -1;
 }
 
+// Concrete methods can move independently of their macOS slots. Only accept
+// the implementations checked on this build, including the track subclasses.
+struct CheckedSlot { int slot; std::vector<uint32_t> targets; };
+static const std::map<std::string, CheckedSlot> checkedSlots {
+	{"GApplication::activeDocument", {56, {0x1d3a8d0}}},
+	{"GApplication::saveDocument", {57, {0x1d58000}}},
+	{"PArrangement::setPath", {27, {0x1cff510}}},
+	{"UDesktop::isModal", {117, {0x3642200}}},
+	{"MMidiPartEvent::clone", {25, {0x2256230}}},
+	{"MTrackEvent::clone", {25, {0x226bd80, 0x174b9e0, 0x1ae7920}}},
+	{"MAudioEvent::clone", {25, {0x166fe80}}},
+	{"CmLinkedList::at", {33, {0x3a8f6f0}}},
+};
+
 int slotOf (const void* obj, const Method& m)
 {
 	if (!supported ()) missing (m.id);
@@ -243,12 +267,13 @@ int slotOf (const void* obj, const Method& m)
 		    (m.id[0] == 'V' && className (obj) != "Steinberg::VSTVolumeValue")) missing (m.id);
 		slot = it->second;
 	}
-	if (std::string_view (m.id) == "CmLinkedList::at" &&
-	    entry (obj, 33) == (char*)GetModuleHandleW (nullptr) + 0x3a8f6f0) slot = 33;
-	// MAudioEvent's mode-aware virtual copy uses its copy constructor
-	// for mode 0. The adjacent slot 26 sets a time value on this build.
-	if (std::string_view (m.id) == "MAudioEvent::clone" &&
-	    entry (obj, 25) == (char*)GetModuleHandleW (nullptr) + 0x166fe80) slot = 25;
+	if (auto it = checkedSlots.find (m.id); it != checkedSlots.end ())
+	{
+		const auto& method = it->second;
+		auto actual = entry (obj, method.slot);
+		for (auto rva : method.targets)
+			if (actual == (char*)GetModuleHandleW (nullptr) + rva) slot = method.slot;
+	}
 	if (slot < 0 || !entry (obj, slot)) missing (m.id);
 	std::lock_guard<std::mutex> lock (mutex);
 	resolved[m.id] = "windows_profile";
@@ -314,7 +339,7 @@ json probe (const std::vector<std::string>& ids)
 		             supported () && (isInterface (id) || bindingSlots.count (id) ||
 		                               secondary.count (id) || id == "VSTVolumeValue::dbToPosition" ||
 		                               id == "VSTVolumeValue::positionToDb" || fields.count (id) ||
-		                               functions.count (id) || resources.count (id) || id == "CmLinkedList::at" ||
+		                               functions.count (id) || resources.count (id) || checkedSlots.count (id) ||
 		                               id == "MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand" ||
 		                               id == "PTrackController::chordTrackSettings") ? "not_used_yet" : "missing";
 	return result;

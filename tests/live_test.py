@@ -1974,10 +1974,10 @@ def main():
 
         changes = tool("list_changes", {"limit": 1}).get("total")
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "out.mid")
+            path = os.path.join(d, "MIDI Grüße.mid")
             r = tool("export_midi", {"path": path, "tracks": [X], "dry_run": True})
             report(not os.path.exists(path) and r["tracks"][0]["notes"] == 3 and r["tracks"][0]["range"] == ["C3", "G3"], "export_midi dry_run writes nothing", json.dumps(r)[:250])
-            r = tool("export_midi", {"path": os.path.join(d, "out"), "tracks": [X]})
+            r = tool("export_midi", {"path": os.path.splitext(path)[0], "tracks": [X]})
             report(r["path"] == path and os.path.getsize(path) == r["bytes"] and open(path, "rb").read(4) == b"MThd", "export_midi writes the file", json.dumps(r)[:250])
             first = open(path, "rb").read()
             err, text = tool_error("export_midi", {"path": path, "tracks": [X]})
@@ -2087,6 +2087,17 @@ def main():
         report(inside == [T, r["name"]], "duplicate_track: in a folder", str(inside))
         tool("undo", {"steps": r["undo_steps"]})
         tool("update_track", {"track": T, "folder": None})
+        # MIDI tracks have a different clone implementation from instrument tracks.
+        midi = PREFIX + "DupMidi"
+        tool("add_track", {"type": "midi", "name": midi})
+        created.append(midi)
+        tool("write_notes", {"track": midi, "start": 3, "notes": [{"pitch": 62, "start": 0, "length": 1, "velocity": 84}]})
+        r = tool("duplicate_track", {"track": midi})
+        created.append(r["name"])
+        notes = [n for p in tool("get_notes", {"track": r["name"]})["parts"] for n in p["notes"]]
+        report([(n["pitch"], n["velocity"]) for n in notes] == [(62, 84)], "duplicate_track: MIDI track with notes")
+        tool("undo", {"steps": r["undo_steps"]})
+        created.remove(r["name"])
         # an audio track; folders and effect channels are refused
         events = len(next(t for t in tool("project_overview")["tracks"] if t["name"] == A).get("parts", []))
         r = tool("duplicate_track", {"track": A})
@@ -2187,7 +2198,7 @@ def main():
         """writes three files into the scratch project's folder and removes exactly those"""
         s0 = tool("save_project", {"dry_run": True})
         folder = s0.get("project_folder", "")
-        if not report(s0["file"] is None and "cubase-mcp-scratch" in os.path.realpath(folder).split("/")[-2:],
+        if not report(s0["file"] is None and "cubase-mcp-scratch" in os.path.realpath(folder).split(os.sep)[-2:],
                       "save_project: a scratch project that was never saved", json.dumps(s0)[:200]):
             return
         report(s0["modified"] is True and "never saved" in s0["cannot"], "save_project dry_run: unsaved, needs a name", s0.get("cannot", ""))
@@ -2212,6 +2223,15 @@ def main():
             r = tool("save_project")
             report(r["saved"] is False, "save_project: nothing to save", r.get("why", ""))
             first = digest(mine[0])
+            if os.name == "nt":
+                import stat
+                os.chmod(mine[0], stat.S_IREAD)
+                try:
+                    check = tool("save_project", {"dry_run": True})
+                    report("write-protected" in check.get("cannot", "") and digest(mine[0]) == first,
+                           "save_project: read-only project is refused before a save", str(check)[:200])
+                finally:
+                    os.chmod(mine[0], stat.S_IWRITE)
             T = tool("add_track", {"type": "midi", "name": PREFIX + "Saved"})
             report(tool("save_project", {"dry_run": True})["modified"] is True, "save_project dry_run: an edit makes unsaved changes")
             r = tool("save_project", {"copy": True})

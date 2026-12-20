@@ -8519,18 +8519,40 @@ static json editionLimitsJson ();
  *  RIF2 (64 bit) container of type NUND. */
 static json projectFileOnDisk (const std::string& path)
 {
-	struct stat st {};
-	if (lstat (path.c_str (), &st) != 0)
-		return nullptr;
+	if (path.empty ()) return nullptr;
 	char head[16] = {};
-	bool container = false;
+	bool complete = false;
+#ifdef _WIN32
+	auto p = std::filesystem::u8path (path);
+	WinFiles::Handle h (WinFiles::openRead (p));
+	if (!h && WinFiles::missing (GetLastError ())) return nullptr;
+	BY_HANDLE_FILE_INFORMATION info {};
+	if (!h || !WinFiles::regular (h.value, info)) return {{"project", false}};
+	DWORD count = 0;
+	complete = ReadFile (h.value, head, sizeof head, &count, nullptr) && count == sizeof head;
+	auto time = info.ftLastWriteTime;
+	uint64_t ns = (WinFiles::combine (time.dwHighDateTime, time.dwLowDateTime) - 116444736000000000ULL) * 100;
+	uint64_t inode = WinFiles::combine (info.nFileIndexHigh, info.nFileIndexLow);
+	uint64_t bytes = WinFiles::combine (info.nFileSizeHigh, info.nFileSizeLow);
+#else
+	struct stat st {};
+	if (lstat (path.c_str (), &st) != 0) return nullptr;
 	if (int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC); fd >= 0)
 	{
-		container = read (fd, head, 16) == 16 && !memcmp (head, "RIF", 3) && (!memcmp (head + 8, "NUND", 4) || !memcmp (head + 12, "NUND", 4));
+		complete = S_ISREG (st.st_mode) && read (fd, head, sizeof head) == sizeof head;
 		close (fd);
 	}
-	return {{"bytes", (int64_t)st.st_size}, {"mtime_ns", (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec},
-	        {"inode", (uint64_t)st.st_ino}, {"project", container && S_ISREG (st.st_mode)}};
+	int64_t ns = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
+	uint64_t inode = st.st_ino, bytes = st.st_size;
+#endif
+	bool container = complete && !memcmp (head, "RIF", 3) && (!memcmp (head + 8, "NUND", 4) || !memcmp (head + 12, "NUND", 4));
+	return {{"bytes", bytes}, {"mtime_ns", ns}, {"inode", inode}, {"project", container}};
+}
+
+// A dangling link also occupies the destination. Fail closed on access errors.
+static bool destinationExists (const std::string& path)
+{
+	return std::filesystem::symlink_status (std::filesystem::u8path (path)).type () != std::filesystem::file_type::not_found;
 }
 
 static json saveProjectTool (const json& a)
@@ -8549,16 +8571,25 @@ static json saveProjectTool (const json& a)
 	try
 	{
 		std::string given = a.value ("path", std::string ());
-		plan = SavePlan::plan (state, a.contains ("path") ? &given : nullptr, copy, [] (const std::string& p) { return !projectFileOnDisk (p).is_null (); });
+		plan = SavePlan::plan (state, a.contains ("path") ? &given : nullptr, copy, destinationExists);
+#ifdef _WIN32
+		SavePlan::validateWindowsPath (plan.path);
+#endif
 		const std::string dir = SavePlan::folderOf (plan.path);
-		struct stat st {};
-		if (std::string why = outputFolderRefusal (dir, "path"); !why.empty ())
+		auto folder = std::filesystem::u8path (dir);
+		if (std::string why = outputFolderRefusal (folder, "path"); !why.empty ())
 			refusal = why;
-		else if (stat (dir.c_str (), &st) != 0 || !S_ISDIR (st.st_mode))
+		else if (!std::filesystem::is_directory (folder))
 			refusal = "there is no folder " + dir;
+#ifdef _WIN32
+		else if (!WinFiles::writable (dir, true))
+			refusal = "cannot write into " + dir;
+		else if (plan.kind == SavePlan::Kind::InPlace && !WinFiles::writable (plan.path, false))
+#else
 		else if (access (dir.c_str (), W_OK) != 0)
 			refusal = "cannot write into " + dir;
 		else if (plan.kind == SavePlan::Kind::InPlace && access (plan.path.c_str (), F_OK) == 0 && access (plan.path.c_str (), W_OK) != 0)
+#endif
 			refusal = "the project file is write-protected: " + plan.path;
 		else
 		{
@@ -8566,7 +8597,7 @@ static json saveProjectTool (const json& a)
 			const json old = projectFileOnDisk (state.path);
 			const uint64_t need = 2 * (uint64_t)(old.is_null () ? 0 : old.value ("bytes", (int64_t)0)) + (64u << 20);
 			std::error_code ec;
-			auto space = std::filesystem::space (dir, ec);
+			auto space = std::filesystem::space (folder, ec);
 			if (!ec && space.available < need)
 				refusal = "not enough free space in " + dir + " to save safely (" + std::to_string (need >> 20) + " MB needed)";
 		}
@@ -8621,12 +8652,12 @@ static json exportMidi (const json& a)
 	const json project = P::projectFile ();
 	const std::string path = SavePlan::target (a.value ("path", std::string ()), project.value ("folder", ""), ".mid");
 	const std::string dir = SavePlan::folderOf (path);
-	struct stat st {};
-	if (std::string why = outputFolderRefusal (dir, "path"); !why.empty ())
+	auto folder = std::filesystem::u8path (dir);
+	if (std::string why = outputFolderRefusal (folder, "path"); !why.empty ())
 		throw std::runtime_error (why);
-	if (stat (dir.c_str (), &st) != 0 || !S_ISDIR (st.st_mode))
+	if (!std::filesystem::is_directory (folder))
 		throw std::runtime_error ("there is no folder " + dir);
-	if (lstat (path.c_str (), &st) == 0)
+	if (destinationExists (path))
 		throw std::runtime_error (path + " exists already, and export_midi never replaces a file: give another name");
 	if (a.contains ("tracks") && a["tracks"].empty ())
 		throw std::runtime_error ("'tracks' is empty: leave it out for all tracks with MIDI parts");
@@ -8644,6 +8675,9 @@ static json exportMidi (const json& a)
 		out["dry_run"] = true;
 		return out;
 	}
+#ifdef _WIN32
+	WinFiles::writeNew (path, data);
+#else
 	const int fd = open (path.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644); // never an existing file
 	if (fd < 0)
 		throw std::runtime_error ("cannot write " + path + ": " + strerror (errno));
@@ -8664,6 +8698,7 @@ static json exportMidi (const json& a)
 		unlink (path.c_str ()); // the incomplete file made above
 		throw std::runtime_error ("cannot write " + path + ": " + strerror (failed));
 	}
+#endif
 	out["written"] = true;
 	return out;
 }
@@ -8673,8 +8708,21 @@ static json exportMidi (const json& a)
 //------------------------------------------------------------------------
 static MidiFile::File readMidiFile (const std::string& path)
 {
-	if (path.empty () || path[0] != '/')
+	if (!SavePlan::absolute (path))
 		throw std::runtime_error ("'path' must be an absolute path of a .mid file");
+#ifdef _WIN32
+	SavePlan::validateWindowsPath (path);
+	WinFiles::Handle h (WinFiles::openRead (std::filesystem::u8path (path)));
+	BY_HANDLE_FILE_INFORMATION info {};
+	if (!h) throw std::runtime_error ("cannot read " + path);
+	if (!WinFiles::regular (h.value, info)) throw std::runtime_error ("not a file: " + path);
+	auto size = WinFiles::combine (info.nFileSizeHigh, info.nFileSizeLow);
+	if (size > MidiFile::kMaxFileBytes) throw std::runtime_error ("the file is larger than 16 MB: " + path);
+	std::vector<uint8_t> data (static_cast<size_t> (size));
+	DWORD n = 0;
+	if (!ReadFile (h.value, data.data (), DWORD (size), &n, nullptr) || n != size)
+		throw std::runtime_error ("cannot read " + path);
+#else
 	int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC); // never waits on a pipe
 	if (fd < 0)
 		throw std::runtime_error ("cannot read " + path + ": " + strerror (errno));
@@ -8686,6 +8734,7 @@ static MidiFile::File readMidiFile (const std::string& path)
 		throw std::runtime_error ("the file is larger than 16 MB: " + path);
 	std::vector<uint8_t> data ((size_t)st.st_size);
 	data.resize (fread (data.data (), 1, data.size (), f.get ()));
+#endif
 	try
 	{
 		return MidiFile::parse (data.data (), data.size ());
@@ -8702,7 +8751,7 @@ static json importMidi (const json& a)
 {
 	const std::string path = a.value ("path", std::string ());
 	MidiFile::File file = readMidiFile (path);
-	const std::string stem = std::filesystem::path (path).stem ().string ();
+	const std::string stem = std::filesystem::u8path (path).stem ().u8string ();
 	auto r3 = [] (double x) { return std::round (x * 1000.0) / 1000.0; };
 
 	// which tracks of the file

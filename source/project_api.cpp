@@ -33,6 +33,7 @@
 #include <sqlite3.h>
 #endif
 #include <filesystem>
+#include "save_plan.h"
 #include <fstream>
 
 using json = nlohmann::json;
@@ -9016,10 +9017,10 @@ std::string pathText (void* path)
 			t.push_back (c);
 		return utf8 (t.c_str ());
 	};
-	std::string folder = text ("FNPath::folder"), name = text ("FNPath::name");
-	while (folder.size () > 1 && folder.back () == '/')
+	std::string folder = SavePlan::nativePath (text ("FNPath::folder")), name = text ("FNPath::name");
+	while (folder.size () > 1 && folder.back () == SavePlan::separator && SavePlan::folderOf (folder) != folder)
 		folder.pop_back ();
-	return folder.empty () ? name : name.empty () ? folder : folder + (folder.back () == '/' ? "" : "/") + name;
+	return name.empty () ? folder : SavePlan::join (folder, name);
 }
 
 bool modifiedSinceSave (void* doc)
@@ -9103,7 +9104,7 @@ json saveProject (const std::string& target, bool copy)
 			Abi::slotOf (d.doc, DocSlot::SetPath);
 			auto ctor = (PathCtor)Abi::function ("FNPath::FNPath");
 			auto wide = utf16 (target);
-			path = ::operator new (Abi::field ("FNPath::size"));
+			path = allocateHost (Abi::field ("FNPath::size"));
 			ctor (path, wide.c_str (), 0);
 			if (std::string t = pathText (path); t != target)
 			{

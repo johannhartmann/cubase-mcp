@@ -26,19 +26,72 @@ struct Plan
 	std::string path;
 };
 
+#ifdef _WIN32
+constexpr char separator = '\\';
+#else
+constexpr char separator = '/';
+#endif
+
+inline std::string nativePath (std::string p)
+{
+	std::replace (p.begin (), p.end (), '/', separator);
+	return p;
+}
+
+inline bool absolute (const std::string& p)
+{
+#ifdef _WIN32
+	return p.size () >= 3 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) &&
+	       p[1] == ':' && (p[2] == '\\' || p[2] == '/');
+#else
+	return !p.empty () && p[0] == '/';
+#endif
+}
+
+#ifdef _WIN32
+// Only ordinary drive paths. Device names also refer to devices with an extension.
+inline void validateWindowsPath (const std::string& p)
+{
+	if (!absolute (p))
+		throw std::runtime_error ("'path' must be an absolute path with a drive letter");
+	for (size_t pos = 3; pos < p.size ();)
+	{
+		auto end = p.find_first_of ("\\/", pos);
+		auto part = p.substr (pos, end - pos);
+		if (part == "." || part == "..")
+			throw std::runtime_error ("'path' must not contain . or .. as a folder");
+		if (part.empty () || part.back () == '.' || part.back () == ' ' || part.find_first_of ("<>:\"|?*") != std::string::npos ||
+		    std::any_of (part.begin (), part.end (), [] (unsigned char c) { return c < 32 || c == 127; }))
+			throw std::runtime_error ("invalid Windows path character or component");
+		auto name = part.substr (0, part.find ('.'));
+		while (!name.empty () && name.back () == ' ') name.pop_back ();
+		for (char& c : name) if (c >= 'a' && c <= 'z') c -= 32;
+		if (name == "CON" || name == "PRN" || name == "AUX" || name == "NUL" || name == "CONIN$" || name == "CONOUT$" ||
+		    ((name.substr (0, 3) == "COM" || name.substr (0, 3) == "LPT") &&
+		     ((name.size () == 4 && name[3] >= '0' && name[3] <= '9') || name.substr (3) == "²" || name.substr (3) == "³" || name.substr (3) == "¹")))
+			throw std::runtime_error ("reserved Windows device name");
+		if (end == std::string::npos) break;
+		pos = end + 1;
+	}
+}
+#endif
+
 inline std::string folderOf (const std::string& p)
 {
-	auto k = p.rfind ('/');
+	auto k = p.rfind (separator);
+#ifdef _WIN32
+	if (k == 2 && absolute (p)) return p.substr (0, 3);
+#endif
 	return k == std::string::npos ? "" : k == 0 ? "/" : p.substr (0, k);
 }
 inline std::string fileOf (const std::string& p)
 {
-	auto k = p.rfind ('/');
+	auto k = p.rfind (separator);
 	return k == std::string::npos ? p : p.substr (k + 1);
 }
 inline std::string join (const std::string& folder, const std::string& file)
 {
-	return folder.empty () || folder.back () == '/' ? folder + file : folder + "/" + file;
+	return folder.empty () || folder.back () == separator ? folder + file : folder + separator + file;
 }
 inline bool hasExtension (const std::string& p, const std::string& ext)
 {
@@ -55,16 +108,19 @@ inline std::string target (const std::string& given, const std::string& folder, 
 {
 	if (given.empty ())
 		throw std::runtime_error ("'path' is empty: a file name or an absolute path");
-	if (given.find ('/') != std::string::npos && given[0] != '/')
+	auto path = nativePath (given);
+	if (path.find (separator) != std::string::npos && !absolute (path))
 		throw std::runtime_error ("'path' must be an absolute path, or only a file name (it goes into the project folder)");
 	if (given.size () > 900) // Cubase cuts longer ones
 		throw std::runtime_error ("'path' is too long");
+	std::string file = fileOf (path), dir = absolute (path) ? folderOf (path) : nativePath (folder);
+#ifndef _WIN32
 	for (unsigned char c : given)
 		if (c < 32 || c == 127 || c == ':')
 			throw std::runtime_error ("'path' holds a character that cannot be in a file name (':' or a control character)");
-	std::string file = fileOf (given), dir = given[0] == '/' ? folderOf (given) : folder;
 	if (("/" + dir + "/").find ("/../") != std::string::npos || ("/" + dir + "/").find ("/./") != std::string::npos)
 		throw std::runtime_error ("'path' must not contain . or .. as a folder");
+#endif
 	if (dir.empty ())
 		throw std::runtime_error ("this project has no folder yet: give an absolute path");
 	if (!hasExtension (file, ext))
@@ -73,7 +129,11 @@ inline std::string target (const std::string& given, const std::string& folder, 
 		throw std::runtime_error ("'path' needs a file name that does not start with a dot");
 	if (file.size () > 250)
 		throw std::runtime_error ("the file name is too long");
-	return join (dir, file);
+	auto result = join (dir, file);
+#ifdef _WIN32
+	validateWindowsPath (result);
+#endif
+	return result;
 }
 
 /** exists: whether something is at a path already. Nothing that exists is ever replaced, except the project's own file
