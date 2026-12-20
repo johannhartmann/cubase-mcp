@@ -2016,6 +2016,9 @@ def main():
         tool("undo", {"steps": r["undo_steps"]})
         err, text = tool_error("duplicate_track", {"track": G})
         report(err and "only audio, MIDI and instrument" in text, "duplicate_track refuses an FX channel", text[:120])
+        for t in (T, G, H):  # its notes would sound in the checks for silence that come later
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
     step("duplicate_track", duplicate_track)
 
     # --- recording setup ----------------------------------------------------------------------------
@@ -3741,6 +3744,9 @@ def main():
         import glob
         import shutil
         folder = tmpdirs.mkdtemp(prefix="cubase-mcp-delivery-")
+        O = PREFIX + "DelOther"  # something is left to play without A, whichever steps ran before; it makes no sound
+        tool("add_track", {"type": "instrument", "name": O})
+        created.append(O)
         mixer_before = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
         loc = lambda: {k: v for k, v in tool("locators").items() if k in ("left", "right", "cycle")}
         tool("locators", {"left": 6, "right": 7})
