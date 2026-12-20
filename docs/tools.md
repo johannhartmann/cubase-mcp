@@ -903,7 +903,7 @@ Set parameters of the effect in an insert slot or of an instrument (slot "instru
 
 **Save channel chains and sends as a mix setup**
 
-Capture the setup of selected channels as a versioned recipe, independent of this project's ids and of any audio or MIDI: level, pan, output, insert plug-ins in slot order with bypass and every writable parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends (destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its parameters). With 'name' it is saved locally (~/Library/Application Support/cubase-mcp/recipes, overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.
+Capture the setup of selected channels as a versioned recipe, independent of this project's ids and of any audio or MIDI: level, pan, output, insert plug-ins in slot order with bypass and every writable parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends (destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its parameters). With 'name' it is saved locally (in the recipes folder, overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1282,7 +1282,7 @@ Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go ba
 
 **Render audio to listen**
 
-Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. The file is kept in ~/Library/Caches/cubase-mcp/renders (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With arranger_chain (a chain name, or "" for the active one) it renders the chain as it plays: its sections in order with their repeats (from and to are left out; a timeline says which section is where).
+Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. The file is kept in the local render cache (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With arranger_chain (a chain name, or "" for the active one) it renders the chain as it plays: its sections in order with their repeats (from and to are left out; a timeline says which section is where).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1319,7 +1319,7 @@ An existing render (the 'file' of export_mix, analyze_audio, compare_tracks; not
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `audition` | string |  | Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it (the render pinned at prepare, at its matched level). While blind nothing names its source |
-| `file` | string |  | A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders) |
+| `file` | string |  | A render from export_mix, analyze_audio or compare_tracks (in the local render cache) |
 | `from_bar` | integer |  | First bar (instead of offset_s), when the render's bars are known |
 | `height` | integer |  | Image height in pixels, 32 to 800 (default 240 waveform, 256 spectrogram) |
 | `kind` | `audio` \| `waveform` \| `spectrogram` |  | default waveform |
@@ -1439,7 +1439,7 @@ Map the form of a reference recording and of the project, align their sections a
 
 **Export a delivery set of named versions**
 
-Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by afconvert in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
+Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by a local encoder in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1493,14 +1493,14 @@ Render up to six views of the same passage to hear them side by side: the whole 
 
 **Check delivery files and codec previews**
 
-Measure audio files meant for delivery without rendering: per file the sample rate, channels, length (against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by afconvert in its own process, decoded again and compared with the source (codec delay, padding, coding error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is reported as unavailable. The files are only read.
+Measure audio files meant for delivery without rendering: per file the sample rate, channels, length (against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by a local encoder in its own process, decoded again and compared with the source (codec delay, padding, coding error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is reported as unavailable. The files are only read.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `encode` | array of string |  | Codec previews to make and check |
 | `expected_seconds` | number |  | Expected length of every file |
 | `files` | array of ['string', 'object'] | yes | WAV or AIFF files |
-| `preview_folder` | string |  | Where previews go (default ~/Library/Caches/cubase-mcp/previews) |
+| `preview_folder` | string |  | Where previews go (default local previews folder) |
 
 ## compare_tracks
 
