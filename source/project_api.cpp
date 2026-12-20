@@ -8297,6 +8297,183 @@ uint32_t releaseIdentity (FUnknown* ident)
 }
 
 //------------------------------------------------------------------------
+// Saving (docs/re/save-project.md)
+//------------------------------------------------------------------------
+namespace {
+
+struct Document
+{
+	void* app = nullptr; // GApplication
+	void* doc = nullptr; // PArrangement of the active project
+	void* project = nullptr; // MProject
+};
+
+Document activeDocument (Session& s)
+{
+	using ProjectOf = void* (*) (void*);
+	Document d;
+	if (!Introspect::readSafe (Abi::dataRef ("GApplication::instance"), &d.app, sizeof (void*)) || !Abi::plausibleObject (d.app, 59))
+		throw std::runtime_error ("internal: Cubase's application object was not found");
+	d.doc = vcall<void*> (d.app, DocSlot::ActiveDocument);
+	if (!d.doc)
+		throw std::runtime_error ("no active project");
+	if (!Abi::plausibleObject (d.doc, 38) || Introspect::className (d.doc) != "Steinberg::PArrangement")
+		throw std::runtime_error ("Cubase's active document is not a project");
+	d.project = fieldOf<void*> (d.doc, "PArrangement::project");
+	// the project every other tool works on must be the one that is saved
+	auto tracks = s.tracks ();
+	if (tracks.empty ())
+		throw std::runtime_error ("internal: the project has no tracks to identify it by");
+	if (!d.project || ((ProjectOf)Abi::function ("projectOf(MTrackEvent)")) (objectTop (tracks.front ()->po)) != d.project)
+		throw std::runtime_error ("another project window is in front than the active project: bring the project you mean to the front in Cubase");
+	return d;
+}
+
+/** the text of an FNPath ("" for null) */
+std::string pathText (void* path)
+{
+	if (!path)
+		return "";
+	auto text = [&] (const char* field) {
+		std::u16string t;
+		const char* p = fieldOf<const char*> (path, field);
+		for (char16_t c = 0; p && t.size () < 4096 && Introspect::readSafe (p + 2 * t.size (), &c, 2) && c;)
+			t.push_back (c);
+		return utf8 (t.c_str ());
+	};
+	std::string folder = text ("FNPath::folder"), name = text ("FNPath::name");
+	while (folder.size () > 1 && folder.back () == '/')
+		folder.pop_back ();
+	return folder.empty () ? name : name.empty () ? folder : folder + (folder.back () == '/' ? "" : "/") + name;
+}
+
+bool modifiedSinceSave (void* doc)
+{
+	using IsModified = uint32_t (*) (void*, uint32_t sinceAutomaticCopy);
+	return (((IsModified)Abi::function ("PArrangement::isModified")) (doc, 0) & 1) != 0;
+}
+
+/** whether a modal dialog is open in Cubase: its own File > Save is off then */
+bool dialogOpen ()
+{
+	void* desktop = nullptr;
+	if (!Introspect::readSafe (Abi::dataRef ("UDesktop::instance"), &desktop, sizeof (void*)) || !Abi::plausibleObject (desktop, 121))
+		throw std::runtime_error ("internal: Cubase's window desktop was not found");
+	return (vcall<uint32_t> (desktop, DocSlot::DesktopIsModal) & 1) != 0;
+}
+
+/** the document's FNPath, or null; owned by the document */
+void* documentPath (void* doc) { return fieldOf<void*> (doc, "GDocument::path"); }
+
+// What a copy changes for the duration of Cubase's save. A fault inside the save jumps past every destructor, so it is
+// put back from here, also by the call after it.
+struct CopyMode
+{
+	uint32_t* flags = nullptr;
+	uint32_t before = 0;
+	void** version = nullptr;
+	void* versionBefore = nullptr;
+
+	void end ()
+	{
+		if (flags)
+			*flags = (*flags & ~2u) | (before & 2u);
+		if (version && !*version)
+			*version = versionBefore;
+		*this = {};
+	}
+} gCopyMode; // main thread only
+
+} // namespace
+
+json projectFile ()
+{
+	json r = run ([&] {
+		using Folder = void* (*) (void*);
+		using Text = void* (*) (void*);
+		using Same = uint32_t (*) (void*, void*, void*);
+		Session s;
+		Document d = activeDocument (s);
+		std::string path = pathText (documentPath (d.doc)), folder = pathText (((Folder)Abi::function ("MProject::folder")) (d.project));
+		void* version = fieldOf<void*> (d.doc, "PArrangement::fileVersion");
+		bool other = false, dialog = dialogOpen ();
+		if (version)
+		{
+			void* name = ((Text)Abi::function ("PAppVersion::programName")) (d.app);
+			void* number = ((Text)Abi::function ("PAppVersion::programVersion")) (d.app);
+			other = (((Same)Abi::function ("PAppVersion::isSame")) (version, name, number) & 1) == 0;
+		}
+		return json {{"path", path.empty () ? json (nullptr) : json (path)}, {"folder", folder}, {"modified", modifiedSinceSave (d.doc)},
+		             {"other_version", other}, {"dialog_open", dialog}, {"name", Session::name (s.rootPO)}};
+	});
+	if (r.contains ("error"))
+		throw std::runtime_error (r["error"].get<std::string> ());
+	return r;
+}
+
+json saveProject (const std::string& target, bool copy)
+{
+	json r = run ([&] {
+		using PathCtor = void* (*) (void* self, const char16_t* path, int64_t flag);
+		gCopyMode.end ();
+		Session s;
+		Document d = activeDocument (s);
+		if (dialogOpen ())
+			throw std::runtime_error ("a dialog is open in Cubase. Nothing was changed");
+		// every lookup before the first change
+		Abi::slotOf (d.app, DocSlot::SaveDocument);
+		void* path = nullptr;
+		if (!target.empty ())
+		{
+			Abi::slotOf (d.doc, DocSlot::SetPath);
+			auto ctor = (PathCtor)Abi::function ("FNPath::FNPath");
+			auto wide = utf16 (target);
+			path = ::operator new (Abi::field ("FNPath::size"));
+			ctor (path, wide.c_str (), 0);
+			if (std::string t = pathText (path); t != target)
+			{
+				releaseObject (path);
+				throw std::runtime_error ("internal: Cubase reads the path as '" + t + "'. Nothing was changed");
+			}
+		}
+		bool ok = false;
+		if (copy)
+		{
+			auto* flags = (uint32_t*)Abi::dataRef ("SaveMode::flags");
+			auto** version = (void**)((char*)d.doc + Abi::field ("PArrangement::fileVersion"));
+			if (*flags & 3u)
+			{
+				releaseObject (path);
+				throw std::runtime_error ("Cubase is saving right now: try again in a moment. Nothing was changed");
+			}
+			// as Cubase's automatic backup does it; the mark "written by another version" is kept for the next real save
+			gCopyMode = {flags, *flags, version, *version};
+			*flags |= 2u;
+			*version = nullptr;
+			ok = (vcall<uint32_t> (d.app, DocSlot::SaveDocument, d.doc, path) & 1) != 0;
+			gCopyMode.end ();
+		}
+		else
+		{
+			if (path)
+				vcall<void> (d.doc, DocSlot::SetPath, path);
+			ok = (vcall<uint32_t> (d.app, DocSlot::SaveDocument, d.doc, (void*)nullptr) & 1) != 0;
+			if (!ok && path)
+				vcall<void> (d.doc, DocSlot::SetPath, (void*)nullptr); // the project has no file, as before
+		}
+		if (path)
+			releaseObject (path); // the document holds its own reference
+		return json {{"saved", ok}};
+	});
+	if (r.contains ("error"))
+	{
+		run ([&] { gCopyMode.end (); return json (true); });
+		throw std::runtime_error (r["error"].get<std::string> ());
+	}
+	return r;
+}
+
+//------------------------------------------------------------------------
 // Follow Chord Track (issue #67)
 //------------------------------------------------------------------------
 namespace {

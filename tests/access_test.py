@@ -98,12 +98,20 @@ try:
     report(refused("try_mix_experiment", {"track": 1, "from": 1, "to": 2, "kind": "eq_cut", "band": "bass", "confirm_whole_track": True})[0],
            "observe: a confirmed eq_cut experiment is a change")
 
+    report(refused("save_project", {"copy": True})[0] and not refused("save_project", {"dry_run": True})[0],
+           "observe: saving and copying are refused, asking where the project is saved is not")
+
     write({"default": "assist"})
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")
     report(refused("run_command", {"command": "Edit/Undo"})[0], "assist: arbitrary Cubase commands need consent")
     report(refused("transport", {"action": "record"})[0], "assist: recording needs consent")
     report(not refused("transport", {"action": "play"})[0], "assist: playing is allowed")
     report(refused("set_instrument", {"track": 1, "plugin": None, "discard": True})[0], "assist: discard (settings thrown away) needs consent")
+    report(refused("save_project", {})[0], "assist: saving over the project's file needs consent")
+    report(not refused("save_project", {"copy": True})[0] and not refused("save_project", {"dry_run": True})[0],
+           "assist: a copy of the project and the question where it is saved are allowed")
+    write({"default": "assist", "allow": ["save"]})
+    report(not refused("save_project", {})[0], "assist + allow save: allowed")
     write({"default": "assist", "allow": ["run_command"]})
     report(not refused("run_command", {"command": "Edit/Undo"})[0], "assist + allow run_command: allowed")
     report(refused("transport", {"action": "record"})[0], "assist + allow run_command: recording still needs consent")

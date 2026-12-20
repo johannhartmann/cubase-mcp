@@ -28,6 +28,7 @@
 #include "watch.h"
 #include "listening.h"
 #include "midi_file.h"
+#include "save_plan.h"
 #include "vocal.h"
 
 #include <fstream>
@@ -8339,6 +8340,107 @@ static json correctStretchedAttacks (const json& args, const P::TimeMap& tm, con
 static json editionLimitsJson ();
 
 //------------------------------------------------------------------------
+// save_project
+//------------------------------------------------------------------------
+/** A project file on disk: size and time, and whether it starts like one: a RIFF or
+ *  RIF2 (64 bit) container of type NUND. */
+static json projectFileOnDisk (const std::string& path)
+{
+	struct stat st {};
+	if (lstat (path.c_str (), &st) != 0)
+		return nullptr;
+	char head[16] = {};
+	bool container = false;
+	if (int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC); fd >= 0)
+	{
+		container = read (fd, head, 16) == 16 && !memcmp (head, "RIF", 3) && (!memcmp (head + 8, "NUND", 4) || !memcmp (head + 12, "NUND", 4));
+		close (fd);
+	}
+	return {{"bytes", (int64_t)st.st_size}, {"mtime_ns", (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec},
+	        {"inode", (uint64_t)st.st_ino}, {"project", container && S_ISREG (st.st_mode)}};
+}
+
+static json saveProjectTool (const json& a)
+{
+	const bool copy = flagArg (a, "copy"), dryRun = flagArg (a, "dry_run");
+	const json file = P::projectFile ();
+	SavePlan::State state;
+	state.path = file["path"].is_string () ? file["path"].get<std::string> () : "";
+	state.folder = file.value ("folder", "");
+	state.otherVersion = file.value ("other_version", false);
+	json out = {{"file", file["path"]}, {"modified", file["modified"]}};
+	if (state.path.empty ())
+		out["project_folder"] = state.folder;
+	std::string refusal;
+	SavePlan::Plan plan;
+	try
+	{
+		std::string given = a.value ("path", std::string ());
+		plan = SavePlan::plan (state, a.contains ("path") ? &given : nullptr, copy, [] (const std::string& p) { return !projectFileOnDisk (p).is_null (); });
+		const std::string dir = SavePlan::folderOf (plan.path);
+		struct stat st {};
+		if (std::string why = outputFolderRefusal (dir, "path"); !why.empty ())
+			refusal = why;
+		else if (stat (dir.c_str (), &st) != 0 || !S_ISDIR (st.st_mode))
+			refusal = "there is no folder " + dir;
+		else if (access (dir.c_str (), W_OK) != 0)
+			refusal = "cannot write into " + dir;
+		else if (plan.kind == SavePlan::Kind::InPlace && access (plan.path.c_str (), F_OK) == 0 && access (plan.path.c_str (), W_OK) != 0)
+			refusal = "the project file is write-protected: " + plan.path;
+		else
+		{
+			// Cubase writes the new file before it removes the old one; on a full disk it would stop at a dialog
+			const json old = projectFileOnDisk (state.path);
+			const uint64_t need = 2 * (uint64_t)(old.is_null () ? 0 : old.value ("bytes", (int64_t)0)) + (64u << 20);
+			std::error_code ec;
+			auto space = std::filesystem::space (dir, ec);
+			if (!ec && space.available < need)
+				refusal = "not enough free space in " + dir + " to save safely (" + std::to_string (need >> 20) + " MB needed)";
+		}
+	}
+	catch (const std::exception& e)
+	{
+		refusal = e.what ();
+	}
+	if (refusal.empty () && (rendering (0) || P::transportRunning () == 1))
+		refusal = "Cubase is playing, recording or rendering: stop it first";
+	if (refusal.empty () && file.value ("dialog_open", false))
+		refusal = "a dialog is open in Cubase: it has to be answered or closed first";
+	static const char* kinds[] = {"save", "first_save", "copy"};
+	if (dryRun)
+	{
+		out["dry_run"] = true;
+		if (refusal.empty ())
+			out["would"] = {{"do", kinds[(int)plan.kind]}, {"path", plan.path}};
+		else
+			out["cannot"] = refusal;
+		return out;
+	}
+	if (!refusal.empty ())
+		throw std::runtime_error (refusal + ". Nothing was changed");
+	const json before = projectFileOnDisk (plan.path);
+	if (plan.kind == SavePlan::Kind::InPlace && !file["modified"].get<bool> () && !before.is_null ())
+	{
+		out["saved"] = false;
+		out["why"] = "there are no unsaved changes";
+		return out;
+	}
+	const bool ok = P::saveProject (plan.kind == SavePlan::Kind::InPlace ? "" : plan.path, copy).value ("saved", false);
+	const json after = projectFileOnDisk (plan.path);
+	// Cubase's word is checked against the disk
+	if (!ok || after.is_null () || !after.value ("project", false) || after == before)
+		throw std::runtime_error ("Cubase did not save the project to " + plan.path + (ok ? ": the file there is missing or not the new one" : "") +
+		                          ". The project is open as before; the user can save it in Cubase");
+	const json now = P::projectFile ();
+	out = {{"saved", true}, {"did", kinds[(int)plan.kind]}, {"path", plan.path}, {"bytes", after["bytes"]}, {"file", now["path"]}, {"modified", now["modified"]}};
+	if (plan.kind == SavePlan::Kind::InPlace && !before.is_null ())
+		out["replaced_earlier_save"] = true;
+	if (copy)
+		out["note"] = "The project stays open under its own name, with its unsaved changes; the copy uses the same audio files.";
+	return out;
+}
+
+//------------------------------------------------------------------------
 // import_midi
 //------------------------------------------------------------------------
 static MidiFile::File readMidiFile (const std::string& path)
@@ -9924,6 +10026,21 @@ t.push_back ({"list_presets",
 	              {false, false, false},
 	              [] (const json& a) { return importMidi (a); }});
 
+	t.push_back ({"save_project",
+	              "Save the project or a copy",
+	              "Save the open project as File > Save does, or write a copy of it. Only when the user asks for it or agreed to "
+	              "it: a save replaces the earlier state in the project's file, and undo does not bring that back. copy: true "
+	              "writes the project as it is now into a new file next to it (\"Song copy.cpr\", or the name in 'path') and leaves "
+	              "the project's own file and its unsaved changes alone: a way back before bigger changes. A project that was "
+	              "never saved needs 'path': a file name (it goes into the project folder) or an absolute path; it is open under "
+	              "that name then. Never replaces any other file. dry_run: where the project is saved, whether it has unsaved "
+	              "changes, and what the call would do.",
+	              obj ({{"path", str ("File name or absolute path of the .cpr file, for the first save or a copy")},
+	                    {"copy", boolean ("Write a copy next to the project instead of saving it")},
+	                    {"dry_run", boolean ("Only say what would be saved where")}}),
+	              {false, true, false},
+	              [] (const json& a) { return saveProjectTool (a); }});
+
 	t.push_back ({"undo",
 	              "Undo or redo",
 	              "Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go back after listening.",
@@ -11005,6 +11122,12 @@ static const std::vector<Feature>& features ()
 	     {"MContext::editTarget", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove", "IMidiEvent::setVelocity",
 	      "IMidiPart::initContent"},
 	     nullptr},
+	    {"save", "Save the project", {"save_project"},
+	     {"GApplication::instance", "GApplication::activeDocument", "GApplication::saveDocument", "PArrangement::setPath", "PArrangement::isModified",
+	      "PArrangement::project", "PArrangement::fileVersion", "PSequencerApplication::writeProject", "PAppVersion::programName",
+	      "PAppVersion::programVersion", "PAppVersion::isSame", "SaveMode::flags", "UDesktop::instance", "UDesktop::isModal", "MProject::folder", "GDocument::path", "FNPath::FNPath",
+	      "FNPath::size", "FNPath::name", "FNPath::folder"},
+	     [] { P::projectFile (); }},
 	    {"articulations", "Expression maps and articulations", {"get_expression_maps", "set_expression_map", "delete_expression_map", "get_articulations", "set_articulations"},
 	     {"CmAttributes::find", "MMidiTrack::setExpressionMap", "ExpressionMapPool::get", "ExpressionMapPool::createFromTrack", "ExpressionMapPool::remove", "ExpressionMap::articulationAt", "USlotVisuals::makeAttribute",
 	      "USlotVisuals::matches", "PExpressionMapDevice::directionEvent", "MAddData::MAddData", "MRemoveData::MRemoveData", "MAddData::size",
@@ -11906,6 +12029,15 @@ static json tryMixExperiment (const json& a)
 static const std::map<std::string, Recovery>& recoveries ()
 {
 	static const std::map<std::string, Recovery> m = {
+	    {"save_project", // writes a file; the open project's content stays as it is
+	     {nullptr,
+	      [] (const json&, const json&, const json& out, json& rec) {
+		      if (!out.value ("saved", false))
+			      return;
+		      rec["note"] = out.value ("replaced_earlier_save", false)
+		                        ? "The project itself did not change. The earlier state of its file was replaced, and undo does not bring that back."
+		                        : "The project itself did not change; a new file was written.";
+	      }}},
 	    {"set_mixer",
 	     {[] (const json& a) { return P::getMixer ({{"track", a["track"]}, {"_exact", true}})["channels"].at (0); },
 	      [] (const json& a, const json& b, const json&, json& rec) {
@@ -13983,7 +14115,7 @@ struct AccessConfig
 	Access fallback = Access::Full;
 	std::vector<std::pair<std::string, Access>> clients; // lower-case name prefix -> mode
 	std::map<std::string, std::string> keys;             // lower-case name prefix -> key proving it
-	std::set<std::string> allow;                         // consent in assist: "run_command", "record", "discard"
+	std::set<std::string> allow;                         // consent in assist: "run_command", "record", "discard", "save"
 	std::string source = "default (no access.json)", error;
 };
 
@@ -14117,8 +14249,8 @@ static json accessJson ()
 	json j = {{"client", tClient}, {"mode", accessName (mode)}, {"paused", c.paused}, {"set_in", c.source},
 	          {"modes", {{"paused", "nothing but cubase_status and diagnostics"},
 	                     {"observe", "read and listen (renders, analysis); no changes"},
-	                     {"assist", "changes that can be taken back (undo or restore); arbitrary Cubase commands, recording "
-	                                "and throwing settings away (discard) only with the user's consent in 'allow'"},
+	                     {"assist", "changes that can be taken back (undo or restore); arbitrary Cubase commands, recording, "
+	                                "throwing settings away (discard) and saving over the project's file (save) only with the user's consent in 'allow'"},
 	                     {"full", "everything"}}}};
 	if (!c.allow.empty ())
 		j["allow"] = c.allow;
@@ -14167,6 +14299,8 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 			need = "record";
 		else if (flagArg (a, "discard"))
 			need = "discard";
+		else if (t.name == "save_project" && changes && !flagArg (a, "copy") && !a.contains ("path"))
+			need = "save"; // the state in the file before it cannot be taken back; a first save or a copy replaces nothing
 		if (!need.empty () && !c.allow.count (need))
 			return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;
 	}

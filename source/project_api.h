@@ -91,6 +91,12 @@ nlohmann::json setTimeSignature (const nlohmann::json& args, const TimeMap& tm);
  *  whether it can work. Undo steps: new tracks, parts, content. */
 nlohmann::json importMidi (const std::vector<MidiFile::Track>& tracks, const nlohmann::json& target, const std::string& targetType,
                            double startBeat, const TimeMap& tm, bool check);
+/** The project's file: path (null: never saved), folder (the project folder), modified, other_version (the file was
+ *  written by another Cubase version, so Cubase's own save asks first), dialog_open. Reads only. */
+nlohmann::json projectFile ();
+/** Writes the project as Cubase does: in place (target empty), to its first file, or a copy beside it that leaves the
+ *  project's path and its unsaved state alone. The caller has checked the target (save_plan.h). */
+nlohmann::json saveProject (const std::string& target, bool copy);
 nlohmann::json getControllers (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json writeControllers (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json quantizeNotes (const nlohmann::json& args, const TimeMap& tm);

@@ -129,6 +129,12 @@ METHODS = [
     ("IMenuItem::title", "N9Steinberg9IMenuItemE", 4),
     ("IActionManager2::dispatch", "N9Steinberg15IActionManager2E", 7),
     ("IActionManager2::isDisabled", "N9Steinberg15IActionManager2E", 8),
+    # Saving (docs/re/save-project.md): the application's active document and its save, as File > Save calls them.
+    # saveDocument (app, document, FNPath* target or null): null writes to the document's own path
+    ("GApplication::activeDocument", "N9Steinberg12GApplicationE", 57),
+    ("GApplication::saveDocument", "N9Steinberg12GApplicationE", 58),
+    ("PArrangement::setPath", "N9Steinberg12PArrangementE", 28),  # (document, FNPath*): keeps its own reference
+    ("UDesktop::isModal", "N9Steinberg8UDesktopE", 120),  # a dialog is open (a counter > 0): File > Save is off then
 ]
 
 FUNCTIONS = [
@@ -190,6 +196,8 @@ FUNCTIONS = [
     ("PChordTrackAtrributesController::setFollow", 0x1005b378c),
     # the project's undo manager (GUndoManager), a getter: ldr x8, [x0, #0x178]; ldr x0, [x8, #0xd0]; ret
     ("MProject::undoManager", 0x1008c7fd4),
+    # the project folder as an FNPath (owned by the project): ldr x8, [x0, #0x178]; ldr x0, [x8, #0xd8]; ret
+    ("MProject::folder", 0x1008c8008),
     # Expression maps and articulations (issue #68)
     # CmObject attribute lookup (attributes, fourcc, 0) -> the stored object or null ('MIpl' pool, 'ScAr' articulations)
     ("CmAttributes::find", 0x1000efb74),
@@ -227,6 +235,10 @@ FUNCTIONS = [
     ("TrackVersions::activateCommand", 0x10092dbb0),
     # MSwitchToVariation's apply (functor, track): only a parent for MMacroCommand::add below, never called
     ("MSwitchToVariation::apply", 0x101d58964),
+    # Saving (docs/re/save-project.md). (PArrangement, bool since the last automatic copy) -> unsaved changes; reads only
+    ("PArrangement::isModified", 0x101752e64),
+    # the save itself, behind GApplication::saveDocument: only a parent for the version check below, never called here
+    ("PSequencerApplication::writeProject", 0x101810ea8),
 ]
 
 FUNCTION_VIAS = [
@@ -250,6 +262,10 @@ FUNCTION_VIAS = [
     ("VSTChannel::ofTrack", "VstPresetDropTarget::applyEffect", 16, 16),        # (MTrack*) -> VSTChannel* or null
     ("InsertSlots::firstFree", "VstPresetDropTarget::applyEffect", 21, 16),     # (inserts) -> index or -1
     ("InsertSlots::loadPreset", "VstPresetDropTarget::applyEffect", 29, 16),    # (inserts, index, medium) -> bool
+    # what the save compares before it asks "created with a different version": the file's program and version
+    ("PAppVersion::programName", "PSequencerApplication::writeProject", 110, 1),     # (app) -> FString*: b
+    ("PAppVersion::programVersion", "PSequencerApplication::writeProject", 113, 3),  # (app) -> FString*
+    ("PAppVersion::isSame", "PSequencerApplication::writeProject", 117, 16),         # (file's PAppVersion, name, version)
 ]
 
 DATA_REFS = [
@@ -257,6 +273,12 @@ DATA_REFS = [
     ("AddTrack undo name", 0x10171d7e0, 12),
     # the ResourceString "Switch to Version" the TrackVersions command handler passes as the undo name (issue #50)
     ("Switch to Version undo name", 0x101c7e900, 12),
+    # the application object (GApplication*), from the "save changes?" question when a project closes
+    ("GApplication::instance", 0x10178b94c, 12),
+    # flags of the running save; the automatic backup sets bit 1 around saveDocument (app, document, copy's path)
+    ("SaveMode::flags", 0x101810d18, 12),
+    # the window desktop (UDesktop*), from PArrangement::setPath, which updates the document's window title
+    ("UDesktop::instance", 0x101756028, 12),
 ]
 
 FIELDS = [
@@ -343,6 +365,15 @@ FIELDS = [
     # sizeof (MAddData), sizeof (MRemoveData): mov w0, #0x38; bl new; ...; bl ctor
     ("MAddData::size", 0x100a17410, 0, 7, 0x38),
     ("MRemoveData::size", 0x1009c3b58, 0, 7, 0x38),
+    # Saving (docs/re/save-project.md). isModified: ldr x0, [x19, #0x108] (the document's MProject)
+    ("PArrangement::project", 0x101752e74, 12, 20, 0x108),
+    # GDocument::setPath: ldr x0, [x0, #0x30] (the document's FNPath), released and replaced by the new one
+    ("GDocument::path", 0x102c3ac5c, 4, 16, 0x30),
+    # writeProject: ldr x19, [x21, #0x100] (PAppVersion of the program that wrote the opened file; null: this one)
+    ("PArrangement::fileVersion", 0x101811040, 0, 18, 0x100),
+    # FNPath's writer: ldr x8, [x0, #0x20] (the file name's UTF-16 text); ldr x8, [x20, #0xc8] (the folder's)
+    ("FNPath::name", 0x1032b6448, 5, 30, 0x20),
+    ("FNPath::folder", 0x1032b6448, 16, 30, 0xc8),
 ]
 
 # Field patterns whose bl at a word must call code matching a function pattern (id, word, callee id),

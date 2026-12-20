@@ -7,6 +7,7 @@
 #include "delivery.h"
 #include "listening.h"
 #include "midi_file.h"
+#include "save_plan.h"
 #include "mix_review.h"
 #include "mix_setup.h"
 #include "note_selection.h"
@@ -2159,8 +2160,59 @@ static void midiFile ()
 	}
 }
 
+/** save_project: what is written where, and what is refused */
+static void savePlan ()
+{
+	using namespace SavePlan;
+	std::set<std::string> disk;
+	auto exists = [&] (const std::string& p) { return disk.count (p) > 0; };
+	auto got = [&] (const State& s, const char* path, bool copy) -> std::string {
+		std::string p = path ? path : "";
+		try
+		{
+			auto r = plan (s, path ? &p : nullptr, copy, exists);
+			return std::string (r.kind == Kind::InPlace ? "save " : r.kind == Kind::First ? "first " : "copy ") + r.path;
+		}
+		catch (const std::runtime_error& e)
+		{
+			return std::string ("refused: ") + e.what ();
+		}
+	};
+	auto refused = [&] (const State& s, const char* path, bool copy, const char* why) {
+		auto r = got (s, path, copy);
+		return r.rfind ("refused: ", 0) == 0 && r.find (why) != std::string::npos;
+	};
+	State fresh {"", "/m/Song"}, saved {"/m/Song/Song 1.2.cpr", "/m/Song"}, older {"/m/Song/Old.cpr", "/m/Song", true}, nowhere;
+
+	check ("save: a new project needs a name", refused (fresh, nullptr, false, "never saved"));
+	check ("save: a file name goes into the project folder", got (fresh, "Song", false) == "first /m/Song/Song.cpr");
+	check ("save: the ending is not doubled, dots in a name stay", got (fresh, "v1.2.CPR", false) == "first /m/Song/v1.2.CPR" && got (fresh, "v1.2", false) == "first /m/Song/v1.2.cpr");
+	check ("save: an absolute path", got (fresh, "/x/a.cpr", false) == "first /x/a.cpr" && got (nowhere, "/a", false) == "first /a.cpr");
+	check ("save: a bare name without a project folder", refused (nowhere, "a", false, "absolute path"));
+	check ("save: relative, dotted, hidden and empty names",
+	       refused (fresh, "a/b.cpr", false, "absolute") && refused (fresh, "/m/../b.cpr", false, "..") && refused (fresh, "/m/./b", false, "..") &&
+	           refused (fresh, ".cpr", false, "dot") && refused (fresh, "", false, "empty") && refused (fresh, "/m/", false, "dot") &&
+	           refused (fresh, "..", false, "dot"));
+	check ("save: characters and lengths", refused (fresh, "a:b", false, "character") && refused (fresh, "a\nb", false, "character") &&
+	                                         refused (fresh, std::string (260, 'x').c_str (), false, "too long") && refused (fresh, std::string (1000, 'x').c_str (), false, "too long"));
+	check ("save: a saved project goes to its own file", got (saved, nullptr, false) == "save /m/Song/Song 1.2.cpr" && got (saved, "/m/Song/Song 1.2.cpr", false) == "save /m/Song/Song 1.2.cpr" &&
+	                                                         got (saved, "Song 1.2.cpr", false) == "save /m/Song/Song 1.2.cpr");
+	check ("save: another name for a saved project is no silent Save As", refused (saved, "New", false, "copy: true"));
+	check ("save: a file of another Cubase version", refused (older, nullptr, false, "another version") && got (older, nullptr, true) == "copy /m/Song/Old copy.cpr");
+	check ("save: a backup file that is open", refused ({"/m/Song/Song.bak", "/m/Song"}, nullptr, false, "not a .cpr"));
+	check ("save: a copy gets a free name", got (saved, nullptr, true) == "copy /m/Song/Song 1.2 copy.cpr");
+	disk = {"/m/Song/Song 1.2 copy.cpr", "/m/Song/Song 1.2 copy 2.cpr", "/m/Song/Taken.cpr"};
+	check ("save: ... also when there are copies", got (saved, nullptr, true) == "copy /m/Song/Song 1.2 copy 3.cpr");
+	check ("save: nothing that exists is replaced", refused (saved, "Taken", true, "already a file") && refused (fresh, "Taken", false, "already a file") && refused (saved, "Song 1.2", true, "") == false);
+	disk.insert (saved.path);
+	check ("save: a copy never replaces the project itself", refused (saved, "Song 1.2.cpr", true, "already a file"));
+	check ("save: a copy stays next to the project", refused (saved, "/x/b.cpr", true, "next to the project"));
+	check ("save: no copy of a project that was never saved", refused (fresh, "b", true, "never saved"));
+}
+
 int main ()
 {
+	savePlan ();
 	midiFile ();
 	timeBatch ();
 	demoGroove ();

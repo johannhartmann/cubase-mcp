@@ -11,6 +11,7 @@ own tracks (names starting with "LiveTest"), checks every mutating tool by what 
 It also prints how each Cubase internal was located (cubase_status). Run it after every Cubase update.
 Standard library only.
 """
+import hashlib
 import json
 import math
 import os
@@ -77,8 +78,14 @@ def warn(name, detail):
     print(f"warn {name}: {detail}", flush=True)
 
 
+# scratch projects are never saved, so this step runs only when it is named: --only=save_project
+ON_REQUEST = {"save_project"}
+
+
 def step(name, fn):
     """Run one check; a tool error fails the check instead of stopping the suite."""
+    if name in ON_REQUEST and name not in (ONLY or ()):
+        return
     if ONLY and name not in ONLY and name != "import_audio":  # the audio track every later step needs
         return
     try:
@@ -1867,6 +1874,59 @@ def main():
                     break
             report(level is not None and level > -60, "import_midi: notes on channel 10 sound on a new instrument track", f"{level} LUFS")
     step("midi_file", midi_file)
+
+    def save_project():
+        """writes three files into the scratch project's folder and removes exactly those"""
+        s0 = tool("save_project", {"dry_run": True})
+        folder = s0.get("project_folder", "")
+        if not report(s0["file"] is None and "cubase-mcp-scratch" in os.path.realpath(folder).split("/")[-2:],
+                      "save_project: a scratch project that was never saved", json.dumps(s0)[:200]):
+            return
+        report(s0["modified"] is True and "never saved" in s0["cannot"], "save_project dry_run: unsaved, needs a name", s0.get("cannot", ""))
+        stem = PREFIX + "Save ä"
+        mine = [os.path.join(folder, stem + x + ".cpr") for x in ("", " copy", " two")]
+        if not report(not any(os.path.lexists(p) for p in mine), "save_project: the test's file names are free", folder):
+            return
+
+        def digest(p):
+            with open(p, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+
+        def files():
+            return {n for n in os.listdir(folder) if n.endswith((".cpr", ".bak"))}
+
+        before = files()
+        try:
+            report(tool_error("save_project", {"copy": True})[0] and files() == before, "save_project: no copy before the first save")
+            r = tool("save_project", {"path": stem})
+            report(r["saved"] and r["did"] == "first_save" and r["path"] == mine[0] == r["file"] and r["modified"] is False and os.path.getsize(mine[0]) == r["bytes"],
+                   "save_project: first save, the project has that file and nothing unsaved", json.dumps(r)[:250])
+            r = tool("save_project")
+            report(r["saved"] is False, "save_project: nothing to save", r.get("why", ""))
+            first = digest(mine[0])
+            T = tool("add_track", {"type": "midi", "name": PREFIX + "Saved"})
+            report(tool("save_project", {"dry_run": True})["modified"] is True, "save_project dry_run: an edit makes unsaved changes")
+            r = tool("save_project", {"copy": True})
+            report(r["path"] == mine[1] and r["did"] == "copy" and r["file"] == mine[0] and r["modified"] is True and digest(mine[0]) == first,
+                   "save_project: a copy leaves the project's file and its unsaved changes alone", json.dumps(r)[:250])
+            needle = (PREFIX + "Saved").encode()
+            with open(mine[0], "rb") as a, open(mine[1], "rb") as b:
+                report(needle not in a.read() and needle in b.read(), "save_project: the copy holds the new track, the saved file does not")
+            report(tool_error("save_project", {"copy": True, "path": stem})[0] and tool_error("save_project", {"path": stem + " other"})[0]
+                   and digest(mine[0]) == first, "save_project: no existing file is replaced, no silent Save As")
+            r = tool("save_project")
+            with open(mine[0], "rb") as a:
+                report(r["saved"] and r["did"] == "save" and r.get("replaced_earlier_save") and r["modified"] is False and needle in a.read() and "does not bring that back" in r["recovery"].get("note", ""),
+                       "save_project: a plain save writes the changes into the project's file", json.dumps(r)[:250])
+            r = tool("save_project", {"copy": True, "path": os.path.join(folder, stem + " two.cpr")})
+            report(r["path"] == mine[2] and r["modified"] is False, "save_project: a copy of a saved project leaves it saved", json.dumps(r)[:200])
+            report(files() - before == {os.path.basename(p) for p in mine}, "save_project: exactly these files were written", str(files() - before))
+            tool("update_track", {"track": T.get("id") or PREFIX + "Saved", "delete": True})
+        finally:
+            for p in mine:
+                if os.path.isfile(p):
+                    os.remove(p)
+    step("save_project", save_project)
 
     # --- arrangement: parts as a whole --------------------------------------------------------------
     R = PREFIX + "Arr"

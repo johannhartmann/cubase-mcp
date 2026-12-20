@@ -147,6 +147,14 @@ constexpr Abi::Method GetGain {"VSTVolumeValue::getGain", 116};
 constexpr Abi::Method SetGain {"VSTVolumeValue::setGain", 118};
 } // namespace MixSlot
 
+// GApplication (the application object) and PArrangement (a project's document): docs/re/save-project.md
+namespace DocSlot {
+constexpr Abi::Method ActiveDocument {"GApplication::activeDocument", 57}; // () -> GDocument*
+constexpr Abi::Method SaveDocument {"GApplication::saveDocument", 58};     // (document, FNPath* or null) -> bool
+constexpr Abi::Method SetPath {"PArrangement::setPath", 28};               // (FNPath* or null)
+constexpr Abi::Method DesktopIsModal {"UDesktop::isModal", 120};           // () -> bool, a dialog is open
+} // namespace DocSlot
+
 // Transport::TransportDevice (host class singleton), its ITransportDevice3 subobject
 namespace TransportSlot {
 constexpr Abi::Method IsRunning {"ITransportDevice3::isRunning", 5}; // () -> bool: playing or recording (a byte field)

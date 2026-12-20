@@ -171,6 +171,7 @@ limits: [docs/events.md](docs/events.md).
 | `set_tempo`, `set_time_signature` | Tempo of the song or a section (also ramps); time signature changes |
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
+| `save_project` | Save the open project, or write a copy of it next to it before bigger changes; never replaces another file |
 | `import_midi` | A MIDI file (.mid) onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem, or an arranger chain) to a file to listen to |
 | `render_contexts` | The same passage as full mix, solo and mix-minus views, sample-aligned, ready to preview |
@@ -367,7 +368,7 @@ changes apply to the next call without a restart; the companion's Access page ed
 |---|---|
 | `paused` | nothing but `cubase_status` and `diagnostics` (a revoked client) |
 | `observe` | read, render and analyze, play and stop, dry runs and revert plans; no changes |
-| `assist` | changes that can be taken back (undo or restore); `run_command`, recording and `discard: true` only if listed in `allow` |
+| `assist` | changes that can be taken back (undo or restore); `run_command`, recording (`record`), `discard: true` and saving over the project's file (`save`) only if listed in `allow` |
 | `full` | everything (the default without the file) |
 
 Clients are matched by the start of their name (from `initialize` `clientInfo`, otherwise the HTTP User-Agent),

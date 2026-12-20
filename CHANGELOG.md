@@ -11,6 +11,10 @@ release.
   (or per channel), or into one new part on an existing track: notes, controllers, pitch bend, aftertouch, program
   changes and track names. Placed by beats in the project's tempo; `tempo: true` also writes the file's tempo and time
   signatures. `dry_run` says what the file holds without Cubase being touched.
+- `save_project`: saves the open project as File > Save does, gives a new project its first file, or writes a copy next to
+  the project (`copy: true`) that leaves its own file and unsaved changes alone. `dry_run` says where the project is
+  saved and whether it has unsaved changes. It never replaces another file. In the mode `assist`, saving over the
+  project's file needs the consent `save`.
 
 ## [0.9.0] - 2026-12-20
 

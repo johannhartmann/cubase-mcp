@@ -72,7 +72,7 @@ tools = r["result"]["tools"]
 names = [t["name"] for t in tools]
 print("     tools:", ", ".join(names))
 for want in ["project_overview", "get_notes", "write_notes", "edit_notes", "add_track", "update_track", "edit_time",
-             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "run_command", "list_commands"]:
+             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "save_project", "run_command", "list_commands"]:
     check(f"tool {want} listed", want in names, names)
 check("debug tools hidden by default", "debug_inspect" not in names and "raw_request" not in names, names)
 for t in tools:

@@ -22,20 +22,21 @@ public enum AccessMode: String, CaseIterable, Identifiable {
         switch self {
         case .paused: return "Nothing, not even reading."
         case .observe: return "Read the project, render and analyze. No changes."
-        case .assist: return "Changes that can be taken back. Cubase commands, recording and discarding plug-in settings only if you allow them."
+        case .assist: return "Changes that can be taken back. Cubase commands, recording, discarding plug-in settings and saving over your project file only if you allow them."
         case .full: return "Everything."
         }
     }
 }
 
 public enum Consent: String, CaseIterable, Identifiable {
-    case runCommand = "run_command", record, discard
+    case runCommand = "run_command", record, discard, save
     public var id: String { rawValue }
     public var label: String {
         switch self {
         case .runCommand: return "Run any Cubase command"
         case .record: return "Start recording"
         case .discard: return "Throw plug-in settings away (replace or remove a plug-in)"
+        case .save: return "Save over your project file"
         }
     }
 }

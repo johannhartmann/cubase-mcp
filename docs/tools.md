@@ -92,6 +92,7 @@ Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. D
 | [`update_events`](#update_events) | Rename, trim, mute, volume, fades, pitch and time stretch of parts and audio events | destructive |
 | [`import_audio`](#import_audio) | Import audio files |  |
 | [`import_midi`](#import_midi) | Import a MIDI file |  |
+| [`save_project`](#save_project) | Save the project or a copy | destructive |
 | [`undo`](#undo) | Undo or redo | destructive |
 | [`export_mix`](#export_mix) | Render audio to listen |  |
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
@@ -1190,6 +1191,18 @@ Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers
 | `tempo` | boolean |  | Also write the file's tempo and time signatures (default false) |
 | `track` | string or integer |  | Track id, index or name |
 | `type` | `instrument` \| `midi` |  | Kind of the new tracks (default instrument); not together with 'track' |
+
+## save_project
+
+**Save the project or a copy**
+
+Save the open project as File > Save does, or write a copy of it. Only when the user asks for it or agreed to it: a save replaces the earlier state in the project's file, and undo does not bring that back. copy: true writes the project as it is now into a new file next to it ("Song copy.cpr", or the name in 'path') and leaves the project's own file and its unsaved changes alone: a way back before bigger changes. A project that was never saved needs 'path': a file name (it goes into the project folder) or an absolute path; it is open under that name then. Never replaces any other file. dry_run: where the project is saved, whether it has unsaved changes, and what the call would do.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `copy` | boolean |  | Write a copy next to the project instead of saving it |
+| `dry_run` | boolean |  | Only say what would be saved where |
+| `path` | string |  | File name or absolute path of the .cpr file, for the first save or a copy |
 
 ## undo
 
