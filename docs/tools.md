@@ -91,6 +91,7 @@ Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. D
 | [`set_time_signature`](#set_time_signature) | Set or remove a time signature change | destructive |
 | [`update_events`](#update_events) | Rename, trim, mute, volume, fades, pitch and time stretch of parts and audio events | destructive |
 | [`import_audio`](#import_audio) | Import audio files |  |
+| [`import_midi`](#import_midi) | Import a MIDI file |  |
 | [`undo`](#undo) | Undo or redo | destructive |
 | [`export_mix`](#export_mix) | Render audio to listen |  |
 | [`analyze_audio`](#analyze_audio) | Measure how it sounds |  |
@@ -1172,6 +1173,23 @@ Create a new audio track with audio files (WAV/AIFF) placed at project positions
 | `files[].path` | string | yes | Absolute path of a WAV or AIFF file |
 | `files[].pos` | number or string |  | Position (format: see instructions) |
 | `track_name` | string |  | Name of the new audio track |
+
+## import_midi
+
+**Import a MIDI file**
+
+Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers, pitch bend, aftertouch and program changes into the project, with the file's start at 'pos'. Each track of the file becomes a new track with its name (a format 0 file: one per channel), or everything goes into one new part on the existing 'track'. The music is placed by beats, so it follows the project's tempo; tempo: true also writes the file's tempo and time signatures into the project from 'pos' on (its last values stay in effect up to the project's next change). New instrument tracks have no sound yet: load_preset gives them one. SysEx, lyrics and markers are left out. dry_run: what the file holds (tracks, channels, ranges, tempo), nothing is changed. A few undo steps, whatever the size of the file; the result's recovery says how many.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `controllers` | boolean |  | false: only the notes (default true) |
+| `dry_run` | boolean |  | Only read the file and say what is in it |
+| `file_tracks` | array of integer |  | Only these tracks of the file, numbered as dry_run lists them (default: all) |
+| `path` | string | yes | Absolute path of the .mid file |
+| `pos` | number or string |  | Position (format: see instructions) |
+| `tempo` | boolean |  | Also write the file's tempo and time signatures (default false) |
+| `track` | string or integer |  | Track id, index or name |
+| `type` | `instrument` \| `midi` |  | Kind of the new tracks (default instrument); not together with 'track' |
 
 ## undo
 

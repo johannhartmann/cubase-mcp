@@ -1791,6 +1791,83 @@ def main():
         report(r.get("name") == M + "2", "update_track rename")
     step("midi", midi)
 
+    # --- MIDI files ---------------------------------------------------------------------------------
+    def midi_file():
+        import tempfile
+
+        def track(*events):  # (delta ticks, bytes), 96 ticks per beat
+            b = b"".join((bytes([0x80 | (d >> 7), d & 0x7F]) if d > 127 else bytes([d])) + e for d, e in events) + b"\x00\xFF\x2F\x00"
+            return b"MTrk" + len(b).to_bytes(4, "big") + b
+
+        def name(n):
+            return 0, b"\xFF\x03" + bytes([len(n)]) + n.encode()
+
+        L, D = PREFIX + "ImpLead", PREFIX + "ImpDrums"
+        data = (b"MThd\x00\x00\x00\x06\x00\x01\x00\x03\x00\x60"
+                + track((0, b"\xFF\x58\x04\x03\x02\x18\x08"), (0, b"\xFF\x51\x03\x09\x27\xC0"), (288, b"\xFF\x51\x03\x07\xA1\x20"))  # 3/4, 100 bpm, 120 from beat 3
+                + track(name(L), (0, b"\xB1\x01\x40"), (0, b"\x91\x3C\x64"), (96, b"\x81\x3C\x00"), (0, b"\x91\x40\x50"), (192, b"\x81\x40\x00"), (0, b"\xE1\x00\x60"))
+                + track(name(D), (0, b"\x99\x24\x64"), (48, b"\x89\x24\x00")))
+
+        def notes(t):
+            return [(n["pitch"], n["velocity"], n["channel"], n["pos"], n["length"]) for p in tool("get_notes", {"track": t})["parts"] for n in p["notes"]]
+
+        def timeline():
+            o = tool("project_overview")
+            return o["tempo"], o["time_signature"]
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "lt.mid")
+            with open(path, "wb") as f:
+                f.write(data)
+            fp = [t["id"] for t in tool("project_overview")["tracks"]]
+            time0 = timeline()
+            tool("import_midi", {"path": path, "dry_run": True})
+            report([t["id"] for t in tool("project_overview")["tracks"]] == fp, "import_midi dry_run changes nothing")
+
+            r = tool("import_midi", {"path": path, "pos": 3})
+            created.extend([L, D])
+            report([t["track"] for t in r["tracks"]] == [L, D] and [t["notes"] for t in r["tracks"]] == [2, 1], "import_midi: a track per file track", json.dumps(r["tracks"]))
+            report(notes(L) == [(60, 100, 2, "3.1.1.0", 1.0), (64, 80, 2, "3.2.1.0", 2.0)] and notes(D) == [(36, 100, 10, "3.1.1.0", 0.5)],
+                   "import_midi: pitch, velocity, channel, position and length", json.dumps([notes(L), notes(D)]))
+            ctl = [(e["type"], e.get("controller"), e["value"]) for e in tool("get_controllers", {"track": L})["events"]]
+            report(("cc", 1, 64) in ctl and ("pitchbend", None, 4096) in ctl and len(ctl) == 2, "import_midi: controllers and pitch bend", str(ctl))
+            report(timeline() == time0, "import_midi without tempo keeps the project's tempo and signature")
+            err, text = tool_error("import_midi", {"path": path, "pos": 3, "track": L})
+            report("already covers" in text and len(notes(L)) == 2, "import_midi refuses to write over a part", text[:120])
+
+            steps = tool("import_midi", {"path": path, "pos": 9, "track": L, "file_tracks": [2], "controllers": False})["recovery"]["undo_steps"]
+            report(notes(L)[-1][0] == 36 and notes(L)[-1][3] == "9.1.1.0", "import_midi into a new part on an existing track", str(notes(L)))
+            tool("undo", {"steps": steps})
+            report(len(notes(L)) == 2, "import_midi: its undo steps take it back", f"{steps} steps")
+            report([t["track"] for t in r["tracks"]] == [L, D] and r["recovery"].get("undo_steps") == 3, "import_midi: three undo steps for new tracks", json.dumps(r["recovery"]))
+
+            before = [t["id"] for t in tool("project_overview")["tracks"]]
+            r = tool("import_midi", {"path": path, "pos": 41, "tempo": True, "type": "midi"})
+            tempo, sig = timeline()
+            report([(t["at"], round(t["bpm"], 2)) for t in tempo[-2:]] == [("41.1.1.0", 100.0), ("42.1.1.0", 120.0)] and sig[-1] == {"bar": 41, "signature": "3/4"},
+                   "import_midi tempo: the file's tempo map and signature", json.dumps([tempo, sig]))
+            new = [t["track_id"] for t in r["tracks"]]
+            report([n[3] for n in notes(new[0])] == ["41.1.1.0", "41.2.1.0"], "import_midi tempo: the notes sit on the new bars", str(notes(new[0])))
+            tool("undo", {"steps": r["recovery"]["undo_steps"]})
+            report(timeline() == time0 and [t["id"] for t in tool("project_overview")["tracks"]] == before,
+                   "import_midi tempo: its undo steps restore tempo, signature and tracks", json.dumps([timeline(), time0]))
+
+            # revert_changes takes a whole import back; an instrument track plays notes of every MIDI channel
+            tool("import_midi", {"path": path, "pos": 41, "tempo": True})
+            cs = tool("list_changes", {"limit": 1})["change_sets"][0]["change_set"]
+            rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+            report(rv.get("complete") is True and timeline() == time0 and [t["id"] for t in tool("project_overview")["tracks"]] == before,
+                   "import_midi tempo: revert_changes takes it back", json.dumps(rv)[:200])
+            tool("load_preset", {"track": D, "preset": factory_presets("instrument", PIANOS, 1, category="Piano")[0]["preset"]})
+            level = None
+            for _ in range(10):  # the samples load in the background
+                time.sleep(2)
+                level = tool("analyze_audio", {"from": 3, "to": 4, "tracks": [D]})["loudness"]["momentary_max_lufs"]
+                if level is not None and level > -60:
+                    break
+            report(level is not None and level > -60, "import_midi: notes on channel 10 sound on a new instrument track", f"{level} LUFS")
+    step("midi_file", midi_file)
+
     # --- arrangement: parts as a whole --------------------------------------------------------------
     R = PREFIX + "Arr"
 

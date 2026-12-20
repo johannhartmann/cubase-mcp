@@ -171,6 +171,7 @@ limits: [docs/events.md](docs/events.md).
 | `set_tempo`, `set_time_signature` | Tempo of the song or a section (also ramps); time signature changes |
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
+| `import_midi` | A MIDI file (.mid) onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem, or an arranger chain) to a file to listen to |
 | `render_contexts` | The same passage as full mix, solo and mix-minus views, sample-aligned, ready to preview |
 | `preview_audio` | Part of a render (or an approved reference) as an audio excerpt, waveform or spectrogram, on request (`media: true`) |

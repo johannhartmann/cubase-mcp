@@ -6,6 +6,7 @@
 #include "automation_shapes.h"
 #include "delivery.h"
 #include "listening.h"
+#include "midi_file.h"
 #include "mix_review.h"
 #include "mix_setup.h"
 #include "note_selection.h"
@@ -2078,8 +2079,89 @@ static void timeBatch ()
 	check ("time batch: at most 2000 items", refused (many.dump ().c_str ()));
 }
 
+/** Standard MIDI Files (import_midi), built byte by byte */
+static std::string smf (int format, int division, const std::vector<std::string>& tracks)
+{
+	auto be = [] (uint32_t v, int n) { std::string s; while (n--) s += (char)((v >> (8 * n)) & 0xFF); return s; };
+	std::string f = "MThd" + be (6, 4) + be (format, 2) + be ((uint32_t)tracks.size (), 2) + be (division, 2);
+	for (auto& t : tracks)
+		f += "MTrk" + be ((uint32_t)t.size (), 4) + t;
+	return f;
+}
+static MidiFile::File readSmf (const std::string& s) { return MidiFile::parse ((const uint8_t*)s.data (), s.size ()); }
+static std::string refusedSmf (const std::string& s)
+{
+	try { readSmf (s); }
+	catch (const std::runtime_error& e) { return e.what (); }
+	return "";
+}
+
+static void midiFile ()
+{
+	using namespace std::string_literals;
+	auto near = [] (double a, double b) { return std::fabs (a - b) < 1e-9; };
+	const std::string eot = "\x00\xFF\x2F\x00"s;
+	// division 96: \x60 = one beat
+	const std::string conductor = "\x00\xFF\x03\x04Song\x00\xFF\x58\x04\x03\x02\x18\x08\x00\xFF\x51\x03\x0A\x2C\x2A"s + eot; // 3/4, 90 bpm
+	const std::string bass = "\x00\xFF\x03\x04""Bass\x00\xC1\x20\x00\xB1\x07\x64\x00\x91\x24\x50\x60\x24\x00\x00\x26\x51\x30\x81\x26\x40\x00\xE1\x00\x60"s + eot;
+	{
+		auto f = readSmf (smf (1, 96, {conductor, bass}));
+		check ("midi file: the conductor track is no music track", f.tracks.size () == 1 && f.tracks[0].name == "Bass" && f.tracks[0].index == 1);
+		auto& t = f.tracks[0];
+		check ("midi file: running status, note-on velocity 0 ends a note", t.notes.size () == 2 && t.notes[0].pitch == 36 && t.notes[0].velocity == 80 &&
+		       near (t.notes[0].length, 1) && near (t.notes[1].beat, 1) && near (t.notes[1].length, 0.5) && t.notes[1].channel == 1 && t.unended == 0);
+		check ("midi file: program, CC and pitch bend", t.ctls.size () == 3 && t.ctls[0].type == MidiFile::CtlType::Program && t.ctls[0].value == 32 &&
+		       t.ctls[1].controller == 7 && t.ctls[1].value == 100 && t.ctls[2].type == MidiFile::CtlType::PitchBend && t.ctls[2].value == 4096);
+		check ("midi file: tempo and time signature", f.tempi.size () == 1 && std::fabs (f.tempi[0].bpm - 90) < 0.001 && f.signatures.size () == 1 && f.signatures[0].num == 3 && f.signatures[0].den == 4);
+		check ("midi file: end of the music", near (f.end, 1.5));
+		std::string m = smf (1, 96, {conductor, bass});
+		std::string len; for (int i = 0; i < 4; ++i) len += (char)((m.size () >> (8 * i)) & 0xFF);
+		check ("midi file: RMID wrapper", readSmf ("RIFF"s + len + "RMID" + "data" + len + m).tracks.size () == 1);
+		for (size_t cut = 0; cut < m.size (); ++cut) // every truncation is read or refused, never a crash
+			refusedSmf (m.substr (0, cut));
+		for (size_t i = 0; i < m.size (); ++i)
+			for (int v : {0x00, 0x7F, 0x80, 0xFF})
+			{
+				std::string x = m;
+				x[i] = (char)v;
+				refusedSmf (x);
+			}
+		check ("midi file: damaged files do not crash", true);
+	}
+	{ // format 0 with two channels: one track each; a note without note-off ends with the track
+		auto f = readSmf (smf (0, 96, {"\x00\xFF\x03\x03""Mix\x00\x90\x3C\x64\x00\x99\x24\x64\x60\x89\x24\x00\x60\xFF\x2F\x00"s}));
+		check ("midi file: format 0 is split by channel", f.tracks.size () == 2 && f.tracks[0].name == "Mix Ch 1" && f.tracks[1].name == "Mix Ch 10" && f.tracks[1].index == 2);
+		check ("midi file: a note without note-off ends with its track", f.tracks[0].unended == 1 && near (f.tracks[0].notes[0].length, 2) && f.tracks[1].unended == 0);
+	}
+	{ // two overlapping notes of one pitch: first on, first off; a zero length becomes one tick
+		auto f = readSmf (smf (1, 96, {"\x00\x90\x3C\x64\x30\x3C\x65\x30\x3C\x00\x30\x3C\x00\x00\x3E\x64\x00\x3E\x00"s + eot}));
+		check ("midi file: overlapping notes of one pitch", f.tracks[0].notes.size () == 3 && near (f.tracks[0].notes[0].length, 1) && near (f.tracks[0].notes[1].length, 1));
+		check ("midi file: no note of length 0", near (f.tracks[0].notes[2].length, 1.0 / 96));
+	}
+	check ("midi file: SMPTE time is refused", refusedSmf (smf (1, 0xE728, {bass})).find ("SMPTE") != std::string::npos);
+	check ("midi file: format 2 is refused", refusedSmf (smf (2, 96, {bass})).find ("format 2") != std::string::npos);
+	check ("midi file: another file is refused", refusedSmf ("RIFF....WAVEfmt ....").find ("not a Standard MIDI File") != std::string::npos);
+	check ("midi file: SysEx is counted and skipped", [&] { auto f = readSmf (smf (1, 96, {"\x00\xF0\x03\x7E\x09\xF7"s + bass})); return f.sysex == 1 && f.tracks[0].notes.size () == 2; }());
+	check ("midi file: names in Latin-1 and UTF-8", MidiFile::cleanText ("Fl\xF6te") == "Fl\xC3\xB6te" && MidiFile::cleanText ("Fl\xC3\xB6te\n ") == "Fl\xC3\xB6te" &&
+	       MidiFile::cleanText ("\xC3") == "\xC3\x83");
+	{
+		MidiFile::File f;
+		check ("midi file: no tempo, nothing to write", MidiFile::tempoPlan (f).empty () && MidiFile::signaturePlan (f).empty ());
+		f.tempi = {{4, 100}, {8, 100}, {12, 90}};
+		auto p = MidiFile::tempoPlan (f);
+		check ("midi file: 120 bpm up to a later first tempo, repeats dropped", p.size () == 3 && p[0].bpm == 120 && p[1].beat == 4 && p[2].beat == 12);
+		f.signatures = {{0, 4, 4}, {8, 3, 4}, {11, 3, 4}, {14, 6, 8}};
+		check ("midi file: time signatures on bar lines", MidiFile::signaturePlan (f).size () == 3);
+		f.signatures = {{0, 4, 4}, {6, 3, 4}};
+		bool refused = false;
+		try { MidiFile::signaturePlan (f); } catch (const std::runtime_error&) { refused = true; }
+		check ("midi file: a time signature inside a bar is refused", refused);
+	}
+}
+
 int main ()
 {
+	midiFile ();
 	timeBatch ();
 	demoGroove ();
 	soundDescriptors ();

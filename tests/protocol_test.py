@@ -9,7 +9,9 @@ Only the Python standard library is used.
 """
 import http.client
 import json
+import os
 import sys
+import tempfile
 import urllib.parse
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:7799/mcp"
@@ -70,7 +72,7 @@ tools = r["result"]["tools"]
 names = [t["name"] for t in tools]
 print("     tools:", ", ".join(names))
 for want in ["project_overview", "get_notes", "write_notes", "edit_notes", "add_track", "update_track", "edit_time",
-             "undo", "export_mix", "locators", "transport", "import_audio", "run_command", "list_commands"]:
+             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "run_command", "list_commands"]:
     check(f"tool {want} listed", want in names, names)
 check("debug tools hidden by default", "debug_inspect" not in names and "raw_request" not in names, names)
 for t in tools:
@@ -92,6 +94,26 @@ check("tool failure -> isError result (not a protocol error)", res.get("isError"
 
 st, r = rpc("tools/call", {"name": "write_notes", "arguments": {"track": 1, "start": "x.y", "notes": []}})
 check("bad arguments -> isError result", r.get("result", {}).get("isError") is True, r)
+
+# import_midi: the preview reads only the file; what cannot be read is refused with the reason
+with tempfile.TemporaryDirectory() as d:
+    trk = b"\x00\xFF\x03\x04Bass\x00\xFF\x51\x03\x09\x27\xC0\x00\xC1\x20\x00\x91\x24\x50\x60\x24\x00\x00\x26\x51\x30\x26\x00\x00\xFF\x2F\x00"
+    mid, bad = os.path.join(d, "a.mid"), os.path.join(d, "b.mid")
+    with open(mid, "wb") as f:
+        f.write(b"MThd\x00\x00\x00\x06\x00\x01\x00\x01\x00\x60MTrk" + len(trk).to_bytes(4, "big") + trk)
+    with open(bad, "wb") as f:
+        f.write(b"no midi file at all")
+    res = rpc("tools/call", {"name": "import_midi", "arguments": {"path": mid, "dry_run": True}})[1].get("result", {})
+    sc = res.get("structuredContent", {})
+    row = (sc.get("file", {}).get("tracks") or [{}])[0]
+    check("import_midi dry_run: track, notes, channel, range, program", not res.get("isError") and row.get("name") == "Bass" and row.get("notes") == 2
+          and row.get("channels") == [2] and row.get("range") == ["C1", "D1"] and row.get("programs") == [32], res)
+    check("import_midi dry_run: tempo and length", sc.get("file", {}).get("tempo") == [{"beat": 0.0, "bpm": 100.0}] and sc["file"]["length_beats"] == 1.5, sc)
+    for args, want in [({"path": bad}, "not a Standard MIDI File"), ({"path": os.path.join(d, "none.mid")}, "cannot read"), ({"path": d}, "not a file"),
+                       ({"path": "a.mid"}, "absolute path"), ({"path": mid, "file_tracks": [2]}, "not a track of this file"),
+                       ({"path": mid, "track": 1, "type": "midi"}, "not both")]:
+        res = rpc("tools/call", {"name": "import_midi", "arguments": args})[1].get("result", {})
+        check(f"import_midi refuses: {want}", res.get("isError") is True and want in res.get("content", [{}])[0].get("text", ""), res)
 
 # try_mix_experiment (issue #59): a bad experiment is refused before anything is read or changed, and records nothing
 def changes_total():

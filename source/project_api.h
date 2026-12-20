@@ -5,6 +5,7 @@
 // named undo step in Cubase. Internal interfaces, vtable slots and object lifetimes stay in here.
 #pragma once
 
+#include "midi_file.h"
 #include <optional>
 
 #include "nlohmann/json.hpp"
@@ -81,7 +82,15 @@ std::optional<double> fixedTempo ();
 /** tempo from 'at' (default: song start) to 'until' (default: song end), one undo step */
 nlohmann::json setTempo (const nlohmann::json& args, const TimeMap& tm);
 /** time signature from the bar 'at' on, or remove: true; one undo step */
+/** One edit that puts a tempo map (beats, bpm; jumps) into [first point, endBeat): tempo changes inside go, the next
+ *  one after it stays. The tempo track must be on. */
+nlohmann::json setTempoMap (const std::vector<MidiFile::Tempo>& points, double endBeat, const TimeMap& tm);
 nlohmann::json setTimeSignature (const nlohmann::json& args, const TimeMap& tm);
+/** Tracks of a MIDI file into the project, their beat 0 at startBeat: each on a new track (targetType "instrument" or
+ *  "midi"), or all in one new part on the existing track 'target' (refused where a part already is). check: only say
+ *  whether it can work. Undo steps: new tracks, parts, content. */
+nlohmann::json importMidi (const std::vector<MidiFile::Track>& tracks, const nlohmann::json& target, const std::string& targetType,
+                           double startBeat, const TimeMap& tm, bool check);
 nlohmann::json getControllers (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json writeControllers (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json quantizeNotes (const nlohmann::json& args, const TimeMap& tm);

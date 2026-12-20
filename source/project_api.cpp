@@ -2580,6 +2580,131 @@ json copyParts (const json& copies, const TimeMap& tm)
 	return r;
 }
 
+json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target, const std::string& targetType, double startBeat,
+                 const TimeMap& tm, bool check)
+{
+	return run ([&] {
+		// the parts to make: one per file track, or one for all of them on an existing track
+		struct Part { std::string name; PartContent c; double a, b; FUnknown* track = nullptr; FUnknown* made = nullptr; };
+		std::vector<Part> parts;
+		const bool existing = !target.is_null ();
+		auto at = [&] (double beat) { return tm.beatsToSeconds (startBeat + beat); };
+		double end = 0;
+		for (auto& f : tracks)
+		{
+			if (parts.empty () || !existing)
+			{
+				parts.push_back ({f.name, {}, tm.beatsToSeconds (tm.barStartBeats (startBeat)), 0});
+				end = 0;
+			}
+			Part& p = parts.back ();
+			for (auto& n : f.notes)
+			{
+				NoteData d;
+				d.pitch = n.pitch, d.velocity = n.velocity, d.channel = n.channel;
+				d.start = at (n.beat), d.end = at (n.beat + n.length);
+				end = std::max (end, n.beat + n.length);
+				p.c.notes.push_back (d);
+			}
+			for (auto& k : f.ctls)
+			{
+				CtlData d;
+				switch (k.type)
+				{
+					case MidiFile::CtlType::CC: d.type = Ev::CC; break;
+					case MidiFile::CtlType::PitchBend: d.type = Ev::PitchBend; break;
+					case MidiFile::CtlType::Aftertouch: d.type = Ev::Aftertouch; break;
+					case MidiFile::CtlType::PolyPressure: d.type = Ev::PolyPressure; break;
+					case MidiFile::CtlType::Program: d.type = Ev::Program; break;
+				}
+				d.controller = k.controller, d.value = k.value, d.channel = k.channel;
+				d.start = at (k.beat);
+				end = std::max (end, k.beat + 1e-3); // an event right on the part's end would not be in it
+				p.c.ctls.push_back (d);
+			}
+			const double last = startBeat + end - 1e-6; // whole bars
+			p.b = tm.beatsToSeconds (tm.barStartBeats (last) + tm.barLengthBeats (last));
+		}
+		if (parts.empty ())
+			throw std::runtime_error ("nothing to import");
+
+		Session s;
+		if (existing)
+		{
+			Node& t = s.track (target);
+			requireMidiTrack (t);
+			auto tctx = s.context (t.po);
+			for (auto p : midiParts (t))
+				if (Session::start (p->po, tctx) < parts[0].b - 1e-9 && parts[0].a < Session::end (p->po, tctx) - 1e-9)
+					throw std::runtime_error ("part '" + idOf ("prt_", p->po) + "' on '" + Session::name (t.po) + "' already covers part of " + tm.format (parts[0].a) + " to " +
+					                          tm.format (parts[0].b) + ". Nothing was changed; import onto a new track (leave 'track' out) or at another 'pos'.");
+			parts[0].track = t.po;
+		}
+		else
+		{
+			int count = 0;
+			for (auto t : s.tracks ())
+				count += t->kind == Kind::Track && t->type == targetType;
+			const int max = Edition::trackLimit (Edition::limits (editionNow ()), targetType);
+			if (max >= 0 && count + (int)parts.size () > max)
+				throw std::runtime_error ("the import needs " + std::to_string (parts.size ()) + " new " + targetType + " tracks; this Cubase edition allows " + std::to_string (max) +
+				                          " in a project, and this one has " + std::to_string (count) + ". Nothing was changed; choose fewer 'file_tracks' or another 'type'.");
+		}
+		if (check)
+			return json {{"ok", true}};
+
+		if (!existing)
+		{
+			auto rctx = s.context (nullptr);
+			Edit e (s);
+			for (auto& p : parts)
+			{
+				FUnknown* trk = vcall<FUnknown*> (s.project, Slot::CreateTrack, targetType.c_str ());
+				if (!trk)
+					throw std::runtime_error ("Cubase could not create a '" + targetType + "' track");
+				p.track = qiNoRef (trk, kProjectObject2IID);
+				auto u = utf16 (p.name);
+				vcall<int32> (p.track, Slot::SetName, rctx, u.c_str (), (FUnknown*)nullptr);
+				e.insert (rctx, trk);
+			}
+			e.commit ("MCP: MIDI importieren (Spuren)");
+		}
+		Session s2; // knows the new tracks
+		auto nodeOf = [&] (FUnknown* po) -> Node& {
+			for (auto t : s2.tracks ())
+				if (t->po == po)
+					return *t;
+			throw std::runtime_error ("Cubase did not create the track");
+		};
+		{ // the empty parts first: a part's content context exists once it is inserted
+			Edit e (s2);
+			for (auto& p : parts)
+			{
+				Node& t = nodeOf (p.track);
+				p.made = newPart (s2, e, t, p.a, p.b);
+				e.setName (p.made, s2.context (t.po), p.name);
+			}
+			e.commit ("MCP: MIDI importieren (Parts)");
+		}
+		{
+			Edit e (s2);
+			for (auto& p : parts)
+				fillPart (s2, e, p.made, p.a, p.c, [] (double x) { return x; }, [] (double) { return true; });
+			e.commit ("MCP: MIDI importieren (Inhalt)");
+		}
+		json out = json::array ();
+		for (auto& p : parts)
+		{
+			const size_t want = p.c.notes.size () + p.c.ctls.size (), have = Session::children (p.made).size ();
+			if (have != want)
+				throw std::runtime_error ("the part '" + p.name + "' holds " + std::to_string (have) + " events instead of " + std::to_string (want));
+			out.push_back ({{"track_id", idOf ("trk_", p.track)}, {"track", Session::name (p.track)}, {"part_id", idOf ("prt_", p.made)},
+			                {"start", tm.format (p.a)}, {"end", tm.format (p.b)}, {"notes", p.c.notes.size ()}, {"controllers", p.c.ctls.size ()}});
+		}
+		return json {{"tracks", out}};
+	});
+}
+
 json splitParts (const json& ids, double at, const TimeMap& tm)
 {
 	std::vector<Probe> probes;
@@ -7822,6 +7947,43 @@ json setTempo (const json& a, const TimeMap& tm)
 		if (removed)
 			r["removed_tempo_changes"] = removed;
 		return r;
+	});
+}
+
+json setTempoMap (const std::vector<MidiFile::Tempo>& points, double endBeat, const TimeMap& tm)
+{
+	return run ([&] {
+		if (points.empty ())
+			return json {{"undo_steps", 0}};
+		Session s;
+		auto mt = musicalTrack (s, MusicSlot::TempoTrack);
+		if (tempoTrackOff (mt.track))
+			throw std::runtime_error ("the tempo track is switched off in this project (fixed tempo)");
+		auto ev = tempoEvents (mt);
+		// every position is taken from the old tempo map: the edit applies at commit, so bars stay where they were
+		const double from = tm.beatsToSeconds (points.front ().beat), to = tm.beatsToSeconds (endBeat);
+		const TempoEv* first = nullptr;
+		int removed = 0;
+		Edit e (s);
+		for (auto& x : ev)
+			if (std::fabs (x.t - from) < 1e-6)
+				first = &x;
+			else if (x.t > from && x.t < to - 1e-6)
+			{
+				e.remove (mt.ctx, x.po);
+				++removed;
+			}
+		for (size_t i = 0; i < points.size (); ++i)
+			if (i == 0 && first)
+			{
+				e.setBpm (first->to, mt.ctx, points[0].bpm);
+				if ((vcall<int32> (first->to, MusicSlot::Type) & 0xff) != 0)
+					e.setTempoType (first->to, mt.ctx, 0);
+			}
+			else
+				e.insert (mt.ctx, newTempoEvent (s, mt, tm.beatsToSeconds (points[i].beat), points[i].bpm));
+		e.commit ("MCP: Tempo");
+		return json {{"undo_steps", 1}, {"removed_tempo_changes", removed}};
 	});
 }
 

@@ -27,6 +27,7 @@
 #include "version.h"
 #include "watch.h"
 #include "listening.h"
+#include "midi_file.h"
 #include "vocal.h"
 
 #include <fstream>
@@ -8337,6 +8338,202 @@ static json correctStretchedAttacks (const json& args, const P::TimeMap& tm, con
                                      const json& renderArgs, double sensitivity, json& out);
 static json editionLimitsJson ();
 
+//------------------------------------------------------------------------
+// import_midi
+//------------------------------------------------------------------------
+static MidiFile::File readMidiFile (const std::string& path)
+{
+	if (path.empty () || path[0] != '/')
+		throw std::runtime_error ("'path' must be an absolute path of a .mid file");
+	int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC); // never waits on a pipe
+	if (fd < 0)
+		throw std::runtime_error ("cannot read " + path + ": " + strerror (errno));
+	std::unique_ptr<FILE, int (*) (FILE*)> f (fdopen (fd, "rb"), fclose);
+	struct stat st {};
+	if (!f || fstat (fd, &st) != 0 || !S_ISREG (st.st_mode))
+		throw std::runtime_error ("not a file: " + path);
+	if ((uint64_t)st.st_size > MidiFile::kMaxFileBytes)
+		throw std::runtime_error ("the file is larger than 16 MB: " + path);
+	std::vector<uint8_t> data ((size_t)st.st_size);
+	data.resize (fread (data.data (), 1, data.size (), f.get ()));
+	try
+	{
+		return MidiFile::parse (data.data (), data.size ());
+	}
+	catch (const std::exception& e)
+	{
+		throw std::runtime_error (path + ": " + e.what ());
+	}
+}
+
+static constexpr size_t kMaxImportEvents = 20000; // written in one go on Cubase's main thread
+
+static json importMidi (const json& a)
+{
+	const std::string path = a.value ("path", std::string ());
+	MidiFile::File file = readMidiFile (path);
+	const std::string stem = std::filesystem::path (path).stem ().string ();
+	auto r3 = [] (double x) { return std::round (x * 1000.0) / 1000.0; };
+
+	// which tracks of the file
+	std::set<int> want;
+	if (a.contains ("file_tracks"))
+	{
+		for (auto& v : a["file_tracks"])
+		{
+			const int n = v.is_number_integer () ? v.get<int> () : 0;
+			if (n < 1 || n > (int)file.tracks.size ())
+				throw std::runtime_error ("file_tracks: " + v.dump () + " is not a track of this file (1.." + std::to_string (file.tracks.size ()) + "; dry_run lists them)");
+			want.insert (n);
+		}
+		if (want.empty ())
+			throw std::runtime_error ("file_tracks is empty: leave it out for all tracks");
+	}
+	const bool controllers = !a.contains ("controllers") || flagArg (a, "controllers"), dryRun = flagArg (a, "dry_run"), withTempo = flagArg (a, "tempo");
+	json rows = json::array ();
+	std::vector<MidiFile::Track> chosen;
+	size_t events = 0;
+	double end = 0;
+	for (auto& t : file.tracks)
+	{
+		json chans = json::array (), programs = json::array ();
+		for (int c : t.channels)
+			chans.push_back (c + 1);
+		for (auto& c : t.ctls)
+			if (c.type == MidiFile::CtlType::Program && programs.size () < 16 && std::find (programs.begin (), programs.end (), json (c.value)) == programs.end ())
+				programs.push_back (c.value);
+		json row = {{"file_track", t.index}, {"name", t.name}, {"notes", t.notes.size ()}, {"controllers", t.ctls.size ()}, {"channels", chans}, {"length_beats", r3 (t.end)}};
+		if (!t.notes.empty ())
+		{
+			auto mm = std::minmax_element (t.notes.begin (), t.notes.end (), [] (auto& x, auto& y) { return x.pitch < y.pitch; });
+			row["range"] = {P::noteName (mm.first->pitch), P::noteName (mm.second->pitch)};
+		}
+		if (!programs.empty ())
+			row["programs"] = programs;
+		if (t.unended)
+			row["notes_without_end"] = t.unended;
+		rows.push_back (row);
+		if (!want.empty () && !want.count (t.index))
+			continue;
+		auto x = t;
+		if (!controllers)
+		{
+			x.ctls.clear ();
+			x.end = 0;
+			for (auto& n : x.notes)
+				x.end = std::max (x.end, n.beat + n.length);
+		}
+		if (x.notes.empty () && x.ctls.empty ())
+			continue;
+		if (x.name.empty ())
+			x.name = file.tracks.size () == 1 ? stem : stem + " " + std::to_string (t.index);
+		events += x.notes.size () + x.ctls.size ();
+		end = std::max (end, x.end);
+		chosen.push_back (std::move (x));
+	}
+	auto tempi = MidiFile::tempoPlan (file);
+	json tempoRows = json::array (), sigRows = json::array ();
+	for (auto& t : tempi)
+		if (tempoRows.size () < 50)
+			tempoRows.push_back ({{"beat", r3 (t.beat)}, {"bpm", r3 (t.bpm)}});
+	for (auto& g : file.signatures)
+		if (sigRows.size () < 50)
+			sigRows.push_back ({{"beat", r3 (g.beat)}, {"signature", std::to_string (g.num) + "/" + std::to_string (g.den)}});
+	json info = {{"format", file.format}, {"length_beats", r3 (file.end)}, {"tracks", rows}, {"tempo", tempoRows}, {"time_signature", sigRows}};
+	if (tempi.size () > 50)
+		info["tempo_changes"] = tempi.size ();
+	if (file.sysex)
+		info["sysex_left_out"] = file.sysex;
+
+	const std::string tooMany = events > kMaxImportEvents ? "the import has " + std::to_string (events) + " notes and controllers; one call takes " + std::to_string (kMaxImportEvents) +
+	                                                            ": choose fewer file_tracks, or controllers: false" : "";
+	if (dryRun)
+	{
+		json out = {{"dry_run", true}, {"file", info}, {"events", events}, {"note", "Only the file was read; nothing was changed."}};
+		if (!tooMany.empty ())
+			out["refused_because"] = tooMany;
+		return out;
+	}
+	if (chosen.empty ())
+		throw std::runtime_error ("the file has no notes" + std::string (controllers ? " or controllers" : "") + " to import");
+	if (!tooMany.empty ())
+		throw std::runtime_error (tooMany + ". Nothing was changed.");
+	if (a.contains ("track") && a.contains ("type"))
+		throw std::runtime_error ("give 'track' (an existing track) or 'type' (of new tracks), not both");
+	const json target = a.value ("track", json ());
+	const std::string type = a.value ("type", std::string ("instrument"));
+	if (type != "instrument" && type != "midi")
+		throw std::runtime_error ("type must be instrument or midi");
+
+	auto tm = timeMap ();
+	const double startBeat = tm.secondsToBeats (a.contains ("pos") ? tm.parsePosition (a["pos"]) : 0.0);
+	if (startBeat < -1e-9)
+		throw std::runtime_error ("'pos' is before the start of the project");
+
+	// everything that can be refused is refused before anything changes
+	std::vector<MidiFile::Signature> sigs;
+	auto sigBeat = [] (const P::TimeMap& m, const json& g) { return m.secondsToBeats (m.parsePosition (g["bar"])); };
+	if (withTempo)
+	{
+		sigs = MidiFile::signaturePlan (file);
+		if (!tempi.empty () && P::fixedTempo ())
+			throw std::runtime_error ("the tempo track is switched off in this project (fixed tempo), so the file's tempo cannot be written. Nothing was changed; "
+			                          "import without 'tempo', or switch the tempo track on in Cubase");
+		if (tempi.size () > 2000)
+			throw std::runtime_error ("the file has " + std::to_string (tempi.size ()) + " tempo changes (at most 2000). Nothing was changed; import without 'tempo'");
+		for (auto& t : tempi)
+			if (t.bpm < 30 || t.bpm > 300)
+				throw std::runtime_error ("the file has a tempo of " + std::to_string (t.bpm) + " bpm; Cubase takes 30 to 300. Nothing was changed; import without 'tempo'");
+		if (!sigs.empty ())
+		{
+			if (std::fabs (tm.barStartBeats (startBeat) - startBeat) > 1e-6)
+				throw std::runtime_error ("with 'tempo' the file's time signature needs 'pos' at the start of a bar. Nothing was changed");
+			for (auto& g : tm.describe ()["time_signature"])
+				if (sigBeat (tm, g) > startBeat + 1e-6)
+					throw std::runtime_error ("the project changes its time signature at bar " + g["bar"].dump () + ", after 'pos': the file's would shift it. Nothing was changed; import without 'tempo'");
+		}
+	}
+	checked (P::importMidi (chosen, target, type, startBeat, tm, true));
+
+	const int steps0 = P::undoStepsRecorded ();
+	try
+	{
+		if (withTempo)
+		{
+			for (auto& g : sigs)
+			{
+				auto now = timeMap ();
+				const double beat = startBeat + g.beat;
+				const std::string sig = std::to_string (g.num) + "/" + std::to_string (g.den);
+				std::string inEffect;
+				for (auto& x : now.describe ()["time_signature"])
+					if (inEffect.empty () || sigBeat (now, x) <= beat + 1e-6)
+						inEffect = x["signature"].get<std::string> ();
+				if (inEffect != sig)
+					checked (P::setTimeSignature ({{"at", now.format (now.beatsToSeconds (beat))}, {"numerator", g.num}, {"denominator", g.den}}, now));
+			}
+			auto points = tempi;
+			for (auto& t : points)
+				t.beat += startBeat;
+			checked (P::setTempoMap (points, startBeat + file.end, timeMap ()));
+			tm = timeMap ();
+		}
+		json out = checked (P::importMidi (chosen, target, type, startBeat, tm, false));
+		out["file"] = info;
+		out["pos"] = tm.format (tm.beatsToSeconds (startBeat));
+		if (withTempo)
+			out = withTimeline (out);
+		else if (!tempi.empty ())
+			out["tempo_note"] = "the project's tempo was kept; the file's own tempo is in file.tempo (tempo: true writes it)";
+		return out;
+	}
+	catch (const std::exception& e)
+	{
+		const int steps = P::undoStepsRecorded () - steps0;
+		throw std::runtime_error (std::string (e.what ()) + (steps ? ". The import stopped half-way: undo with steps " + std::to_string (steps) + " takes it back" : ""));
+	}
+}
+
 static std::vector<Tool> makeTools ()
 {
 	std::vector<Tool> t;
@@ -9705,6 +9902,28 @@ t.push_back ({"list_presets",
 		              return out;
 	              }});
 
+	t.push_back ({"import_midi",
+	              "Import a MIDI file",
+	              "Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers, pitch bend, aftertouch and "
+	              "program changes into the project, with the file's start at 'pos'. Each track of the file becomes a new track "
+	              "with its name (a format 0 file: one per channel), or everything goes into one new part on the existing "
+	              "'track'. The music is placed by beats, so it follows the project's tempo; tempo: true also writes the file's "
+	              "tempo and time signatures into the project from 'pos' on (its last values stay in effect up to the project's "
+	              "next change). New instrument tracks have no sound yet: load_preset gives them one. SysEx, lyrics and markers "
+	              "are left out. dry_run: what the file holds (tracks, channels, ranges, tempo), nothing is changed. A few undo "
+	              "steps, whatever the size of the file; the result's recovery says how many.",
+	              obj ({{"path", str ("Absolute path of the .mid file")},
+	                    {"pos", kPos},
+	                    {"file_tracks", {{"type", "array"}, {"items", {{"type", "integer"}}}, {"description", "Only these tracks of the file, numbered as dry_run lists them (default: all)"}}},
+	                    {"track", kTrack},
+	                    {"type", oneOf ({"instrument", "midi"}, "Kind of the new tracks (default instrument); not together with 'track'")},
+	                    {"controllers", boolean ("false: only the notes (default true)")},
+	                    {"tempo", boolean ("Also write the file's tempo and time signatures (default false)")},
+	                    {"dry_run", boolean ("Only read the file and say what is in it")}},
+	                   {"path"}),
+	              {false, false, false},
+	              [] (const json& a) { return importMidi (a); }});
+
 	t.push_back ({"undo",
 	              "Undo or redo",
 	              "Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go back after listening.",
@@ -10782,7 +11001,7 @@ static const std::vector<Feature>& features ()
 	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger"},
 	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch"},
 	     [] { P::overview (timeMap ()); }},
-	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations"},
+	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations", "import_midi"},
 	     {"MContext::editTarget", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove", "IMidiEvent::setVelocity",
 	      "IMidiPart::initContent"},
 	     nullptr},
