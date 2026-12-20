@@ -29,6 +29,8 @@ inline const Verified kVerified[] = {
      "aae3fdc73e39"},
     {"16.0.5.174", "650CCC20-0E17-32CD-904B-E153A0F9B983", "pro", "0.9.0", "2499a7a", "2026-12-20",
      "tests/live_test.py: 586 checks, 0 failures, 0 warnings; protocol test against the extension", "46f16ef86094"},
+    {"16.0.5.174", "650CCC20-0E17-32CD-904B-E153A0F9B983", "pro", "0.9.2", "25f8263", "2026-12-20",
+     "tests/live_test.py: 662 checks, 0 failures, 0 warnings; protocol test against the extension", "5d5f1a738bd6"},
 };
 
 /** The entry for this Cubase build in this edition, this extension version and these sources, or null (issue #43: a
