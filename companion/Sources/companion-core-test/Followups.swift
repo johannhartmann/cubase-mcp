@@ -309,7 +309,7 @@ func runFollowupTests() async {
         check(where_.contains(".swap-") && where_.contains("extension missing") && err2!.description.contains("install.sh"),
               "rollback: when undoing fails too, the message says what is where and how to recover", where_)
     } else { check(false, "rollback: when undoing fails too, the message says what is where", "\(String(describing: err2))") }
-    upgraded(keptApp: false, previous: "0.9.0")
+    upgraded(keptApp: false, previous: "0.8.0")
     var refused = false
     do { _ = try ji.rollback(cubaseRunning: false) } catch Installation.RollbackError.invalid { refused = true } catch {}
     check(refused && Installation.bundleVersion(ji.userExtension) == "1.1.0", "rollback: an extension older than this companion supports is refused when the companion stays")

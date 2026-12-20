@@ -15,7 +15,7 @@ enum Snapshots {
             let cubase: JSON = ["version": "16.0.5.174", "running_in_cubase": true]
             let project: JSON = state == .ready ? ["open": true, "name": "Demo Song", "id": "prj_1", "tracks": 5] : ["open": false]
             let access: JSON = ["mode": "full", "client": "cubase mcp companion"]
-            m.status = ["version": "1.0.0", "cubase": cubase, "project": project, "access": access]
+            m.status = ["version": "0.9.0", "cubase": cubase, "project": project, "access": access]
         }
         m.access = AccessFile(raw: ["default": "assist", "clients": ["claude-code": "full", "old-script": "paused"], "allow": ["run_command"]])
         let records: [JSON] = [["summary": "Set volume, pan … track=Drums volume_db=2.0", "recovery": "restore", "undo_steps": 0],

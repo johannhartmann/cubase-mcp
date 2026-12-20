@@ -121,8 +121,8 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: |
           v="${{ steps.version.outputs.version }}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md > notes.md
-          cat docs/release-install.md >> notes.md
+          { cat docs/release-install.md; printf '\n## Changes\n'; } > notes.md # how to install comes first
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md >> notes.md
 
       - name: Create GitHub release
         if: github.event_name != 'workflow_dispatch'

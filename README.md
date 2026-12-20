@@ -22,10 +22,6 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
    *Without admin rights* or from a terminal, the per-user installer does the same for your user only:
    `curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash`
    (append `-s -- --connect claude-code,codex --skills` to also connect Claude Code and Codex and add the skills).
-
-   > **Before the first release** these links do not work yet: build from a checkout
-   > ([Build from source](#build-from-source)) and install that build with
-   > `bash dist/install.sh --from dist/CubaseMCP-macos-arm64.zip`.
 2. **Activate.** Start Cubase, open the right zone and switch **Cubase MCP** on among the Project Plug-ins. Cubase
    loads it at every start from then on.
 3. **Check that it runs.** One read-only call (it changes nothing; the answer contains `"running_in_cubase": true`):

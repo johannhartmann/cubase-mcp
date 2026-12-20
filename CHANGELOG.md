@@ -4,10 +4,10 @@ All notable changes to Cubase MCP. Versions follow [Semantic Versioning](https:/
 describes the MCP tool interface (tool names, parameters, results); support for new Cubase builds can come in any
 release.
 
-## [1.0.0] - unreleased
+## [0.9.0] - 2026-12-20
 
-The first version prepared for release; no public release has been published yet (until then, install from a source
-checkout: README, Quick start).
+The first public release. It is complete enough for daily use; tool names, parameters and results may still change
+before 1.0.
 
 ### Installation
 - A plugin for Claude Code, Codex, ChatGPT, Antigravity and Gemini CLI
@@ -884,4 +884,4 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - Live suite in Cubase, including events; edits by hand, selection and project open and close checked as events.
   The checked builds, with their check counts, are listed in [docs/compatibility.md](docs/compatibility.md).
 
-[1.0.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v1.0.0
+[0.9.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v0.9.0

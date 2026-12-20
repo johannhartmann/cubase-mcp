@@ -1,6 +1,6 @@
 # Tool reference
 
-Generated from `tools/list` of cubase-mcp 1.0.0 by `scripts/gen_tool_docs.py`. Do not edit by hand.
+Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. Do not edit by hand.
 
 ## Server instructions
 

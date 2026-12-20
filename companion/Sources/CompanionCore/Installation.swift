@@ -101,9 +101,9 @@ public struct Installation {
     // --- rollback (#15, #37) -----------------------------------------------------------------------------------
 
     /** the oldest extension this companion works with (it uses cubase_status, list_changes, export_mix, analyze_audio,
-     *  revert_changes, begin/end_changes, all present since 1.0.0). A rollback that keeps this companion refuses
+     *  revert_changes, begin/end_changes, all present since 0.9.0). A rollback that keeps this companion refuses
      *  anything older. */
-    public static let companionNeedsExtension = "1.0.0"
+    public static let companionNeedsExtension = "0.9.0"
 
     public enum RollbackError: Error, CustomStringConvertible, Equatable {
         case cubaseRunning, nothingToRollBack, invalid(String)

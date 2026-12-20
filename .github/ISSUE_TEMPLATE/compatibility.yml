@@ -16,7 +16,7 @@ body:
     attributes:
       label: Cubase MCP version
       description: From `cubase_status`, the companion's Updates page, or the installer's last message (`install.sh` prints "Cubase MCP X is installed").
-      placeholder: e.g. 1.0.0
+      placeholder: e.g. 0.9.0
     validations:
       required: true
   - type: input
