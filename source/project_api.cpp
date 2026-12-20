@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "project_api.h"
+#include "recording_setup.h"
 #include "introspect.h"
 #include "cubase_abi.h"
 #include "abi_resolver.h"
@@ -3779,21 +3780,29 @@ struct Strip
 };
 
 /** Channel strip values of a track, or false when the track has no audio channel (MIDI, folder, marker ...). */
-/** IController of a track's VST mixer channel (audio, instrument, group), or nullptr. */
-void* channelController (Node& t)
+/** A track's mixer channel object (VST or MIDI channel), or nullptr; its class name in lower case. */
+void* trackChannel (Node& t, std::string* cls = nullptr)
 {
 	if (t.kind != Kind::Track)
 		return nullptr;
 	void* itrack = Introspect::subobject (t.po, "Steinberg::ITrack");
-	if (!itrack)
-		return nullptr;
-	void* ch = vcall<void*> (itrack, MixSlot::Channel);
+	void* ch = itrack ? vcall<void*> (itrack, MixSlot::Channel) : nullptr;
 	if (!ch)
 		return nullptr;
-	std::string cls = Introspect::className (ch);
-	for (auto& c : cls)
+	std::string name = Introspect::className (ch);
+	for (auto& c : name)
 		c = (char)tolower ((unsigned char)c);
-	if (cls.find ("vst") == std::string::npos || cls.find ("channel") == std::string::npos)
+	if (cls)
+		*cls = name;
+	return name.find ("channel") == std::string::npos ? nullptr : ch;
+}
+
+/** IController of a track's VST mixer channel (audio, instrument, group), or nullptr. */
+void* channelController (Node& t)
+{
+	std::string cls;
+	void* ch = trackChannel (t, &cls);
+	if (!ch || cls.find ("vst") == std::string::npos)
 		return nullptr; // only VST audio/instrument/group channels have these values
 	return Introspect::subobject (ch, "Steinberg::IController");
 }
@@ -4160,9 +4169,20 @@ void* effectType (void* ctl, int slot, const char* group = "inserts")
 
 struct MenuEntry { std::string path, name; int tag; };
 
+/** The value behind a Binding::ValueProxy (the input and output menus of a MIDI channel are such proxies). */
+void* proxied (void* value)
+{
+	for (int i = 0; i < 4 && value && Introspect::className (value).find ("ValueProxy") != std::string::npos; ++i)
+		value = vcall<void*> (value, MixSlot::ProxyTarget);
+	if (!value)
+		throw std::runtime_error ("internal: a value without a target");
+	return value;
+}
+
 /** Effects offered by an insert slot's menu (exactly what the UI offers there: no instruments). */
 std::vector<MenuEntry> menuEntries (void* typeValue)
 {
+	typeValue = proxied (typeValue);
 	vcall<int64> (typeValue, FxSlot::PopulateMenu);
 	vcall<void> (typeValue, FxSlot::UpdateRange);
 	void* menu = vcall<void*> (iface (typeValue, "Steinberg::IOptionMenu"), FxSlot::Menu);
@@ -5802,6 +5822,15 @@ constexpr int kMaxSends = 8; // Pro; sendSlots () is the running edition's numbe
 
 std::string sendName (int slot, const char* what) { return "sends:slot" + std::to_string (slot) + ":" + what; }
 
+/** An audio bus in a submenu as Cubase shows it once it is chosen ("Left - Stereo In"); other entries as they are. */
+std::string shownName (const MenuEntry& e)
+{
+	if (e.path.size () <= e.name.size () + 1)
+		return e.name;
+	std::string up = e.path.substr (0, e.path.size () - e.name.size () - 1);
+	return e.name + " - " + up.substr (up.rfind ('/') + 1); // npos + 1 = 0: the whole name
+}
+
 /** Route a bus value (send destination, channel output) to the menu entry named 'dest' (null or "": none).
  *  Names match the entry, its menu path, or the part after "Group - " / "FX - "; Cubase offers only routings
  *  without feedback. */
@@ -5817,32 +5846,36 @@ std::vector<std::string> outputChoices (void* bus)
 	return out;
 }
 
-void chooseBus (void* bus, const json& dest, const std::string& what)
+int busTag (void* bus, const json& dest, const std::string& what)
 {
-	int value = 0;
-	if (!dest.is_null () && dest != "")
+	if (dest.is_null () || dest == "")
+		return 0;
+	std::string want = lower (dest.get<std::string> ());
+	std::vector<MenuEntry> hits;
+	std::string offered;
+	for (auto& e : menuEntries (bus))
 	{
-		std::string want = lower (dest.get<std::string> ());
-		std::vector<MenuEntry> hits;
-		std::string offered;
-		for (auto& e : menuEntries (bus))
-		{
-			std::string n = lower (e.name);
-			size_t dash = n.find (" - ");
-			if (n == want || lower (e.path) == want || (dash != std::string::npos && n.substr (dash + 3) == want))
-				hits.push_back (e);
-			offered += (offered.empty () ? "" : ", ") + e.path;
-		}
-		if (hits.empty ())
-			throw std::runtime_error ("no " + what + " '" + dest.get<std::string> () + "'; offered: " + offered);
-		if (hits.size () > 1)
-			throw std::runtime_error (what + " '" + dest.get<std::string> () + "' is ambiguous");
-		value = hits[0].tag;
+		std::string n = lower (e.name);
+		size_t dash = n.find (" - ");
+		if (n == want || lower (e.path) == want || lower (shownName (e)) == want || (dash != std::string::npos && n.substr (dash + 3) == want))
+			hits.push_back (e);
+		offered += (offered.empty () ? "" : ", ") + e.path;
 	}
+	if (hits.empty ())
+		throw std::runtime_error ("no " + what + " '" + dest.get<std::string> () + "'; offered: " + offered);
+	if (hits.size () > 1)
+		throw std::runtime_error (what + " '" + dest.get<std::string> () + "' is ambiguous");
+	return hits[0].tag;
+}
+
+void setBus (void* bus, int value, const std::string& what)
+{
 	vcall<void> (iface (bus, "Steinberg::IValue2"), FxSlot::SetInt, (int32)value);
 	if (vcall<int32> (bus, MixSlot::GetValue) != value)
 		throw std::runtime_error ("Cubase did not accept the " + what);
 }
+
+void chooseBus (void* bus, const json& dest, const std::string& what) { setBus (bus, busTag (bus, dest, what), what); }
 
 json sendJson (void* ctl, int slot, void* bus)
 {
@@ -8584,26 +8617,244 @@ json digest (const TimeMap& tm)
 	return r;
 }
 
-int transportRunning ()
+namespace {
+/** Cubase's transport device (a singleton: like the project information, it is Cubase's own and is not released) */
+FUnknown* transportDevice ()
 {
 	static const TUID kTransportDeviceCID = INLINE_UID (0x04521A9D, 0x85484860, 0x9242C980, 0x902A7281);
+	auto ctx = Introspect::lookup ("context");
+	IHostClassesRaw* hc = nullptr;
+	if (!ctx || ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
+		return nullptr;
+	FUnknown* td = nullptr;
+	bool ok = hc->createInstance (kTransportDeviceCID, &td) == kResultOk;
+	hc->release ();
+	return ok ? td : nullptr;
+}
+} // namespace
+
+int transportRunning ()
+{
 	int out = -1;
 	json r = run ([&] {
-		auto ctx = Introspect::lookup ("context");
-		IHostClassesRaw* hc = nullptr;
-		if (!ctx || ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
-			return json (false);
-		// a singleton: like the project information, the instance is Cubase's own and is not released
-		FUnknown* td = nullptr;
-		bool ok = hc->createInstance (kTransportDeviceCID, &td) == kResultOk && td;
-		hc->release ();
-		if (ok)
+		if (FUnknown* td = transportDevice ())
 			out = (vcall<uint8> (td, TransportSlot::IsRunning) & 1) ? 1 : 0;
 		return json (true);
 	});
 	if (r.is_object () && r.contains ("error"))
 		return -1;
 	return out;
+}
+
+//------------------------------------------------------------------------
+// Recording setup: record enable, monitor and input of tracks, metronome and count-in (docs/internals.md)
+//------------------------------------------------------------------------
+namespace {
+
+/** The values of a track that Cubase can record on; armed is null for any other track. */
+struct RecordValues
+{
+	void* armed = nullptr;
+	void* monitor = nullptr;
+	void* input = nullptr; // VSTBusValue (audio) or a proxy of a PPortValue (MIDI input of MIDI and instrument tracks)
+};
+
+RecordValues recordValues (Node& t)
+{
+	RecordValues v;
+	if (t.kind != Kind::Track || (t.type != "audio" && t.type != "midi" && t.type != "instrument"))
+		return v;
+	void* ch = trackChannel (t);
+	void* ctl = ch ? Introspect::subobject (ch, "Steinberg::IController") : nullptr;
+	if (!ctl)
+		return v;
+	v.armed = lookupValue (ctl, "recordEnable", nullptr);
+	v.monitor = lookupValue (ctl, "monitor", nullptr);
+	v.input = lookupValue (ctl, t.type == "audio" ? "inputBus" : "input", nullptr);
+	if (v.input)
+	{
+		std::string cls = Introspect::className (proxied (v.input));
+		if (cls.find (t.type == "audio" ? "VSTBusValue" : "PPortValue") == std::string::npos)
+			v.input = nullptr;
+	}
+	return v;
+}
+
+bool isOn (void* v) { return vcall<int32> (v, MixSlot::GetValue) != 0; }
+
+/** The transport device's and a metronome controller's values. The controller is what Cubase's Metronome Setup works
+    with: made for this call, it reads the settings, and a change of its values is stored and applied by itself. */
+struct ClickValues
+{
+	FUnknown* held = nullptr; // the metronome controller, ours to release
+	void* on = nullptr;
+	void* countIn = nullptr;
+	void* bars = nullptr;
+	void* whileRecording = nullptr;
+	void* whilePlaying = nullptr;
+
+	ClickValues ()
+	{
+		void* transport = Introspect::subobject (transportDevice (), "Steinberg::IController");
+		if (!transport)
+			throw std::runtime_error ("internal: Cubase's transport was not found");
+		using Make = void* (*)();
+		void* metro = ((Make)Abi::dataRef ("TMetronomeController::create")) ();
+		void* ctl = metro ? Introspect::subobject (metro, "Steinberg::IController") : nullptr;
+		if (!ctl)
+			throw std::runtime_error ("internal: Cubase's metronome settings were not found");
+		held = (FUnknown*)ctl;
+		on = lookupValue (transport, "metronomeOn", nullptr);
+		countIn = lookupValue (transport, "precountOn", nullptr);
+		bars = lookupValue (ctl, "precountBars", nullptr);
+		whileRecording = lookupValue (ctl, "inRecord", nullptr);
+		whilePlaying = lookupValue (ctl, "inPlay", nullptr);
+	}
+	~ClickValues ()
+	{
+		if (held)
+			held->release ();
+	}
+	ClickValues (const ClickValues&) = delete;
+	ClickValues& operator= (const ClickValues&) = delete;
+
+	json read () const
+	{
+		json j = json::object ();
+		if (on)
+			j["on"] = isOn (on);
+		if (whileRecording)
+			j["while_recording"] = isOn (whileRecording);
+		if (whilePlaying)
+			j["while_playing"] = isOn (whilePlaying);
+		if (countIn)
+			j["count_in"] = isOn (countIn);
+		if (bars)
+			j["count_in_bars"] = vcall<int32> (bars, MixSlot::GetValue);
+		return j;
+	}
+};
+
+json recordingJson (Session& s, Node* only)
+{
+	json tracks = json::array ();
+	for (auto t : s.tracks ())
+	{
+		if (only && t != only)
+			continue;
+		RecordValues v = recordValues (*t);
+		if (!v.armed)
+		{
+			if (only)
+				throw std::runtime_error ("'" + Session::name (t->po) + "' is a " + trackType (*t) + " track: Cubase records on audio, MIDI and instrument tracks");
+			continue;
+		}
+		json j = {{"track", Session::name (t->po)}, {"id", idOf ("trk_", t->po)}, {"type", t->type}, {"armed", isOn (v.armed)}};
+		if (v.monitor)
+			j["monitor"] = isOn (v.monitor);
+		if (v.input)
+		{
+			void* in = proxied (v.input);
+			j["input"] = vcall<int32> (in, MixSlot::GetValue) != 0 ? json (valueString (in)) : json (nullptr);
+			if (only)
+			{
+				json choices = json::array ();
+				for (auto& e : menuEntries (v.input))
+					choices.push_back (t->type == "audio" ? shownName (e) : e.name); // a MIDI port is shown without its device
+				j["input_choices"] = choices;
+			}
+		}
+		tracks.push_back (j);
+	}
+	json out = {{"tracks", tracks}, {"metronome", ClickValues ().read ()}};
+	out["notes"] = RecordingSetup::notes (out);
+	return out;
+}
+
+} // namespace
+
+json getRecordingSetup (const json& args)
+{
+	return run ([&] {
+		Session s;
+		json out = recordingJson (s, args.contains ("track") ? &s.track (args["track"]) : nullptr);
+		if (args.contains ("track")) // what the other tracks are armed for is not known here
+			out.erase ("notes");
+		return out;
+	});
+}
+
+json setRecordingSetup (const json& args)
+{
+	return run ([&] {
+		const RecordingSetup::Plan plan = RecordingSetup::parse (args);
+		Session s;
+		// everything is looked up and checked first: a wrong name changes nothing
+		struct Step { std::string name; RecordValues v; const RecordingSetup::Track* want; int input; };
+		std::vector<Step> steps;
+		std::set<Node*> named;
+		for (auto& w : plan.tracks)
+		{
+			Node& t = s.track (w.track);
+			Step st {Session::name (t.po), recordValues (t), &w, 0};
+			if (!named.insert (&t).second)
+				throw std::runtime_error ("'" + st.name + "' is in 'tracks' twice. Nothing was changed");
+			if (!st.v.armed)
+				throw std::runtime_error ("'" + st.name + "' is a " + trackType (t) + " track: Cubase records on audio, MIDI and instrument tracks. Nothing was changed");
+			if (w.monitor && !st.v.monitor)
+				throw std::runtime_error ("'" + st.name + "' has no monitor switch. Nothing was changed");
+			if (w.input)
+			{
+				if (!st.v.input)
+					throw std::runtime_error ("'" + st.name + "' has no input to choose. Nothing was changed");
+				st.input = busTag (st.v.input, *w.input, "input");
+			}
+			steps.push_back (st);
+		}
+		ClickValues click;
+		auto need = [&] (bool asked, void* v, const char* what) {
+			if (asked && !v)
+				throw std::runtime_error (std::string ("this Cubase has no setting for ") + what + ". Nothing was changed");
+		};
+		need (plan.metronome.has_value (), click.on, "the metronome");
+		need (plan.countIn.has_value (), click.countIn, "the count-in");
+		need (plan.countInBars.has_value (), click.bars, "the length of the count-in");
+		need (plan.duringRecording.has_value (), click.whileRecording, "the click while recording");
+		need (plan.duringPlayback.has_value (), click.whilePlaying, "the click while playing");
+
+		auto set = [&] (void* v, int value, const std::string& what) {
+			if (vcall<int32> (v, MixSlot::GetValue) == value)
+				return;
+			editValue (v, MixSlot::SetValue, (int32)value);
+			if (vcall<int32> (v, MixSlot::GetValue) != value)
+				throw std::runtime_error ("Cubase did not accept " + what);
+		};
+		if (plan.onlyThese)
+			for (auto t : s.tracks ())
+				if (!named.count (t))
+					if (RecordValues v = recordValues (*t); v.armed)
+						set (v.armed, 0, "disarming '" + Session::name (t->po) + "'");
+		for (auto& st : steps)
+		{
+			if (st.want->input && vcall<int32> (proxied (st.v.input), MixSlot::GetValue) != st.input)
+				setBus (st.v.input, st.input, "input of '" + st.name + "'");
+			if (st.want->armed)
+				set (st.v.armed, *st.want->armed, "the record switch of '" + st.name + "'");
+			if (st.want->monitor) // after arming: Cubase may switch monitoring along with it
+				set (st.v.monitor, *st.want->monitor, "the monitor switch of '" + st.name + "'");
+		}
+		if (plan.countInBars)
+			set (click.bars, *plan.countInBars, "the length of the count-in");
+		if (plan.duringRecording)
+			set (click.whileRecording, *plan.duringRecording, "the click while recording");
+		if (plan.duringPlayback)
+			set (click.whilePlaying, *plan.duringPlayback, "the click while playing");
+		if (plan.countIn)
+			set (click.countIn, *plan.countIn, "the count-in");
+		if (plan.metronome)
+			set (click.on, *plan.metronome, "the metronome");
+		return recordingJson (s, nullptr);
+	});
 }
 
 FUnknown* projectIdentity (std::string* id, bool retain)

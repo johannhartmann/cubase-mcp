@@ -8,6 +8,7 @@
 #include "listening.h"
 #include "midi_file.h"
 #include "save_plan.h"
+#include "recording_setup.h"
 #include "mix_review.h"
 #include "mix_setup.h"
 #include "note_selection.h"
@@ -2241,8 +2242,54 @@ static void savePlan ()
 	check ("save: no copy of a project that was never saved", refused (fresh, "b", true, "never saved"));
 }
 
+/** set_recording_setup: what a call asks for, what is missing before a recording, and the way back */
+static void recordingSetup ()
+{
+	using namespace RecordingSetup;
+	auto refused = [] (const json& a, const char* why) {
+		try { parse (a); } catch (const std::runtime_error& e) { return std::string (e.what ()).find (why) != std::string::npos; }
+		return false;
+	};
+	check ("recording: an empty call is refused", refused (json::object (), "nothing to set") && refused ({{"disarm_others", false}}, "nothing to set"));
+	check ("recording: a track without a setting", refused ({{"tracks", json::array ({{{"track", "Vox"}}})}}, "say what to set"));
+	check ("recording: an entry without a track", refused ({{"tracks", json::array ({{{"armed", true}}})}}, "needs 'track'"));
+	check ("recording: switches are true or false", refused ({{"metronome", 1}}, "'metronome'") && refused ({{"tracks", json::array ({{{"track", 1}, {"armed", "yes"}}})}}, "'armed'"));
+	check ("recording: an input is a name or null", refused ({{"tracks", json::array ({{{"track", 1}, {"input", 2}}})}}, "'input'"));
+	for (json bars : {json (0), json (17), json (2.5), json ("2"), json (1e300)})
+		check (("recording: count-in of " + bars.dump () + " bars is refused").c_str (), refused ({{"count_in_bars", bars}}, "1 to 16"));
+	auto p = parse ({{"tracks", json::array ({{{"track", 2}, {"armed", true}, {"input", nullptr}}})}, {"count_in_bars", 2}, {"disarm_others", true}});
+	check ("recording: only what is named is set", p.tracks.size () == 1 && p.tracks[0].armed == true && !p.tracks[0].monitor && p.tracks[0].input && p.tracks[0].input->is_null () && p.onlyThese && !p.metronome);
+	check ("recording: a length switches the count-in on, unless it says otherwise",
+	       p.countIn == true && p.countInBars == 2 && parse ({{"count_in_bars", 2}, {"count_in", false}}).countIn == false);
+
+	json vox = {{"track", "Vox"}, {"id", "trk_1"}, {"armed", false}, {"monitor", false}, {"input", "Stereo In"}};
+	json keys = {{"track", "Keys"}, {"id", "trk_2"}, {"armed", true}, {"monitor", true}, {"input", nullptr}};
+	json before = {{"tracks", {vox, keys}}, {"metronome", {{"on", false}, {"while_recording", true}, {"while_playing", true}, {"count_in", false}, {"count_in_bars", 4}}}};
+	json n = notes (before);
+	check ("recording: an armed track without an input is named", n.size () == 1 && n[0].get<std::string> ().find ("'Keys'") == 0);
+	json after = before;
+	after["tracks"][0]["armed"] = true;
+	after["tracks"][0]["input"] = "Mic 1";
+	after["tracks"][1]["armed"] = false;
+	after["metronome"] = {{"on", true}, {"while_recording", false}, {"while_playing", true}, {"count_in", true}, {"count_in_bars", 2}};
+	n = notes (after);
+	check ("recording: a click that is silent while recording is named", n.size () == 1 && n[0].get<std::string> ().find ("silent while recording") != std::string::npos);
+	check ("recording: no armed track", notes ({{"tracks", {vox}}})[0].get<std::string> ().find ("no track is armed") == 0);
+	json back = restoring (before, after);
+	check ("recording: the way back holds exactly what changed",
+	       back == json ({{"tracks", {{{"track", "trk_1"}, {"armed", false}, {"input", "Stereo In"}}, {{"track", "trk_2"}, {"armed", true}}}},
+	                      {"metronome", false}, {"click_while_recording", true}, {"count_in", false}, {"count_in_bars", 4}}));
+	auto again = parse (back);
+	check ("recording: the way back can be called, and keeps the count-in off", again.tracks.size () == 2 && again.countIn == false && again.countInBars == 4);
+	json bars = before;
+	bars["metronome"]["count_in_bars"] = 1;
+	check ("recording: only the length changed", parse (restoring (before, bars)).countIn == false);
+	check ("recording: nothing changed, nothing to restore", restoring (before, before).empty ());
+}
+
 int main ()
 {
+	recordingSetup ();
 	savePlan ();
 	midiFile ();
 	timeBatch ();

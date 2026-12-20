@@ -99,7 +99,7 @@ Cubase records this as one undo step, so `undo` (the `Edit/Undo` command) takes 
 than one: `write_notes` that has to create a part first (the part, then the notes), `add_track` that creates the
 group folder, MIDI copies and splits.
 
-Mixer and effect settings (`set_mixer`, `set_send`, `set_channel_eq`, `set_channel_strip`, `set_plugin_params`,
+Mixer, recording and effect settings (`set_mixer`, `set_recording_setup`, `set_send`, `set_channel_eq`, `set_channel_strip`, `set_plugin_params`,
 `set_insert`, `set_sidechain`, `load_preset`, `set_instrument`) are not undo steps in Cubase, and neither are
 the locators or the tempo of a project whose tempo track is off.
 

@@ -156,6 +156,7 @@ limits: [docs/events.md](docs/events.md).
 | `get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations` | Expression maps and articulations on notes |
 | `add_track`, `duplicate_track`, `update_track` | Add (MIDI, instrument, audio, folder, group or FX channel), copy with parts, channel and sound, rename, move into folders, delete tracks or switch their Track Version |
 | `get_mixer`, `set_mixer` | Volume, pan, mute, solo and output routing (to groups or buses) of tracks and groups, audible right away |
+| `get_recording_setup`, `set_recording_setup` | Prepare a recording: arm tracks, choose inputs, monitoring, metronome and count-in; says what is still missing |
 | `list_plugins`, `get_inserts`, `set_insert`, `set_instrument` | Insert effects and instruments: load, bypass, remove |
 | `list_presets`, `load_preset`, `audition_sounds`, `find_similar_sounds` | Browse the MediaBay's presets, load one, hear a phrase with other sounds, find sounds like a reference |
 | `sing_melody` | A synthetic voice sings a melody with lyrics and a direction per section (needs Synthesizer V Studio by Dreamtonics with a voice) |

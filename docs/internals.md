@@ -479,6 +479,21 @@ track, names it before it is inserted and adds `MTrackList::insertCommand (track
 `IProjectEdit::insert` builds with index -1 for the end) to an edit: one undo step. The list is the parent's track node.
 The copy of an instrument track has its own instrument instance and sounds alike (render check).
 
+### Recording setup — verified
+
+- **Arm and monitor:** the names `recordEnable` and `monitor` of a track channel's `IController::lookup`, for audio and
+  instrument channels and for the `PMidiChannel` a MIDI track's `ITrack::channel` returns; set with the edit protocol.
+- **Input:** audio channels have `inputBus` (a `VSTBusValue`, as `outputBus`). MIDI channels have `input`, a
+  `Binding::ValueProxy` whose target (slot 109) is a `PPortValue`, a `UMenuValue` with the port ids as tags (0 = not
+  connected). An instrument channel passes names it does not know to its own MIDI channel, so `input` works there too.
+- **Metronome and count-in switches:** `metronomeOn` and `precountOn` of the transport device (host class 04521A9D-…).
+- **Metronome Setup:** `TMetronomeController` (made by 0x101da8bb4, where Cubase registers the `IController` "Metronome";
+  the caller owns it). It reads the settings when it is made; a changed value is stored and the metronome reloaded by its
+  own `update` (0x101db21b4). Names: `precountBars` (1 to 16), `inRecord`, `inPlay`, `midiClick`, `audioClick`.
+
+Checked live: a take lands only on the armed track, and one bar of count-in delays it by that bar. Cubase shows a bus
+from a submenu as "Left - Stereo In", but a MIDI port without its device; `input_choices` lists them that way.
+
 ### Group channels — verified
 `IProject::createTrack("group")` + IProjectEdit insert gives a group track whose channel the audio engine never
 processes (sends and outputs into it are silent; its track memory lacks the channel configuration the Add Track

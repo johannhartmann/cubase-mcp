@@ -65,6 +65,8 @@ bool rendering (int graceMs);
 /** The client whose transport call ended less than withinMs ago, or "" (key: its connection). */
 /** The client whose transport call came within withinMs, or after sinceMs (steadyMs: the watcher's previous read of
  *  the state, so a change it notices late is still that call's), or "" (the user's). */
+/** How much later than the client's call the transport may start: the count-in of a recording it started, else 0. */
+int transportLeadMs ();
 std::string transportClient (int withinMs, std::string* key = nullptr, long long sinceMs = -1);
 long long steadyMs ();
 /** Whether the user paused Cubase MCP (access.json). */

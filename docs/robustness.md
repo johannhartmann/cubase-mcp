@@ -26,7 +26,7 @@ It **recognizes the code it needs** in whatever Cubase build is running:
 | RTTI class names, controller value names, IIDs/CIDs | MFolderTrack, `volume`, `readEnable`, PProjectEdit … | fixed; very stable |
 | Behaviour | performEdit needed for audio, readEnable = R button, folder-group creation path | only a render check shows it (§6) |
 
-The table generated from 16.0.5.174 (`source/abi_fingerprints.inc`) holds 102 methods located by fingerprint and 124
+The table generated from 16.0.5.174 (`source/abi_fingerprints.inc`) holds 103 methods located by fingerprint and 125
 code patterns for non-virtual functions, data and field offsets (20 of them found through a call in another
 pattern), and 7 object sizes read from their allocation sites.
 

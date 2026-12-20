@@ -72,7 +72,7 @@ tools = r["result"]["tools"]
 names = [t["name"] for t in tools]
 print("     tools:", ", ".join(names))
 for want in ["project_overview", "get_notes", "write_notes", "edit_notes", "add_track", "update_track", "edit_time",
-             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "export_midi", "duplicate_track", "save_project", "run_command", "list_commands"]:
+             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "export_midi", "duplicate_track", "save_project", "get_recording_setup", "set_recording_setup", "run_command", "list_commands"]:
     check(f"tool {want} listed", want in names, names)
 check("debug tools hidden by default", "debug_inspect" not in names and "raw_request" not in names, names)
 for t in tools:
@@ -245,7 +245,7 @@ for name in ("set_insert", "set_instrument", "load_preset", "set_channel_strip")
 check("no tool claims every edit is one undo step",
       not any("every edit is one" in (t.get("description") or "").lower() for t in res_tools))
 check("instructions explain recovery", "recovery" in (instructions or "") and "discard" in (instructions or ""))
-for name in ("set_mixer", "set_send", "set_channel_eq", "set_plugin_params"):
+for name in ("set_mixer", "set_recording_setup", "set_send", "set_channel_eq", "set_plugin_params"):
     check(f"{name} says it is not an undo step and points at recovery",
           "not an undo step" in tools_by_name[name]["description"].lower() or "not undo steps" in tools_by_name[name]["description"].lower())
 

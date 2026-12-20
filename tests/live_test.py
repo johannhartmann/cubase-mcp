@@ -79,7 +79,7 @@ def warn(name, detail):
 
 
 # scratch projects are never saved, so this step runs only when it is named: --only=save_project
-ON_REQUEST = {"save_project"}
+ON_REQUEST = {"save_project", "record_take"}  # record_take records a second from the audio input
 
 
 def step(name, fn):
@@ -2018,6 +2018,89 @@ def main():
         report(err and "only audio, MIDI and instrument" in text, "duplicate_track refuses an FX channel", text[:120])
     step("duplicate_track", duplicate_track)
 
+    # --- recording setup ----------------------------------------------------------------------------
+    def strip_notes(r):
+        return {"tracks": r["tracks"], "metronome": r["metronome"]}
+
+    def recording_setup():
+        M, I = PREFIX + "RecMidi", PREFIX + "RecInst"
+        for kind, name in (("midi", M), ("instrument", I)):
+            tool("add_track", {"type": kind, "name": name})
+            created.append(name)
+        before = strip_notes(tool("get_recording_setup"))
+        rows = {t["track"]: t for t in before["tracks"]}
+        report({A, M, I} <= set(rows) and all({"armed", "monitor", "input"} <= set(rows[t]) for t in (A, M, I)),
+               "get_recording_setup: audio, MIDI and instrument tracks", json.dumps({t: rows.get(t) for t in (A, M, I)}))
+        report(set(before["metronome"]) == {"on", "while_recording", "while_playing", "count_in", "count_in_bars"}, "get_recording_setup: metronome", json.dumps(before["metronome"]))
+        try:
+            for t in (A, M, I):
+                r = tool("set_recording_setup", {"tracks": [{"track": t, "armed": True, "monitor": True}], "disarm_others": True})
+                now = {x["track"]: x for x in tool("get_recording_setup")["tracks"]}
+                report(now[t]["armed"] and now[t]["monitor"] and [x for x in now if now[x]["armed"]] == [t], f"set_recording_setup: only {t} armed, with monitoring", json.dumps(now[t]))
+                r = tool("set_recording_setup", {"tracks": [{"track": t, "armed": False, "monitor": False}]})
+                report(not any(x["armed"] for x in r["tracks"]) and any("no track is armed" in n for n in r["notes"]), f"set_recording_setup: {t} disarmed", json.dumps(r["notes"]))
+                # every input Cubase offers, and none
+                one = tool("get_recording_setup", {"track": t})["tracks"][0]
+                for want in one["input_choices"][:3] + [None, one["input"]]:
+                    got = {x["track"]: x for x in tool("set_recording_setup", {"tracks": [{"track": t, "input": want}]})["tracks"]}[t]["input"]
+                    report(got == want, f"set_recording_setup: input of {t}: {want}", str(got))
+            # the metronome: every switch, and the length of the count-in, read back by a fresh controller
+            m0 = before["metronome"]
+            other = 3 if m0["count_in_bars"] != 3 else 2
+            r = tool("set_recording_setup", {"metronome": not m0["on"], "click_while_recording": not m0["while_recording"], "click_while_playing": not m0["while_playing"],
+                                             "count_in": not m0["count_in"], "count_in_bars": other})
+            want = {"on": not m0["on"], "while_recording": not m0["while_recording"], "while_playing": not m0["while_playing"], "count_in": not m0["count_in"], "count_in_bars": other}
+            report(tool("get_recording_setup")["metronome"] == want, "set_recording_setup: metronome and count-in", json.dumps(want))
+            call = r["recovery"]["restore"][0]
+            tool(call["tool"], call["arguments"])
+            report(strip_notes(tool("get_recording_setup")) == before, "set_recording_setup: its recovery puts everything back")
+            err, text = tool_error("set_recording_setup", {"metronome": not m0["on"], "tracks": [{"track": A, "armed": True}, {"track": M, "input": "no such input"}]})
+            report(err and "offered" in text and strip_notes(tool("get_recording_setup")) == before, "set_recording_setup: a wrong input changes nothing", text[:160])
+        finally:
+            now = strip_notes(tool("get_recording_setup"))
+            if now != before:
+                m = before["metronome"]
+                tool("set_recording_setup", {"tracks": [{"track": t["id"], "armed": t["armed"], "monitor": t["monitor"], "input": t["input"]} for t in before["tracks"]],
+                                             "metronome": m["on"], "click_while_recording": m["while_recording"], "click_while_playing": m["while_playing"],
+                                             "count_in": m["count_in"], "count_in_bars": m["count_in_bars"]})
+    step("recording_setup", recording_setup)
+
+    def record_take():
+        """arming decides what is recorded, and the count-in delays it: a take of a second on one of two tracks"""
+        X, Y = PREFIX + "Take", PREFIX + "NoTake"
+        for name in (X, Y):
+            tool("add_track", {"type": "audio", "name": name})
+            created.append(name)
+        before = tool("get_recording_setup")["metronome"]
+        choices = tool("get_recording_setup", {"track": X})["tracks"][0]["input_choices"]
+        if not choices:
+            warn("record_take", "no audio input here")
+            return
+
+        def events(t):
+            return next(x for x in tool("project_overview")["tracks"] if x["name"] == t).get("parts", [])
+
+        def take(**clicks):
+            tool("set_recording_setup", {"tracks": [{"track": X, "armed": True, "monitor": False, "input": choices[0]}, {"track": Y, "armed": False}], "disarm_others": True, **clicks})
+            tool("transport", {"action": "locate", "at": 9})
+            tool("transport", {"action": "record"})
+            time.sleep(3)  # at 120 bpm one bar is 2 s
+            tool("transport", {"action": "stop"})
+            time.sleep(1)
+            got = events(X)
+            return sum(p["end_s"] - p["start_s"] if "end_s" in p else p.get("length_s", 0) for p in got), got
+
+        try:
+            plain, got = take(count_in=False, metronome=False)
+            report(len(got) >= 1 and not events(Y), "record_take: only the armed track records", json.dumps(got)[:200])
+            tool("undo", {"steps": 1})
+            counted, got2 = take(count_in_bars=1, metronome=False)
+            report(len(got2) >= 1 and 1.5 < plain - counted < 2.5, "record_take: a bar of count-in comes first", f"{plain:.2f} s without, {counted:.2f} s with")
+            tool("undo", {"steps": 1})
+        finally:
+            tool("set_recording_setup", {"tracks": [{"track": X, "armed": False}], "metronome": before["on"], "count_in": before["count_in"], "count_in_bars": before["count_in_bars"]})
+    step("record_take", record_take)
+
     def save_project():
         """writes three files into the scratch project's folder and removes exactly those"""
         s0 = tool("save_project", {"dry_run": True})
@@ -3948,7 +4031,8 @@ def main():
     user_edits, cur = [], events_start
     for _ in range(50):  # every page since the start of the suite
         page = tool("get_events", {"cursor": cur, "limit": 200, "types": ["project.edited", "mixer.changed", "transport.started", "transport.stopped"]})
-        user_edits += [x for x in page["events"] if x["by"] == "user" and x.get("summary") != "hand edit (test)"]  # #63 injects that one
+        user_edits += [x for x in page["events"] if x["by"] == "user" and x.get("summary") != "hand edit (test)"  # #63 injects that one
+                       and PREFIX + "Take" not in x.get("summary", "")]  # what record_take plays in counts as the musician's
         cur = page["cursor"]
         if not page.get("more"):
             break

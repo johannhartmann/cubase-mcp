@@ -117,6 +117,9 @@ nlohmann::json audioSpan (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json quantizeAudio (const nlohmann::json& args, const TimeMap& tm, const std::vector<std::pair<double, double>>& onsets);
 nlohmann::json getMixer (const nlohmann::json& args);
 nlohmann::json setMixer (const nlohmann::json& args);
+/** Record enable, monitoring and input of the tracks, metronome and count-in: read and set (recording_setup.h). */
+nlohmann::json getRecordingSetup (const nlohmann::json& args);
+nlohmann::json setRecordingSetup (const nlohmann::json& args);
 /** Make exactly these tracks audible (solo them, release every other solo) for a render of their part of the mix.
  *  Returns the solo state before, for restoreSolo. Throws for tracks without an audio channel. */
 nlohmann::json soloOnly (const nlohmann::json& tracks);

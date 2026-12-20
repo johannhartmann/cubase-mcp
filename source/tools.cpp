@@ -29,6 +29,7 @@
 #include "listening.h"
 #include "midi_file.h"
 #include "save_plan.h"
+#include "recording_setup.h"
 #include "vocal.h"
 
 #include <fstream>
@@ -948,6 +949,7 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 static std::atomic<int> gRendering {0};
 static std::atomic<long long> gRenderEndMs {0};
 static std::atomic<long long> gTransportCallMs {0};
+static std::atomic<int> gTransportLeadMs {0};
 static std::mutex gTransportClientMutex;
 static std::string gTransportClient, gTransportKey;
 
@@ -9453,6 +9455,44 @@ static std::vector<Tool> makeTools ()
 	              {false, true, true},
 	              [] (const json& a) { return checked (P::setMixer (a)); }});
 
+	// --- recording setup -------------------------------------------------
+	t.push_back ({"get_recording_setup",
+	              "Read what a recording would capture",
+	              "What would happen if recording started now: the audio, MIDI and instrument tracks with armed (record "
+	              "enable), monitor and input (an input bus for audio, a MIDI input otherwise; null = not connected), and the "
+	              "metronome: on, while_recording and while_playing (when its click sounds), count_in and count_in_bars. "
+	              "notes names what is missing, such as no armed track. With 'track': that one, with the inputs it can take "
+	              "(input_choices).",
+	              obj ({{"track", kTrack}}),
+	              {true, false, true},
+	              [] (const json& a) { return checked (P::getRecordingSetup (a)); }});
+
+	t.push_back ({"set_recording_setup",
+	              "Prepare a recording",
+	              "Get Cubase ready to record without starting it: arm tracks, choose their inputs, switch monitoring, and set "
+	              "the metronome and the count-in. Only the given settings change; a wrong track or input changes nothing. To "
+	              "record afterwards: transport locate to the place, then transport record. Check the notes of the answer "
+	              "first. monitor: true lets the player hear the input through Cubase (with open speakers a microphone can "
+	              "feed back). These are not undo steps in Cubase: the result's recovery holds the call that puts the old "
+	              "settings back. The metronome and count-in settings belong to Cubase, not to a track. Returns the whole "
+	              "setup as get_recording_setup does.",
+	              obj ({{"tracks",
+	                     {{"type", "array"},
+	                      {"description", "The tracks to change"},
+	                      {"items", obj ({{"track", kTrack},
+	                                      {"armed", boolean ("Record enable")},
+	                                      {"monitor", boolean ("Hear the input through Cubase")},
+	                                      {"input", {{"type", {"string", "null"}}, {"description", "Input bus (audio) or MIDI input by name, as get_recording_setup lists them in input_choices; null = none"}}}},
+	                                     {"track"})}}},
+	                    {"disarm_others", boolean ("Disarm every track not listed in 'tracks' (default false)")},
+	                    {"metronome", boolean ("Metronome on or off")},
+	                    {"click_while_recording", boolean ("The metronome sounds while recording")},
+	                    {"click_while_playing", boolean ("The metronome sounds during playback")},
+	                    {"count_in", boolean ("Count in before the recording starts")},
+	                    {"count_in_bars", {{"type", "integer"}, {"minimum", 1}, {"maximum", RecordingSetup::kMaxCountIn}, {"description", "Length of the count-in in bars; switches it on unless count_in is false"}}}}),
+	              {false, false, true},
+	              [] (const json& a) { return checked (P::setRecordingSetup (a)); }});
+
 	// --- insert effects ---------------------------------------------------
 	t.push_back ({"list_plugins",
 	              "List available effects or instruments",
@@ -11256,6 +11296,10 @@ static const std::vector<Feature>& features ()
 	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
 	     [] { P::getMixer (json::object ()); }},
+	    {"recording", "Recording setup: arm, monitor, input, metronome, count-in", {"get_recording_setup", "set_recording_setup"},
+	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "Binding::ValueProxy::target",
+	      "TMetronomeController::create", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
+	     [] { P::getRecordingSetup (json::object ()); }},
 	    {"effects", "Insert effects, plug-in parameters, channel strip, instruments",
 	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument",
 	      "capture_mix_setup", "apply_mix_setup"},
@@ -12141,6 +12185,15 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      if (a.contains (f))
 				      r[f] = b.value (f, json ());
 		      addRestore (rec, restoreCall ("set_mixer", r));
+	      }}},
+	    {"set_recording_setup",
+	     {[] (const json&) { return P::getRecordingSetup (json::object ()); },
+	      [] (const json&, const json& b, const json& out, json& rec) {
+		      json r = RecordingSetup::restoring (b, out);
+		      if (r.empty ())
+			      rec["kind"] = "unchanged";
+		      else
+			      addRestore (rec, restoreCall ("set_recording_setup", r));
 	      }}},
 	    {"set_send",
 	     {[] (const json& a) { return P::getSends ({{"track", a["track"]}, {"_exact", true}}); },
@@ -14531,6 +14584,8 @@ bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRender
 
 long long steadyMs () { return steadyNowMs (); }
 
+int transportLeadMs () { return gTransportLeadMs; }
+
 std::string transportClient (int withinMs, std::string* key, long long sinceMs)
 {
 	const long long call = gTransportCallMs;
@@ -14759,6 +14814,14 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	if (name == "transport" && !r.isError &&
 	    (stringArg (called, "action") == "play" || stringArg (called, "action") == "stop" || stringArg (called, "action") == "record"))
 	{ // play, stop, record: the transport event that follows is this client's (reading the cursor is no reason)
+		int lead = 0;
+		if (stringArg (called, "action") == "record")
+		{
+			const json m = P::getRecordingSetup (json::object ()).value ("metronome", json::object ());
+			if (m.value ("count_in", false))
+				lead = m.value ("count_in_bars", 0) * 4000; // a bar of 4/4 at 60 bpm
+		}
+		gTransportLeadMs = lead;
 		std::lock_guard<std::mutex> l (gTransportClientMutex);
 		gTransportClient = tClient;
 		gTransportKey = clientKey ();

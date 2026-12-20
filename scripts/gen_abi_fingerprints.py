@@ -36,6 +36,7 @@ METHODS = [
     ("Binding::Value::performEdit", "N9Steinberg7Binding5ValueE", 50),
     ("Binding::Value::beginEdit", "N9Steinberg7Binding5ValueE", 51),
     ("Binding::Value::endEdit", "N9Steinberg7Binding5ValueE", 52),
+    ("Binding::ValueProxy::target", "N9Steinberg7Binding10ValueProxyE", 109),
     ("VSTVolumeValue::getGain", "N9Steinberg14VSTVolumeValueE", 116),
     ("VSTVolumeValue::setGain", "N9Steinberg14VSTVolumeValueE", 118),
     ("VSTVolumeValue::dbToPosition", "N9Steinberg14VSTVolumeValueE", 120),
@@ -284,6 +285,9 @@ DATA_REFS = [
     ("SaveMode::flags", 0x101810d18, 12),
     # the window desktop (UDesktop*), from PArrangement::setPath, which updates the document's window title
     ("UDesktop::instance", 0x101756028, 12),
+    # the function that makes a TMetronomeController (what Metronome Setup works with), where Cubase registers it as the
+    # IController "Metronome"
+    ("TMetronomeController::create", 0x101da8834, 12),
 ]
 
 FIELDS = [

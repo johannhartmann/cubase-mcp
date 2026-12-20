@@ -147,6 +147,8 @@ constexpr Abi::Method SetNormalized {"Binding::Value::setNormalized", 37};
 constexpr Abi::Method PerformEdit {"Binding::Value::performEdit", 50};
 constexpr Abi::Method BeginEdit {"Binding::Value::beginEdit", 51};
 constexpr Abi::Method EndEdit {"Binding::Value::endEdit", 52};
+// Binding::ValueProxy (primary vtable)
+constexpr Abi::Method ProxyTarget {"Binding::ValueProxy::target", 109}; // () -> the Binding::Value it stands for, or null
 // VSTVolumeValue
 constexpr Abi::Method GetGain {"VSTVolumeValue::getGain", 116};
 constexpr Abi::Method SetGain {"VSTVolumeValue::setGain", 118};

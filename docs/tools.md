@@ -61,6 +61,8 @@ Generated from `tools/list` of cubase-mcp 0.9.0 by `scripts/gen_tool_docs.py`. D
 | [`update_track`](#update_track) | Rename, move, delete a track or switch its Track Version | destructive |
 | [`get_mixer`](#get_mixer) | Read the mixer | read-only, idempotent |
 | [`set_mixer`](#set_mixer) | Set volume, pan, mute, solo, output | destructive, idempotent |
+| [`get_recording_setup`](#get_recording_setup) | Read what a recording would capture | read-only, idempotent |
+| [`set_recording_setup`](#set_recording_setup) | Prepare a recording | idempotent |
 | [`list_plugins`](#list_plugins) | List available effects or instruments | read-only, idempotent |
 | [`get_inserts`](#get_inserts) | Read a track's insert effects | read-only, idempotent |
 | [`set_insert`](#set_insert) | Put an effect into an insert slot | destructive, idempotent |
@@ -697,6 +699,36 @@ Set mixer values of a track's channel; only the given fields change. volume_db: 
 | `solo` | boolean |  | Solo |
 | `track` | string or integer | yes | Track id, index or name |
 | `volume_db` | number or string |  | dB, e.g. -6.5; "-inf" for silence |
+
+## get_recording_setup
+
+**Read what a recording would capture**
+
+What would happen if recording started now: the audio, MIDI and instrument tracks with armed (record enable), monitor and input (an input bus for audio, a MIDI input otherwise; null = not connected), and the metronome: on, while_recording and while_playing (when its click sounds), count_in and count_in_bars. notes names what is missing, such as no armed track. With 'track': that one, with the inputs it can take (input_choices).
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `track` | string or integer |  | Track id, index or name |
+
+## set_recording_setup
+
+**Prepare a recording**
+
+Get Cubase ready to record without starting it: arm tracks, choose their inputs, switch monitoring, and set the metronome and the count-in. Only the given settings change; a wrong track or input changes nothing. To record afterwards: transport locate to the place, then transport record. Check the notes of the answer first. monitor: true lets the player hear the input through Cubase (with open speakers a microphone can feed back). These are not undo steps in Cubase: the result's recovery holds the call that puts the old settings back. The metronome and count-in settings belong to Cubase, not to a track. Returns the whole setup as get_recording_setup does.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `click_while_playing` | boolean |  | The metronome sounds during playback |
+| `click_while_recording` | boolean |  | The metronome sounds while recording |
+| `count_in` | boolean |  | Count in before the recording starts |
+| `count_in_bars` | integer |  | Length of the count-in in bars; switches it on unless count_in is false |
+| `disarm_others` | boolean |  | Disarm every track not listed in 'tracks' (default false) |
+| `metronome` | boolean |  | Metronome on or off |
+| `tracks` | array of objects |  | The tracks to change |
+| `tracks[].armed` | boolean |  | Record enable |
+| `tracks[].input` | string or null |  | Input bus (audio) or MIDI input by name, as get_recording_setup lists them in input_choices; null = none |
+| `tracks[].monitor` | boolean |  | Hear the input through Cubase |
+| `tracks[].track` | string or integer | yes | Track id, index or name |
 
 ## list_plugins
 

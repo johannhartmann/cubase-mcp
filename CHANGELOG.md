@@ -21,10 +21,14 @@ release.
 - `export_midi`: writes the notes and controllers of MIDI and instrument tracks, or of a passage, into a Standard MIDI File
   with track names, tempo and time signatures. Muted parts and notes are left out; it never replaces a file. Refused in
   the mode `observe` (`dry_run` is allowed).
+- `get_recording_setup` and `set_recording_setup`: arm tracks, choose their inputs, switch monitoring, metronome and
+  count-in (with its length), and read what a recording would capture and what is still missing. Recording itself stays
+  `transport` `record`. The recovery of a call puts the old settings back.
 
 ### Changed
 - Copies of MIDI parts are made by Cubase itself: they keep the part's name, colour, part parameters and every kind of
   event (a part with SysEx was refused before), and take one undo step instead of two.
+- Playback that starts only after a count-in is credited to the client that started the recording, not to the user.
 
 ## [0.9.0] - 2026-12-20
 

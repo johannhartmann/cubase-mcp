@@ -517,7 +517,7 @@ static void checkTransport ()
 	}
 	gTransport = r;
 	std::string clientConnection;
-	std::string client = Tools::transportClient (2000, &clientConnection, previousRead);
+	std::string client = Tools::transportClient (2000 + (r ? Tools::transportLeadMs () : 0), &clientConnection, previousRead);
 	std::string who = client.empty () ? "The user" : client;
 	json ev = {{"by", client.empty () ? "user" : "client"}, {"summary", who + (r ? " started playback" : " stopped playback")}};
 	if (!client.empty ())

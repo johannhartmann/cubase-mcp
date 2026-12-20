@@ -103,7 +103,11 @@ try:
     report(refused("export_midi", {"path": "x"})[0] and not refused("export_midi", {"path": "x", "dry_run": True})[0],
            "observe: writing a MIDI file is refused, its preview is not")
 
+    report(refused("set_recording_setup", {"metronome": True})[0] and not refused("get_recording_setup", {})[0],
+           "observe: arming and the metronome are refused, reading them is not")
+
     write({"default": "assist"})
+    report(not refused("set_recording_setup", {"metronome": True})[0], "assist: preparing a recording is allowed (starting it is not)")
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")
     report(refused("run_command", {"command": "Edit/Undo"})[0], "assist: arbitrary Cubase commands need consent")
     report(refused("transport", {"action": "record"})[0], "assist: recording needs consent")
