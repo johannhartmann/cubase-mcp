@@ -3,7 +3,12 @@
 #include "host_bridge.h"
 #include "introspect.h"
 
+#ifdef _WIN32
+#include "windows_ui.h"
+#include <process.h>
+#else
 #include <dispatch/dispatch.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -12,7 +17,9 @@
 #include <ctime>
 #include <memory>
 #include <mutex>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 using namespace Steinberg;
 
@@ -23,7 +30,12 @@ void log (const char* fmt, ...)
 {
 	static std::mutex m;
 	std::lock_guard<std::mutex> lock (m);
+#ifdef _WIN32
+	if (!getenv ("TEMP")) return;
+	std::string path = std::string (getenv ("TEMP")) + "/CubaseMCP.log";
+#else
 	std::string path = std::string (getenv ("HOME") ? getenv ("HOME") : "/tmp") + "/Library/Logs/CubaseMCP.log";
+#endif
 	FILE* f = fopen (path.c_str (), "a");
 	if (!f)
 		return;
@@ -173,7 +185,7 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 
 	log ("request -> %.500s", json.c_str ());
 	// Cubase's object model is single-threaded: issue the request on the main thread.
-	dispatch_async_f (dispatch_get_main_queue (), ctx, [] (void* p) {
+	auto issue = [] (void* p) {
 		auto* c = static_cast<Ctx*> (p);
 		{
 			std::lock_guard<std::mutex> lock (c->pending->m);
@@ -209,7 +221,21 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 		c->pending->release ();
 		c->host->release ();
 		delete c;
-	});
+	};
+#ifdef _WIN32
+	if (!Windows::post ([ctx, issue] { issue (ctx); }))
+	{
+		host->release ();
+		delete ctx;
+		pending->release ();
+		pending->release ();
+		pending->release ();
+		r.error = "Cubase UI thread unavailable";
+		return r;
+	}
+#else
+	dispatch_async_f (dispatch_get_main_queue (), ctx, issue);
+#endif
 
 	std::unique_lock<std::mutex> lock (pending->m);
 	bool finished = pending->cv.wait_for (lock, std::chrono::duration<double> (timeoutSeconds),

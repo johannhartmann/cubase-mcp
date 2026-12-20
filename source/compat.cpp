@@ -3,14 +3,45 @@
 #include "abi_resolver.h"
 #include "source_hash.h" // generated: CUBASE_MCP_SOURCE_HASH (cmake/source_hash.cmake)
 
+#ifdef _WIN32
+#include <windows.h>
+#include <filesystem>
+#else
 #include <CoreFoundation/CoreFoundation.h>
 #include <cstring>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
+#endif
 
 using json = nlohmann::json;
 
 namespace Compat {
+#ifdef _WIN32
+const Build& build ()
+{
+	static const Build b = [] {
+		Build r;
+		r.arch = "x86_64";
+		wchar_t path[32768] {};
+		GetModuleFileNameW (nullptr, path, 32768);
+		auto name = std::filesystem::path (path).filename ().wstring ();
+		r.inCubase = !_wcsicmp (name.c_str (), L"Cubase 16.exe") || !_wcsicmp (name.c_str (), L"Cubase16.exe");
+		DWORD unused = 0;
+		std::vector<char> data (GetFileVersionInfoSizeW (path, &unused));
+		VS_FIXEDFILEINFO* v = nullptr;
+		UINT size = 0;
+		if (GetFileVersionInfoW (path, 0, (DWORD)data.size (), data.data ()) &&
+		    VerQueryValueW (data.data (), L"\\", (void**)&v, &size) && size >= sizeof (*v))
+		{
+			r.version = std::to_string (HIWORD (v->dwFileVersionMS)) + "." + std::to_string (LOWORD (v->dwFileVersionMS)) +
+			            "." + std::to_string (HIWORD (v->dwFileVersionLS)) + "." + std::to_string (LOWORD (v->dwFileVersionLS));
+			r.uuid = "windows-x64-" + r.version;
+		}
+		return r;
+	}();
+	return b;
+}
+#else
 namespace {
 
 std::string uuidOf (const mach_header_64* h)
@@ -63,6 +94,8 @@ const Build& build ()
 	}();
 	return b;
 }
+
+#endif
 
 // Keep in step with docs/compatibility.md.
 const Verified* verifiedBuild (const std::string& edition)

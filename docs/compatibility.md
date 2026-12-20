@@ -1,6 +1,8 @@
 # Compatibility
 
-cubase-mcp needs **Cubase 16 on macOS 15 or later with Apple silicon**, Cubase running natively (under Rosetta
+For Windows x64, see [Cubase 15 and 16](#cubase-15-and-16) and the [Windows live results](windows.md#cubase-pro-16010208-on-windows-11-x64).
+
+The macOS build needs **Cubase 16 on macOS 15 or later with Apple silicon**, Cubase running natively (under Rosetta
 Cubase loads only x86_64 plug-ins, and the extension is arm64 only; so are its fingerprints, taken from the arm64
 slice). It is not pinned to a Cubase build: it finds the
 internals it needs by their code in whatever build runs ([robustness.md](robustness.md)). After a Cubase update,
@@ -70,9 +72,24 @@ insert slots, 4 sends and 8 groups; Pro and Artist have unlimited tracks and 16 
 8 sends. Groove Agent SE and HALion Sonic, which the demo song uses, are in every edition; Elements has no Drum
 Machine.
 
-Not supported: Cubase on Windows or under Rosetta (the extension is a macOS arm64 build). Untested and not expected
-to work fully: Nuendo (the tools that act in a window look for a "Cubase" project window, and `list_commands` reads
-the "Cubase 16" preferences folder) and Cubase 15 or earlier (the internals were worked out on Cubase 16).
+## Cubase 15 and 16
+
+| Platform | Cubase 15 | Cubase 16 |
+|---|---|---|
+| Windows x64 | Pro 15.0.40.324, read-only MCP status via the insert verified with the probe | Pro 16.0.10.208, project editing, mixer, automation, StudioEQ and WAV rendering tested live. Partial coverage |
+| macOS arm64 | Experimental opt-in insert, live verification pending | Existing project plug-in and full MCP tool set, see the verified builds below |
+
+In Cubase 16, activate **Cubase MCP** in the right zone. No insert is required.
+Check `cubase_status.host_interfaces` before relying on host-specific
+features. `IHostClasses` supplies project objects. The JSON service requires `IProjectPluginHost`
+separately. A connection alone does not establish support for editing, transport or rendering.
+See [Windows development](windows.md) for the stdio command and the live checks.
+
+On macOS the new insert passes audio through by default. To opt in for a test session, quit Cubase
+and launch its executable with `CUBASE_MCP_INSERT=1` in the environment. This lets a project
+containing the insert start the existing HTTP server with its configured access mode. Use
+`CUBASE_MCP_ACCESS=observe` as the default access mode for initial tests. The project plug-in keeps its existing activation
+procedure. Rosetta, Nuendo and Cubase versions before 15 are outside this test matrix.
 
 **Testing an edition with a Pro license:** hold Option while Cubase starts and pick the edition in the dialog
 ("Wählen Sie aus, welche Programmversion Sie starten möchten"; the choice is not remembered). Run the live suite

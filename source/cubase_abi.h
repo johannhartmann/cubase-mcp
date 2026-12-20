@@ -80,7 +80,7 @@ constexpr Abi::Method SetFixedTempo {"ITempoTrack::setFixedTempo", 7}; // (float
 constexpr Abi::Method FixedTempo {"ITempoTrack::fixedTempo", 8};       // () -> float
 constexpr Abi::Method IsFixed {"ITempoTrack::isFixed", 10};            // () -> bool: tempo track switched off
 constexpr Abi::Method Bpm {"ITempoObject::bpm", 3};                    // () -> float
-constexpr Abi::Method SetBpm {"ITempoObject::setBpm", 4};              // (ctx, edit, float)
+constexpr Abi::Method SetBpm {"ITempoObject::setBpm", 4};              // (ctx, float, edit)
 constexpr Abi::Method Type {"ITempoObject::type", 5};                  // () -> 0 jump, 1 ramp (from the event before)
 constexpr Abi::Method SetType {"ITempoObject::setType", 6};            // (ctx, int, edit)
 constexpr Abi::Method Numerator {"ISignatureObject::numerator", 3};    // () -> int16
@@ -198,15 +198,30 @@ constexpr Abi::Method IsDisabled {"IActionManager2::isDisabled", 8}; // (categor
 // of the same ParameterInfo, used only when that route is unavailable.
 //------------------------------------------------------------------------
 namespace Offset {
+#ifdef _WIN32
+// The MSVC FString subobjects start at 0x90 and 0xa8. Both start with
+// a vptr, followed by the character pointer and then the length.
+constexpr size_t ParamTitle = 0x98;
+constexpr size_t ParamUnits = 0xb0;
+#else
 constexpr size_t ParamTitle = 0x90; // VstParamValue: Steinberg::String title
 constexpr size_t ParamUnits = 0xa8; // VstParamValue: Steinberg::String units
+#endif
 // Automation lanes (issue #57, docs/re/automation-lanes-sends-plugins.md); each pointer is checked by its RTTI class
 constexpr size_t AutoLaneHead = 0xb0;   // MAutomationNode: first MAutomationTrackEvent (its lanes)
 constexpr size_t LaneNext = 0x10;       // MAutomationTrackEvent: the next lane, nullptr at the end
 constexpr size_t LaneEntry = 0x50;      // MAutomationTrackEvent: its MAutomationTrack (the device entry)
-constexpr size_t LaneTag = 0x170;       // MAutomationTrackEvent: uint32 parameter tag
-constexpr size_t EntryOwner = 0xd8;     // MAutomationTrack: the device the lane automates
-constexpr size_t AutoEntryCount = 0x138; // MAutomationNode: int32 number of device entries (MAutomationTrack)
+// MAutomationTrackEvent parameter tag, MAutomationTrack device pointer
+// and the size of MAutomationNode's embedded object list.
+#ifdef _WIN32
+constexpr size_t LaneTag = 0x1b8;
+constexpr size_t EntryOwner = 0xc8; // device returned by MAutomationTrack slot 28 (0xe8 is the node)
+constexpr size_t AutoEntryCount = 0x13c;
+#else
+constexpr size_t LaneTag = 0x170;
+constexpr size_t EntryOwner = 0xd8;
+constexpr size_t AutoEntryCount = 0x138;
+#endif
 constexpr size_t AutoEntries = 0x140;    // MAutomationNode: the entries; the first is the channel device's own
 constexpr size_t DeviceName = 0x18;      // PDeviceNode: Steinberg::String name (its buffer at +8, length and wide flag at +0x10)
 constexpr size_t DeviceParent = 0x30;    // PDeviceNode: the parent device

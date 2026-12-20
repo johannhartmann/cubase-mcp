@@ -22,7 +22,11 @@
 
 #include "pluginterfaces/base/funknown.h"
 
+#ifdef _WIN32
+#include "windows_ui.h"
+#else
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -32,7 +36,9 @@
 #include <set>
 #include <mutex>
 #include <thread>
+#ifndef _WIN32
 #include <pthread.h>
+#endif
 
 using json = nlohmann::json;
 using namespace Steinberg;
@@ -760,7 +766,11 @@ static bool lockStateForTool (std::unique_lock<std::timed_mutex>& l, std::string
 
 void settleClientChange ()
 {
+#ifdef _WIN32
+	if (Windows::onUIThread ())
+#else
 	if (pthread_main_np ())
+#endif
 		return;
 	long long wait = 0;
 	{
@@ -852,7 +862,11 @@ void stop ()
 	// stop() runs on Cubase's main thread (terminate); the watcher may be waiting for that thread right now (every
 	// Cubase read runs there), so keep its queue running until the watcher has left its loop
 	for (int i = 0; i < 500 && !gLoopDone; ++i)
+#ifdef _WIN32
+		Windows::pump ();
+#else
 		CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+#endif
 	if (gThread.joinable ())
 	{
 		if (gLoopDone)
@@ -868,7 +882,11 @@ void stop ()
 	// running while taking the lock
 	std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
 	for (int i = 0; i < 500 && !l.try_lock (); ++i)
+#ifdef _WIN32
+		Windows::pump ();
+#else
 		CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+#endif
 	if (!l.owns_lock ())
 	{
 		log ("watch: the state stayed locked for 5 s; the dependent is left registered");

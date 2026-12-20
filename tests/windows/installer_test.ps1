@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+param([string]$Archive = 'dist/CubaseMCP-windows-x64.zip')
+$ErrorActionPreference = 'Stop'
+$root = Join-Path (Resolve-Path .).Path ('build\installer test ' + [guid]::NewGuid().ToString('N'))
+$oldLocal = $env:LOCALAPPDATA
+$oldCommon = $env:CommonProgramFiles
+$oldCodex = $env:CODEX_HOME
+try {
+    $env:LOCALAPPDATA = "$root\user"
+    $env:CommonProgramFiles = "$root\common"
+    $env:CODEX_HOME = "$root\codex"
+    $setup = "$root\package\install.ps1"
+    Expand-Archive -LiteralPath $Archive -DestinationPath "$root\package"
+    $runtime = "$root\user\cubase-mcp\runtime"
+    $plugin = "$root\user\Programs\Common\VST3\CubaseMCP.vst3"
+    $app = "$root\Steinberg"
+    $failed = $false
+    try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like 'No Cubase*' }
+    if (-not $failed -or (Test-Path -LiteralPath $runtime)) { throw 'Expected no detected hosts.' }
+    foreach ($v in 15,16) {
+        $name = if ($v -eq 16) { 'Cubase 16.exe' } else { 'Cubase15.exe' }
+        New-Item -ItemType File -Path "$app\Cubase $v\$name" -Force | Out-Null
+        & $setup -CubaseRoot "$app\Cubase $v"
+        $m = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
+        if ($m.bridgeHash -ne (Get-FileHash -LiteralPath "$runtime\cubase-mcp-stdio.exe").Hash) {
+            throw 'Manifest contains an invalid bridge hash.'
+        }
+        if ($m.hosts.Count -ne 1 -or $m.hosts[0].major -ne $v) { throw 'Wrong single-host detection.' }
+        if ($v -eq 15) {
+            # Stand-in file only. The installer must preserve but never execute it.
+            Set-Content -LiteralPath "$runtime\ffmpeg.exe" -Value 'test encoder'
+        }
+    }
+    & $setup -CubaseRoot $app
+    if ((Get-Content -LiteralPath "$runtime\ffmpeg.exe" -Raw).Trim() -ne 'test encoder') {
+        throw 'Lost standalone FFmpeg during update.'
+    }
+    $state = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
+    if ($state.hosts.Count -ne 2 -or $state.hosts[0].entry -ne 'insert' -or $state.hosts[1].entry -ne 'project' -or
+        $state.mcpServers.'cubase-mcp-15'.args[1] -ne '15' -or $state.mcpServers.'cubase-mcp-16'.args[1] -ne '16') {
+        throw 'Wrong dual-host routing.'
+    }
+    if (Test-Path "$root\user\Programs\Common\VST3\CubaseMCPProbe.vst3") { throw 'Probe leaked into release.' }
+    $stamp = (Get-Item "$runtime\hosts.json").LastWriteTimeUtc
+    & $setup -CubaseRoot $app
+    if ((Get-Item "$runtime\hosts.json").LastWriteTimeUtc -ne $stamp) { throw 'Unnecessary reinstallation.' }
+    & $setup -CubaseRoot $app -Uninstall
+    if ((Test-Path $runtime) -or (Test-Path $plugin)) { throw 'Uninstall failed.' }
+    New-Item -ItemType File -Path "$plugin\Contents\x86_64-win\CubaseMCP.vst3" -Force | Out-Null
+    $failed = $false
+    try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like 'Unknown or changed plug-in*' }
+    if (-not $failed) { throw 'Unmanaged plug-in was not protected.' }
+    Write-Host 'Windows installer tests passed.'
+} finally {
+    $env:LOCALAPPDATA = $oldLocal
+    $env:CommonProgramFiles = $oldCommon
+    $env:CODEX_HOME = $oldCodex
+}

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// cubase-mcp: a Cubase 16 project plug-in (extension) that runs an MCP server inside Cubase.
+// Project plug-in and stereo insert entry points for Cubase 15 and 16.
 #include "projectplugin_iface.h"
 
+#include "host_classes.h"
+#ifdef _WIN32
+#include "windows_status.h"
+#endif
+#include "compat.h"
 #include "host_bridge.h"
 #include "introspect.h"
 #include "watch.h"
@@ -15,7 +20,10 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -31,10 +39,10 @@ static void logIID (const char* what, const TUID iid)
 	log ("%s %s", what, s);
 }
 
-//------------------------------------------------------------------------
 class CubaseMcpPlugin : public SingleComponentEffect, public IProjectPlugin, public IProjectPlugin2
 {
 public:
+	explicit CubaseMcpPlugin (bool project) : projectPlugin (project) {}
 	tresult PLUGIN_API initialize (FUnknown* context) override
 	{
 		tresult r = SingleComponentEffect::initialize (context);
@@ -43,22 +51,27 @@ public:
 		addAudioInput (STR16 ("Stereo In"), SpeakerArr::kStereo);
 		addAudioOutput (STR16 ("Stereo Out"), SpeakerArr::kStereo);
 
-		log ("initialize, context=%p", context);
-		Introspect::registerRoot ("context", context);
-		Introspect::registerRoot ("plugin", static_cast<IAudioProcessor*> (this));
-		IProjectPluginHost* host = nullptr;
-		if (context && context->queryInterface (IProjectPluginHost::iid, (void**)&host) == kResultOk && host)
+#ifdef _WIN32
+		provider.start (context, projectPlugin);
+		if (!projectPlugin || !Compat::build ().inCubase) return kResultOk;
+#endif
+		// Loading someone else's project containing an insert must not start an edit server.
+		if (!projectPlugin)
 		{
-			log ("IProjectPluginHost obtained from host context: %p", host);
-			HostBridge::instance ().setHost (host);
-			Introspect::registerRoot ("host", host);
-			host->release ();
+			const char* enable = std::getenv ("CUBASE_MCP_INSERT");
+			if (!enable || std::strcmp (enable, "1") || !Compat::build ().inCubase)
+				return kResultOk;
 		}
-		else
-			log ("host context does not provide IProjectPluginHost");
+		tresult result;
+		auto classes = CubaseHost::query<CubaseHost::IHostClasses> (context, CubaseHost::hostClasses, result);
+		hasClasses = classes != nullptr;
+		host = CubaseHost::query<IProjectPluginHost> (context, IProjectPluginHost::iid, result);
+		if (!projectPlugin && !host && !hasClasses)
+			return kResultOk;
+		instances.push_back (this);
+		selectHost ();
 		mcpServerAcquire ();
-		acquired = true;
-		if (++sInstances == 1)
+		if (instances.size () == 1)
 			Introspect::heartbeat (true);
 		Watch::start ();
 		return kResultOk;
@@ -66,32 +79,32 @@ public:
 
 	tresult PLUGIN_API setComponentHandler (IComponentHandler* handler) override
 	{
-		if (handler)
-			Introspect::registerRoot ("handler", handler);
-		return SingleComponentEffect::setComponentHandler (handler);
+		auto result = SingleComponentEffect::setComponentHandler (handler);
+		if (result == kResultOk && selected == this)
+			setRoot ("handler", handler);
+		return result;
 	}
 
 	tresult PLUGIN_API terminate () override
 	{
-		log ("terminate");
-		if (acquired)
-		{ // terminate also comes after an initialize that failed: release only what was acquired
-			acquired = false;
-			// connections first: a tool call may be inside the watcher's before-change hook
+#ifdef _WIN32
+		provider.stop ();
+#endif
+		auto it = std::find (instances.begin (), instances.end (), this);
+		if (it != instances.end ())
+		{
 			mcpServerRelease ();
 			Watch::stop ();
-			if (--sInstances == 0)
-			{ // the last instance: nothing may use the host after this, and nothing may point into this code
+			instances.erase (std::find (instances.begin (), instances.end (), this));
+			if (instances.empty ())
+			{
 				Introspect::forgetWatches ();
 				Introspect::forgetHandles ();
 				Introspect::heartbeat (false);
-				Introspect::unregisterRoot ("host");
-				HostBridge::instance ().setHost (nullptr);
 			}
+			selectHost ();
+			host = nullptr;
 		}
-		Introspect::unregisterRoot ("context");
-		Introspect::unregisterRoot ("plugin");
-		Introspect::unregisterRoot ("handler");
 		return SingleComponentEffect::terminate ();
 	}
 
@@ -143,14 +156,14 @@ public:
 
 	tresult PLUGIN_API queryInterface (const TUID _iid, void** obj) override
 	{
-		if (FUnknownPrivate::iidEqual (_iid, IProjectPlugin::iid))
+		if (projectPlugin && FUnknownPrivate::iidEqual (_iid, IProjectPlugin::iid))
 		{
 			log ("QI IProjectPlugin");
 			addRef ();
 			*obj = static_cast<IProjectPlugin*> (this);
 			return kResultOk;
 		}
-		if (FUnknownPrivate::iidEqual (_iid, IProjectPlugin2::iid))
+		if (projectPlugin && FUnknownPrivate::iidEqual (_iid, IProjectPlugin2::iid))
 		{
 			log ("QI IProjectPlugin2");
 			addRef ();
@@ -164,11 +177,44 @@ public:
 	}
 	REFCOUNT_METHODS (SingleComponentEffect)
 
-	static FUnknown* createInstance (void*) { return (IAudioProcessor*)new CubaseMcpPlugin; }
+	static FUnknown* createInstance (void*) { return (IAudioProcessor*)new CubaseMcpPlugin (true); }
+	static FUnknown* createInsert (void*) { return (IAudioProcessor*)new CubaseMcpPlugin (false); }
 
 private:
-	bool acquired = false; // this instance holds a reference on the MCP server and the watcher
-	static inline int sInstances = 0; // initialized instances (initialize and terminate run on the main thread)
+	const bool projectPlugin;
+#ifdef _WIN32
+	Windows::StatusProvider provider;
+#endif
+	IPtr<IProjectPluginHost> host;
+	bool hasClasses = false;
+	static inline std::vector<CubaseMcpPlugin*> instances;
+	static inline CubaseMcpPlugin* selected = nullptr;
+	static void setRoot (const char* key, FUnknown* value)
+	{
+		if (value) Introspect::registerRoot (key, value);
+		else Introspect::unregisterRoot (key);
+	}
+	// Main thread only. The project object provider and JSON service may be
+	// supplied by different instances. Rebind both when an insert is removed.
+	static void selectHost ()
+	{
+		selected = nullptr;
+		IProjectPluginHost* jsonHost = nullptr;
+		for (auto* p : instances)
+		{
+			if (p->host && (!jsonHost || p->projectPlugin))
+				jsonHost = p->host;
+			if (!selected || (p->hasClasses && (!selected->hasClasses || p->projectPlugin)))
+				selected = p;
+		}
+		auto& bridge = HostBridge::instance ();
+		bridge.setHost (jsonHost);
+		bridge.setHostClasses (selected && selected->hasClasses);
+		setRoot ("host", jsonHost);
+		setRoot ("context", selected ? selected->getHostContext () : nullptr);
+		setRoot ("plugin", selected ? static_cast<IAudioProcessor*> (selected) : nullptr);
+		setRoot ("handler", selected ? selected->getComponentHandler () : nullptr);
+	}
 };
 
 } // namespace CubaseMcp
@@ -185,6 +231,10 @@ BEGIN_FACTORY_DEF (CUBASE_MCP_VENDOR, "https://github.com/johannhartmann/cubase-
 	            CUBASE_MCP_VERSION_STR,
 	            kVstVersionString,
 	            CubaseMcp::CubaseMcpPlugin::createInstance)
+
+	DEF_CLASS2 (INLINE_UID (0x48B8B8A0, 0x7FBF43C3, 0xAD197924, 0x61C40C5D),
+	            PClassInfo::kManyInstances, kVstAudioEffectClass, "Cubase MCP Insert", 0, "Fx|Tools",
+	            CUBASE_MCP_VERSION_STR, kVstVersionString, CubaseMcp::CubaseMcpPlugin::createInsert)
 
 END_FACTORY
 

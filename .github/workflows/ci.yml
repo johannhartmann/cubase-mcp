@@ -35,6 +35,22 @@ jobs:
           cmake --build build-portable -j 4
           ctest --test-dir build-portable --output-on-failure
 
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+      - name: Configure Windows x64
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build the VST3 modules, stdio bridge and portable tests
+        run: cmake --build build --config Release --parallel 4
+      - name: Run the VST3, stdio and portable tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
   build-and-test:
     runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml
     timeout-minutes: 60

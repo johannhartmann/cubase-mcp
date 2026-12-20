@@ -4,6 +4,7 @@
 #pragma once
 
 #include "projectplugin_iface.h"
+#include <atomic>
 #include <string>
 #include <optional>
 
@@ -17,20 +18,24 @@ struct RequestResult
 	std::string error;        // our own error text
 };
 
-/** Process-wide host access. The first plug-in instance that obtains IProjectPluginHost registers it. */
+/** Project object access and the JSON service can come from different plug-in instances. */
 class HostBridge
 {
 public:
 	static HostBridge& instance ();
 
 	void setHost (Steinberg::IProjectPluginHost* host); // nullptr to clear
-	bool hasHost () const;
+	bool hasHost () const; // JSON service only
+	void setHostClasses (bool available) { classes.store (available); }
+	bool hasHostClasses () const { return classes.load (); }
+	bool connected () const { return hasHostClasses () || hasHost (); }
 
 	/** Run a JSON request on Cubase's main thread and wait for the callback. Thread-safe. */
 	RequestResult request (const std::string& json, double timeoutSeconds);
 
 private:
 	HostBridge () = default;
+	std::atomic<bool> classes {false};
 	struct Impl;
 	Impl* impl ();
 };

@@ -5,6 +5,9 @@
 #include "compat.h"
 #include "host_bridge.h"
 
+#ifdef _WIN32
+#include "windows_ui.h"
+#else
 #include <cxxabi.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -14,6 +17,7 @@
 #include <setjmp.h>
 #include <signal.h>
 #include <typeinfo>
+#endif
 
 #include <cstdio>
 #include <functional>
@@ -25,7 +29,9 @@
 #include <deque>
 #include <fstream>
 #include <sstream>
+#ifndef _WIN32
 #include <mach-o/dyld.h>
+#endif
 #include <chrono>
 #include <atomic>
 
@@ -153,9 +159,11 @@ void forgetHandles ()
 // queue behind it is refused instead of hanging the client.
 static std::atomic<int64_t> gMainSeenMs {0};
 static std::atomic<int64_t> gOwnJobSinceMs {0};
+#ifndef _WIN32
 static std::mutex gHeartbeatMutex;
 static dispatch_source_t gHeartbeat = nullptr;
 static bool gHeartbeatAllowed = true; // off after the last plug-in instance: no timer may point into this code
+#endif
 
 static int64_t monoMs ()
 {
@@ -163,6 +171,22 @@ static int64_t monoMs ()
 }
 
 /** started on first use; false while it is switched off */
+#ifdef _WIN32
+static bool startHeartbeat () { return gMainSeenMs != 0; }
+void heartbeat (bool on)
+{
+	if (on)
+	{
+		gMainSeenMs = monoMs ();
+		Windows::setHeartbeat ([] { gMainSeenMs = monoMs (); });
+	}
+	else
+	{
+		Windows::setHeartbeat (nullptr);
+		gMainSeenMs = 0;
+	}
+}
+#else
 static bool startHeartbeat ()
 {
 	std::lock_guard<std::mutex> l (gHeartbeatMutex);
@@ -192,6 +216,7 @@ void heartbeat (bool on)
 	}
 }
 
+#endif
 static int gOwnDepth = 0; // main thread only
 void ownOperation (bool begin)
 {
@@ -228,6 +253,13 @@ std::string mainThreadRefusal ()
 	       "nothing was sent to it and nothing was changed. cubase_status shows when it answers again.";
 }
 
+#ifdef _WIN32
+static void mainSync (const std::function<void ()>& fn)
+{
+	std::string error;
+	if (!runGuarded (fn, error)) throw std::runtime_error (error);
+}
+#else
 bool onMain (void (*fn) (void*), void* ctx)
 {
 	if (pthread_main_np ())
@@ -1211,6 +1243,7 @@ json writeMemory (const std::string& address, const std::string& hexBytes)
 	mainSync ([&] { memcpy (p, b.data (), b.size ()); });
 	return {{"written", b.size ()}};
 }
+#endif
 
 //------------------------------------------------------------------------
 // Cubase commands (Key Commands) via the application's GCommandManager singleton
@@ -1279,11 +1312,16 @@ json command (const std::string& category, const std::string& name, bool checkOn
 
 json listCommands (const std::string& filter, int limit)
 {
+#ifdef _WIN32
+	const char* home = getenv ("APPDATA");
+	std::string path = std::string (home ? home : "") + "/Steinberg/Cubase 16_64/Key Commands.xml";
+#else
 	const char* home = getenv ("HOME");
 	// preferences folder of the running Cubase ("Cubase 16", "Cubase 17" ...), not a fixed version
 	std::string major = Compat::build ().version.substr (0, Compat::build ().version.find ('.'));
 	std::string path = std::string (home ? home : "") + "/Library/Preferences/Cubase " + (major.empty () ? "16" : major) +
 	                   "/Key Commands.xml";
+#endif
 	std::ifstream f (path);
 	if (!f)
 		return {{"error", "cannot read " + path}};

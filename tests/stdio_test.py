@@ -11,7 +11,8 @@ is up).
 """
 import json
 import os
-import select
+import queue
+import threading
 import socket
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import time
 
 BRIDGE = sys.argv[1] if len(sys.argv) > 1 else "build/bin/Release/cubase-mcp-stdio"
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 7799
-TESTHOST = os.path.join(os.path.dirname(BRIDGE), "cubase-mcp-testhost")
+TESTHOST = os.path.join(os.path.dirname(BRIDGE), "cubase-mcp-testhost" + (".exe" if os.name == "nt" else ""))
 META = "io.modelcontextprotocol/protocolVersion"
 failures = 0
 
@@ -36,6 +37,18 @@ class Bridge:
         self.p = subprocess.Popen([BRIDGE, "--port", str(port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, bufsize=0)
         self.buf = b""
+        # Windows select() can only wait on sockets. Read the anonymous pipe
+        # in a thread so the same timeout and buffering checks work everywhere.
+        self.chunks = queue.Queue()
+        self.received = set()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        while True:
+            data = self.p.stdout.read(65536)
+            self.chunks.put(data)
+            if not data:
+                return
 
     def send(self, msg):
         self.p.stdin.write((json.dumps(msg) + "\n").encode())
@@ -46,15 +59,17 @@ class Bridge:
             left = end - time.time()
             if left <= 0:
                 return None
-            r, _, _ = select.select([self.p.stdout], [], [], left)
-            if not r:
+            try:
+                chunk = self.chunks.get(timeout=left)
+            except queue.Empty:
                 return None
-            chunk = os.read(self.p.stdout.fileno(), 65536)
             if not chunk:
                 return None
             self.buf += chunk
         line, self.buf = self.buf.split(b"\n", 1)
-        return json.loads(line)
+        msg = json.loads(line)
+        self.received.add(msg.get("id"))
+        return msg
 
     def request(self, msg, timeout=10):
         self.send(msg)
@@ -101,7 +116,7 @@ def main():
     time.sleep(0.2)
     b.send({"jsonrpc": "2.0", "id": 77, "method": "ping"})
     r = b.request({"jsonrpc": "2.0", "id": 78, "method": "ping"})
-    check("cancelled before it went out: no answer for it, the next request answered", r and r.get("id") == 78 and b"\"id\":77" not in b.buf, b.buf[:100])
+    check("cancelled before it went out: no answer for it, the next request answered", r and r.get("id") == 78 and 77 not in b.received, b.buf[:100])
     r = b.request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     tools = r.get("result", {}).get("tools", []) if r else []
     check("tools/list returns the tools", len(tools) > 20, r and str(r)[:200])

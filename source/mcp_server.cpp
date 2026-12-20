@@ -14,16 +14,15 @@
 
 #include "nlohmann/json.hpp"
 
-#include <arpa/inet.h>
+#include "socket_platform.h"
+#include <set>
+#ifdef _WIN32
+#include "windows_ui.h"
+#include <random>
+#else
 #include <CoreFoundation/CoreFoundation.h>
 #include <pthread.h>
-#include <signal.h>
-#include <set>
-#include <poll.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -55,7 +54,7 @@ static constexpr int kMaxConnections = 64;      // beyond that new connections g
 static constexpr int kReadSeconds = 30;         // the whole request (headers and body) must arrive within this
 // The connections being served: counted, so that the server can stop them before the plug-in is unloaded.
 static std::mutex gConnMutex;
-static std::set<int> gConnFds;
+static std::set<Socket> gConnFds;
 static std::atomic<int> gConnections {0};
 static thread_local std::chrono::steady_clock::time_point tReadDeadline;
 struct BadRequest : std::runtime_error
@@ -363,7 +362,7 @@ struct HttpRequest
 	}
 };
 
-static bool recvMore (int fd, std::string& buf)
+static bool recvMore (Socket fd, std::string& buf)
 {
 	if (std::chrono::steady_clock::now () > tReadDeadline)
 		return false; // a client that trickles bytes must not keep a thread forever
@@ -386,7 +385,7 @@ static std::string trim (std::string s)
 }
 
 /** 0 = ok, otherwise an HTTP status to answer with */
-static int readRequest (int fd, HttpRequest& req)
+static int readRequest (Socket fd, HttpRequest& req)
 {
 	std::string buf;
 	size_t headerEnd;
@@ -484,7 +483,7 @@ static const char* reason (int status)
 	}
 }
 
-static void sendResponse (int fd, int status, const std::string& contentType = {}, const std::string& body = {},
+static void sendResponse (Socket fd, int status, const std::string& contentType = {}, const std::string& body = {},
                           const std::string& extraHeaders = {})
 {
 	std::ostringstream os;
@@ -502,12 +501,12 @@ static void sendResponse (int fd, int status, const std::string& contentType = {
 	}
 }
 
-static void sendJsonError (int fd, int status, int code, const std::string& msg)
+static void sendJsonError (Socket fd, int status, int code, const std::string& msg)
 {
 	sendResponse (fd, status, "application/json", rpcError (nullptr, code, msg).dump (-1, ' ', false, json::error_handler_t::replace));
 }
 
-static bool sendAll (int fd, const std::string& s)
+static bool sendAll (Socket fd, const std::string& s)
 {
 	for (size_t off = 0; off < s.size ();)
 	{
@@ -524,7 +523,7 @@ static bool sendAll (int fd, const std::string& s)
 class CallStream
 {
 public:
-	CallStream (int fd, const json& msg, bool sseOk, bool modern) : fd (fd), modern (modern)
+	CallStream (Socket fd, const json& msg, bool sseOk, bool modern) : fd (fd), modern (modern)
 	{
 		const json params = msg.value ("params", json::object ());
 		if (params.is_object () && params.contains ("_meta") && params["_meta"].is_object () &&
@@ -606,11 +605,11 @@ private:
 		while (!done)
 		{
 			pollfd p {fd, POLLIN, 0};
-			if (poll (&p, 1, 200) > 0)
+			if (pollSockets (&p, 1, 200) > 0)
 			{
 				char c;
-				ssize_t n = recv (fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
-				if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) || (p.revents & (POLLHUP | POLLERR)))
+				ssize_t n = recv (fd, &c, 1, peekFlags);
+				if (n == 0 || (n < 0 && !socketWouldBlock ()) || (p.revents & (POLLHUP | POLLERR)))
 				{
 					gone = true;
 					// 2026-07-28: closing the response stream is the cancellation; earlier revisions say a disconnect
@@ -627,7 +626,7 @@ private:
 		}
 	}
 
-	int fd;
+	Socket fd;
 	bool modern;
 	json token;
 	std::string legacyId;
@@ -680,19 +679,19 @@ static bool accepts (const HttpRequest& req, const char* type) { return req.head
 static bool serverRunning ();
 
 /** the client closed the connection (a closed stream ends an events/stream subscription) */
-static bool peerGone (int fd)
+static bool peerGone (Socket fd)
 {
 	pollfd p {fd, POLLIN, 0};
-	if (poll (&p, 1, 0) <= 0)
+	if (pollSockets (&p, 1, 0) <= 0)
 		return false;
 	char c;
-	ssize_t n = recv (fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
-	return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) || (p.revents & (POLLHUP | POLLERR));
+	ssize_t n = recv (fd, &c, 1, peekFlags);
+	return n == 0 || (n < 0 && !socketWouldBlock ()) || (p.revents & (POLLHUP | POLLERR));
 }
 
 /** events/stream (Events extension, push): one subscription per request, as an SSE response that stays open:
  *  active, then each event, heartbeats in between; terminated when the user pauses Cubase MCP. */
-static void streamEvents (int fd, const json& msg, bool sseOk)
+static void streamEvents (Socket fd, const json& msg, bool sseOk)
 {
 	const json id = msg["id"];
 	const json params = msg.contains ("params") && msg["params"].is_object () ? msg["params"] : json::object ();
@@ -779,7 +778,7 @@ static void streamEvents (int fd, const json& msg, bool sseOk)
 	send ({{"jsonrpc", "2.0"}, {"id", id}, {"result", {{"resultType", "complete"}, {"_meta", meta}}}});
 }
 
-static void serveConnection (int fd)
+static void serveConnection (Socket fd)
 {
 	HttpRequest req;
 	int st = readRequest (fd, req);
@@ -831,7 +830,11 @@ static void serveConnection (int fd)
 		{
 			uint32_t r[4];
 			for (auto& x : r)
+#ifdef _WIN32
+				x = std::random_device {} ();
+#else
 				x = arc4random ();
+#endif
 			char buf[40];
 			snprintf (buf, sizeof buf, "%08x%08x%08x%08x", r[0], r[1], r[2], r[3]);
 			sid = buf;
@@ -944,8 +947,12 @@ static void serveConnection (int fd)
 }
 
 /** One connection, on its own thread. Nothing may escape from here: an exception leaving a thread ends Cubase. */
-static void handleConnection (int fd)
+static void handleConnection (Socket fd)
 {
+#ifdef _WIN32
+	socketTimeout (fd, SO_RCVTIMEO, kReadSeconds);
+	socketTimeout (fd, SO_SNDTIMEO, 10);
+#else
 	// and in case a write still raises it: SIGPIPE blocked on this thread stays pending and goes with the thread
 	sigset_t pipe;
 	sigemptyset (&pipe);
@@ -954,6 +961,7 @@ static void handleConnection (int fd)
 	timeval rtv {kReadSeconds, 0}, stv {10, 0};
 	setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof (rtv));
 	setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof (stv)); // a client that stops reading must not block a thread for good
+#endif
 	tReadDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (kReadSeconds);
 	try
 	{
@@ -982,7 +990,7 @@ static void handleConnection (int fd)
 	{
 		std::lock_guard<std::mutex> l (gConnMutex);
 		gConnFds.erase (fd);
-		close (fd);
+		closeSocket (fd);
 	}
 	--gConnections;
 }
@@ -992,7 +1000,7 @@ struct Server
 {
 	std::mutex m;
 	int refs = 0;
-	int listenFd = -1;
+	Socket listenFd = -1;
 	std::thread thread;
 	std::atomic<bool> running {false};
 };
@@ -1005,31 +1013,37 @@ static Server& server ()
 
 static bool serverRunning () { return server ().running; }
 
-static void acceptLoop (int fd)
+static void acceptLoop (Socket fd)
 {
 	while (server ().running)
 	{
-		int c = accept (fd, nullptr, nullptr);
-		if (c < 0)
+		Socket c = accept (fd, nullptr, nullptr);
+		if (c == invalidSocket)
 		{
 			if (!server ().running)
 				break;
 			std::this_thread::sleep_for (std::chrono::milliseconds (50)); // e.g. out of file descriptors: no busy loop
 			continue;
 		}
+#ifndef _WIN32
 		int one = 1;
 		if (setsockopt (c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof (one)) != 0)
 		{ // a closed client must not raise SIGPIPE in Cubase; this fails when the client is already gone
-			close (c);
+			closeSocket (c);
 			continue;
 		}
+#endif
 		if (gConnections >= kMaxConnections)
 		{
 			log ("too many connections (%d): refusing one", kMaxConnections);
+#ifdef _WIN32
+			socketTimeout (c, SO_SNDTIMEO, 1);
+#else
 			timeval tv {1, 0};
 			setsockopt (c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof (tv));
+#endif
 			sendResponse (c, 503, "text/plain", "too many connections", "Retry-After: 1\r\n");
-			close (c);
+			closeSocket (c);
 			continue;
 		}
 		{
@@ -1049,7 +1063,7 @@ static void acceptLoop (int fd)
 				gConnFds.erase (c);
 			}
 			--gConnections;
-			close (c);
+			closeSocket (c);
 		}
 	}
 }
@@ -1064,9 +1078,17 @@ void mcpServerAcquire ()
 	if (const char* e = getenv ("CUBASE_MCP_PORT"))
 		if (int p = atoi (e); p > 0 && p < 65536)
 			gPort = p;
-	int fd = socket (AF_INET, SOCK_STREAM, 0);
+#ifdef _WIN32
+	if (!startSockets ()) return;
+	Socket fd = socket (AF_INET, SOCK_STREAM, 0);
+	if (fd == invalidSocket) return;
+	int one = 1;
+	setsockopt (fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, sizeof one);
+#else
+	Socket fd = socket (AF_INET, SOCK_STREAM, 0);
 	int one = 1;
 	setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one));
+#endif
 	sockaddr_in addr {};
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons ((uint16_t)gPort);
@@ -1074,7 +1096,7 @@ void mcpServerAcquire ()
 	if (bind (fd, (sockaddr*)&addr, sizeof (addr)) != 0 || listen (fd, 16) != 0)
 	{
 		log ("MCP server: cannot listen on 127.0.0.1:%d (%s)", gPort, strerror (errno));
-		close (fd);
+		closeSocket (fd);
 		return;
 	}
 	s.listenFd = fd;
@@ -1087,11 +1109,11 @@ void mcpServerRelease ()
 {
 	auto& s = server ();
 	std::lock_guard<std::mutex> lock (s.m);
-	if (--s.refs > 0 || s.listenFd < 0)
+	if (--s.refs > 0 || s.listenFd == invalidSocket)
 		return;
 	s.running = false;
 	shutdown (s.listenFd, SHUT_RDWR);
-	close (s.listenFd);
+	closeSocket (s.listenFd);
 	s.listenFd = -1;
 	if (s.thread.joinable ())
 		s.thread.join ();
@@ -1099,7 +1121,7 @@ void mcpServerRelease ()
 	// waiting for the main thread (this one, in terminate), so keep its queue running meanwhile.
 	{
 		std::lock_guard<std::mutex> l (gConnMutex);
-		for (int c : gConnFds)
+		for (Socket c : gConnFds)
 			shutdown (c, SHUT_RDWR);
 	}
 	{ // calls of the handshake revisions do not end when their connection closes: cancel them, or a render would
@@ -1110,10 +1132,14 @@ void mcpServerRelease ()
 	}
 	for (int i = 0; i < 500 && gConnections > 0; ++i)
 	{
+#ifdef _WIN32
+		Windows::pump ();
+#else
 		if (pthread_main_np ())
 			CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
 		else
 			std::this_thread::sleep_for (std::chrono::milliseconds (10));
+#endif
 	}
 	if (gConnections > 0)
 		log ("MCP server: %d connection(s) still running after 5 s", (int)gConnections);

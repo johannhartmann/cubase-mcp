@@ -1,0 +1,269 @@
+# Windows x64 development
+
+Cubase 16 on Windows x64 runs the shared MCP server, tool registry, project API, event
+watcher and audio analysis in the project plug-in. The Windows adapter supplies the UI
+thread, window selection, WinSock transport, class metadata and the x64 layout for
+Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
+
+## Connect a Windows client
+
+1. Quit Cubase. Extract the Windows zip and run `.\install.ps1` in an x64 PowerShell.
+   Use `.\install.ps1 -Detect` to check detection without installing. A developer can instead
+   copy the entire `build/win/VST3/Release/CubaseMCP.vst3` bundle to
+   `%LOCALAPPDATA%\Programs\Common\VST3`.
+2. Open a scratch project in Cubase 16. Click the puzzle icon in the right zone and choose
+   **Erweiterung hinzufügen → Cubase MCP** in the German UI. No mixer insert or probe is required.
+   The installer does not change this Cubase preference.
+3. Connect to `http://127.0.0.1:7720/mcp` or launch the installed
+   `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` with arguments
+   `["--cubase", "16"]`. For a development build use `build/win/bin/cubase-mcp-stdio.exe`
+   or `build/vs/bin/Release/cubase-mcp-stdio.exe`. The bridge forwards requests to the same
+   local HTTP server. A client may start before Cubase.
+4. Call `cubase_status` and `diagnostics` to check the project, host version and feature groups.
+   `partial` means one or more internal dependencies are unavailable. The report lists them
+   in `missing`. The tool catalog contains the shared schemas even when some operations are unavailable.
+
+**Local access.** Activating the project extension starts a loopback listener with full editing
+access by default. Local applications can call it. To limit access before starting Cubase, set
+`CUBASE_MCP_ACCESS=observe` or put `{"default":"observe"}` in
+`%LOCALAPPDATA%\cubase-mcp\access.json`. Render files go to
+`%LOCALAPPDATA%\cubase-mcp\cache\renders`. The installer check and `--status --cubase 16`
+use a separate read-only window message that only returns interface flags and project counts.
+Cubase 15 only has the experimental status route.
+
+## Build and test
+
+Use the x64 Developer PowerShell for Visual Studio 2022 with MSVC, the Windows SDK and CMake 3.25+
+installed. Run these commands from the repository root.
+
+```powershell
+git submodule update --init --recursive
+cmake -S . -B build/win -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/win --parallel 4
+ctest --test-dir build/win --output-on-failure
+```
+
+For the Visual Studio generator, use a separate build directory.
+
+```powershell
+cmake -S . -B build/vs -G "Visual Studio 17 2022" -A x64
+cmake --build build/vs --config Release --parallel 4
+ctest --test-dir build/vs -C Release --output-on-failure
+```
+
+The `plugin-status` test loads the regular VST3 and checks the status endpoint through both entry
+points. The `stdio-15` and `stdio-16` tests check protocol handling with each version selector.
+They use the isolated `--status` mode without an installed DAW and do not certify compatibility with a specific Cubase build.
+The `probe-factory` test loads the diagnostic module, creates both classes and checks both project
+plug-in interfaces. A simulated host exercises missing host classes, failed creation, zero open
+projects, no active project and a valid active project with and without the JSON service. The test checks reference counts in each
+case. Its log lines contain `cubase-mcp-probe-test.exe` and can include simulated successes.
+The SDK validator checks the standard insert separately.
+
+```powershell
+& .\build\vs\bin\Release\validator.exe (Resolve-Path .\build\vs\VST3\Release\CubaseMCPProbe.vst3).Path
+```
+
+For just the portable tests, configure with `-DCUBASE_MCP_BUILD_PROBE=OFF` or build
+[`tests/portable`](../tests/portable) directly. Neither requires Cubase or the SDK submodules.
+
+## Windows audio previews
+
+FFmpeg is optional and is not included in the ZIP. For AAC, MP3 and Opus verification
+use a Windows build with the AAC, libmp3lame and libopus encoders. Place it in
+`%LOCALAPPDATA%\cubase-mcp\tools\ffmpeg.exe` or set `CUBASE_MCP_FFMPEG` to the absolute
+executable path before starting Cubase. An explicit setting takes precedence, including
+when the path is invalid. With no override, the plug-in looks in the following locations
+in order.
+
+1. `%LOCALAPPDATA%\cubase-mcp\tools\ffmpeg.exe`
+2. `%LOCALAPPDATA%\cubase-mcp\runtime\ffmpeg.exe` (legacy, preserved on update)
+3. `%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe`
+4. `%ProgramFiles%\ffmpeg\bin\ffmpeg.exe`
+
+The plug-in does not search the project directory or the shell's PATH. Without an encoder,
+audio previews can fall back to WAV and delivery checks report unavailable codecs.
+Use absolute paths for delivery inputs and destinations. Both `C:\Audio\Mix.wav` and
+`C:/Audio/Mix.wav` are accepted. Omit `preview_folder` for the internal cache. Explicit
+destinations must be outside the settings tree.
+
+## Live checks with Cubase 16
+
+From the repository root, with the project plug-in active and the default port available,
+run the following checks using Python 3. The first command only reads the project.
+The protocol suite also sends invalid requests to exercise error handling.
+
+```powershell
+python tests/windows/live_project.py
+python tests/protocol_test.py http://127.0.0.1:7720/mcp
+python tests/stdio_test.py build/win/bin/cubase-mcp-stdio.exe 7720
+python tests/windows/live_delivery.py
+```
+
+The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
+regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
+projects and leave the test project active. Use full access for the duration of the test.
+The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
+discard prompts only for the test plug-ins. Factory instrument tests require the
+corresponding instruments and MediaBay content, including Retrologue and HALion Sonic.
+
+```powershell
+$env:PYTHONUTF8='1'
+python -u tests/live_test.py http://127.0.0.1:7720/mcp
+```
+
+### Optional instrument tests
+
+The test target is excluded from the release package. To exercise instrument tracks
+without downloading sound libraries, enable `CUBASE_MCP_TEST_INSTRUMENT` in your
+build directory and build target `MCPTestKeys`. With Cubase closed, copy the resulting
+`MCPTestKeys.vst3` bundle to the per-user VST3 folder for this test only. Start a
+new disposable project and run the following command.
+
+```powershell
+python -u tests/live_test.py --test-instrument '--only=recovery,change_sets,articulations,revoice,presets,sound audition,preview_interrupted,instrument params'
+```
+
+The flag selects MCP Test Keys and MCP Test Spare for the instrument checks, generates
+local VST3 presets in a temporary subdirectory of `Documents/VST3 Presets`
+(removed on exit unless `CUBASE_MCP_KEEP_TMP=1`), and leaves the regular factory tests
+unchanged when omitted. The test synth plays sine waves through a low-pass filter
+from MIDI note 36 upwards. Lower notes exercise the silent-phrase check.
+Remove the test bundle with Cubase closed after the run. These checks cover MIDI,
+parameter edits, previews and preset application. They cannot certify sample loading,
+MediaBay factory content or the behavior of a specific third-party instrument.
+
+For the write test, close other projects and save a new, empty 120 bpm project as
+`MCP-Windows.cpr` in a dedicated test folder. Leave it active and avoid editing during the run.
+The script creates tracks, notes, a marker, controller data, renders and a short test tone.
+It changes and restores the tempo and fader, tests undo and leaves the project unsaved.
+Keep the source WAV if you save this project.
+
+```powershell
+python tests/windows/live_project.py --exercise --report build/live-project.json
+```
+
+## Check a host with the optional diagnostic module
+
+1. Quit Cubase. Copy the entire `build/win/VST3/Release/CubaseMCPProbe.vst3` bundle to
+   [the per-user VST3 directory](https://steinbergmedia.github.io/vst3_dev_portal/pages/Technical%2BDocumentation/Locations%2BFormat/Plugin%2BLocations.html)
+   (`%LOCALAPPDATA%\Programs\Common\VST3`). The build does not install anything automatically.
+2. Launch Cubase and create an empty scratch project. Check the right zone and its tab settings for
+   **MCP Project Probe**. Enable it if offered. This class uses the same category and interface
+   declarations as the macOS extension, with its own class ID.
+3. As a control, add **MCP Insert Probe** from **Tools** to a stereo insert in the scratch project.
+   The effect passes audio through. Both classes use private, version-dependent interfaces for
+   read-only checks. Use an empty project because incompatible host versions can crash.
+   Save it, reopen it and open the insert editor to repeat the query after project activation.
+4. Read the current session's entries in `Get-Content "$env:TEMP\CubaseMCPProbe.log"`.
+   The log appends UTC timestamps, process names, process IDs, class roles and result codes.
+5. After the test, close the scratch project, quit Cubase and remove only the copied probe bundle.
+
+## Interpret the log
+
+- A scanner entry or a class in the VST3 cache confirms discovery only.
+- Filter by process ID to exclude simulated results and earlier sessions. For Cubase 15, run
+  `Get-Content "$env:TEMP\CubaseMCPProbe.log" | Select-String -SimpleMatch "Cubase15.exe pid=$((Get-Process Cubase15).Id) "`.
+- Look for the Cubase executable and distinguish `project` from `insert`. A successful
+  `IHostApplication` query checks that the context exposes a standard VST3 interface.
+- `project IProjectPluginHost 0x00000000` confirms that the project instance received the
+  interface identified by the Cubase 16 IID. It does not validate any editing methods.
+- `initialize.IHostClasses` and `editor.IHostClasses` query the initialization context at two
+  different times. `handler.IHostClasses` queries the component handler separately. On success
+  the probe asks the host factory for `IProjectInformation`, queries that interface explicitly
+  and reads the project count. With an open project, it checks the active project for
+  `IProjectObject2`. Only a successful final query confirms access to that interface.
+  The probe never substitutes the first project for an inactive one.
+- `0x80004002` means `E_NOINTERFACE` for that particular context and IID. An insert and a
+  project plug-in may receive different contexts. A negative insert result alone cannot
+  rule out support in a project instance.
+
+## Cubase Pro 16.0.10.208 on Windows 11 x64
+
+The running `Cubase 16.exe` loaded `projectplugin.dll` and the regular `CubaseMCP.vst3`
+after manual activation in the right zone. With one empty project open, `cubase_status`
+reported `connected=true`, `cubase.entry="project"`, `project.count=1` and `project.open=true`.
+All four interface checks succeeded, including `IProjectPluginHost`, `IHostClasses`,
+`IProjectInformation` and `IProjectObject2`. Automatic selection and `--cubase 16` reached
+the same process. With only 16 running, `--cubase 15` reported a disconnected host.
+The shared HTTP and stdio transports exposed 92 tools. Live tests covered MIDI track and
+part creation, note edits, controllers, markers, undo, tempo, locators, transport position,
+timing and harmony analysis, WAV import, export, preview and analysis. Lowering a channel
+by 6 dB changed the rendered peak from -27.3 to -33.3 dBFS. Restoring it restored the peak.
+Additional checks covered the strip, sends, volume automation, StudioEQ discovery and loading,
+and the named OutputL parameter. The extension remained available after restarting Cubase.
+
+This is partial coverage of a private interface. The Windows adapter checks the executable
+version, PE timestamp and image size before using the x64 method table. It has no arm64
+code-pattern fallback. Further live checks exercised track versions, arranger events,
+Expression Maps, send and plug-in automation, audio quantization, time edits and undo.
+The German export dialog was tested with cancellation during a long render and during a
+multi-file delivery, including restoration of mixer and locator state. The temporary
+instruments covered preset discovery, parameter edits, audition and similarity search.
+Use disposable projects for untested operations. A successful connection alone does
+not certify the Windows build or the availability of individual sound libraries.
+
+## Cubase Pro 15.0.40.324 on Windows 11 x64
+
+### Entry points that do not require a mixer insert
+
+The insert is a diagnostic control. The preferred user workflow leaves the project's signal
+path alone. The following observations on 2026-12-20 come from the running process, the two
+different Cubase caches and a static Ghidra 12.2 analysis of the installed x64 build.
+
+- **Application services.** The Cubase module cache lists `HostChannelAccess`, `ARA Service`
+  and `VR Player Remote` in category `Service`. All three modules were loaded in Cubase.
+  In `hostchannelaccess.dll` (component 1.3.10.239), the factory registers a service.
+  The function at RVA `0xBDC0` queries its incoming context for the Windows GUID of
+  `IHostClasses`. The function at RVA `0xA410` uses that same stored interface to request
+  `IProjectInformation`. This is evidence for an application-level path to the project.
+  All observed services were Steinberg components. Discovery and initialization of an
+  independently authored service are unverified. A VST3 scanner entry alone cannot prove this.
+- **Tonalic.** In `araservice.dll` (3.3.30.681), the browser capability query at RVA `0x60BC0`
+  checks the exact feature key `AXtFeaturCanBrowser` and tests a string for `Tonalic`.
+  The Cubase executable also handles the Tonalic name when constructing the UI.
+  [Celemony's Cubase instructions](https://live.cdngate.helene.audio.celemony.com/helpcenter.html)
+  describe the ARA integration from 15.0.30. This does not establish a general right-zone API.
+- **MIDI Remote.** The installed `midiremote_api_v1.d.ts` exposes transport, mixer,
+  track selection, plug-in management and command bindings. This is a candidate for a
+  limited controller integration. Access to the full project tree has not been demonstrated.
+
+The next compatibility test is to establish whether Cubase offers third-party service
+discovery and supplies the same host context, with no insert in a clean project. Keep the
+Cubase 16 project plug-in as an independent test path. These RVAs identify observations in
+one build only and are never called by the plug-in.
+
+### Diagnostic VST3 results
+
+The SDK validator passed 47 checks with zero failures. The offline factory test instantiated
+both classes and queried both project interfaces successfully. In Cubase, the scanner recorded
+both classes in `vst3plugins.xml`. Only **MCP Insert Probe** appeared in
+`VstPlugInfoV4.xml`. The right-zone tab setup in an empty project listed VSTi, Media, CR, Meter
+and Automation, all enabled. No project probe was offered or instantiated. The Cubase 16
+activation procedure therefore did not work on this installation.
+
+On 2026-12-20, `Cubase15.exe` loaded and initialized **MCP Insert Probe**. The insert's
+`initialize` context returned `0x00000000` for `IHostApplication` and `0x80004002`
+(`E_NOINTERFACE`) for the Cubase 16 `IProjectPluginHost` IID. This rules out using that
+IID through the tested insert context. There was no project instance to test separately.
+
+The extended insert probe on Stereo Out obtained the active project through `IHostClasses`
+in the same Cubase version on 2026-12-20. The following results were observed twice in the
+Cubase process, during restoration of the saved scratch project and when opening the editor.
+
+| Check | Result |
+|---|---|
+| Initialization context, `IHostClasses` | `0x00000000` |
+| `createInstance(IProjectInformation)` and explicit interface query | Both `0x00000000` |
+| `projectCount()` | 1 |
+| `activeProject()` | Non-null |
+| Active project's `IProjectObject2` | `0x00000000` |
+
+The separate component handler returned `E_NOINTERFACE` for `IHostClasses`. Keep the initialization
+context for this path. The probe did not enumerate tracks, test edits or invoke the JSON service.
+See [host classes and project interfaces](internals.md#3-host-classes) for the macOS research.
+
+With the updated probe loaded, a live MCP `tools/call` for `cubase_status` returned
+`connected=true`, `project.count=1`, `project.open=true` and `IProjectObject2=true` both
+with automatic selection and with `--cubase 15`. Selecting 16 with only 15 present returned
+`connected=false`.

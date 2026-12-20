@@ -5,7 +5,11 @@ cmake_minimum_required(VERSION 3.16)
 project(CubaseMCPPortableTests LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES)
+    add_compile_options(/utf-8 /bigobj)
+endif()
 enable_testing()
 
 # Chords, keys and groove on notes with known answers

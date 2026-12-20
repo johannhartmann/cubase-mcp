@@ -28,7 +28,6 @@
 #include <cstdio>
 #include <algorithm>
 #include <functional>
-#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -37,6 +36,12 @@
 
 using namespace CubaseMcp;
 using json = nlohmann::json;
+
+static std::string temporaryPath (const std::string& suffix)
+{
+	return (std::filesystem::temp_directory_path () /
+	        ("cubase-mcp-unit-" + std::to_string (Listening::processId ()) + suffix)).string ();
+}
 
 static int failures = 0;
 static void check (const char* name, bool ok, const std::string& detail = "")
@@ -117,7 +122,7 @@ static void editionFromTitles ()
 static void windowChoice ()
 {
 	using WindowChoice::Candidate;
-	const std::string doc = "NSDocumentWindow";
+	constexpr bool doc = true;
 	std::vector<Candidate> w = {
 	    {12, "Pool - Song", doc, true},
 	    {10, "Cubase Pro-Projekt - Song Alt", doc, true},
@@ -140,7 +145,7 @@ static void windowChoice ()
 	       WindowChoice::projectWindow (hidden, "Song", &why) == 0 && why.find ("not shown") != std::string::npos, why);
 	std::vector<Candidate> poolFirst = {{3, "Pool - Song", doc, true}, {4, "MixConsole - Song", doc, true}, {9, "Cubase Pro Project - Song", doc, true}};
 	check ("window: the Pool opened before the project window is still not taken", WindowChoice::projectWindow (poolFirst, "Song") == 9);
-	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", "NSPanel", true}};
+	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", false, true}};
 	check ("window: only document windows", WindowChoice::projectWindow (panel, "Song") == 0);
 	check ("window: no project", WindowChoice::projectWindow (w, "", &why) == 0 && why == "no project is open");
 }
@@ -791,7 +796,7 @@ static void previews ()
 	// a WAV excerpt reads back as the same tone
 	auto t = synth (0);
 	std::string wav = Audio::wav16 (t);
-	std::string path = "/tmp/cubase-mcp-unit-wav16-" + std::to_string ((long)getpid ()) + ".wav";
+	std::string path = temporaryPath ("-wav16.wav");
 	FILE* f = fopen (path.c_str (), "wb");
 	fwrite (wav.data (), 1, wav.size (), f);
 	fclose (f);
@@ -1120,7 +1125,7 @@ static void delivery ()
 		float v = 0.3f * (float)std::sin (2 * M_PI * 440 * i / 48000.0) + 0.1f * ((seed >> 8) / 8388608.0f - 1.0f);
 		b.channels[0][i] = b.channels[1][i] = v;
 	}
-	std::string path = std::string (getenv ("TMPDIR") ? getenv ("TMPDIR") : "/tmp") + "/cubase-mcp-unit-gain.wav";
+	std::string path = temporaryPath ("-gain.wav");
 	Audio::writeFloatWav (path, Audio::withGain (b, -6));
 	auto back = Audio::read (path);
 	auto r0 = Audio::analyze (b), r1 = Audio::analyze (back);
@@ -1380,13 +1385,15 @@ static void storedBaselines ()
 	check ("stored: at most 20, the newest kept", t.size () == 20 && t[0]["id"] == "n10" && t[19]["id"] == "n29");
 	check ("stored: and at most the byte limit", L::trimStore (many, 100, 2000).dump ().size () <= 2000 && L::trimStore (many, 100, 2000).back ()["id"] == "n29");
 	// the file: a temporary HOME, an atomic write, a corrupt file moved aside
-	std::string tmpl = (std::filesystem::temp_directory_path () / "cubase-mcp-unit-XXXXXX").string ();
-	std::string home = mkdtemp (tmpl.data ());
-	const char* oldHome = getenv ("HOME");
-	std::string saved = oldHome ? oldHome : "";
-	setenv ("HOME", home.c_str (), 1);
-	std::string path = L::storePath ();
+	std::string home = temporaryPath ("-home");
+	if (!std::filesystem::create_directory (home))
+		throw std::runtime_error ("test directory already exists: " + home);
+	std::string path = L::storePath (home.c_str ());
+#ifdef _WIN32
+	check ("stored: under the temporary LOCALAPPDATA", path == home + "/cubase-mcp/render_baselines.json", path);
+#else
 	check ("stored: under the temporary HOME", path == home + "/Library/Application Support/cubase-mcp/render_baselines.json", path);
+#endif
 	check ("stored: no file is an empty list", L::loadStore (path).empty ());
 	L::saveStore (path, many);
 	json back = L::loadStore (path);
@@ -1403,8 +1410,6 @@ static void storedBaselines ()
 	           !std::filesystem::exists (path),
 	       problem);
 	std::filesystem::remove_all (home);
-	if (oldHome)
-		setenv ("HOME", saved.c_str (), 1);
 	// tune_to_target: how the spread is known, and what it costs
 	using Tune::planSpread;
 	auto p = planSpread ("auto", true, 6, 1);

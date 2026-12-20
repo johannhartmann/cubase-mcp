@@ -18,7 +18,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace CubaseMcp::Listening {
 
@@ -154,11 +158,28 @@ inline BaselineKey keyFromJson (const nlohmann::json& j)
 constexpr size_t kKeepStored = 20;
 constexpr size_t kMaxStoreBytes = 1 << 20;
 
-inline std::string storePath ()
+inline long processId ()
 {
-	const char* home = getenv ("HOME");
+#ifdef _WIN32
+	return _getpid ();
+#else
+	return getpid ();
+#endif
+}
+
+#ifdef _WIN32
+inline std::string storePath (const char* home = std::getenv ("LOCALAPPDATA"))
+{
+	if (!home || !*home)
+		throw std::runtime_error ("LOCALAPPDATA is not set");
+	return std::string (home) + "/cubase-mcp/render_baselines.json";
+}
+#else
+inline std::string storePath (const char* home = std::getenv ("HOME"))
+{
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/render_baselines.json";
 }
+#endif
 
 /** The newest entries that fit: at most 'keep', and at most 'maxBytes' as JSON (the oldest go first). */
 inline nlohmann::json trimStore (nlohmann::json list, size_t keep = kKeepStored, size_t maxBytes = kMaxStoreBytes)
@@ -196,7 +217,7 @@ inline void saveStore (const std::string& path, const nlohmann::json& list)
 	namespace fs = std::filesystem;
 	std::error_code ec;
 	fs::create_directories (fs::path (path).parent_path (), ec);
-	std::string tmp = path + ".tmp." + std::to_string ((long)getpid ());
+	std::string tmp = path + ".tmp." + std::to_string (processId ());
 	{
 		std::ofstream out (tmp, std::ios::trunc);
 		out << nlohmann::json ({{"version", 1}, {"baselines", trimStore (list)}}).dump (1);

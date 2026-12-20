@@ -14,11 +14,7 @@
 
 #include "nlohmann/json.hpp"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <signal.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "socket_platform.h"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -41,7 +37,7 @@ static std::mutex gOutMutex;
 static std::mutex gPendingMutex;
 struct Pending
 {
-	int fd = -1;
+	Socket fd = -1;
 	bool modern = false;
 	bool cancelled = false;
 };
@@ -80,10 +76,10 @@ static json rpcError (const json& id, int code, const std::string& msg)
 	return {{"jsonrpc", "2.0"}, {"id", id}, {"error", {{"code", code}, {"message", msg}}}};
 }
 
-static int connectServer ()
+static Socket connectServer ()
 {
-	int fd = socket (AF_INET, SOCK_STREAM, 0);
-	if (fd < 0)
+	Socket fd = socket (AF_INET, SOCK_STREAM, 0);
+	if (fd == invalidSocket)
 		return -1;
 	sockaddr_in a {};
 	a.sin_family = AF_INET;
@@ -91,15 +87,17 @@ static int connectServer ()
 	a.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	if (connect (fd, (sockaddr*)&a, sizeof (a)) != 0)
 	{
-		close (fd);
+		closeSocket (fd);
 		return -1;
 	}
+#ifndef _WIN32
 	int one = 1;
 	setsockopt (fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof (one));
+#endif
 	return fd;
 }
 
-static bool sendAll (int fd, const std::string& s)
+static bool sendAll (Socket fd, const std::string& s)
 {
 	for (size_t off = 0; off < s.size ();)
 	{
@@ -134,10 +132,10 @@ static void watchForServer ()
 		for (;;)
 		{
 			std::this_thread::sleep_for (std::chrono::seconds (3));
-			int fd = connectServer ();
-			if (fd >= 0)
+			Socket fd = connectServer ();
+			if (fd != invalidSocket)
 			{
-				close (fd);
+				closeSocket (fd);
 				logLine ("Cubase is reachable now");
 				emit ({{"jsonrpc", "2.0"}, {"method", "notifications/tools/list_changed"}});
 				gWatching = false;
@@ -320,8 +318,8 @@ static void forwardMessage (json msg)
 		if (gEarlyCancel.erase (key))
 			return; // cancelled before it went out: no request, no answer
 	}
-	int fd = connectServer ();
-	if (fd < 0)
+	Socket fd = connectServer ();
+	if (fd == invalidSocket)
 	{
 		answerOffline (msg, modern);
 		return;
@@ -337,7 +335,7 @@ static void forwardMessage (json msg)
 			std::lock_guard<std::mutex> lock (gPendingMutex);
 			gPending.erase (key);
 		}
-		close (fd);
+		closeSocket (fd);
 	};
 	auto failed = [&] (const std::string& why) {
 		if (isRequest && !isCancelled (key))
@@ -509,9 +507,17 @@ static int nesting (const std::string& s)
 	return most;
 }
 
+#ifdef _WIN32
+int bridgeMain (int argc, char** argv)
+#else
 int main (int argc, char** argv)
+#endif
 {
+#ifdef _WIN32
+	if (!startSockets ()) return 1;
+#else
 	signal (SIGPIPE, SIG_IGN);
+#endif
 	if (const char* e = getenv ("CUBASE_MCP_PORT"))
 		if (int p = atoi (e); p > 0 && p < 65536)
 			gPort = p;

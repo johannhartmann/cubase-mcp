@@ -18,7 +18,7 @@
 #include <chrono>
 #include <thread>
 #include <atomic>
-#include <mach-o/dyld.h>
+
 #include <cmath>
 #include <optional>
 #include <cstdio>
@@ -27,7 +27,11 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#ifdef _WIN32
+#include <winsqlite/winsqlite3.h>
+#else
 #include <sqlite3.h>
+#endif
 #include <filesystem>
 #include <fstream>
 
@@ -35,6 +39,16 @@ using json = nlohmann::json;
 using namespace Steinberg;
 
 namespace CubaseMcp::ProjectApi {
+
+// These objects are released by Cubase. Always allocate them on the host's heap.
+static void* allocateHost (size_t size)
+{
+#ifdef _WIN32
+	return ((void* (*) (size_t))Abi::function ("operator new")) (size);
+#else
+	return ::operator new (size);
+#endif
+}
 
 static std::mutex gEditionMutex;
 static std::string gEdition;
@@ -430,7 +444,15 @@ R vcall (const void* obj, const Abi::Method& m, A... a)
 {
 	if (!obj)
 		throw std::runtime_error ("internal: null object");
+#ifdef _WIN32
+	if constexpr (std::is_same_v<R, float> && std::is_same_v<std::tuple<A...>, std::tuple<float>>)
+		if (&m == &AutoSlot::DbToPosition || &m == &AutoSlot::PositionToDb)
+			return Abi::windowsVolume (obj, m, a...);
+	const int slot = Abi::windowsDispatch (obj, m);
+	return vcall<R> (obj, slot, a...);
+#else
 	return vcall<R> (obj, Abi::slotOf (obj, m), a...);
+#endif
 }
 
 struct IHostClassesRaw : FUnknown
@@ -445,8 +467,14 @@ const TUID kAudioEvent2IID = INLINE_UID (0x21FFE452, 0xD83240D6, 0xAE8B6DB6, 0xA
 /** the complete object of an interface pointer (Itanium C++ ABI: offset-to-top sits before the vtable) */
 void* topOf (const void* obj)
 {
+#ifdef _WIN32
+	auto top = Introspect::subobject (obj, Introspect::className (obj));
+	if (!top) throw std::runtime_error ("unknown Windows object layout");
+	return top;
+#else
 	auto vt = *(const std::ptrdiff_t* const*)obj;
 	return (char*)obj + vt[-2];
+#endif
 }
 
 /** interface pointer without keeping an extra reference (the object is owned elsewhere) */
@@ -835,7 +863,7 @@ struct Edit
 		void* target = ((Target)vt[slot / sizeof (void*)]) (context);
 		if (!target)
 			throw std::runtime_error ("internal: the event has no edit target");
-		void* cmd = ::operator new (size);
+		void* cmd = allocateHost (size);
 		ctor (cmd, event, target, factor);
 		add (edit, cmd);
 		++changes;
@@ -877,7 +905,9 @@ struct Edit
 		add (objectTop (e), cmd);
 		++changes;
 	}
-	void setBpm (FUnknown* to, FUnknown* ctx, double bpm) { check (vcall<int32> (to, MusicSlot::SetBpm, ctx, e, (float)bpm), "tempo"); }
+	// Windows x64 passes bpm in xmm2 and the edit in r9. On arm64 the float
+	// and pointer registers are allocated separately, masking a reversed order.
+	void setBpm (FUnknown* to, FUnknown* ctx, double bpm) { check (vcall<int32> (to, MusicSlot::SetBpm, ctx, (float)bpm, e), "tempo"); }
 	void setTempoType (FUnknown* to, FUnknown* ctx, int t) { check (vcall<int32> (to, MusicSlot::SetType, ctx, (int32)t, e), "tempo type"); }
 	void setSignature (FUnknown* so, FUnknown* ctx, int num, int den)
 	{
@@ -885,7 +915,13 @@ struct Edit
 	}
 	/** Cubase's insertTime takes the position and the LENGTH of the inserted time (deleteTime takes from, to) */
 	void insertTime (double from, double to) { vcall<int32> (e, Slot::InsertTime, s.project, from, to - from); ++changes; }
-	void deleteTime (double from, double to, bool shift) { vcall<int32> (e, Slot::DeleteTime, s.project, (int32)(shift ? 1 : 0), from, to); ++changes; }
+	void deleteTime (double from, double to, bool shift)
+	{
+		// MS x64 assigns registers by argument position. The two times
+		// arrive in XMM2 and XMM3 and the flag is the fifth argument.
+		vcall<int32> (e, Slot::DeleteTime, s.project, from, to, (int32)(shift ? 1 : 0));
+		++changes;
+	}
 	void commit (const std::string& label)
 	{
 		if (changes)
@@ -1710,11 +1746,15 @@ namespace {
 /** Most derived object of a Steinberg interface pointer (RTTI offset-to-top). */
 void* objectTop (FUnknown* iface)
 {
+#ifdef _WIN32
+	return topOf (iface);
+#else
 	void** vptr = *(void***)iface;
 	int64_t offsetToTop = 0;
 	if (!Introspect::readSafe (vptr - 2, &offsetToTop, sizeof (offsetToTop)))
 		throw std::runtime_error ("internal: unreadable vtable");
 	return (char*)iface + offsetToTop;
+#endif
 }
 
 bool isGroupTrack (const Node& n)
@@ -1743,7 +1783,7 @@ void* createGroupIn (void* folderTop, const std::function<void (void* track)>& b
 	// everything that can fail is looked up before Cubase runs anything: once the macro ran, its undo step must be
 	// registered whatever happens after
 	void* undoName = resString (Abi::dataRef ("AddTrack undo name"));
-	void* macro = ::operator new (Abi::field ("MMacroCommand::size"));
+	void* macro = allocateHost (Abi::field ("MMacroCommand::size"));
 	ctor (macro);
 	void* track = create (1, folderTop, nullptr, macro); // performs the macro's commands
 	std::exception_ptr failed;
@@ -1785,7 +1825,7 @@ FUnknown* createFxChannel ()
 		for (auto t : s.tracks ())
 			before.insert (t->po);
 	}
-	void* action = ::operator new (size);
+	void* action = allocateHost (size);
 	ctor (action, "AddTrack", "FX Channel");
 	setInt (action, "CreatedByDropOperation", 1);
 	setInt (action, "NoAutoSelect", 1);
@@ -1949,9 +1989,9 @@ json switchTrackVersion (void* track, const json& want)
 	void* project = projectOf (track);
 	if (!project)
 		throw std::runtime_error ("internal: the track's project was not found");
-	void* macro = ::operator new (Abi::field ("MMacroCommand::size"));
+	void* macro = allocateHost (Abi::field ("MMacroCommand::size"));
 	macroCtor (macro);
-	void* cmd = ::operator new (cmdSize);
+	void* cmd = allocateHost (cmdSize);
 	cmdCtor (cmd, track, index - 1);
 	add (macro, cmd); // the macro owns the command now
 	reg (macro, undoName, project); // runs the macro: one undo step, "Switch to Version"
@@ -4684,9 +4724,20 @@ float parsedNormalized (void* v, const std::string& text, bool* understood = nul
 	// text the value cannot read leaves it where it was: parsed from both ends of the range, a value it understood
 	// comes out the same (issue #28), one it did not stays at 0 and at 1
 	float target = parseFrom (0.0f), fromTop = parseFrom (1.0f);
+#ifdef _WIN32
+	// Some Windows controls parse arbitrary words as zero from both
+	// directions. A label must round-trip through the display text.
+	bool labelMatches = !understood || text.find_first_of ("0123456789") != std::string::npos ||
+	                    (!text.empty () && lower (valueString (v)) == lower (text));
+#endif
 	vcall<void> (v, MixSlot::SetNormalized, before);
 	if (understood)
+	{
 		*understood = std::fabs (target - fromTop) < 1e-6f;
+#ifdef _WIN32
+		*understood = *understood && labelMatches;
+#endif
+	}
 	return target;
 }
 
@@ -4919,6 +4970,13 @@ namespace {
  *  this Cubase version's own, whichever was written last. */
 std::string mediaBayPath ()
 {
+#ifdef _WIN32
+	const char* home = getenv ("APPDATA");
+	if (!home) return {};
+	std::vector<std::string> candidates {std::string (home) + "/Steinberg/Cubase 16_64/mediabay3.db"};
+	if (auto local = getenv ("LOCALAPPDATA"))
+		candidates.push_back (std::string (local) + "/Steinberg/Steinberg MediaBay Server/mediabay3.db");
+#else
 	const char* home = getenv ("HOME");
 	if (!home)
 		return {};
@@ -4927,6 +4985,7 @@ std::string mediaBayPath ()
 	std::vector<std::string> candidates {std::string (home) + "/Library/Preferences/Steinberg MediaBay Server/mediabay3.db"};
 	if (!major.empty ())
 		candidates.push_back (std::string (home) + "/Library/Preferences/Cubase " + major + "/mediabay3.db");
+#endif
 	std::string best;
 	std::filesystem::file_time_type newest {};
 	for (auto& c : candidates)
@@ -5028,6 +5087,11 @@ std::pair<std::string, std::string> presetFileInfo (const std::string& path)
 std::vector<json> presetFiles ()
 {
 	std::vector<json> out;
+#ifdef _WIN32
+	std::vector<std::string> roots;
+	if (const char* h = getenv ("USERPROFILE")) roots.push_back (std::string (h) + "/Documents/VST3 Presets");
+	if (const char* h = getenv ("PROGRAMDATA")) roots.push_back (std::string (h) + "/VST3 Presets");
+#else
 	std::vector<std::string> roots = {"/Library/Audio/Presets"};
 	if (const char* home = getenv ("HOME"))
 	{
@@ -5035,6 +5099,7 @@ std::vector<json> presetFiles ()
 		if (Tools::debugEnabled ())
 			roots.push_back (std::string (home) + "/Library/Caches/cubase-mcp/test-presets");
 	}
+#endif
 	for (auto& r : roots)
 	{
 		std::error_code ec;
@@ -5066,19 +5131,28 @@ void* presetMedium (const std::string& preset, uint32_t& kind)
 {
 	using PathCtor = void* (*) (void* self, const char16_t* path, int64_t flag); // UTF-16 text
 	using MediumCtor = void* (*) (void* self, void* path);
+#ifdef _WIN32
+	// MSVC returns the preset category through a caller-supplied result.
+	using KindFn = void* (*) (void* medium, uint32_t* result);
+#else
 	using KindFn = uint32_t (*) (void* medium);
+#endif
 	// every lookup first: one that fails must not leave constructed objects behind
 	auto pathCtor = (PathCtor)Abi::function ("FNPath::FNPath");
 	auto mediumCtor = (MediumCtor)Abi::function ("VstPresetMedium::VstPresetMedium");
 	auto kindOf = (KindFn)Abi::function ("VstPresetMedium::kind");
 	size_t pathSize = Abi::field ("FNPath::size"), mediumSize = Abi::field ("VstPresetMedium::size");
 	auto wide = utf16 (preset);
-	void* path = ::operator new (pathSize);
+	void* path = allocateHost (pathSize);
 	pathCtor (path, wide.c_str (), 0);
-	void* medium = ::operator new (mediumSize);
+	void* medium = allocateHost (mediumSize);
 	mediumCtor (medium, path);
 	releaseObject (path); // the medium holds its own reference
+#ifdef _WIN32
+	kindOf (medium, &kind);
+#else
 	kind = kindOf (medium);
+#endif
 	return medium;
 }
 
@@ -5245,7 +5319,7 @@ json loadPreset (const json& args)
 				throw std::runtime_error ("Cubase did not load the preset into insert slot " + std::to_string (index + 1));
 			void* ctl = insertController (s, args);
 			return json {{"track", Session::name (t.po)},
-			             {"preset", stripExt (preset.substr (preset.rfind ('/') + 1))},
+			             {"preset", stripExt (preset.substr (preset.find_last_of ("/\\") + 1))},
 			             {"slot", index + 1},
 			             {"loaded", true},
 			             {"inserts", insertsJson (ctl)}};
@@ -5269,7 +5343,7 @@ json loadPreset (const json& args)
 		uint64_t ok = apply (applier, medium, list, 0);
 		if (!(ok & 1))
 			throw std::runtime_error ("Cubase did not load the preset onto '" + Session::name (t.po) + "'");
-		return json {{"track", Session::name (t.po)}, {"preset", stripExt (preset.substr (preset.rfind ('/') + 1))}, {"loaded", true}};
+		return json {{"track", Session::name (t.po)}, {"preset", stripExt (preset.substr (preset.find_last_of ("/\\") + 1))}, {"loaded", true}};
 	});
 }
 
@@ -7828,15 +7902,19 @@ struct PlayOrderOps
 	/** MPlayOrderChangeActiveListCommand, registered (and so executed) as one undo step */
 	void setActive (void* chain)
 	{
-		using Ctor = void* (*) (void*, void*, void*);
 		using ProjectOf = void* (*) (void*);
 		using Register = uint64_t (*) (void*, const char16_t*, void*);
-		auto ctor = (Ctor)Abi::function ("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand");
 		auto projectOf = (ProjectOf)Abi::function ("projectOf(MTrackEvent)");
 		auto reg = (Register)Abi::function ("CommandManager::registerExecuted");
 		void* project = projectOf (track);
-		void* cmd = ::operator new (Abi::field ("MPlayOrderChangeActiveListCommand::size"));
+#ifdef _WIN32
+		void* cmd = Abi::activeChainCommand (track, chain);
+#else
+		using Ctor = void* (*) (void*, void*, void*);
+		auto ctor = (Ctor)Abi::function ("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand");
+		void* cmd = allocateHost (Abi::field ("MPlayOrderChangeActiveListCommand::size"));
 		ctor (cmd, track, chain);
+#endif
 		reg (cmd, u"Arranger-Kette wechseln (MCP)", project);
 		step ();
 		((FUnknown*)cmd)->release ();
@@ -8217,7 +8295,7 @@ FUnknown* newTempoEvent (Session& s, const MusicalTrack& mt, double t, double bp
 	auto po = qiNoRef (to, kProjectObject2IID);
 	if (!po)
 		throw std::runtime_error ("internal: tempo event without IProjectObject2");
-	vcall<int32> (to, MusicSlot::SetBpm, mt.ctx, (FUnknown*)nullptr, (float)bpm);
+	vcall<int32> (to, MusicSlot::SetBpm, mt.ctx, (float)bpm, (FUnknown*)nullptr);
 	vcall<int32> (po, Slot::SetStart, mt.ctx, t, (FUnknown*)nullptr);
 	return po;
 }
@@ -9085,7 +9163,15 @@ struct Follow
 Follow followOf (void* trackTop)
 {
 	Follow f;
+#ifdef _WIN32
+	trackTop = Introspect::subobject (trackTop, "Steinberg::IChordTrackFollower");
+	if (!trackTop) return f;
+#endif
 	void* p = fieldOf<void*> (trackTop, "MTrackEvent::chordTrackParam");
+#ifdef _WIN32
+	if (p && Introspect::className (p) != "Steinberg::PChordTrackParam")
+		throw std::runtime_error ("Unexpected chord follower parameters");
+#endif
 	if (!p)
 		return f;
 	if (fieldOf<uint16> (p, "PChordTrackParam::flags") & 4)
@@ -9105,6 +9191,10 @@ void* undoCurrent (void* trackTop)
 	void* mgr = project ? ((UndoManager)Abi::function ("MProject::undoManager")) (project) : nullptr;
 	if (!mgr)
 		throw std::runtime_error ("internal: the project's undo history was not found");
+#ifdef _WIN32
+	if (Introspect::className (mgr) != "Steinberg::GUndoManager")
+		throw std::runtime_error ("Unexpected Cubase undo manager");
+#endif
 	return fieldOf<void*> (mgr, "GUndoManager::current");
 }
 
@@ -9198,7 +9288,15 @@ json setChordFollow (const json& args)
 			FUnknown* o;
 			~Release () { o->release (); }
 		} keep {ctl};
+#ifdef _WIN32
+		// MIDI and audio controllers store this child at different offsets.
+		// Use the same named subcontroller lookup as Cubase's chord pads.
+		void* parent = Introspect::subobject (ctl, "Steinberg::IController");
+		void* child = parent ? vcall<void*> (parent, Abi::Method {"IController::subController", 6}, "chordtracksettings") : nullptr;
+		void* settings = child ? Introspect::subobject (child, "Steinberg::PChordTrackAtrributesController") : nullptr;
+#else
 		void* settings = fieldOf<void*> (ctl, "PTrackController::chordTrackSettings");
+#endif
 		if (!settings || Introspect::className (settings).find ("PChordTrackAtrributesController") == std::string::npos)
 			throw std::runtime_error ("internal: the track's chord track settings were not found");
 		void* follower = fieldOf<void*> (settings, "PChordTrackAtrributesController::follower");
@@ -9751,7 +9849,7 @@ json setArticulations (const json& args, const TimeMap& tm)
 					have.insert (hit->index);
 					continue;
 				}
-				void* cmd = ::operator new (removeSize);
+				void* cmd = allocateHost (removeSize);
 				removeData (cmd, note, partNode, a);
 				addCommand (edit, cmd);
 				++e.changes;
@@ -9764,7 +9862,7 @@ json setArticulations (const json& args, const TimeMap& tm)
 				auto attr = (FUnknown*)make (art->visual);
 				if (!attr)
 					throw std::runtime_error ("internal: Cubase made no symbol for '" + art->name + "'");
-				void* cmd = ::operator new (addSize);
+				void* cmd = allocateHost (addSize);
 				addData (cmd, note, partNode, attr); // takes its own reference
 				attr->release ();
 				addCommand (edit, cmd);

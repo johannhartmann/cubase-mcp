@@ -46,7 +46,11 @@ static std::string isoTime (long long ms)
 {
 	time_t t = (time_t)(ms / 1000);
 	tm g {};
+#ifdef _WIN32
+	gmtime_s (&g, &t);
+#else
 	gmtime_r (&t, &g);
+#endif
 	char b[40];
 	snprintf (b, sizeof (b), "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec,
 	          (int)(ms % 1000));

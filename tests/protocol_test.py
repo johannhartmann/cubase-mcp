@@ -253,10 +253,20 @@ for name in ("set_mixer", "set_recording_setup", "set_send", "set_channel_eq", "
 st, r = modern("tools/call", {"name": "diagnostics", "arguments": {}}, name="diagnostics")
 d = r.get("result", {}).get("structuredContent", {})
 check("diagnostics answers", st == 200 and d.get("cubase_mcp") and isinstance(d.get("features"), list), (st, r))
+def valid_feature(feature):
+    if feature.get("status") == "partial":
+        return (d.get("platform") == "windows-x64" and feature.get("reason")
+                and isinstance(feature.get("missing"), list) and feature["missing"]
+                and all(isinstance(item, str) and item for item in feature["missing"]))
+    return (feature.get("status") in ("verified", "untested", "unavailable")
+            and (feature.get("reason") or feature.get("evidence")))
+
+
 check("diagnostics: every feature has a status and a reason or evidence",
-      all(f.get("status") in ("verified", "untested", "unavailable") and (f.get("reason") or f.get("evidence")) for f in d.get("features", [])))
+      all(valid_feature(f) for f in d.get("features", [])))
 check("diagnostics is read-only", tools_by_name.get("diagnostics", {}).get("annotations", {}).get("readOnlyHint") is True)
-check("diagnostics carries no paths", "/Users/" not in json.dumps(d) and "/Volumes/" not in json.dumps(d))
+check("diagnostics carries no paths", all(part not in json.dumps(d).lower() for part in
+                                          ("/users/", "/volumes/", ":\\\\users\\\\", ":\\\\program files")))
 st, r = modern("tools/call", {"name": "cubase_status", "arguments": {}}, name="cubase_status")
 check("cubase_status lists the feature states", isinstance(r.get("result", {}).get("structuredContent", {}).get("features"), dict))
 

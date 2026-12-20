@@ -2,20 +2,35 @@ cmake_minimum_required(VERSION 3.25)
 
 # Cubase 16 runs on macOS 15 (Sequoia) and later: build for that, not for the macOS of the build machine
 # (without it the binaries only load on the build machine's macOS or newer). Before project(), as CMake requires.
-if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS" FORCE)
 endif()
 
-project(CubaseMCP VERSION 0.9.0 LANGUAGES C CXX OBJCXX)
+project(CubaseMCP VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_OSX_ARCHITECTURES arm64)
+if(APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_OSX_ARCHITECTURES arm64)
+elseif(NOT WIN32)
+    message(FATAL_ERROR "Use -S tests/portable for the host-independent tests on this platform")
+endif()
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-option(CUBASE_MCP_BUILD_TESTHOST "Build cubase-mcp-testhost (MCP server without Cubase, for protocol tests)" ON)
+if(WIN32)
+    enable_testing()
+    add_subdirectory(tests/portable)
+    option(CUBASE_MCP_BUILD_PROBE "Build Windows VST3 modules, MCP bridge and compatibility tests" ON)
+    if(NOT CUBASE_MCP_BUILD_PROBE)
+        return()
+    endif()
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+        message(FATAL_ERROR "The Cubase extension requires a Windows x64 toolchain")
+    endif()
+endif()
 
 # The VST3 SDK asks xcodebuild for the Xcode version, which fails with only the Command Line Tools.
 if(APPLE AND NOT DEFINED ENV{XCODE_VERSION})
@@ -36,6 +51,8 @@ set(SMTG_CREATE_MODULE_INFO OFF CACHE BOOL "" FORCE)
 set(vst3sdk_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vst3sdk)
 add_subdirectory(${vst3sdk_SOURCE_DIR} ${PROJECT_BINARY_DIR}/vst3sdk)
 smtg_enable_vst3_sdk()
+
+option(CUBASE_MCP_BUILD_TESTHOST "Build cubase-mcp-testhost (MCP server without Cubase, for protocol tests)" ON)
 
 # The Agent Skills (.agents/skills), compiled in: extension and bridge serve them over MCP (source/skills.cpp)
 set(CUBASE_MCP_GENERATED ${CMAKE_BINARY_DIR}/generated)
@@ -61,30 +78,37 @@ smtg_add_vst3plugin(CubaseMCP
     source/tools.cpp
     source/events.cpp
     source/watch.cpp
-    source/macui.cpp
     source/audio_analysis.cpp
     source/music_analysis.cpp
     source/project_api.cpp
     source/compat.cpp
-    source/abi_resolver.cpp
     source/iids.cpp
     ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
 )
 target_include_directories(CubaseMCP PRIVATE third_party)
-target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
-smtg_target_set_bundle(CubaseMCP
-    BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
-    COMPANY_NAME "cubase-mcp"
-)
-# the SDK sets the bundle identifier and name only for Xcode builds: an empty one leaves the extension unnamed in the
-# installer package (and its signature identified by the file name)
-set_target_properties(CubaseMCP PROPERTIES
-    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.johannhartmann.cubase-mcp.extension
-    MACOSX_BUNDLE_BUNDLE_NAME CubaseMCP
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
-    MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}
-)
+if(APPLE)
+    target_sources(CubaseMCP PRIVATE source/macui.cpp source/abi_resolver.cpp)
+    target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
+    smtg_target_set_bundle(CubaseMCP
+        BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
+        COMPANY_NAME "cubase-mcp"
+    )
+    # the SDK sets the bundle identifier and name only for Xcode builds: an empty one leaves the extension unnamed in the
+    # installer package (and its signature identified by the file name)
+    set_target_properties(CubaseMCP PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER io.github.johannhartmann.cubase-mcp.extension
+        MACOSX_BUNDLE_BUNDLE_NAME CubaseMCP
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+        MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}
+    )
+else()
+    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_ui.cpp)
+    target_link_libraries(CubaseMCP PRIVATE cubase-mcp-skills ws2_32 winsqlite3 version)
+    target_compile_options(CubaseMCP PRIVATE /bigobj /utf-8)
+    target_compile_options(cubase-mcp-skills PRIVATE /utf-8)
+    target_compile_definitions(CubaseMCP PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
+endif()
 target_compile_definitions(CubaseMCP PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
 # the source identity the verified status is checked against (issue #43); rewritten only when the sources change
 add_custom_target(cubase-mcp-source-hash ALL
@@ -94,6 +118,45 @@ add_custom_target(cubase-mcp-source-hash ALL
     COMMENT "cubase-mcp source hash")
 add_dependencies(CubaseMCP cubase-mcp-source-hash)
 target_include_directories(CubaseMCP PRIVATE ${CUBASE_MCP_GENERATED})
+
+option(CUBASE_MCP_TEST_INSTRUMENT "Build the optional VST3 instrument for live regression tests" OFF)
+if(CUBASE_MCP_TEST_INSTRUMENT)
+    smtg_add_vst3plugin(MCPTestKeys
+        tests/live/test_keys.cpp
+        ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
+    )
+    target_link_libraries(MCPTestKeys PRIVATE sdk)
+endif()
+
+if(WIN32)
+    smtg_add_vst3plugin(CubaseMCPProbe
+        tests/windows/project_probe.cpp
+        source/iids.cpp
+        ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
+    )
+    foreach(target CubaseMCP CubaseMCPProbe)
+        target_include_directories(${target} PRIVATE source)
+        target_compile_definitions(${target} PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}" CUBASE_MCP_STATUS_PROVIDER NOMINMAX)
+        target_link_libraries(${target} PRIVATE sdk comctl32)
+    endforeach()
+    add_executable(cubase-mcp-stdio source/windows_stdio.cpp source/stdio_bridge.cpp)
+    target_link_libraries(cubase-mcp-stdio PRIVATE cubase-mcp-skills ws2_32)
+    target_compile_options(cubase-mcp-stdio PRIVATE /utf-8)
+    target_compile_definitions(cubase-mcp-stdio PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
+    target_include_directories(cubase-mcp-stdio PRIVATE third_party ${vst3sdk_SOURCE_DIR})
+    target_compile_definitions(cubase-mcp-stdio PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}" NOMINMAX)
+    add_executable(cubase-mcp-probe-test tests/windows/probe_test.cpp source/iids.cpp)
+    target_include_directories(cubase-mcp-probe-test PRIVATE source)
+    target_link_libraries(cubase-mcp-probe-test PRIVATE pluginterfaces)
+    add_dependencies(cubase-mcp-probe-test CubaseMCPProbe CubaseMCP)
+    add_test(NAME probe-factory COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCPProbe>")
+    add_test(NAME plugin-status COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCP>" plugin)
+    foreach(major 15 16)
+        add_test(NAME stdio-${major} COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:cubase-mcp-stdio>
+            -DMAJOR=${major} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/stdio_test.cmake)
+    endforeach()
+    return()
+endif()
 
 # stdio bridge for MCP clients that only start local servers as processes (Claude Desktop, .mcpb)
 add_executable(cubase-mcp-stdio source/stdio_bridge.cpp)

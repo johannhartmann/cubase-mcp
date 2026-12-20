@@ -4,11 +4,13 @@
 #include "music_analysis.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cctype>
 #include <map>
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <filesystem>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -56,7 +58,11 @@ double extended80 (const unsigned char* b)
 struct File
 {
 	FILE* f;
+#ifdef _WIN32
+	explicit File (const std::string& p) : f (_wfopen (std::filesystem::u8path (p).c_str (), L"rb")) {}
+#else
 	explicit File (const std::string& p) : f (fopen (p.c_str (), "rb")) {}
+#endif
 	~File ()
 	{
 		if (f)
@@ -201,7 +207,7 @@ Buffer read (const std::string& path)
 	b.sampleRate = fm.rate;
 	b.channels.assign (fm.channels, std::vector<float> (frames));
 	// a mask names one speaker per channel (lowest bit first); one with too few bits says nothing usable
-	if (fm.mask && __builtin_popcount (fm.mask) >= fm.channels)
+	if (fm.mask && static_cast<int> (std::bitset<32> (fm.mask).count ()) >= fm.channels)
 		b.channelMask = fm.mask;
 	const double intScale = 1.0 / std::ldexp (1.0, 8 * fm.bytes - 1);
 	if (fm.enc != Enc::Float) // the largest positive integer is one step below 1.0: 32767/32768 is full scale in 16 bit
@@ -336,7 +342,7 @@ double channelWeight (const Buffer& b, size_t c)
 /** Peak after 4x oversampling (ITU-R BS.1770-4 annex 2 style true peak). */
 double truePeak (const std::vector<float>& x)
 {
-	constexpr int L = 4, T = 12, N = L * T; // 4 phases of 12 taps
+	static constexpr int L = 4, T = 12, N = L * T; // 4 phases of 12 taps
 	static const std::vector<double> h = [] {
 		std::vector<double> h (N);
 		for (int n = 0; n < N; ++n)
@@ -2852,7 +2858,11 @@ void writeFloatWav (const std::string& path, const Buffer& b)
 		throw std::runtime_error ("nothing to write");
 	const uint64_t frames = b.frames (), data = frames * nch * 4;
 	const bool rf64 = data + 100 > 0xFFFFFFFFull;
+#ifdef _WIN32
+	FILE* f = _wfopen (std::filesystem::u8path (path).c_str (), L"wb");
+#else
 	FILE* f = fopen (path.c_str (), "wb");
+#endif
 	if (!f)
 		throw std::runtime_error ("cannot write " + path);
 	auto u32 = [&] (uint32_t v) { unsigned char c[4] = {(unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16), (unsigned char)(v >> 24)}; fwrite (c, 1, 4, f); };

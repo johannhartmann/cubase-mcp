@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-#include <mach-o/dyld.h>
+
 #include "tools.h"
 #include "events.h"
 #include "compat.h"
@@ -33,7 +33,17 @@
 #include "vocal.h"
 
 #include <fstream>
+#ifdef _WIN32
+#include <io.h>
+#include <process.h>
+#include <sys/stat.h>
 #include <fcntl.h>
+#include "windows_files.h"
+#include "windows_codec.h"
+#include "host_classes.h"
+#else
+#include <fcntl.h>
+#include <mach-o/dyld.h>
 #include <signal.h>
 #include <spawn.h>
 #include <crt_externs.h>
@@ -45,6 +55,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <AudioToolbox/AudioConverter.h>
 #include <AudioToolbox/ExtendedAudioFile.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -371,6 +382,9 @@ static std::string lower (std::string s);
 static bool pluginBundleInstalled (const std::string& plugin)
 {
 	namespace fs = std::filesystem;
+#ifdef _WIN32
+	auto roots = windowsPluginRoots ();
+#else
 	std::vector<fs::path> roots = {"/Library/Audio/Plug-Ins/VST3"};
 	if (const char* home = getenv ("HOME"))
 		roots.push_back (fs::path (home) / "Library/Audio/Plug-Ins/VST3");
@@ -378,6 +392,7 @@ static bool pluginBundleInstalled (const std::string& plugin)
 	uint32_t size = sizeof exe;
 	if (_NSGetExecutablePath (exe, &size) == 0) // .../Cubase 16.app/Contents/MacOS/Cubase 16
 		roots.push_back (fs::path (exe).parent_path ().parent_path () / "Components");
+#endif
 	const std::string want = lower (plugin);
 	for (auto& root : roots)
 	{
@@ -408,12 +423,15 @@ static void presetPluginAvailable (const json& a)
 	std::string plugin;
 	try
 	{
-		std::string leaf = preset.substr (preset.find_last_of ('/') + 1);
+		// Native Windows preset paths use backslashes. MediaBay also returns
+		// paths with forward slashes, so compare path components on this host.
+		const auto path = std::filesystem::u8path (preset);
+		std::string leaf = path.filename ().u8string ();
 		if (leaf.size () > 10 && leaf.substr (leaf.size () - 10) == ".vstpreset")
 			leaf.resize (leaf.size () - 10);
 		json found = P::listPresets ({{"kind", "any"}, {"query", leaf}, {"limit", 200}});
 		for (auto& x : found.value ("presets", json::array ()))
-			if (x.value ("preset", "") == preset)
+			if (std::filesystem::u8path (x.value ("preset", "")) == path)
 				plugin = x.value ("plugin", "");
 	}
 	catch (const std::exception&)
@@ -482,9 +500,19 @@ static void hintIfLoading (json& out)
 //------------------------------------------------------------------------
 static std::vector<std::filesystem::path> svRoots (const char* sub)
 {
+#ifdef _WIN32
+	std::vector<std::filesystem::path> r;
+	for (auto key : {"PROGRAMDATA", "APPDATA", "LOCALAPPDATA", "ProgramFiles"})
+		if (auto p = getenv (key))
+		{
+			r.push_back (std::filesystem::path (p) / "Dreamtonics/Synthesizer V Studio" / sub);
+			r.push_back (std::filesystem::path (p) / "Synthesizer V Studio Pro" / sub);
+		}
+#else
 	std::vector<std::filesystem::path> r = {std::filesystem::path ("/Library/Application Support/Dreamtonics/Synthesizer V Studio") / sub};
 	if (const char* home = getenv ("HOME"))
 		r.push_back (std::filesystem::path (home) / "Library/Application Support/Dreamtonics/Synthesizer V Studio" / sub);
+#endif
 	return r;
 }
 
@@ -610,9 +638,14 @@ static json singMelody (const json& a)
 	namespace V = CubaseMcp::Vocal;
 	namespace fs = std::filesystem;
 	bool installed = false;
+#ifdef _WIN32
+	for (auto name : {"Synthesizer V Studio Pro", "Synthesizer V Studio Basic", "Synthesizer V Studio"})
+		installed = installed || pluginBundleInstalled (name);
+#else
 	for (fs::path dir : {fs::path ("/Library/Audio/Plug-Ins/VST3"), fs::path (getenv ("HOME") ? getenv ("HOME") : "/") / "Library/Audio/Plug-Ins/VST3"})
 		for (const char* n : {"Synthesizer V Studio Pro.vst3", "Synthesizer V Studio Basic.vst3", "Synthesizer V Studio.vst3"})
 			installed = installed || fs::exists (dir / n);
+#endif
 	if (!installed)
 		throw std::runtime_error ("Synthesizer V Studio (Dreamtonics) is not installed: sing_melody needs its VST3 plug-in and a voice database");
 	const auto voices = svVoices ();
@@ -748,7 +781,11 @@ static json singMelody (const json& a)
 			d.from = voiceBeats (d.from), d.to = voiceBeats (d.to);
 	json proj = V::project (sung, voice, language, dictionary, sungDirs, bpm);
 	std::string bytes = V::vstPreset (V::state (proj));
+#ifdef _WIN32
+	fs::path dir = windowsData () / "cache/vocals";
+#else
 	fs::path dir = fs::path (getenv ("HOME") ? getenv ("HOME") : "/tmp") / "Library/Caches/cubase-mcp/vocals";
+#endif
 	std::error_code ec;
 	fs::create_directories (dir, ec);
 	char name[64];
@@ -875,6 +912,7 @@ static std::string gMixdownDir;
  *  the path only at the end; the first render of a session has no earlier one to learn the folder from). */
 static std::string openRenderDir ()
 {
+#ifndef _WIN32
 	int pid = getpid ();
 	int bytes = proc_pidinfo (pid, PROC_PIDLISTFDS, 0, nullptr, 0);
 	if (bytes <= 0)
@@ -894,6 +932,7 @@ static std::string openRenderDir ()
 		if (path.filename ().string ().rfind ("audiopreview", 0) == 0)
 			return path.parent_path ().string ();
 	}
+#endif
 	return {};
 }
 
@@ -915,7 +954,11 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 	}
 	if (best.empty ())
 		return -1;
+#ifdef _WIN32
+	FILE* f = _wfopen (best.c_str (), L"rb");
+#else
 	FILE* f = fopen (best.c_str (), "rb");
+#endif
 	if (!f)
 		return -1;
 	unsigned char h[512];
@@ -947,6 +990,12 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 }
 
 static std::atomic<int> gRendering {0};
+#ifdef _WIN32
+// The Windows export progress dialog pumps messages. Nested host calls
+// can otherwise observe temporary solo states or start a second export
+// before the first has unwound after cancellation.
+static std::timed_mutex gExportMutex;
+#endif
 static std::atomic<long long> gRenderEndMs {0};
 static std::atomic<long long> gTransportCallMs {0};
 static std::atomic<int> gTransportLeadMs {0};
@@ -1074,8 +1123,12 @@ static std::optional<std::set<std::string>> auditionFiles (); // the audio the k
 
 static std::filesystem::path renderCache ()
 {
+#ifdef _WIN32
+	return windowsData () / "cache/renders";
+#else
 	const char* home = getenv ("HOME");
 	return std::filesystem::path (home ? home : "/tmp") / "Library/Caches/cubase-mcp/renders";
+#endif
 }
 
 /** An output folder a client names: absolute, and never cubase-mcp's own settings folder (access.json, the debug
@@ -1085,10 +1138,20 @@ static std::string outputFolderRefusal (const std::filesystem::path& folder, con
 	namespace fs = std::filesystem;
 	if (folder.is_relative ())
 		return std::string (arg) + ": an absolute path";
+#ifdef _WIN32
+	std::error_code ec;
+	auto canon = [&] (const fs::path& p) {
+		auto c = fs::weakly_canonical (p, ec);
+		if (ec) throw std::runtime_error ("Unable to resolve folder");
+		return lower (c.generic_u8string ()) + "/";
+	};
+	std::string f = canon (folder), own = canon (windowsData ());
+#else
 	const char* home = getenv ("HOME");
 	std::error_code ec;
 	auto canon = [&] (const fs::path& p) { auto c = fs::weakly_canonical (p, ec); return (ec ? p.lexically_normal () : c).string (); };
 	std::string f = canon (folder) + "/", own = canon (fs::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp") + "/";
+#endif
 	if (f.rfind (own, 0) == 0)
 		return std::string (arg) + ": not cubase-mcp's own settings folder (" + own + ")";
 	return "";
@@ -1183,6 +1246,10 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
 	std::this_thread::sleep_for (std::chrono::milliseconds (150));
 	std::string fmt = format == "aiff" ? "AIFF" : "WAV";
+#ifdef _WIN32
+	std::unique_lock<std::timed_mutex> exportLock (gExportMutex, std::defer_lock);
+	while (!exportLock.try_lock_for (std::chrono::milliseconds (100))) throwIfCancelled ();
+#endif
 	throwIfCancelled ();
 	RenderingScope rendering; // the event watcher leaves the mixer and the transport alone meanwhile
 	json solo; // with 'tracks': only those are audible during the render, the solo state is restored after
@@ -1525,8 +1592,13 @@ static std::optional<uint64_t> fileContentHash (const std::string& path)
  *  each time. "" if the file is missing. The companion computes the same (renderRevision in Audition.swift). */
 static std::string fileRevision (const std::string& path)
 {
+#ifdef _WIN32
+	WinFileStat st {};
+	if (!winFileStat (path, st))
+#else
 	struct stat st {};
 	if (stat (path.c_str (), &st) != 0)
+#endif
 		return "";
 	std::string stamp = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
 	                    std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
@@ -1625,6 +1697,9 @@ static constexpr size_t kKeepExcerpts = 50;
 /** Encode a WAV as AAC (.m4a, 128 kbit/s, at most 48 kHz). False when any step fails; `to` may then be incomplete. */
 static bool encodeAac (const std::filesystem::path& from, const std::filesystem::path& to)
 {
+#ifdef _WIN32
+	return WindowsCodec::convert (from, to, "aac", 128000, [] { return tCall && tCall->cancelled; }).status == 0;
+#else
 	struct File
 	{
 		ExtAudioFileRef ref = nullptr;
@@ -1683,6 +1758,7 @@ static bool encodeAac (const std::filesystem::path& from, const std::filesystem:
 	const OSStatus closed = ExtAudioFileDispose (out.ref); // writes the index: only now is the file complete
 	out.ref = nullptr;
 	return closed == noErr;
+#endif
 }
 
 /** An audio excerpt as a file of its own, beside the content block: some clients drop MCP audio but hand a sound file
@@ -2670,8 +2746,12 @@ static std::mutex gAuditionMutex;
 
 static std::string auditionsPath ()
 {
+#ifdef _WIN32
+	return (windowsData () / "auditions.json").string ();
+#else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/auditions.json";
+#endif
 }
 
 /** drops the oldest decided auditions beyond kKeepAuditions, and the oldest open ones only beyond kKeepOpenAuditions:
@@ -2754,8 +2834,12 @@ static void saveAuditions (const json& list)
  *  processes never overwrite each other); the next audition_takes call merges it into the record once */
 static std::string auditionChoicesDir ()
 {
+#ifdef _WIN32
+	return (windowsData () / "audition-choices").string ();
+#else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/audition-choices";
+#endif
 }
 
 /** the neutral name of a take heard: 1 = A, 2 = B ... (the companion's player shows these) */
@@ -3324,8 +3408,12 @@ static json auditionTakes (const json& a)
  *  the companion; an entry removed there is revoked. Its path never leaves the extension. */
 static std::string referencesPath ()
 {
+#ifdef _WIN32
+	return (windowsData () / "references.json").string ();
+#else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/references.json";
+#endif
 }
 
 static json referencePreview (const json& a)
@@ -7027,6 +7115,7 @@ static json compareStructure (const json& a)
 //------------------------------------------------------------------------
 // Delivery sets (issue #66): named versions written outside the render cache, measured, with codec previews
 //------------------------------------------------------------------------
+#ifndef _WIN32
 struct ProcessResult
 {
 	int status = -1;     // exit status, -1: could not start or was stopped
@@ -7099,6 +7188,7 @@ static ProcessResult runProcess (const std::vector<std::string>& argv, double ti
 	r.status = stopped ? -1 : (WIFEXITED (st) ? WEXITSTATUS (st) : -1);
 	return r;
 }
+#endif
 
 struct Codec
 {
@@ -7107,22 +7197,34 @@ struct Codec
 };
 static const Codec kCodecs[] = {{"aac", "m4af", "aac", "m4a", 256000}, {"mp3", "MPG3", ".mp3", "mp3", 320000}, {"opus", "caff", "opus", "caf", 160000}};
 
+#ifndef _WIN32
 static std::string afconvertPath ()
 {
 	const char* env = getenv ("CUBASE_MCP_AFCONVERT"); // tests: a missing encoder
 	return env && *env ? env : "/usr/bin/afconvert";
 }
+#endif
 
-/** Encodes one verified WAV to each codec (afconvert, its own process), decodes it again and compares with the PCM
+/** Encodes one verified WAV to each codec (separate process), decodes it again and compares with the PCM
  *  source. The source is only read; previews go to previewDir, decoded copies to a temporary folder. */
 static json codecPreviews (const std::string& wav, const Audio::Buffer& src, const json& srcResult, const json& codecs, const std::string& previewDir)
 {
 	namespace fs = std::filesystem;
 	json out = json::array ();
 	std::error_code ec;
-	fs::create_directories (previewDir, ec);
+	const auto dirPath = fs::u8path (previewDir);
+	const auto source = fs::u8path (wav);
+	fs::create_directories (dirPath, ec);
+#ifdef _WIN32
+	using ProcessResult = WindowsCodec::Result;
+	auto cancelled = [] { return tCall && tCall->cancelled; };
+	bool haveConv = fs::is_regular_file (WindowsCodec::encoder (), ec);
+	const std::string missingEncoder = "no FFmpeg encoder (set CUBASE_MCP_FFMPEG to its absolute path)";
+#else
 	std::string conv = afconvertPath ();
+	const std::string missingEncoder = "no encoder: " + conv + " is missing (it ships with macOS)";
 	bool haveConv = access (conv.c_str (), X_OK) == 0;
+#endif
 	for (auto& c : codecs)
 	{
 		std::string want = c.is_string () ? c.get<std::string> () : "";
@@ -7139,20 +7241,30 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 		}
 		if (!haveConv)
 		{
-			one["available"] = false, one["why"] = "no encoder: " + conv + " is missing (it ships with macOS)";
+			one["available"] = false, one["why"] = missingEncoder;
 			out.push_back (one);
 			continue;
 		}
 		throwIfCancelled ();
-		fs::path dst = fs::path (previewDir) / (fs::path (wav).stem ().string () + "." + k->ext);
-		fs::path tmp = fs::path (previewDir) / (".encoding-" + fs::path (wav).stem ().string () + "." + k->ext);
+		// Ogg carries the Opus pre-skip and final granule position for FFmpeg.
+		const char* ext = k->ext;
+#ifdef _WIN32
+		if (want == "opus") ext = "opus";
+#endif
+		auto leaf = source.stem ().u8string () + "." + ext;
+		fs::path dst = dirPath / fs::u8path (leaf);
+		fs::path tmp = dirPath / fs::u8path (".encoding-" + leaf);
 		fs::remove (tmp, ec);
 		ProcessResult enc;
 		int kbps = k->bitrate;
 		for (int rate : {k->bitrate, k->bitrate * 3 / 4, k->bitrate / 2, k->bitrate / 4}) // low sample rates take lower bit rates
 		{
 			fs::remove (tmp, ec);
+#ifdef _WIN32
+			enc = WindowsCodec::convert (source, tmp, want, rate, cancelled);
+#else
 			enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.string ()}, 600);
+#endif
 			throwIfCancelled ();
 			kbps = rate;
 			if (enc.status == 0 || enc.timedOut || enc.output.find ("fmt?") != std::string::npos)
@@ -7162,25 +7274,60 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 		{
 			fs::remove (tmp, ec);
 			one["available"] = false;
-			one["why"] = enc.timedOut ? "the encoder took longer than 10 minutes" : "this Mac's afconvert cannot encode " + want + " here" +
+			one["why"] = enc.timedOut ? "the encoder took longer than 10 minutes" : "the encoder cannot encode " + want + " here" +
 			             (enc.output.empty () ? "" : " (" + utf8Prefix (enc.output, 160) + ")");
 			out.push_back (one);
 			continue;
 		}
 		fs::rename (tmp, dst, ec);
+		if (ec)
+		{
+			one["available"] = false;
+			one["why"] = "cannot publish encoded file: " + ec.message ();
+			fs::remove (tmp, ec);
+			out.push_back (one);
+			continue;
+		}
 		one["available"] = true;
-		one["file"] = dst.string ();
+		one["file"] = dst.u8string ();
 		one["kbps"] = kbps / 1000;
+#ifdef _WIN32
+		auto work = windowsData () / "cache" / ("decode-" + std::to_string (GetCurrentProcessId ()) + "-" +
+		            std::to_string (GetCurrentThreadId ()) + "-" + std::to_string (GetTickCount64 ()));
+		fs::create_directories (work.parent_path (), ec);
+		std::string dir = fs::create_directory (work, ec) ? work.u8string () : "";
+#else
 		char dtmpl[] = "/tmp/cubase-mcp-decode-XXXXXX";
 		std::string dir = mkdtemp (dtmpl) ? dtmpl : "";
+#endif
+		if (dir.empty ())
+		{
+			one["why"] = "cannot create decoding directory";
+			out.push_back (one);
+			continue;
+		}
 		std::string decoded = dir + "/decoded.wav";
+#ifdef _WIN32
+		auto dec = WindowsCodec::convert (dst, fs::u8path (decoded), "wav", 0, cancelled);
+#else
 		auto dec = runProcess ({conv, "-f", "WAVE", "-d", "LEF32", dst.string (), decoded}, 600);
+#endif
 		if (dec.status != 0)
 			one["why"] = "encoded, but decoding failed" + (dec.output.empty () ? std::string () : " (" + utf8Prefix (dec.output, 160) + ")");
 		else
 			try
 			{
 				Audio::Buffer d = Audio::read (decoded);
+#ifdef _WIN32
+				// FFmpeg can decode the final AAC-LC frame in full. Account
+				// only for the exact rounding to a 1024-sample boundary.
+				const auto padding = (1024 - src.frames () % 1024) % 1024;
+				if (want == "aac" && padding && d.sampleRate == src.sampleRate && d.frames () == src.frames () + padding)
+				{
+					one["decoder_padding_samples"] = padding;
+					for (auto& channel : d.channels) channel.resize (src.frames ());
+				}
+#endif
 				one.update (Audio::compareDecoded (src, srcResult, d));
 			}
 			catch (const std::exception& e)
@@ -7188,7 +7335,8 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 				one["why"] = std::string ("the decoded preview cannot be read: ") + e.what ();
 			}
 		if (!dir.empty ())
-			fs::remove_all (dir, ec);
+			fs::remove_all (fs::u8path (dir), ec);
+		throwIfCancelled ();
 		out.push_back (one);
 	}
 	return out;
@@ -7258,17 +7406,22 @@ static json checkDelivery (const json& a)
 		throw std::runtime_error ("'files': 1 to 16 audio files (paths, or {name, file})");
 	double expected = a.contains ("expected_seconds") ? a["expected_seconds"].get<double> () : 0.0;
 	json codecs = a.value ("encode", json::array ());
-	std::string previewDir = a.value ("preview_folder", (renderCache ().parent_path () / "previews").string ());
-	if (std::string why = outputFolderRefusal (previewDir, "preview_folder"); !why.empty ())
-		throw std::runtime_error (why);
+	std::string previewDir = a.value ("preview_folder", (renderCache ().parent_path () / "previews").u8string ());
+	// The default is an internal cache. Only client-selected destinations
+	// must be outside the settings tree, which also contains the Windows cache.
+	if (a.contains ("preview_folder"))
+		if (std::string why = outputFolderRefusal (std::filesystem::u8path (previewDir), "preview_folder"); !why.empty ())
+			throw std::runtime_error (why);
 	json versions = json::array ();
 	for (auto& f : a["files"])
 	{
 		throwIfCancelled ();
 		std::string file = f.is_string () ? f.get<std::string> () : f.value ("file", "");
-		std::string name = f.is_object () ? f.value ("name", std::filesystem::path (file).stem ().string ()) : std::filesystem::path (file).stem ().string ();
-		if (file.empty () || file[0] != '/')
+		const auto path = std::filesystem::u8path (file);
+		if (!path.is_absolute () || file.find ('\0') != std::string::npos)
 			throw std::runtime_error ("files: every entry is an absolute path or {name, file}, got " + f.dump ());
+		auto name = path.stem ().u8string ();
+		if (f.is_object ()) name = f.value ("name", name);
 		Audio::Buffer buf;
 		json res;
 		json v = measureDelivery (name, file, expected, buf, res);
@@ -7298,12 +7451,21 @@ static void writeManifest (const std::filesystem::path& path, const std::string&
 		m["versions"].push_back (v);
 	}
 	// a temporary file of its own (mkstemp: never an existing file or a link someone placed), then renamed over
+#ifdef _WIN32
+	std::wstring tmp = path.wstring () + L".XXXXXX";
+	int fd = _wmktemp_s (tmp.data (), tmp.size () + 1) ? -1 : _wopen (tmp.c_str (), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
 	std::string tmp = path.string () + ".XXXXXX";
 	int fd = mkstemp (tmp.data ());
+#endif
 	if (fd < 0)
 		return;
 	std::string text = m.dump (2) + "\n";
+#ifdef _WIN32
+	bool ok = _write (fd, text.data (), (unsigned)text.size ()) == (int)text.size ();
+#else
 	bool ok = write (fd, text.data (), text.size ()) == (ssize_t)text.size ();
+#endif
 	close (fd);
 	std::error_code ec;
 	if (ok)
@@ -7359,13 +7521,17 @@ static json exportDelivery (const json& a)
 		setErrors.push_back ("tail_s: 0 to 60 seconds after 'to' for reverb and delay tails");
 	if (!(to > from))
 		setErrors.push_back ("the range is empty: 'to' must be after 'from' (or set the locators)");
+#ifdef _WIN32
+	const char* home = getenv ("USERPROFILE");
+#else
 	const char* home = getenv ("HOME");
-	fs::path folder = a.contains ("folder") ? fs::path (a["folder"].get<std::string> ())
+#endif
+	fs::path folder = a.contains ("folder") ? fs::u8path (a["folder"].get<std::string> ())
 	                                         : fs::path (home ? home : "/tmp") / "Music" / "Cubase MCP Deliveries" / Delivery::safeFileName (project.empty () ? "Project" : project);
 	if (std::string why = outputFolderRefusal (folder, "folder"); !why.empty ())
 		setErrors.push_back (why);
 	std::error_code ec;
-	if (folder.lexically_normal ().string ().rfind (renderCache ().string (), 0) == 0)
+	if (folder.lexically_normal ().u8string ().rfind (renderCache ().u8string (), 0) == 0)
 		setErrors.push_back ("folder: not the rolling render cache (its files are deleted after 50 renders)");
 	bool overwrite = a.value ("overwrite", false);
 	json soloOn = json::array ();
@@ -7378,13 +7544,13 @@ static json exportDelivery (const json& a)
 	bool blocked = !setErrors.empty ();
 	for (auto& v : plan)
 	{
-		fs::path file = folder / v.file;
+		fs::path file = folder / fs::u8path (v.file);
 		if (fs::exists (file, ec))
-			(overwrite ? v.warnings : v.errors).push_back ("'" + file.string () + "' exists" + (overwrite ? ": it will be replaced" : ": choose another name or folder, or overwrite: true"));
+			(overwrite ? v.warnings : v.errors).push_back ("'" + file.u8string () + "' exists" + (overwrite ? ": it will be replaced" : ": choose another name or folder, or overwrite: true"));
 		if (v.fullMix && !soloOn.empty ())
 			v.warnings.push_back ("solo is on in the mixer (" + soloOn[0].get<std::string> () + (soloOn.size () > 1 ? " and others" : "") +
 			                      "): the full mix plays only the soloed tracks");
-		json j = {{"name", v.name}, {"file", file.string ()}, {"plays", v.fullMix ? json ("the whole mix, as it is") : json (v.names)}};
+		json j = {{"name", v.name}, {"file", file.u8string ()}, {"plays", v.fullMix ? json ("the whole mix, as it is") : json (v.names)}};
 		if (!v.fullMix)
 			j["track_ids"] = v.ids;
 		if (!v.leftOut.empty ())
@@ -7399,7 +7565,7 @@ static json exportDelivery (const json& a)
 	}
 	json range = {{"from", tm.format (from)}, {"to", tm.format (to)}, {"tail_s", tail}, {"render_to", tm.format (to + tail)},
 	              {"seconds", std::round ((to + tail - from) * 1000) / 1000}};
-	json out = {{"project", project}, {"range", range}, {"folder", folder.string ()}, {"versions", versions}};
+	json out = {{"project", project}, {"range", range}, {"folder", folder.u8string ()}, {"versions", versions}};
 	if (!setErrors.empty ())
 		out["errors"] = setErrors;
 	out["routing"] = "Each version solos its tracks for the render (groups and FX channels follow them, so a shared reverb "
@@ -7415,7 +7581,7 @@ static json exportDelivery (const json& a)
 	// --- export ------------------------------------------------------------------------------------------------
 	fs::create_directories (folder, ec);
 	if (ec)
-		throw std::runtime_error ("cannot create " + folder.string () + ": " + ec.message ());
+		throw std::runtime_error ("cannot create " + folder.u8string () + ": " + ec.message ());
 	std::string before = P::fingerprint (tm);
 	json results = json::array ();
 	json codecs = a.value ("encode", json::array ());
@@ -7424,8 +7590,8 @@ static json exportDelivery (const json& a)
 	for (size_t i = 0; i < plan.size (); ++i)
 	{
 		auto& v = plan[i];
-		fs::path file = folder / v.file;
-		json r = {{"name", v.name}, {"file", file.string ()}};
+		fs::path file = folder / fs::u8path (v.file);
+		json r = {{"name", v.name}, {"file", file.u8string ()}};
 		if (cancelled)
 		{
 			r["status"] = "not rendered (cancelled)";
@@ -7434,7 +7600,7 @@ static json exportDelivery (const json& a)
 		}
 		tStage = (int)i;
 		bool written = false;
-		fs::path tmp = folder / (".writing-" + v.file);
+		fs::path tmp = folder / fs::u8path (".writing-" + v.file);
 		try
 		{
 			json ra = {{"from", seconds (from)}, {"to", seconds (to + tail)}};
@@ -7442,25 +7608,25 @@ static json exportDelivery (const json& a)
 				ra["tracks"] = v.ids;
 			auto rendered = renderMix (ra, tm, "wav");
 			if (!overwrite && fs::exists (file, ec))
-				throw std::runtime_error ("'" + file.string () + "' appeared meanwhile; not replaced");
+				throw std::runtime_error ("'" + file.u8string () + "' appeared meanwhile; not replaced");
 			if (v.gainDb != 0)
-				Audio::writeFloatWav (tmp.string (), Audio::withGain (Audio::read (rendered.file), v.gainDb));
+				Audio::writeFloatWav (tmp.u8string (), Audio::withGain (Audio::read (rendered.file), v.gainDb));
 			else
 			{
 				fs::copy_file (rendered.file, tmp, fs::copy_options::overwrite_existing, ec);
 				if (ec)
-					throw std::runtime_error ("cannot write " + tmp.string () + ": " + ec.message ());
+					throw std::runtime_error ("cannot write " + tmp.u8string () + ": " + ec.message ());
 			}
 			fs::rename (tmp, file, ec);
 			if (ec)
-				throw std::runtime_error ("cannot write " + file.string () + ": " + ec.message ());
+				throw std::runtime_error ("cannot write " + file.u8string () + ": " + ec.message ());
 			written = true;
 			Audio::Buffer buf;
 			json res;
-			r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
+			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 			r["status"] = r.value ("verified", false) ? "written and verified" : "written, with problems";
 			if (r.value ("verified", false) && !codecs.empty ())
-				r["previews"] = codecPreviews (file.string (), buf, res, codecs, (folder / "previews").string ());
+				r["previews"] = codecPreviews (file.u8string (), buf, res, codecs, (folder / "previews").u8string ());
 		}
 		catch (const Cancelled&)
 		{
@@ -7469,7 +7635,7 @@ static json exportDelivery (const json& a)
 			{ // the file is complete; only its check or previews were stopped
 				Audio::Buffer buf;
 				json res;
-				r = measureDelivery (v.name, file.string (), to + tail - from, buf, res);
+				r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 				r["status"] = "written; previews cancelled";
 			}
 			else
@@ -7483,7 +7649,7 @@ static json exportDelivery (const json& a)
 			r["verified"] = false;
 		}
 		results.push_back (r);
-		writeManifest (folder / Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"), project, range, results);
+		writeManifest (folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json")), project, range, results);
 	}
 	tStage = 0;
 	tStages = 1;
@@ -7502,8 +7668,8 @@ static json exportDelivery (const json& a)
 	{
 		after = {{"unchanged", nullptr}, {"why", std::string ("cannot be read: ") + e.what ()}};
 	}
-	json done = {{"project", project}, {"range", range}, {"folder", folder.string ()}, {"versions", results},
-	             {"manifest", (folder / Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json")).string ()},
+	json done = {{"project", project}, {"range", range}, {"folder", folder.u8string ()}, {"versions", results},
+	             {"manifest", (folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"))).u8string ()},
 	             {"alignment", alignmentOf (results)}, {"session", after}};
 	int ok = 0;
 	for (auto& r : results)
@@ -9698,7 +9864,7 @@ t.push_back ({"list_presets",
 	              "parameter (value, unit, normalized, the plug-in's param_id), channel EQ, strip modules, sends "
 	              "(destination by name, level, on, pre-fader) and side-chain state, plus what it depends on outside "
 	              "itself (send destinations, outputs, side-chains) and its limits (hidden plug-in state is not in its "
-	              "parameters). With 'name' it is saved locally (~/Library/Application Support/cubase-mcp/recipes, "
+	              "parameters). With 'name' it is saved locally (in the recipes folder, "
 	              "overwrite: true to replace); without, it is returned. Reads only: nothing in the project changes.",
 	              obj ({{"tracks", {{"type", "array"}, {"items", kTrack}, {"minItems", 1}, {"maxItems", 32}, {"description", "Channels to capture"}}},
 	                    {"name", str ("Save under this name (letters, digits, space, - and _)")},
@@ -10199,7 +10365,7 @@ t.push_back ({"list_presets",
 	t.push_back ({"export_mix",
 	              "Render audio to listen",
 	              "Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, "
-	              "so the result can be listened to. The file is kept in ~/Library/Caches/cubase-mcp/renders (the newest 50 "
+	              "so the result can be listened to. The file is kept in the local render cache (the newest 50 "
 	              "renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With "
 	              "arranger_chain (a chain name, or \"\" for the active one) it renders the chain as it plays: its sections "
 	              "in order with their repeats (from and to are left out; a timeline says which section is where).",
@@ -10338,7 +10504,7 @@ t.push_back ({"list_presets",
 	              "then enters the chat context, and saves an audio excerpt as media.file, for clients that hear only files they open; without it only the text answer comes back: scope (mix or tracks), range, bar "
 	              "lines, sample rate, loudness, peaks, loudest band and onsets of the excerpt, which every client can read. "
 	              "revision pins the exact render (a replaced file is refused). Only renders of the open project.",
-	              obj ({{"file", str ("A render from export_mix, analyze_audio or compare_tracks (in ~/Library/Caches/cubase-mcp/renders)")},
+	              obj ({{"file", str ("A render from export_mix, analyze_audio or compare_tracks (in the local render cache)")},
 	                    {"revision", str ("The render's revision (from export_mix): refuse if the file was replaced since")},
 	                    {"kind", oneOf ({"audio", "waveform", "spectrogram"}, "default waveform")},
 	                    {"offset_s", number ("Start in seconds from the start of the render (default 0)")},
@@ -10518,7 +10684,7 @@ t.push_back ({"list_presets",
 	              "one render per version (solo buttons restored after each, mutes, routing and locators untouched); per "
 	              "version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence "
 	              "and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written "
-	              "and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by afconvert in its own "
+	              "and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by a local encoder in its own "
 	              "process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, "
 	              "clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether "
 	              "the project's content, mutes and solos are as before) end the result.",
@@ -10594,7 +10760,7 @@ t.push_back ({"list_presets",
 	              "Measure audio files meant for delivery without rendering: per file the sample rate, channels, length "
 	              "(against expected_seconds), integrated loudness, true peak, silence and clipping, verified or the problems, "
 	              "and whether they line up (same rate, channels and length). encode: AAC, MP3 or Opus previews made by "
-	              "afconvert in its own process, decoded again and compared with the source (codec delay, padding, coding "
+	              "a local encoder in its own process, decoded again and compared with the source (codec delay, padding, coding "
 	              "error, peak, true peak, samples over full scale, loudness change); a codec this Mac cannot encode is "
 	              "reported as unavailable. The files are only read.",
 	              obj ({{"files", {{"type", "array"}, {"minItems", 1}, {"maxItems", 16},
@@ -10602,7 +10768,7 @@ t.push_back ({"list_presets",
 	                               {"description", "WAV or AIFF files"}}},
 	                    {"expected_seconds", number ("Expected length of every file")},
 	                    {"encode", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"aac", "mp3", "opus"}}}}, {"description", "Codec previews to make and check"}}},
-	                    {"preview_folder", str ("Where previews go (default ~/Library/Caches/cubase-mcp/previews)")}},
+	                    {"preview_folder", str ("Where previews go (default local previews folder)")}},
 	                   {"files"}),
 	              {false, false, true},
 	              [] (const json& a) { return checkDelivery (a); }});
@@ -10887,13 +11053,18 @@ t.push_back ({"list_presets",
 			              main["own_operation_s"] = mt.ownOperationMs / 1000;
 		              if (!main["responding"].get<bool> ())
 			              return json {{"version", CUBASE_MCP_VERSION_STR},
-			                           {"connected", HostBridge::instance ().hasHost ()},
+			                           {"connected", HostBridge::instance ().connected ()},
 			                           {"main_thread", main},
 			                           {"note", CubaseMcp::Introspect::mainThreadRefusal () +
 			                                        " Calls that need Cubase are refused until it answers; calls on files (audition_takes, "
 			                                        "analyze_audio of a render) still work."}};
-		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", HostBridge::instance ().hasHost ()}, {"debug_tools", debugEnabled ()}, {"main_thread", main}};
+		              auto& bridge = HostBridge::instance ();
+		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", bridge.connected ()}, {"debug_tools", debugEnabled ()}, {"main_thread", main}};
+		              r["host_interfaces"] = {{"IHostClasses", bridge.hasHostClasses ()}, {"IProjectPluginHost", bridge.hasHost ()}};
 		              r.update (Compat::report ());
+#ifdef _WIN32
+		              r["cubase"].update (json {{"major", 16}, {"pid", GetCurrentProcessId ()}, {"entry", "project"}});
+#endif
 		              r["cubase"].update (editionInfo ());
 		              r["cubase"]["limits"] = editionLimitsJson ();
 		              r["parameter_names"] = ProjectApi::parameterNameSources ();
@@ -10905,6 +11076,17 @@ t.push_back ({"list_presets",
 		              r["clients"] = clientActivity ();
 		              if (r.value ("cubase", json::object ()).value ("running_in_cubase", false))
 			              r["project"] = P::projectBrief ();
+#ifdef _WIN32
+		              Steinberg::CubaseHost::ProjectStatus status;
+		              if (MacUI::runOnMainAnyMode ([&] {
+			              status = Steinberg::CubaseHost::readProject (Introspect::lookup ("context"), [] (auto, auto) {});
+		              }, 1500))
+		              {
+			              r["host_interfaces"]["IProjectInformation"] = status.information;
+			              r["host_interfaces"]["IProjectObject2"] = status.root;
+			              if (status.count >= 0) r["project"]["count"] = status.count;
+		              }
+#endif
 		              return r;
 	              }});
 
@@ -10920,6 +11102,7 @@ t.push_back ({"list_presets",
 	              [] (const json&) { return diagnostics (); }});
 
 	// --- debug (reverse engineering) -----------------------------------
+#ifndef _WIN32
 	t.push_back ({"debug_runloop",
 	              "Main run loop mode (debug)",
 	              "Reverse-engineering aid, runs off the main thread: the main run loop's current mode and, with probe, "
@@ -11032,6 +11215,7 @@ t.push_back ({"list_presets",
 		              return checked (out);
 	              },
 	              true});
+#endif
 
 	t.push_back ({"review_passage",
 	              "Review a new recording or an edited passage (opt-in)",
@@ -11419,10 +11603,16 @@ static json featureReport ()
 			std::string list;
 			for (auto& m : missing)
 				list += (list.empty () ? "" : ", ") + m;
+#ifdef _WIN32
+			e["status"] = "partial";
+			e["missing"] = missing;
+			e["reason"] = "Only some operations have a Windows implementation. Unavailable dependencies: " + list;
+#else
 			e["status"] = "unavailable";
 			e["reason"] = "This Cubase build (" + b.version + ") changed what the feature needs (" + list + "). Its tools refuse to run "
 			              "instead of guessing; all other features keep working. Report it with the 'Cubase version report' issue "
 			              "form and this diagnostics output; an update of cubase-mcp brings it back.";
+#endif
 		}
 		else if (!probeError.empty ())
 		{
@@ -11593,12 +11783,14 @@ static json clientActivity ()
 	return out;
 }
 
+#ifndef _WIN32
 static std::string macosVersion ()
 {
 	char buf[64] = {0};
 	size_t n = sizeof (buf);
 	return sysctlbyname ("kern.osproductversion", buf, &n, nullptr, 0) == 0 ? buf : "";
 }
+#endif
 
 static json diagnostics ()
 {
@@ -11619,8 +11811,12 @@ static json diagnostics ()
 	        {"source_hash", Compat::sourceHash ()},
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
 	                      {"verified_with", v ? json ({{"edition", v->edition}, {"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
+#ifdef _WIN32
+	        {"platform", "windows-x64"},
+#else
 	        {"macos", macosVersion ()},
-	        {"connected", HostBridge::instance ().hasHost ()},
+#endif
+	        {"connected", HostBridge::instance ().connected ()},
 	        {"debug_tools", debugEnabled ()},
 	        {"summary", summary},
 	        {"features", feats},
@@ -11801,9 +11997,18 @@ static void autoLaneAfter (const json& args, const json& b, const json& out, jso
 		json r = lane;
 		r["remove_lane"] = true;
 		r["_if_empty"] = true;
-		rec["after_revert"] = json::array ({restoreCall ("write_automation", r)});
+		json cleanup = json::array ({restoreCall ("write_automation", r)});
 		if (b.is_object () && b.contains ("static"))
-			rec["after_revert"].push_back (b["static"]); // the value before
+		{
+#ifdef _WIN32
+			// A mixer edit can create an empty automation lane on Windows,
+			// even when the value is unchanged. Remove the empty lane last.
+			cleanup.insert (cleanup.begin (), b["static"]);
+#else
+			cleanup.push_back (b["static"]);
+#endif
+		}
+		rec["after_revert"] = std::move (cleanup);
 	}
 }
 
@@ -12631,6 +12836,9 @@ static std::timed_mutex gChangeMutex;
 //------------------------------------------------------------------------
 bool debugEnabled ()
 {
+#ifdef _WIN32
+	return false; // no raw debug calls on Windows
+#else
 	if (const char* e = getenv ("CUBASE_MCP_DEBUG"))
 		if (*e && strcmp (e, "0") != 0)
 			return true;
@@ -12642,6 +12850,7 @@ bool debugEnabled ()
 	struct stat st {};
 	return lstat ((std::string (home) + "/Library/Application Support/cubase-mcp/debug").c_str (), &st) == 0 && S_ISREG (st.st_mode) &&
 	       st.st_uid == getuid ();
+#endif
 }
 
 json list ()
@@ -13079,8 +13288,12 @@ static json captureChannel (const json& track)
 
 static std::filesystem::path recipeDir ()
 {
+#ifdef _WIN32
+	return windowsData () / "recipes";
+#else
 	const char* home = getenv ("HOME");
 	return std::filesystem::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp/recipes";
+#endif
 }
 
 /** the lanes of a channel that have automation points: volume, pan, mute, "send 2", "StereoDelay: Mix" (#61) */
@@ -14269,8 +14482,12 @@ struct AccessConfig
 
 static std::string accessPath ()
 {
+#ifdef _WIN32
+	return (windowsData () / "access.json").string ();
+#else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/access.json";
+#endif
 }
 
 static std::optional<Access> parseAccess (const std::string& v)
@@ -14297,9 +14514,15 @@ static AccessConfig accessConfig ()
 	static struct timespec seen {-1, 0};
 	static bool existed = false;
 	std::lock_guard<std::mutex> lock (m);
+#ifdef _WIN32
+	WinFileStat st {};
+	std::string path = accessPath ();
+	bool exists = winFileStat (path, st);
+#else
 	struct stat st {};
 	std::string path = accessPath ();
 	bool exists = stat (path.c_str (), &st) == 0;
+#endif
 	if (exists == existed && (!exists || (st.st_mtimespec.tv_sec == seen.tv_sec && st.st_mtimespec.tv_nsec == seen.tv_nsec)) && seen.tv_sec != -1)
 		return cached;
 	existed = exists;
@@ -14661,6 +14884,15 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		Scope (CallContext* c) { tCall = c; tStage = 0; tStages = 1; tRendered.clear (); tMedia.clear (); tContentOnly = false; }
 		~Scope () { tCall = nullptr; tMedia.clear (); tContentOnly = false; }
 	} scope (ctx);
+#ifdef _WIN32
+	// Cancellation notifications and the render watcher use their own
+	// paths. Wait here only for tool requests that can re-enter Cubase.
+	if (name != "cubase_status" && name != "diagnostics")
+	{
+		std::unique_lock<std::timed_mutex> idle (gExportMutex, std::defer_lock);
+		while (!idle.try_lock_for (std::chrono::milliseconds (100))) throwIfCancelled ();
+	}
+#endif
 	auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
 	if (it == tools ().end () || (it->debug && !debugEnabled ()))
 	{
@@ -14868,7 +15100,11 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			std::time_t tt = std::chrono::system_clock::to_time_t (now);
 			int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds> (now.time_since_epoch ()).count () % 1000);
 			std::tm g {};
+#ifdef _WIN32
+			gmtime_s (&g, &tt);
+#else
 			gmtime_r (&tt, &g);
+#endif
 			char buf[40];
 			snprintf (buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec, ms);
 			gClientActivity[tClient] = {buf, name};

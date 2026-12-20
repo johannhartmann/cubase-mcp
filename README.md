@@ -8,6 +8,16 @@ a range to listen to it, and take back what got worse. It is built for an iterat
 
 Changes appear in Cubase's editors immediately. Every result of a change says how to take it back (`recovery`).
 
+## Cubase 15 and 16
+
+In Cubase 16, activate **Cubase MCP** as a project plug-in in the right zone.
+This works without an insert on Windows x64 with Cubase Pro 16.0.10.208.
+Cubase 15 support is experimental.
+The [compatibility matrix](docs/compatibility.md#cubase-15-and-16) separates live results from
+development targets. The [Windows x64 setup and live tests](docs/windows.md) cover the shared HTTP
+and stdio server, MIDI editing, mixer, automation, plug-in parameters and WAV rendering.
+Windows support is partial. The following installation instructions are for macOS.
+
 ## Quick start
 
 **Requirements:** Cubase 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
@@ -296,6 +306,9 @@ port. If you unpack `CubaseMCP-macos-arm64.zip` by hand from a browser download 
 macOS quarantines the plug-in and Cubase will not load it; install it with `install.sh --from` instead.
 
 ## Build from source
+
+For Windows x64, see [Windows development](docs/windows.md) for the VST3, HTTP and stdio server,
+portable tests and optional diagnostic plug-in. The following release instructions are for macOS.
 
 Needs CMake 3.25 or newer, Ninja and the Xcode Command Line Tools.
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Live regression suite: runs against the cubase-mcp server inside a running Cubase.
 
-    python3 tests/live_test.py [http://127.0.0.1:7720/mcp] [--keep]
+    python3 tests/live_test.py [http://127.0.0.1:7720/mcp] [--keep] [--test-instrument]
 
 Use a new, empty scratch project that is never saved: the suite refuses any other project (scratch_guard.py),
 and bars 1-3 must be silent. The suite adds its
@@ -11,6 +11,7 @@ own tracks (names starting with "LiveTest"), checks every mutating tool by what 
 It also prints how each Cubase internal was located (cubase_status). Run it after every Cubase update.
 Standard library only.
 """
+import functools
 import hashlib
 import json
 import math
@@ -30,6 +31,9 @@ import tmpdirs  # noqa: E402
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 URL = ARGS[0] if ARGS else "http://127.0.0.1:7720/mcp"
 KEEP = "--keep" in sys.argv
+TEST_INSTRUMENT = "--test-instrument" in sys.argv
+SYNTH = "MCP Test Keys" if TEST_INSTRUMENT else "Retrologue"
+SECOND_SYNTH = "MCP Test Spare" if TEST_INSTRUMENT else "Groove Agent SE"
 # --only=a,b runs just these steps (by the names given to step(); for debugging one area), always with import_audio
 ONLY = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--only=")), None)
 PREFIX = "LiveTest"
@@ -86,7 +90,7 @@ def step(name, fn):
     """Run one check; a tool error fails the check instead of stopping the suite."""
     if name in ON_REQUEST and name not in (ONLY or ()):
         return
-    if ONLY and name not in ONLY and name != "import_audio":  # the audio track every later step needs
+    if ONLY and name.split(",")[0] not in ONLY and name != "import_audio":  # the audio track every later step needs
         return
     try:
         fn()
@@ -101,6 +105,41 @@ def step(name, fn):
 # sounds on every machine and never whatever third-party library happens to sort first.
 FACTORY = "/Steinberg Media Technologies/"
 PIANOS = ["Jazz Grand Piano A", "Jazz Grand Piano B", "Hard Grand Piano", "Closed Lid"]  # HALion Sonic, sampled from A0
+
+
+def instrument_presets(need):
+    if not TEST_INSTRUMENT:
+        return factory_presets("instrument", PIANOS, need, category="Piano")
+    return test_key_presets()[:need]
+
+
+@functools.lru_cache(maxsize=1)
+def test_preset_directory():
+    # The file scanner and find_similar_sounds must see the same presets we load.
+    root = os.path.expanduser("~/Documents/VST3 Presets" if os.name == "nt" else "~/Library/Audio/Presets")
+    os.makedirs(root, exist_ok=True)
+    return tmpdirs.mkdtemp(prefix="cubase-mcp-keys-", dir=root)
+
+
+@functools.lru_cache(maxsize=1)
+def test_key_presets():
+    directory = test_preset_directory()
+    info = ('<?xml version="1.0" encoding="utf-8"?>\n<MetaInfo>\n'
+            '<Attr id="MediaType" value="VstPreset" type="string" flags="writeProtected"></Attr>\n'
+            '<Attr id="PlugInCategory" value="Instrument|Synth" type="string" flags="writeProtected"></Attr>\n'
+            '<Attr id="PlugInName" value="MCP Test Keys" type="string" flags="writeProtected"></Attr>\n'
+            '</MetaInfo>\n').encode()
+    presets = []
+    for name, cutoff in [("Test medium", 0.6), ("Test soft", 0.4), ("Test bright", 0.95)]:
+        state = struct.pack("<dd", 0.5, cutoff)
+        path = os.path.join(directory, name + ".vstpreset")
+        with open(path, "xb") as f:
+            f.write(struct.pack("<4sI32sQ", b"VST3", 1, b"EF784950C71940A1981CA72CA1BCF30D", 48 + len(state) + len(info)))
+            f.write(state + info + struct.pack("<4sI", b"List", 2))
+            f.write(struct.pack("<4sQQ", b"Comp", 48, len(state)))
+            f.write(struct.pack("<4sQQ", b"Info", 48 + len(state), len(info)))
+        presets.append({"preset": path, "plugin": SYNTH, "name": name})
+    return presets
 
 
 def factory_presets(kind, prefer, need, **filters):
@@ -119,14 +158,32 @@ def factory_presets(kind, prefer, need, **filters):
     return chosen
 
 
-MISSING_DIR = os.path.expanduser("~/Library/Caches/cubase-mcp/test-presets")  # read in debug mode only
+if os.name == "nt":
+    SUPPORT = os.path.join(os.environ["LOCALAPPDATA"], "cubase-mcp")
+    CACHE = os.path.join(SUPPORT, "cache")
+    BINARY = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3",
+                          "CubaseMCP.vst3", "Contents", "x86_64-win", "CubaseMCP.vst3")
+    PLUGIN_DIRS = [os.path.join(os.environ["CommonProgramFiles"], "VST3"),
+                   os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3")]
+else:
+    SUPPORT = os.path.expanduser("~/Library/Application Support/cubase-mcp")
+    CACHE = os.path.expanduser("~/Library/Caches/cubase-mcp")
+    BINARY = os.path.expanduser("~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/MacOS/CubaseMCP")
+    PLUGIN_DIRS = ["/Library/Audio/Plug-Ins/VST3", os.path.expanduser("~/Library/Audio/Plug-Ins/VST3")]
+
+MISSING_DIR = os.path.join(CACHE, "test-presets")  # read in debug mode only
+
+
+missing_preset = None
 
 
 def missing_plugin_preset():
-    """a preset of a plug-in no Mac has, written by the suite (removed again by cleanup): the refusal of presets
+    """a preset of a fictitious plug-in, written by the suite (removed again by cleanup): the refusal of presets
     whose plug-in Cubase does not offer is tested everywhere, not only where an old library is left over"""
-    d = os.path.join(MISSING_DIR, "Nonexistent Test Synth")
+    root = test_preset_directory() if TEST_INSTRUMENT or os.name == "nt" else MISSING_DIR
+    d = os.path.join(root, "Nonexistent Test Synth")
     os.makedirs(d, exist_ok=True)
+    global missing_preset
     path = os.path.join(d, "LiveTest Missing Synth.vstpreset")
     info = ('<?xml version="1.0" encoding="utf-8"?>\n<MetaInfo>\n'
             '\t<Attribute id="MediaType" value="VstPreset" type="string" flags="writeProtected"/>\n'
@@ -138,7 +195,8 @@ def missing_plugin_preset():
     entries = [(b"Comp", 48, len(comp)), (b"Info", 48 + len(comp), len(info))]
     lst = b"List" + struct.pack("<i", len(entries)) + b"".join(i + struct.pack("<qq", at, n) for i, at, n in entries)
     head = b"VST3" + struct.pack("<i", 1) + b"C0BE3A1D5E6F47A8B9C0D1E2F3A4B5C6" + struct.pack("<q", 48 + len(data))
-    with open(path, "wb") as f:
+    with open(path, "xb") as f:
+        missing_preset = path
         f.write(head + data + lst)
     return path
 
@@ -225,6 +283,8 @@ created = []  # track names to delete at the end, most recent last
 
 def main():
     print(f"cubase-mcp live regression suite against {URL}\n")
+    if TEST_INSTRUMENT:
+        print(f"Optional instrument run with {SYNTH} and {SECOND_SYNTH}. Factory instruments remain unverified.")
 
     # --- the build and how its internals were located --------------------------------------------
     st = tool("cubase_status")
@@ -633,9 +693,9 @@ def main():
         report("discard" in e, "recovery: replacing a strip module is refused without discard", e[:120])
         restore(r)
 
-        r = tool("set_instrument", {"track": R, "plugin": "Retrologue"})
+        r = tool("set_instrument", {"track": R, "plugin": SYNTH})
         report(r["recovery"]["kind"] == "restore", "recovery: an instrument on an empty track can be removed", json.dumps(r["recovery"]))
-        e = refused("set_instrument", {"track": R, "plugin": "Groove Agent SE"})
+        e = refused("set_instrument", {"track": R, "plugin": SECOND_SYNTH})
         report("discard" in e, "recovery: replacing an instrument is refused without discard", e[:120])
         restore(r)
         report(tool("get_inserts", {"track": R}).get("instrument") is None, "recovery: instrument removed by the restore call")
@@ -1101,7 +1161,7 @@ def main():
         created.remove(ta)
         # a sound loaded on a track the same set added: the track's undo takes the sound with it, so the load is not
         # restored first (that would change the project and the undo would be refused)
-        pr = factory_presets("instrument", PIANOS, 1, category="Piano")
+        pr = instrument_presets(1)
         if pr:
             csi = tool("begin_changes", {"name": "LiveTest added instrument with sound"})["change_set"]
             ti = tool("add_track", {"type": "instrument", "name": PREFIX + "SelSound"})["id"]
@@ -1309,11 +1369,29 @@ def main():
             created.insert(0, next(t["id"] for t in new if t["type"] == "folder"))
         tool("set_insert", {"track": name, "slot": 1, "plugin": plugin})
 
+    def prepare_mix_tracks(*tracks):
+        # Cubase can pre-route new channels to existing FX returns. Establish
+        # the test's empty starting state only on the newly created channels.
+        for track in tracks:
+            sends = tool("get_sends", {"track": track})["sends"]
+            if sends:
+                print("    initial sends on", track, json.dumps(sends))
+                for send in sends:
+                    tool("set_send", {"track": track, "slot": send["slot"], "destination": None})
+                report(not tool("get_sends", {"track": track})["sends"], "mix setup starts without sends", track)
+
     def automation_targets():
         D = PREFIX + "Dly"
         fx_with(D, "StereoDelay")
         tool("set_send", {"track": A, "slot": 3, "destination": D, "on": True, "volume_db": "-inf"})
         tool("set_insert", {"track": A, "slot": 1, "plugin": "MorphFilter"})
+        # A manual level edit can itself create an empty lane. The test
+        # below exercises creation from a send with no previous lane.
+        level = {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}}
+        initial = tool("get_automation", level)
+        if "lane" in initial and not initial["points"]:
+            tool("write_automation", dict(level, remove_lane=True))
+            report("lane" not in tool("get_automation", level), "removed initial empty send lane")
         tg = tool("list_automation_targets", {"track": A, "filter": "freq"})  # MorphFilter's cutoff is "Frequency"
         send = next((s for s in tg["sends"] if s["target"]["slot"] == 3), None)
         cut = next((p for pl in tg["plugins"] for p in pl["params"] if any(w in p["name"].lower() for w in ("cut", "freq"))), None)
@@ -1589,6 +1667,7 @@ def main():
         created.append(V)
         for t in (V2, V3):
             created.append(tool("add_track", {"type": "audio", "name": t})["id"])
+        prepare_mix_tracks(V, V2, V3)
         tool("set_insert", {"track": V, "slot": 1, "plugin": "Compressor"})
         tool("set_insert", {"track": V, "slot": 2, "plugin": "DeEsser"})
         tool("set_plugin_params", {"track": V, "slot": 1, "params": [{"name": "Threshold", "value": "-24"}]})
@@ -2395,6 +2474,34 @@ def main():
     # directions in the part; undo, the recovery and revert_changes take it all back ---------------------------------
     XS = PREFIX + "Artic"
 
+    def test_key_map():
+        tid = tool("add_track", {"type": "instrument", "name": XS})["id"]
+        created.append(tid)
+        tool("load_preset", {"track": tid, "preset": instrument_presets(1)[0]["preset"]})
+        ids = tool("write_notes", {"track": tid, "start": 50,
+                                   "notes": [{"pitch": 60 + i, "start": i, "length": 1} for i in range(4)]})["note_ids"]
+        maps = lambda: sorted(m["name"] for m in tool("get_expression_maps")["maps"])
+        before = maps()
+        m = tool("set_expression_map", {"track": tid, "from_instrument": True, "map": XS + " Map"})
+        kinds = {a["name"]: a["kind"] for a in m["articulations"]}
+        report(m.get("verified") and kinds == {"Staccato": "attribute", "Pizzicato": "direction"},
+               "MCP Test Keys provides two articulation types", json.dumps(kinds))
+        refused, why = tool_error("delete_expression_map", {"map": m["created"]})
+        report(refused and "in use" in why, "an assigned test map cannot be deleted", why[:120])
+        initial = tool("get_articulations", {"track": tid})
+        result = tool("set_articulations", {"track": tid,
+                                            "notes": [{"note": ids[1], "articulations": ["Staccato"]}],
+                                            "directions": [{"pos": "50.3.1.0", "articulation": "Pizzicato"}]})
+        got = tool("get_articulations", {"track": tid})
+        report(result["undo_steps"] == 1 and [(n["note"], n["articulations"]) for n in got["notes"]] == [(ids[1], ["Staccato"])]
+               and [(d["pos"], d["articulation"]) for d in got["directions"]] == [("50.3.1.0", "Pizzicato")],
+               "MCP Test Keys reads the attribute and direction back", json.dumps(got)[:280])
+        tool("undo")
+        report(tool("get_articulations", {"track": tid}) == initial, "undo restores the test part's articulations")
+        for action in m["recovery"]["restore"]:
+            tool(action["tool"], action["arguments"])
+        report(maps() == before, "restoring the instrument's map removes the test map")
+
     def articulations():
         edition = tool("cubase_status").get("cubase", {}).get("edition")
         if edition in ("artist", "elements", "ai", "le"):  # Expression Maps are Pro only: the tools refuse, naming why
@@ -2410,6 +2517,8 @@ def main():
                    f.get("status") == "unavailable" and f"Cubase {name}" in f.get("reason", ""),
                    f"cubase_status: Expression Maps unavailable in Cubase {name}", json.dumps(f)[:200])
             return
+        if TEST_INSTRUMENT:
+            return test_key_map()
         lst = tool("list_presets", {"kind": "instrument", "query": "Large Strings VX", "limit": 5})
         vx = [p for p in lst.get("presets", []) if p.get("name") == "Large Strings VX"]
         if not vx:
@@ -2681,7 +2790,7 @@ def main():
     def takes():
         tool("add_track", {"type": "instrument", "name": RV})
         created.append(RV)
-        tool("set_instrument", {"track": RV, "plugin": "Retrologue"})
+        tool("set_instrument", {"track": RV, "plugin": SYNTH})
         # bars 41-44: C and Am voiced low and muddy, C E G A over C (C6 or Am7/C), G; the top line and bass as played
         chords = [[36, 40, 43, 48, 76], [33, 36, 40, 45, 76], [48, 64, 67, 69, 72], [31, 35, 38, 43, 74]]
         tool("write_notes", {"track": RV, "start": 41, "notes": [{"pitch": p, "start": b * 4, "length": 4, "velocity": 80 + k}
@@ -2867,8 +2976,8 @@ def main():
     T = PREFIX + "Tempo"
 
     def tempo():
-        tool("add_track", {"type": "midi", "name": T})
-        created.append(T)
+        tempo_track = tool("add_track", {"type": "midi", "name": T})["id"]
+        created.append(tempo_track)
         tool("write_notes", {"track": T, "start": 5, "notes": [{"pitch": 60, "start": 0}, {"pitch": 62, "start": 4}]})
 
         def bars():  # where Cubase puts the part and its notes (musical positions follow the tempo map)
@@ -2927,6 +3036,10 @@ def main():
         report(tool("list_changes", {"limit": 1})["total"] == sets78, "map_project_time: no change set, no edit")
         tool("undo")
         report(len(tool("project_overview")["tempo"]) == 1, "undo of the ramp")
+        # Cubase can route this MIDI track to an existing instrument. The note
+        # at bar 3 would then sound in the tail of the later mix-minus tests.
+        tool("update_track", {"track": tempo_track, "delete": True})
+        created.remove(tempo_track)
     step("tempo", tempo)
 
     # --- transport: the project cursor ------------------------------------------------------------
@@ -2948,12 +3061,17 @@ def main():
     K = PREFIX + "Preset"
 
     def presets():
-        lst = tool("list_presets", {"kind": "instrument", "category": "Piano", "limit": 50})
-        if not report(lst.get("total", 0) > 0, "list_presets instrument Piano", f"{lst.get('total')} {list(lst.get('plugins', {}))[:5]}"):
-            return
+        if not TEST_INSTRUMENT:
+            lst = tool("list_presets", {"kind": "instrument", "category": "Piano", "limit": 50})
+            if not report(lst.get("total", 0) > 0, "list_presets instrument Piano", f"{lst.get('total')} {list(lst.get('plugins', {}))[:5]}"):
+                return
         tool("add_track", {"type": "instrument", "name": K})
         created.append(K)
-        p = factory_presets("instrument", PIANOS, 1, category="Piano")[0]
+        p = instrument_presets(1)[0]
+        if TEST_INSTRUMENT:
+            lst = tool("list_presets", {"kind": "instrument", "plugin": SYNTH, "limit": 50})
+            report({x["name"] for x in test_key_presets()} <= {x["name"] for x in lst.get("presets", [])},
+                   "list_presets discovers all three local instrument presets", str(lst.get("total")))
         r = tool("load_preset", {"track": K, "preset": p["preset"]})
         ins = tool("get_inserts", {"track": K})
         report(r.get("loaded") is True and str(ins.get("instrument") or "").startswith(p["plugin"].split(" ")[0]),
@@ -2990,8 +3108,8 @@ def main():
 
     # --- audition_sounds (issue #55) and find_similar_sounds (issue #56) ----------------------------------
     def sound_audition():
-        lst = {"presets": factory_presets("instrument", PIANOS, 3, category="Piano")}
-        if not report(len(lst["presets"]) >= 3, "audition: three factory piano presets available", str([p["name"] for p in lst["presets"]])):
+        lst = {"presets": instrument_presets(3)}
+        if not report(len(lst["presets"]) >= 3, "audition: three instrument presets available", str([p["name"] for p in lst["presets"]])):
             return
         S = PREFIX + "Phrase"
         tool("add_track", {"type": "instrument", "name": S})
@@ -2999,10 +3117,10 @@ def main():
         tool("load_preset", {"track": S, "preset": lst["presets"][0]["preset"]})
         # a preset of a plug-in Cubase does not offer is refused before Cubase can block on its error dialog
         missing = None
-        if tool("cubase_status").get("debug_tools"):
+        if TEST_INSTRUMENT or tool("cubase_status").get("debug_tools"):
             mp = missing_plugin_preset()
             missing = next((p for p in tool("list_presets", {"kind": "instrument", "query": "LiveTest Missing Synth"})["presets"]
-                            if p["preset"] == mp), None)
+                            if os.path.normcase(p["preset"]) == os.path.normcase(mp)), None)
             report(missing is not None and missing["plugin"] == "Nonexistent Test Synth",
                    "list_presets: a preset file of a plug-in that is not installed is listed with its plug-in", json.dumps(missing))
         else:
@@ -3010,6 +3128,10 @@ def main():
         if missing:
             bad, why = tool_error("load_preset", {"track": S, "preset": missing["preset"]})
             report(bad and "does not offer" in why, "load_preset refuses a preset of a plug-in that is not installed", why[:150])
+            if os.name == "nt":
+                forward = missing["preset"].replace("\\", "/")
+                bad, why = tool_error("load_preset", {"track": S, "preset": forward})
+                report(bad and "does not offer" in why, "load_preset also refuses the forward-slash path", why[:150])
         tool("write_notes", {"track": S, "start": 41, "notes": [{"pitch": p, "start": i, "length": 1, "velocity": 90}
                                                                for i, p in enumerate([60, 64, 67, 72])] +
                                                               [{"pitch": 48, "start": 4, "length": 1}]})  # on 'to': not the phrase
@@ -3080,28 +3202,32 @@ def main():
         # find_similar_sounds: the first audition render as the reference; the same preset should rank first
         ref = ready[0]["solo"]["file"]
         t0 = time.time()
-        fs = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4, "wait_s": 30}, timeout=900)
+        search = {"plugin": SYNTH} if TEST_INSTRUMENT else {"category": "Piano"}
+        fs = tool("find_similar_sounds", {"reference": ref, **search, "limit": 4, "wait_s": 30}, timeout=900)
         cold = time.time() - t0
         ranked = fs.get("ranked", [])
         report(len(ranked) >= 2 and all("differences" in x for x in ranked), "find_similar_sounds: ranked with differences in words",
                json.dumps([(x["name"], x["distance"]) for x in ranked]))
         t0 = time.time()
-        fs2 = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4, "adjust": {"brightness": "darker"}}, timeout=900)
+        fs2 = tool("find_similar_sounds", {"reference": ref, **search, "limit": 4, "adjust": {"brightness": "darker"}}, timeout=900)
         warm = time.time() - t0
         # the cache persists across runs: a first search that took under a second was already served from it
         report(all(x.get("cached") for x in fs2.get("ranked", [])) and (warm < cold / 3 or cold < 1), "find_similar_sounds: the second search uses the cache",
                f"cold {cold:.1f} s, warm {warm:.1f} s")
         # a stale entry (the same preset measured before it changed) is dropped; duplicate names are marked (#56)
-        cpath = os.path.expanduser("~/Library/Caches/cubase-mcp/sound-descriptors.json")
-        cache = json.load(open(cpath))
+        cpath = os.path.join(CACHE, "sound-descriptors.json")
+        with open(cpath, encoding="utf-8") as f:
+            cache = json.load(f)
         p0 = fs2["ranked"][0]["preset"]
         live_key = next(k for k in cache if k.startswith(p0 + "|"))
         method = live_key.split("|")[-1]
         stale = f"{p0}|1|1|{method}"
         cache[stale] = cache[live_key]
-        json.dump(cache, open(cpath, "w"))
-        fs3 = tool("find_similar_sounds", {"reference": ref, "category": "Piano", "limit": 4}, timeout=900)
-        after = json.load(open(cpath))
+        with open(cpath, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+        fs3 = tool("find_similar_sounds", {"reference": ref, **search, "limit": 4}, timeout=900)
+        with open(cpath, encoding="utf-8") as f:
+            after = json.load(f)
         e0 = next((x for x in fs3.get("ranked", []) if x["preset"] == p0), {})
         names = [x["name"] for x in fs3.get("ranked", []) + fs3.get("unmeasured", [])]
         dup_ok = all(("duplicate_name" in x) == (names.count(x["name"]) > 1) for x in fs3.get("ranked", []))
@@ -3273,6 +3399,7 @@ def main():
         fx_with(R, "RoomWorks")
         ids = [tool("add_track", {"type": "audio", "name": t})["id"] for t in (S, D)]
         created.extend(ids)
+        prepare_mix_tracks(S, D)
         tool("set_insert", {"track": S, "slot": 1, "plugin": "Compressor"})
         tool("set_insert", {"track": S, "slot": 2, "plugin": "DeEsser"})
         tool("set_send", {"track": S, "slot": 1, "destination": R, "on": True, "volume_db": -12})
@@ -3320,7 +3447,7 @@ def main():
         PV = PREFIX + "PrevStop"
         tid = tool("add_track", {"type": "instrument", "name": PV})["id"]
         created.append(tid)
-        tool("set_instrument", {"track": tid, "plugin": "Retrologue"})
+        tool("set_instrument", {"track": tid, "plugin": SYNTH})
         chords = [[36, 40, 43, 48, 76], [33, 36, 40, 45, 76], [41, 45, 48, 53, 77], [31, 35, 38, 43, 74]]
         tool("write_notes", {"track": tid, "start": 41, "notes": [{"pitch": p, "start": b * 4, "length": 4, "velocity": 80}
                                                                  for b in range(4) for p in chords[b]]})
@@ -3363,7 +3490,7 @@ def main():
     # as an exact excerpt; revoked, replaced or another project's: nothing sent. The entry is removed afterwards.
     def reference_excerpt():
         import base64, wave
-        support = os.path.expanduser("~/Library/Application Support/cubase-mcp")
+        support = SUPPORT
         store = os.path.join(support, "references.json")
         saved = open(store, "rb").read() if os.path.exists(store) else None
         d = tmpdirs.mkdtemp(prefix="cubase-mcp-ref-")
@@ -3498,7 +3625,7 @@ def main():
             listed = next((e for e in tool("measure_render_variation", {"list": True})["stored"] if e["baseline"] == base), {})
             report(listed.get("applies") is False and "plug-ins" in listed.get("why", "") and listed.get("passes") == 3,
                    "list: the stored baseline no longer applies after the bypass, and says why", json.dumps(listed)[:200])
-            report(os.path.exists(os.path.expanduser("~/Library/Application Support/cubase-mcp/render_baselines.json")),
+            report(os.path.exists(os.path.join(SUPPORT, "render_baselines.json")),
                    "the baseline is stored on disk (kept across a Cubase restart)")
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
@@ -3541,11 +3668,11 @@ def main():
         created.append(tid)
         pin = None
         try:
-            tool("set_instrument", {"track": tid, "plugin": "Retrologue"})
+            tool("set_instrument", {"track": tid, "plugin": SYNTH})
             tool("write_notes", {"track": tid, "start": 1, "length": 2, "notes": [{"pitch": "C3", "start": 0, "length": 6, "velocity": 100}]})
             g = tool("get_plugin_params", {"track": tid, "slot": "instrument", "filter": "cutoff"})
-            report(g["slot"] == "instrument" and g["plugin"].startswith("Retrologue") and len(g["params"]) >= 1,
-                   "get_plugin_params slot instrument: Retrologue's cutoff is readable", json.dumps(g)[:300])
+            report(g["slot"] == "instrument" and g["plugin"].startswith(SYNTH) and len(g["params"]) >= 1,
+                   f"get_plugin_params slot instrument: {SYNTH}'s cutoff is readable", json.dumps(g)[:300])
             name = g["params"][0]["name"]
             bad, e = tool_error("get_plugin_params", {"track": A, "slot": "instrument"})
             report(bad and "instrument track" in e, "slot instrument on a non-instrument track is refused", e[:150])
@@ -3600,7 +3727,7 @@ def main():
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au2["audition"]})[1],
                    "a blind audition is not revealed before a choice")
             b = next(t for t in au2["takes"] if t["take"] == 2)
-            d = os.path.expanduser("~/Library/Application Support/cubase-mcp/audition-choices")
+            d = os.path.join(SUPPORT, "audition-choices")
             os.makedirs(d, exist_ok=True)
             with open(os.path.join(d, au2["audition"] + ".json"), "w") as f:
                 json.dump({"audition": au2["audition"], "take": 2, "letter": "B", "revision": b["revision"], "ranking": [2, 1],
@@ -3627,8 +3754,7 @@ def main():
 
     # --- a sung demo line (Synthesizer V Studio, when installed) ------------------------------------------------
     def sing():
-        sv = "/Library/Audio/Plug-Ins/VST3/Synthesizer V Studio Pro.vst3"
-        if not os.path.exists(sv) and not os.path.exists(os.path.expanduser("~/Library/Audio/Plug-Ins/VST3/Synthesizer V Studio Pro.vst3")):
+        if not any(os.path.exists(os.path.join(root, "Synthesizer V Studio Pro.vst3")) for root in PLUGIN_DIRS):
             warn("sing_melody", "Synthesizer V Studio is not installed: not tested")
             return
         M, V = PREFIX + "Melody", PREFIX + "Voice"
@@ -3743,6 +3869,11 @@ def main():
     def delivery():
         import glob
         import shutil
+        # "Without A" needs at least one other playable track. A focused
+        # --only=export_delivery run has no tracks from earlier steps.
+        if not any(t["type"] in ("audio", "instrument") and t["name"] != A
+                   for t in tool("project_overview")["tracks"]):
+            created.append(tool("add_track", {"type": "audio", "name": PREFIX + "DeliverySilent"})["id"])
         folder = tmpdirs.mkdtemp(prefix="cubase-mcp-delivery-")
         O = PREFIX + "DelOther"  # something is left to play without A, whichever steps ran before; it makes no sound
         tool("add_track", {"type": "instrument", "name": O})
@@ -3777,7 +3908,7 @@ def main():
             report(r["session"]["unchanged"] is True and {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]} == mixer_before
                    and tool("list_changes", {"limit": 1})["total"] == sets and loc() == loc_before,
                    "export_delivery: content, mutes, solos and locators as before, no change recorded", json.dumps([r["session"], loc(), loc_before]))
-            report(os.path.exists(r["manifest"]) and not r["folder"].startswith(os.path.expanduser("~/Library/Caches")),
+            report(os.path.exists(r["manifest"]) and not r["folder"].startswith(CACHE),
                    "export_delivery: outside the render cache, with a manifest", r["manifest"])
             again = tool("export_delivery", ask)
             report(any("exists" in e for x in again["versions"] for e in x.get("errors", [])), "export_delivery: existing files are refused before export")
@@ -3800,8 +3931,12 @@ def main():
                                         token="lt-delivery", close_after=4)
             time.sleep(2)
             now = {c["id"]: (c.get("mute"), c.get("solo")) for c in tool("get_mixer")["channels"]}
-            report(final == "closed" and {k: now.get(k) for k in mixer_before} == mixer_before
-                   and loc() == loc_before, "export_delivery: cancelled mid-set, mutes, solos and locators as before", json.dumps([loc(), loc_before]))
+            changed = {k: {"before": v, "after": now.get(k)} for k, v in mixer_before.items() if now.get(k) != v}
+            after = loc()
+            report(final == "closed" and not changed and after == loc_before,
+                   "export_delivery: cancelled mid-set, mutes, solos and locators as before",
+                   json.dumps({"stream_closed": final == "closed", "changed_channels": changed,
+                               "locators_before": loc_before, "locators_after": after}))
             man = glob.glob(os.path.join(folder, "cancel", "*delivery.json"))
             report(bool(man) and all(x["status"] != "written and verified" or os.path.exists(x["file"]) for x in json.load(open(man[0]))["versions"]),
                    "export_delivery: the manifest lists what a cancelled set wrote", man[0] if man else "no manifest")
@@ -3966,7 +4101,7 @@ def main():
         vw = d["cubase"].get("verified_with")
         src = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "source_hash.py")],
                              capture_output=True, text=True).stdout.strip()
-        binary = os.path.expanduser("~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/MacOS/CubaseMCP")
+        binary = BINARY
         sh = d.get("source_hash") or ""
         report(len(sh) == 12 and os.path.exists(binary) and sh.encode() in open(binary, "rb").read(),
                "diagnostics reports the source hash built into the installed extension (#43)", sh)
@@ -4051,7 +4186,14 @@ def main():
 
 
 def cleanup():
-    shutil.rmtree(MISSING_DIR, ignore_errors=True)  # the suite's own preset file, never left behind
+    if missing_preset:
+        try:
+            os.unlink(missing_preset)
+            os.rmdir(os.path.dirname(missing_preset))
+            if not TEST_INSTRUMENT and os.name != "nt":
+                os.rmdir(MISSING_DIR)
+        except OSError:
+            pass  # leave unrelated files alone
     if KEEP:
         print(f"\n--keep: left {created}")
         return

@@ -11,7 +11,8 @@ namespace CubaseMcp::WindowChoice {
 struct Candidate
 {
 	long number = 0;
-	std::string title, cls;
+	std::string title;
+	bool document = false;
 	bool visible = false;
 };
 
@@ -34,7 +35,7 @@ inline long projectWindow (const std::vector<Candidate>& windows, const std::str
 	bool others = false; // windows of the project that are not its project window
 	for (auto& w : windows)
 	{
-		if (!w.visible || w.cls.find ("DocumentWindow") == std::string::npos)
+		if (!w.visible || !w.document)
 			continue;
 		if (w.title == projectName)
 			m.push_back ({w.number, ""});

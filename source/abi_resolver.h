@@ -20,6 +20,12 @@ struct Method
 
 /** Slot of method m in obj's primary vtable. Throws std::runtime_error when it cannot be confirmed. */
 int slotOf (const void* obj, const Method& m);
+#ifdef _WIN32
+/** MSVC moves some virtual methods to a secondary interface. */
+int windowsDispatch (const void*& obj, const Method& m);
+void* activeChainCommand (void* track, void* chain);
+float windowsVolume (const void* obj, const Method& m, float value);
+#endif
 
 /** Address of a non-virtual Cubase function (CodePattern id). Throws when not found exactly once. */
 void* function (const char* id);

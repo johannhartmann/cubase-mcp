@@ -9,6 +9,9 @@ time: [docs/internals.md](docs/internals.md), [docs/robustness.md](docs/robustne
 
 ## Setup
 
+For Windows development, see [Build and test the Windows project plug-in and MCP server](docs/windows.md).
+Keep project logic in the shared sources. The standalone test host below builds on macOS.
+
 You need a Mac with Apple silicon, the Xcode Command Line Tools (`xcode-select --install`), CMake 3.25 or newer
 and Python 3 (the tests use only the standard library). Ninja is optional.
 
@@ -54,7 +57,7 @@ git clone https://github.com/johannhartmann/cubase-mcp.git && cd cubase-mcp
 cmake -S tests/portable -B build-portable && cmake --build build-portable && ctest --test-dir build-portable --output-on-failure
 ```
 
-CI runs them on Linux. New regressions of logic that does not need Cubase belong there: put the logic in a header or
+CI runs them on Linux and Windows. New regressions of logic that does not need Cubase belong there: put the logic in a header or
 source file without Cubase or Apple dependencies (like `source/note_selection.h`) and test it in `tests/unit_test.cpp`.
 
 ## Tests that need no Cubase

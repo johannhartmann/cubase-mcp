@@ -236,7 +236,7 @@ long projectWindow (const std::string& projectName, std::string* why)
 {
 	std::vector<WindowChoice::Candidate> c;
 	for (auto& w : windows ())
-		c.push_back ({w.number, w.title, w.cls, w.visible});
+		c.push_back ({w.number, w.title, w.cls.find ("DocumentWindow") != std::string::npos, w.visible});
 	return WindowChoice::projectWindow (c, projectName, why);
 }
 
