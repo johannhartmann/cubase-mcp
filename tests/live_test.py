@@ -1873,6 +1873,10 @@ def main():
                 if level is not None and level > -60:
                     break
             report(level is not None and level > -60, "import_midi: notes on channel 10 sound on a new instrument track", f"{level} LUFS")
+            for t in (L, D):  # they sound at bar 3, where later steps measure silence
+                tool("update_track", {"track": t, "delete": True})
+                if t in created:
+                    created.remove(t)
     step("midi_file", midi_file)
 
     def save_project():
@@ -1972,6 +1976,38 @@ def main():
                "edit_arrangement duplicate x2 / copy: same content at new places",
                str([(q["start"], shape(q)) for q in ps]))
         report(all(x.get("events") == 3 for x in d.get("copies", []) + c.get("copies", [])), "copies carry notes and controllers")
+        report(d.get("undo_steps") == 1 and c.get("undo_steps") == 1, "copies of MIDI parts take one undo step", f"{d.get('undo_steps')}, {c.get('undo_steps')}")
+        # onto another track: everything in and on the part comes along, the source stays (copy) or goes (move)
+        O = PREFIX + "Other"
+        tool("add_track", {"type": "midi", "name": O})
+
+        def on(t):
+            return tool("get_notes", {"track": t})["parts"]
+
+        last = ps[-1]["id"]
+        tool("update_events", {"changes": [{"id": last, "name": "Riff", "muted": True}]})
+        x = tool("edit_arrangement", {"op": "copy", "ids": [last], "track": O})
+        q = on(O)
+        report([(p["start"], shape(p)) for p in q] == [("9.1.1.0", original)] and q[0]["id"] == x["copies"][0]["id"] and len(parts()) == 4
+               and "overlaps" not in x, "edit_arrangement copy onto another track, same time", json.dumps(x)[:250])
+        ov = [t for t in tool("project_overview")["tracks"] if t["name"] == O][0]["parts"][0]
+        report(ov["name"] == "Riff" and ov["muted"] is True, "... with its name and mute", json.dumps(ov)[:200])
+        cc = tool("get_controllers", {"track": O})
+        report("cc" in json.dumps(cc), "... with its controllers", json.dumps(cc)[:200])
+        x = tool("edit_arrangement", {"op": "move", "ids": [last], "track": O, "to": "9.3"})
+        q = on(O)
+        report([p["start"] for p in q] == ["9.1.1.0", "9.3.1.0"] and all(shape(p) == original for p in q) and len(parts()) == 3
+               and x["undo_steps"] == 1 and [v["start"] for v in x["overlaps"]] == ["9.1.1.0"],
+               "edit_arrangement move onto another track and place, names the overlap", json.dumps(x)[:300])
+        tool("undo")
+        report(len(on(O)) == 1 and [q["start"] for q in parts()] == ["3.1.1.0", "4.1.1.0", "5.1.1.0", "9.1.1.0"], "undo of the move: back on its track")
+        e1 = tool_error("edit_arrangement", {"op": "move", "ids": [last], "track": A})
+        e2 = tool_error("edit_arrangement", {"op": "duplicate", "ids": [last], "track": O})
+        report(e1[0] and "not a MIDI" in e1[1] and e2[0] and "move or copy" in e2[1] and len(parts()) == 4,
+               "a MIDI part does not go onto an audio track, 'track' only with move and copy", f"{e1[1][:90]} | {e2[1][:60]}")
+        tool("update_track", {"track": O, "delete": True})
+        tool("update_events", {"changes": [{"id": last, "name": "", "muted": False}]})
+        ps = parts()
         s = tool("edit_arrangement", {"op": "split", "ids": [ps[-1]["id"]], "at": "9.2.1.0"})
         ps = parts()
         report([(q["start"], [n["pitch"] for n in q["notes"]]) for q in ps[-2:]] == [("9.1.1.0", [60]), ("9.2.1.0", [62])]
@@ -2536,6 +2572,20 @@ def main():
         expect_lufs("edit_arrangement copy audio event: audible at the copy", -20, 20, 21)
         tool("undo", {"steps": c.get("undo_steps", 1)})
         report(len(ev()) == 1, "undo restores the audio event")
+        O = PREFIX + "OtherAudio"
+        tool("add_track", {"type": "audio", "name": O})
+        m = tool("edit_arrangement", {"op": "move", "ids": [e], "track": O})
+        there = [t for t in tool("project_overview")["tracks"] if t["name"] == O][0]["parts"]
+        report(not ev() and [p["id"] for p in there] == [m["moved"][0]["id"]] and m["undo_steps"] == 1, "edit_arrangement move audio event onto another track", json.dumps(m)[:200])
+        r = tool("analyze_audio", {"from": 1, "to": 2, "timeline": "none", "tracks": [O]})
+        got = None if r.get("silent") else r["loudness"]["integrated_lufs"]
+        report(got is not None and abs(got + 20) < 0.7, "... audible on that track", f"{got} LUFS")
+        tool("undo")
+        report(len(ev()) == 1, "undo of the move: the audio event is back on its track")
+        e = ev()[0]["id"]
+        x = tool_error("edit_arrangement", {"op": "copy", "ids": [e], "track": 1})
+        report(x[0] and "audio track" in x[1], "an audio event goes only onto an audio track", x[1][:100])
+        tool("update_track", {"track": O, "delete": True})
         # trim: the sine runs bars 1-9 (16 s at 120 bpm); a later start cuts bar 1 off, the audio stays in place
         end0 = ev()[0]["end_s"]
         t = tool("update_events", {"changes": [{"id": e, "start": 2}]})["events"][0]

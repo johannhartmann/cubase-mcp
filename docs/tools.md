@@ -1104,7 +1104,7 @@ Arrange sections across all tracks in one undo step. insert: insert empty time i
 
 **Move, copy, split or delete parts and audio events**
 
-Edit parts and audio events as a whole (ids from project_overview). move: the first to 'to', several ids keep their distances. delete. copy: copies at 'to' (distances kept). duplicate: 'times' copies back to back right after the given block. split: at 'at'; notes that start before 'at' stay in the left part. Audio events are split where the sound continues (clip offset follows) and keep volume and fades. The result names the new ids and undo_steps for undo (MIDI copies and splits take 2).
+Edit parts and audio events as a whole (ids from project_overview). move: the first to 'to', several ids keep their distances. delete. copy: copies at 'to' (distances kept). With 'track', move and copy put them on that track (MIDI parts on a MIDI or instrument track, audio events on an audio track; without 'to' at the same time): the sound is then that track's, and 'overlaps' names what was there already. Parts moved to another track get new ids. duplicate: 'times' copies back to back right after the given block. split: at 'at'; notes that start before 'at' stay in the left part. Audio events are split where the sound continues (clip offset follows) and keep volume and fades. The result names the new ids and undo_steps for undo (MIDI splits take 2).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1113,6 +1113,7 @@ Edit parts and audio events as a whole (ids from project_overview). move: the fi
 | `op` | `move` \| `copy` \| `duplicate` \| `split` \| `delete` | yes | What to do |
 | `times` | integer |  | duplicate: number of copies (default 1) |
 | `to` | number or string |  | Position (format: see instructions) |
+| `track` | string or integer |  | move, copy: the track to put them on (id, index or name) |
 
 ## set_tempo
 

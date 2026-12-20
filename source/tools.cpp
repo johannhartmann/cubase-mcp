@@ -251,26 +251,31 @@ static json editArrangement (const json& a)
 		snprintf (b, sizeof (b), "%.9fs", tm.beatsToSeconds (spans[id].first - first + baseBeats));
 		return json (b);
 	};
+	const json track = a.value ("track", json ());
+	if (!track.is_null () && op != "move" && op != "copy")
+		throw std::runtime_error ("'track' goes with op move or copy. Nothing was changed");
+	// onto another track without 'to': where they are now
+	auto target = [&] { return !track.is_null () && !a.contains ("to") ? first : tm.secondsToBeats (tm.parsePosition (a.value ("to", json ()))); };
 	if (op == "delete")
 		return checked (P::deleteEvents (ids));
 	if (op == "move")
 	{
-		double to = tm.secondsToBeats (tm.parsePosition (a.value ("to", json ())));
+		double to = target ();
 		json moves = json::array ();
 		for (auto& id : ids)
 			moves.push_back ({{"id", id}, {"to", at (id, to)}});
-		return checked (P::moveEvents (moves, tm));
+		return checked (track.is_null () ? P::moveEvents (moves, tm) : P::copyParts (moves, track, true, tm));
 	}
 	if (op == "copy" || op == "duplicate")
 	{
 		// copy: one copy at 'to'; duplicate: 'times' copies back to back after the given block
 		int times = op == "copy" ? 1 : std::clamp (a.value ("times", 1), 1, 64);
-		double base = op == "copy" ? tm.secondsToBeats (tm.parsePosition (a.value ("to", json ()))) : last;
+		double base = op == "copy" ? target () : last;
 		json copies = json::array ();
 		for (int i = 0; i < times; ++i)
 			for (auto& id : ids)
 				copies.push_back ({{"id", id}, {"to", at (id, base + i * (last - first))}});
-		return checked (P::copyParts (copies, tm));
+		return checked (P::copyParts (copies, track, false, tm));
 	}
 	if (op == "split")
 		return checked (P::splitParts (ids, tm.parsePosition (a.value ("at", json ())), tm));
@@ -9873,13 +9878,17 @@ t.push_back ({"list_presets",
 	t.push_back ({"edit_arrangement",
 	              "Move, copy, split or delete parts and audio events",
 	              "Edit parts and audio events as a whole (ids from project_overview). move: the first to 'to', several ids "
-	              "keep their distances. delete. copy: copies at 'to' (distances kept). duplicate: 'times' copies back to "
+	              "keep their distances. delete. copy: copies at 'to' (distances kept). With 'track', move and copy put them on "
+	              "that track (MIDI parts on a MIDI or instrument track, audio events on an audio track; without 'to' at the "
+	              "same time): the sound is then that track's, and 'overlaps' names what was there already. Parts moved to "
+	              "another track get new ids. duplicate: 'times' copies back to "
 	              "back right after the given block. split: at 'at'; notes that start before 'at' stay in the left part. "
 	              "Audio events are split where the sound continues (clip offset follows) and keep volume and fades. The "
-	              "result names the new ids and undo_steps for undo (MIDI copies and splits take 2).",
+	              "result names the new ids and undo_steps for undo (MIDI splits take 2).",
 	              obj ({{"op", oneOf ({"move", "copy", "duplicate", "split", "delete"}, "What to do")},
 	                    {"ids", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Part / audio event ids"}}},
 	                    {"to", kPos},
+	                    {"track", {{"type", {"string", "integer"}}, {"description", "move, copy: the track to put them on (id, index or name)"}}},
 	                    {"at", kPos},
 	                    {"times", integer ("duplicate: number of copies (default 1)")}},
 	                   {"op", "ids"}),
@@ -11144,7 +11153,7 @@ static const std::vector<Feature>& features ()
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
 	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation", "map_project_time",
 	      "automation_gesture", "import_audio", "quantize_audio"},
-	     {"MAudioEvent::setVolume", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
+	     {"MAudioEvent::setVolume", "MAudioEvent::clone", "MMidiPartEvent::clone", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
 	      "IAutomationEx::laneFor", "IChordEvent::structure", "IChordEvent::keyNote", "IChordEvent::bassNote", "IChordEvent::setStructure",

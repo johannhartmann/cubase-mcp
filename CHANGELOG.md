@@ -15,6 +15,11 @@ release.
   the project (`copy: true`) that leaves its own file and unsaved changes alone. `dry_run` says where the project is
   saved and whether it has unsaved changes. It never replaces another file. In the mode `assist`, saving over the
   project's file needs the consent `save`.
+- `edit_arrangement`: `track` moves or copies parts and audio events onto another track, at the same time or at `to`.
+
+### Changed
+- Copies of MIDI parts are made by Cubase itself: they keep the part's name, colour, part parameters and every kind of
+  event (a part with SysEx was refused before), and take one undo step instead of two.
 
 ## [0.9.0] - 2026-12-20
 

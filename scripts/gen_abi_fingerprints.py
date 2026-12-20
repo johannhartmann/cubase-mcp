@@ -85,6 +85,7 @@ METHODS = [
     ("IAudioEvent2::fadeOut", "N9Steinberg12IAudioEvent2E", 11),
     ("IAudioEvent2::setFadeOut", "N9Steinberg12IAudioEvent2E", 12),
     ("MAudioEvent::clone", "N9Steinberg11MAudioEventE", 26),
+    ("MMidiPartEvent::clone", "N9Steinberg14MMidiPartEventE", 26),
     ("IProjectIterator::next", "N9Steinberg16IProjectIteratorE", 3),
     ("IProjectIterator::first", "N9Steinberg16IProjectIteratorE", 5),
     ("IProjectEdit::commit", "N9Steinberg12IProjectEditE", 4),

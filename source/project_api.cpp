@@ -2502,79 +2502,166 @@ FUnknown* cloneAudioEvent (FUnknown* po)
 	return cpo;
 }
 
+/** whether a MIDI part's content counts time as the track's does (both musical, or both the same linear format): only
+ *  then can the part be copied there as it is */
+bool sameTimeBase (FUnknown* partPo, FUnknown* trackPo)
+{
+	void* trackNode = vcall<void*> (topOf (trackPo), NodeSlot::TrackNode);
+	void* partNode = vcall<void*> (topOf (partPo), NodeSlot::PartNode);
+	if (!trackNode || !partNode)
+		throw std::runtime_error ("internal: MIDI part or track without content node");
+	auto musical = [] (void* node) { // the format's first field: 0 and 0x11 are the musical ones (they hold tempo and signature track)
+		const void* fmt = vcall<const void*> (node, NodeSlot::TimeFormat);
+		int32 type = -1;
+		if (!fmt || !Introspect::readSafe (fmt, &type, sizeof (type)))
+			throw std::runtime_error ("internal: content without time format");
+		return type == 0x11 ? 0 : type;
+	};
+	return musical (partNode) == musical (trackNode);
+}
+
+/** a copy of a MIDI part with everything in and on it (events of every kind, name, colour, part parameters), not inserted yet */
+FUnknown* cloneMidiPart (FUnknown* po)
+{
+	void* top = topOf (po);
+	if (Introspect::className (top) != "Steinberg::MMidiPartEvent")
+		throw std::runtime_error ("internal: MIDI part object not recognized");
+	void* c = vcall<void*> (top, NodeSlot::ClonePart, (int32)0);
+	FUnknown* cpo = c ? qiNoRef ((FUnknown*)c, kProjectObject2IID) : nullptr;
+	if (!cpo || Session::children (cpo).size () != Session::children (po).size ())
+		throw std::runtime_error ("Cubase did not copy the MIDI part");
+	return cpo;
+}
+
 } // namespace
 
-json copyParts (const json& copies, const TimeMap& tm)
+json copyParts (const json& copies, const json& target, bool move, const TimeMap& tm)
 {
 	std::vector<Probe> probes;
 	json r = run ([&] {
 		Session s;
 		probes = takeProbes (s);
-		struct C { Node* p; Node* t; bool midi; PartContent c; double a, b, to; FUnknown* made = nullptr; size_t events = 0; };
+		Node* onto = target.is_null () ? nullptr : &s.track (target);
+		struct C { Node* p; Node* from; Node* t; bool midi, rebuild; PartContent c; double a, b, to; size_t events = 0; std::string source; FUnknown* made = nullptr; };
 		std::vector<C> cs;
-		bool anyMidi = false;
+		bool anyRebuilt = false;
+		OnceEach once;
 		for (auto& c : copies)
 		{
-			Node* t = nullptr;
-			Node& p = eventNode (s, c.value ("id", ""), t);
-			auto tctx = s.context (t->po);
-			bool midi = p.kind == Kind::MidiPart;
-			anyMidi |= midi;
-			cs.push_back ({&p, t, midi, midi ? readContent (s, p, *t) : PartContent {}, Session::start (p.po, tctx),
-			               Session::end (p.po, tctx), tm.parsePosition (c.value ("to", json ()))});
+			if (move)
+				once (c["id"], "part");
+			Node* from = nullptr;
+			Node& p = eventNode (s, c.value ("id", ""), from);
+			Node* t = onto ? onto : from;
+			const bool midi = p.kind == Kind::MidiPart;
+			if (onto && midi)
+				requireMidiTrack (*onto);
+			if (onto && !midi && (onto->kind != Kind::Track || onto->type != "audio"))
+				throw std::runtime_error ("'" + idOf ("prt_", p.po) + "' is an audio event and goes only onto an audio track; '" + Session::name (onto->po) + "' is none. Nothing was changed");
+			// a part whose content counts time differently than the track is built anew from its notes and controllers
+			const bool rebuild = midi && !(move && t == from) && !sameTimeBase (p.po, t->po);
+			anyRebuilt |= rebuild;
+			auto ctx = s.context (from->po);
+			C x {&p, from, t, midi, rebuild, rebuild ? readContent (s, p, *from) : PartContent {}, Session::start (p.po, ctx), Session::end (p.po, ctx),
+			     tm.parsePosition (c.value ("to", json ())), midi ? Session::children (p.po).size () : 0, idOf ("prt_", p.po)};
+			cs.push_back (std::move (x));
 		}
-		// MIDI: the empty parts, then their content (a part's content context exists once it is inserted);
-		// audio events are copied as a whole by Cubase (same clip, offset, volume and fades)
 		{
 			Edit e (s);
 			for (auto& c : cs)
 			{
 				auto tctx = s.context (c.t->po);
-				if (c.midi)
-					c.made = newPart (s, e, *c.t, c.to, tm.beatsToSeconds (tm.secondsToBeats (c.to) + tm.secondsToBeats (c.b) - tm.secondsToBeats (c.a)));
+				const double end = tm.beatsToSeconds (tm.secondsToBeats (c.to) + tm.secondsToBeats (c.b) - tm.secondsToBeats (c.a));
+				if (move && c.t == c.from) // it is on that track already
+				{
+					c.made = c.p->po;
+					if (std::fabs (c.to - c.a) > 1e-9)
+						e.setStart (c.made, tctx, c.to);
+					continue;
+				}
+				if (c.rebuild) // the empty part; its content follows once it is inserted
+				{
+					c.made = newPart (s, e, *c.t, c.to, end);
+					e.setName (c.made, tctx, Session::name (c.p->po));
+				}
 				else
 				{
-					c.made = cloneAudioEvent (c.p->po);
+					c.made = c.midi ? cloneMidiPart (c.p->po) : cloneAudioEvent (c.p->po);
 					vcall<int32> (c.made, Slot::SetStart, tctx, c.to, (FUnknown*)nullptr);
+					if (c.midi)
+						vcall<int32> (c.made, Slot::SetEnd, tctx, end, (FUnknown*)nullptr);
 					e.insert (tctx, c.made);
 				}
+				if (move && !anyRebuilt)
+					e.remove (s.context (c.from->po), c.p->po);
 			}
-			e.commit ("MCP: Kopieren");
+			if (!e.changes)
+				throw std::runtime_error ("the parts are already there. Nothing was changed");
+			e.commit (move ? "MCP: Auf Spur verschieben" : "MCP: Kopieren");
 		}
-		if (anyMidi)
+		if (anyRebuilt)
 		{
 			Edit e (s);
 			for (auto& c : cs)
-				if (c.midi)
+			{
+				if (c.rebuild)
 				{
 					const double dB = tm.secondsToBeats (c.to) - tm.secondsToBeats (c.a);
 					c.events = fillPart (s, e, c.made, c.to, c.c, [&tm, dB] (double x) { return tm.beatsToSeconds (tm.secondsToBeats (x) + dB); },
 					                     [] (double) { return true; });
 				}
-			e.commit ("MCP: Kopieren (Inhalt)");
+				if (move && c.made != c.p->po) // the sources go together with the content's arrival
+					e.remove (s.context (c.from->po), c.p->po);
+			}
+			if (e.changes)
+				e.commit (move ? "MCP: Auf Spur verschieben (Inhalt)" : "MCP: Kopieren (Inhalt)");
+			else
+				anyRebuilt = false;
 		}
 		json out = json::array ();
 		for (auto& c : cs)
 		{
 			auto tctx = s.context (c.t->po);
 			double a = Session::start (c.made, tctx), b = Session::end (c.made, tctx);
-			// MIDI parts keep their length in beats, audio events in seconds
-			double lenNow = c.midi ? tm.secondsToBeats (b) - tm.secondsToBeats (a) : b - a;
-			double lenWas = c.midi ? tm.secondsToBeats (c.b) - tm.secondsToBeats (c.a) : c.b - c.a;
-			if (std::fabs (a - c.to) > 1e-6 || std::fabs (lenNow - lenWas) > 1e-6)
-				throw std::runtime_error ("the copy of '" + idOf ("prt_", c.p->po) + "' is not where it belongs (undo to restore)");
-			json o = {{"source", idOf ("prt_", c.p->po)}, {"id", idOf ("prt_", c.made)}, {"start", tm.format (a)}, {"end", tm.format (b)}};
+			// MIDI parts keep their length in beats, audio events in seconds (or in beats on a track in musical time)
+			bool whole = std::fabs ((tm.secondsToBeats (b) - tm.secondsToBeats (a)) - (tm.secondsToBeats (c.b) - tm.secondsToBeats (c.a))) <= 1e-6 ||
+			             (!c.midi && std::fabs ((b - a) - (c.b - c.a)) <= 1e-6);
+			if (std::fabs (a - c.to) > 1e-6 || !whole)
+				throw std::runtime_error ("the copy of '" + c.source + "' is not where it belongs (undo to restore)");
+			json o = {{"source", c.source}, {"id", idOf ("prt_", c.made)}, {"start", tm.format (a)}, {"end", tm.format (b)}};
+			if (onto)
+				o["track"] = Session::name (onto->po);
 			if (c.midi)
 			{
 				size_t have = Session::children (c.made).size ();
 				if (have != c.events)
-					throw std::runtime_error ("the copy of '" + idOf ("prt_", c.p->po) + "' holds " + std::to_string (have) +
-					                          " events instead of " + std::to_string (c.events) + " (undo to restore)");
+					throw std::runtime_error ("the copy of '" + c.source + "' holds " + std::to_string (have) + " events instead of " +
+					                          std::to_string (c.events) + " (undo to restore)");
 				o["events"] = have;
 			}
 			out.push_back (o);
 		}
-		return json {{"copies", out}, {"undo_steps", anyMidi ? 2 : 1}};
+		json result = {{move ? "moved" : "copies", out}, {"undo_steps", anyRebuilt ? 2 : 1}};
+		if (onto) // what was there before plays along with it
+		{
+			json over = json::array ();
+			auto tctx = s.context (onto->po);
+			for (auto& k : onto->kids)
+			{
+				if (k.kind != Kind::MidiPart && k.kind != Kind::AudioPart)
+					continue;
+				if (std::any_of (cs.begin (), cs.end (), [&] (const C& c) { return c.made == k.po; }))
+					continue;
+				const double ka = Session::start (k.po, tctx), kb = Session::end (k.po, tctx);
+				if (std::any_of (cs.begin (), cs.end (), [&] (const C& c) {
+					    return ka < Session::end (c.made, tctx) - 1e-6 && Session::start (c.made, tctx) < kb - 1e-6;
+				    }))
+					over.push_back ({{"id", idOf ("prt_", k.po)}, {"name", Session::name (k.po)}, {"start", tm.format (ka)}, {"end", tm.format (kb)}});
+			}
+			if (!over.empty ())
+				result["overlaps"] = over;
+		}
+		return result;
 	});
 	settle (probes, r);
 	return r;

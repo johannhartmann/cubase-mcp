@@ -166,7 +166,7 @@ limits: [docs/events.md](docs/events.md).
 | `list_automation_targets`, `get_automation`, `write_automation`, `automation_gesture` | Automation of volume, pan, mute, send levels and plug-in parameters; delay throws, reverb swells, filter rises |
 | `get_markers`, `write_markers` | Markers and cycle markers (song sections) |
 | `edit_time` | Insert time, cut a section out, or clear it, across all tracks |
-| `create_part`, `edit_arrangement` | Create empty (named) MIDI parts; move, copy, duplicate, split or delete MIDI parts and audio events |
+| `create_part`, `edit_arrangement` | Create empty (named) MIDI parts; move, copy (also onto another track), duplicate, split or delete MIDI parts and audio events |
 | `update_events` | Rename and trim parts and audio events; mute; volume, fade-in/out, pitch (transpose, fine-tune) and realtime time stretch of audio events |
 | `set_tempo`, `set_time_signature` | Tempo of the song or a section (also ramps); time signature changes |
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |

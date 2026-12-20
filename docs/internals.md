@@ -217,7 +217,9 @@ A MIDI track's list is musical. `IMidiPart::initContent` takes the format from t
 not inserted yet has none and gets the linear default — its notes would stay at fixed seconds when the tempo
 changes (and the part keep its length in seconds). New parts therefore get their track's format right after
 `initContent`: `MEvent` slot 75 (content node, +0x58) of track and part, `MDataNode` slot 33 `timeFormat()` of the
-track's list → slot 35 `setTimeFormat(fmt)` on the part's content (copies it and keeps the references).
+track's list → slot 35 `setTimeFormat(fmt)` on the part's content (copies it and keeps the references). A whole part is copied with `MMidiPartEvent` slot 26
+`clone(mode)`: 0 its own copy of the content, 1 empty, 2 sharing the content. The clone keeps the content's time format,
+so a part goes onto a track with another time base by rebuilding it from its notes and controllers (`copyParts`).
 
 ### Tempo and time signature — verified
 

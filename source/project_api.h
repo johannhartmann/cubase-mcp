@@ -69,8 +69,9 @@ nlohmann::json editTime (const nlohmann::json& args, const TimeMap& tm);
 /** Parts and audio events as a whole: move ([{id, to}]) and delete, one undo step each. */
 nlohmann::json moveEvents (const nlohmann::json& moves, const TimeMap& tm);
 nlohmann::json deleteEvents (const nlohmann::json& ids);
-/** copies of MIDI parts and audio events: [{id, to}] */
-nlohmann::json copyParts (const nlohmann::json& copies, const TimeMap& tm);
+/** Copies of MIDI parts and audio events: [{id, to}], on their own tracks or (track not null) all on that one; move: the
+ *  originals go in the same undo step. The result names what was on that track there before ('overlaps'). */
+nlohmann::json copyParts (const nlohmann::json& copies, const nlohmann::json& track, bool move, const TimeMap& tm);
 /** split MIDI parts and audio events at a position (seconds) */
 nlohmann::json splitParts (const nlohmann::json& ids, double at, const TimeMap& tm);
 /** mute parts and audio events; volume (dB) and fades of audio events: [{id, muted, volume_db, fade_in, fade_out}] */

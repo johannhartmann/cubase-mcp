@@ -63,6 +63,9 @@ constexpr Abi::Method InitContent {"IMidiPart::initContent", 7};
 namespace NodeSlot {
 constexpr Abi::Method PartNode {"MMidiPartEvent::node", 75};       // () -> MMidiPart (the part's content, +0x58)
 constexpr Abi::Method TrackNode {"MTrackEvent::node", 75};         // () -> MListNode (the track's events)
+// (int mode) -> new MMidiPartEvent, not inserted. 0: its own copy of the content, name, colour and part parameters;
+// 1: empty content; 2: shares the content (Cubase's shared copies)
+constexpr Abi::Method ClonePart {"MMidiPartEvent::clone", 26};
 constexpr Abi::Method TimeFormat {"MDataNode::timeFormat", 33};    // () -> const format* (node +0x38)
 constexpr Abi::Method SetTimeFormat {"MDataNode::setTimeFormat", 35}; // (const format*): copied, references kept
 } // namespace NodeSlot
