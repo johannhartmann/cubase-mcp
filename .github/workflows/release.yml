@@ -112,7 +112,7 @@ jobs:
 
       - name: Keep the trial's files
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: trial-release
           path: dist/
@@ -142,13 +142,12 @@ jobs:
             dist/CubaseMCP-macos-arm64.zip dist/cubase-mcp.mcpb dist/cubase-mcp-plugin.zip dist/install.sh dist/server.json dist/SHA256SUMS \
             $(ls dist/CubaseMCP-macos-arm64.pkg 2>/dev/null)
 
-      - uses: actions/upload-artifact@v4
-        if: github.event_name != 'workflow_dispatch'
+      - uses: actions/upload-artifact@v7
         with:
           name: server-json
           path: dist/server.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results
@@ -157,9 +156,10 @@ jobs:
   mcp-registry:
     # Lists the release in the official MCP Registry (registry.modelcontextprotocol.io), authenticated with this
     # repository's GitHub OIDC token: the name io.github.johannhartmann/* belongs to this GitHub account.
-    # Only signed and notarized releases are listed.
+    # Only signed and notarized releases are listed. A trial does everything but the publishing: it validates
+    # server.json and logs in.
     needs: release
-    if: needs.release.outputs.signed == '1' && github.event_name != 'workflow_dispatch'
+    if: needs.release.outputs.signed == '1'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -167,11 +167,12 @@ jobs:
     env:
       MCP_PUBLISHER_VERSION: v1.8.31
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: server-json
 
       - name: Check the published bundle against server.json
+        if: github.event_name != 'workflow_dispatch'
         run: |
           url="$(jq -r '.packages[0].identifier' server.json)"; want="$(jq -r '.packages[0].fileSha256' server.json)"
           curl --fail --location --silent --show-error --output bundle.mcpb "$url"
@@ -196,7 +197,11 @@ jobs:
             "$archive"
           tar xzf "$archive" mcp-publisher
 
-      - name: Publish to the MCP Registry
+      - name: Validate server.json and log in to the MCP Registry
         run: |
+          ./mcp-publisher validate
           ./mcp-publisher login github-oidc
-          ./mcp-publisher publish
+
+      - name: Publish to the MCP Registry
+        if: github.event_name != 'workflow_dispatch'
+        run: ./mcp-publisher publish
