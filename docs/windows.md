@@ -7,8 +7,14 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
 
 ## Connect a Windows client
 
-1. Quit Cubase. Extract the Windows zip and run `.\install.ps1` in an x64 PowerShell.
-   Use `.\install.ps1 -Detect` to check detection without installing. A developer can instead
+1. Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe** from the release.
+   Setup installs for your account without administrator privileges. If detection
+   misses a custom installation, choose the directory containing `Cubase 16.exe`.
+   Check **Codex CLI** or **Claude Code** to register the bridge with those clients.
+   The corresponding commands must be on PATH. Existing server entries are kept.
+   The wizard skips Cubase 15. To use the ZIP instead, extract it and run
+   `.\install.ps1 -ProjectOnly` in x64 PowerShell. Use `.\install.ps1 -Detect`
+   for discovery only, including experimental 15 installations. A developer can instead
    copy the entire `build/win/VST3/Release/CubaseMCP.vst3` bundle to
    `%LOCALAPPDATA%\Programs\Common\VST3`.
 2. Open a scratch project in Cubase 16. Click the puzzle icon in the right zone and choose
@@ -31,6 +37,36 @@ access by default. Local applications can call it. To limit access before starti
 use a separate read-only window message that only returns interface flags and project counts.
 Cubase 15 only has the experimental status route.
 
+### Updates and uninstallation
+
+Run a new setup with Cubase closed to update. The installer backs up replaced
+files in `%LOCALAPPDATA%\cubase-mcp\backup-*`. It preserves existing access settings,
+including on upgrades. The read-only task creates a policy only if none exists.
+Remove the wizard installation under **Settings → Apps → Installed apps → Cubase MCP**.
+For a ZIP installation run `.\install.ps1 -Uninstall`. Client entries, settings,
+backups and projects remain. The installer refuses to replace an unknown plug-in.
+
+An unattended installation with a non-standard Cubase directory can use
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CUBASEROOT="D:\Audio\Cubase 16" /TASKS="observe,codex,claude"`.
+The wizard writes a setup log to the Windows temporary directory. If registration
+fails, the plug-in remains installed and the log lists the client error.
+
+### GitHub builds
+
+The reusable [Windows workflow](../.github/workflows/windows.yml) runs for
+pull requests and pushes to main. **Actions → Windows installer → Run workflow**
+also builds the `windows-x64` artifact without publishing. It contains the EXE,
+ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
+the Windows digests and publishes both files with macOS and combined `SHA256SUMS`.
+Live Cubase tests require a licensed host and run separately.
+
+For Authenticode signing configure the release secrets `WINDOWS_CERTIFICATE_PFX`
+(base64 PFX with a code signing key) and `WINDOWS_CERTIFICATE_PASSWORD`.
+Only the release workflow passes them to a tagged build. Both must be set or
+both omitted. Without them the Windows artifacts are unsigned. With them,
+the build signs the bridge, VST3 binary, uninstaller and setup and fails on signing
+errors. The macOS certificate and notarization configuration remains separate.
+
 ## Build and test
 
 Use the x64 Developer PowerShell for Visual Studio 2022 with MSVC, the Windows SDK and CMake 3.25+
@@ -50,6 +86,21 @@ cmake -S . -B build/vs -G "Visual Studio 17 2022" -A x64
 cmake --build build/vs --config Release --parallel 4
 ctest --test-dir build/vs -C Release --output-on-failure
 ```
+
+To package the same files locally, use PowerShell 7 from the repository root.
+The portable Inno Setup compiler download is pinned and checked by SHA-256.
+
+```powershell
+./scripts/install_inno.ps1
+./scripts/package_windows.ps1 -Build build/vs -Compiler ./build/inno7/ISCC.exe
+./tests/windows/installer_test.ps1
+./scripts/package_windows.ps1 -Build build/vs -Compiler ./build/inno7/ISCC.exe -TestBuild -Output build/wizard-test
+./tests/windows/setup_test.ps1 -TestBuild -Output build/wizard-test
+```
+
+The test build omits Windows uninstall registration. The hosted runner tests
+the release EXE including registration. Both tests use simulated hosts and
+isolated installation paths. Distribute only the files in `dist`.
 
 The `plugin-status` test loads the regular VST3 and checks the status endpoint through both entry
 points. The `stdio-15` and `stdio-16` tests check protocol handling with each version selector.

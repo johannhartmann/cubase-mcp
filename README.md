@@ -17,9 +17,23 @@ The [compatibility matrix](docs/compatibility.md#cubase-15-and-16) separates liv
 development targets. The [Windows x64 setup and live tests](docs/windows.md) cover the shared HTTP
 and stdio server, MIDI editing and file exchange, track duplication, project saves,
 mixer, automation, plug-in parameters and WAV rendering.
-Windows support is partial. The following installation instructions are for macOS.
+Windows support is partial.
 
 ## Quick start
+
+### Windows x64
+
+Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe** from a
+[release](https://github.com/johannhartmann/cubase-mcp/releases) with Windows assets.
+The installer detects Cubase 16 and installs for the current user. Select Codex CLI
+or Claude Code if you want to register the local server. Local applications can
+edit projects by default. Choose read-only access during setup to restrict this.
+
+Open a project in Cubase 16. In the right zone, use the puzzle icon to add
+**Cubase MCP** as a project plug-in. See [Windows setup](docs/windows.md) for
+manual client configuration and the ZIP alternative.
+
+### macOS
 
 **Requirements:** Cubase 16 on macOS 15 or later, on a Mac with Apple silicon, with Cubase running natively
 (not "Open using Rosetta": the extension is arm64 only). Tested with Cubase Pro, Artist and Elements; in Artist and

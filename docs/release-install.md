@@ -1,6 +1,16 @@
 
 ## Install
 
+### Windows x64
+
+Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe** and select any clients to
+configure. The installer targets Cubase 16 and skips experimental Cubase 15.
+Open a project and add **Cubase MCP** under Project Plug-ins in the right zone.
+Local applications have edit access by default. Setup offers a read-only option.
+See the [Windows instructions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/windows.md).
+
+### macOS
+
 Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elements; Expression Maps need Pro, see
 [Cubase editions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/compatibility.md#cubase-editions)). Quit Cubase first.
 
@@ -32,6 +42,8 @@ Configuration snippets and troubleshooting: see the README.
 
 | File | What it is |
 |---|---|
+| `CubaseMCP-windows-x64-Setup.exe` | Windows x64 installer for the current user |
+| `CubaseMCP-windows-x64.zip` | Windows x64 plug-in, bridge and PowerShell installer |
 | `CubaseMCP-macos-arm64.pkg` | Installer for all users, signed and notarized (only in releases built with the Developer ID certificates) |
 | `install.sh` | Installer for the current user (checks `SHA256SUMS`; keeps the replaced version for `--rollback`; `--uninstall` removes it again) |
 | `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the menu bar companion (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |

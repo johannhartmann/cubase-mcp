@@ -27,7 +27,14 @@ defaults:
     shell: bash
 
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+    secrets:
+      WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+
   release:
+    needs: windows
     runs-on: macos-15
     permissions:
       contents: write # create the GitHub release
@@ -110,6 +117,21 @@ jobs:
       - name: Installer test (throwaway home folder)
         run: tests/installer_test.sh dist
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Verify and merge Windows checksums
+        working-directory: dist
+        run: |
+          test -s CubaseMCP-windows-x64-Setup.exe
+          test -s CubaseMCP-windows-x64.zip
+          tr -d '\r' < SHA256SUMS-windows > windows.sha256
+          shasum -a 256 -c windows.sha256
+          cat windows.sha256 >> SHA256SUMS
+          rm windows.sha256 SHA256SUMS-windows
+
       - name: Keep the trial's files
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
@@ -121,7 +143,13 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: |
           v="${{ steps.version.outputs.version }}"
-          { cat docs/release-install.md; printf '\n## Changes\n'; } > notes.md # how to install comes first
+          {
+            cat docs/release-install.md
+            if [ "${{ needs.windows.outputs.signed }}" != 1 ]; then
+              printf '\n> The Windows installer and binaries are unsigned. Check SHA256SUMS before running them.\n'
+            fi
+            printf '\n## Changes\n'
+          } > notes.md
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md >> notes.md
 
       - name: Create GitHub release
@@ -139,6 +167,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --title "Cubase MCP ${{ steps.version.outputs.version }}" \
             --notes-file notes.md --verify-tag $prerelease \
+            dist/CubaseMCP-windows-x64-Setup.exe dist/CubaseMCP-windows-x64.zip \
             dist/CubaseMCP-macos-arm64.zip dist/cubase-mcp.mcpb dist/cubase-mcp-plugin.zip dist/install.sh dist/server.json dist/SHA256SUMS \
             $(ls dist/CubaseMCP-macos-arm64.pkg 2>/dev/null)
 

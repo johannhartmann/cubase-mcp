@@ -5,6 +5,8 @@ param(
     [string]$Source = $PSScriptRoot,
     [string[]]$CubaseRoot,
     [string[]]$Connect = @(),
+    [switch]$ProjectOnly,
+    [switch]$Observe,
     [switch]$Detect, [switch]$Check, [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -54,7 +56,14 @@ function Find-CubaseInstallations {
 }
 
 $hostsFound = @(Find-CubaseInstallations)
-foreach ($h in $hostsFound) { Write-Host "Cubase $($h.major) ($($h.entry))  $($h.executable)" }
+foreach ($h in $hostsFound) {
+    $build = (Get-Item -LiteralPath $h.executable).VersionInfo.FileVersion
+    Write-Host "Cubase $($h.major) $build  $($h.executable)"
+}
+if ($ProjectOnly) {
+    $hostsFound = @($hostsFound | Where-Object { $_.entry -eq 'project' })
+    if (-not $hostsFound -and -not $Uninstall) { throw 'Cubase 16 required. Select the folder containing Cubase 16.exe.' }
+}
 if (-not $hostsFound -and -not $Uninstall) { throw 'No Cubase 15 or 16 found. Use -CubaseRoot for a custom installation.' }
 if ($Detect) { return }
 $baseDir = Join-Path $env:LOCALAPPDATA 'cubase-mcp'
@@ -119,7 +128,7 @@ if ($Uninstall) {
     if (-not $state -or $state.product -ne 'cubase-mcp') { throw 'No managed user installation found.' }
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $state.pluginHash -or
         (Get-FileHash -LiteralPath $bridge).Hash -ne $state.bridgeHash) { throw 'Installed files changed. Preserving them.' }
-    if (Get-Process Cubase15,Cubase16,'Cubase 15','Cubase 16' -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $hostsFound.executable }) {
+    if (Get-Process Cubase15,Cubase16,'Cubase 15','Cubase 16' -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $state.hosts.executable }) {
         throw 'Quit Cubase before uninstalling.'
     }
     New-Item -ItemType Directory -Path $previous | Out-Null
@@ -145,6 +154,18 @@ $replacePlugin = $oldHash -ne $pluginHash
 if ($replacePlugin -and (Get-Process Cubase15,Cubase16,'Cubase 15','Cubase 16' -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -in $hostsFound.executable })) { throw 'Quit Cubase before installing a different VST3 build.' }
 foreach ($client in $clients) { $null = Get-ClientCommand $client }
+# Never replace an existing access policy. Set the requested policy before
+# exposing a plug-in that would otherwise default to full local access.
+if ($Observe) {
+    New-Item -ItemType Directory -Force -Path $baseDir | Out-Null
+    $access = Join-Path $baseDir 'access.json'
+    Assert-RegularPath $access
+    if (-not (Test-Path -LiteralPath $access)) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes('{"default":"observe"}')
+        $stream = [IO.File]::Open($access, 'CreateNew', 'Write', 'None')
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    }
+}
 $servers = [ordered]@{}
 foreach ($h in $hostsFound) {
     $servers[$h.server] = [ordered]@{command=$bridge; args=@('--cubase', [string]$h.major)}
