@@ -19,13 +19,13 @@ states:
 | State | Meaning |
 |---|---|
 | **verified** | This Cubase build passed the live suite with this version of cubase-mcp (table below). |
-| **untested** | Everything the feature needs was found in this build, but the build has not been checked with the live suite. It most likely works. |
+| **untested** | The required interfaces were found, but the embedded verification table has no entry for this exact host build, edition, extension version and source revision. A separate live run does not update an installed binary. |
 | **unavailable** | Something the feature needs is missing or the read-only check failed. Its tools refuse to run instead of guessing; every other feature keeps working. The reason says what is missing. |
 
 The features: reading the project, MIDI editing, expression maps and articulations, tracks, arrangement (time,
 tempo, markers, automation, audio events), mixer (with sends and side-chains), effects (inserts, parameters,
-channel strip, instruments), presets, rendering and analysis, transport (locators, undo, Cubase commands), and
-events from Cubase (edits by hand, mixer, playback, selection).
+channel strip, instruments), presets, rendering and analysis, transport (locators, undo, Cubase commands),
+recording, project saves and events from Cubase (edits by hand, mixer, playback, selection).
 
 The diagnostics report contains versions, the feature states, which internals were found and how, and how often
 each tool was called and failed. It contains no project or track names, file paths, musical content, tool arguments
@@ -76,7 +76,7 @@ Machine.
 
 | Platform | Cubase 15 | Cubase 16 |
 |---|---|---|
-| Windows x64 | Pro 15.0.40.324, read-only MCP status via the insert verified with the probe | Pro 16.0.10.208, project editing, mixer, automation, StudioEQ and WAV rendering tested live. Partial coverage |
+| Windows x64 | Pro 15.0.40.324, read-only status through a diagnostic insert. The setup wizard skips 15 | Pro 16.0.10.208, project plug-in with the shared MCP tool set. See [live coverage and limits](windows.md#cubase-pro-16010208-on-windows-11-x64) |
 | macOS arm64 | Experimental opt-in insert, live verification pending | Existing project plug-in and full MCP tool set, see the verified builds below |
 
 In Cubase 16, activate **Cubase MCP** in the right zone. No insert is required.

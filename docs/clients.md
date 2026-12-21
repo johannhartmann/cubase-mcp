@@ -3,13 +3,15 @@
 How to connect an AI assistant to Cubase MCP, check that it works, keep it up to date and remove it again. One
 section per assistant; you need only yours.
 
-**First:** Cubase MCP itself must be installed and switched on in Cubase ([Quick start](../README.md#quick-start),
-steps 1 to 3), and Cubase must be running with a project open.
+First install the extension on [Windows x64](../README.md#windows-x64) or [macOS](../README.md#macos).
+Enable **Cubase MCP** in the right zone of Cubase 16 and open a project.
+If Windows setup registered `cubase-mcp-16` for your client, [check the existing connection](#check-that-it-works)
+before adding a plugin or another server entry.
 
 | Your assistant | What to do | Server | Skills |
 |---|---|---|---|
 | [Claude Code](#claude-code) | plugin | yes | yes |
-| [Claude Desktop](#claude-desktop) | open `cubase-mcp.mcpb` | yes | from the plugin |
+| [Claude Desktop](#claude-desktop) | macOS bundle or Windows stdio bridge | yes | from the plugin |
 | [Codex and the ChatGPT desktop app](#codex-and-the-chatgpt-desktop-app) | plugin | yes | yes |
 | [Gemini for Mac](#gemini-for-mac) | plugin, used through its **Antigravity** button | yes | yes |
 | [Antigravity](#antigravity) | plugin | yes | yes |
@@ -22,8 +24,8 @@ The 25 [skills](skills.md) teach it how to use them well: how to judge a mix by 
 versions. The tools work without the skills. The
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings both.
 
-An assistant in a browser or on a phone reaches only servers on the internet. Cubase MCP listens on your own Mac
-only, so that nobody else can reach your project.
+The server listens on the loopback interface of the computer running Cubase.
+Local applications have full access by default. See [access modes](../README.md#security) to restrict them.
 
 ## Check that it works
 
@@ -35,6 +37,10 @@ It should name your project. Some assistants ask before they use a tool for the 
 work, see [When it does not work](#when-it-does-not-work).
 
 ## Claude Code
+
+If plugin validation rejects `displayName`, check `claude --version`. On Windows, Claude Code 2.1.63
+rejected that manifest field and 2.1.353 passed strict validation. You can also use the
+[direct MCP connection](#without-the-plugin).
 
 In a terminal:
 
@@ -53,6 +59,9 @@ the fitting skill loads by itself, or name one: `/cubase-mcp:cubase-mix-by-ear`.
 - **Remove:** `claude plugin uninstall cubase-mcp@cubase-mcp`, then `claude plugin marketplace remove cubase-mcp`
 
 ## Claude Desktop
+
+On Windows, use the [installed stdio bridge](#other-clients) for the server.
+The release's `.mcpb` bundles the macOS binary. On macOS, follow these steps.
 
 1. **Server:** open `cubase-mcp.mcpb` from the [release](https://github.com/johannhartmann/cubase-mcp/releases) and
    confirm the installation. The menu bar companion has a button for it: Connect > **Install in Claude Desktop…**
@@ -141,7 +150,16 @@ like this; the names of the keys differ (`url`, `serverUrl`, `httpUrl`), see you
 ```
 
 **A client that only starts programs** (stdio) uses the bridge, which forwards everything to the same address. Write
-the full path, `~` does not work in JSON. After the `.pkg`:
+the full path. On Windows, copy the `cubase-mcp-16` entry from the `mcpServers` section of
+`%LOCALAPPDATA%\cubase-mcp\runtime\hosts.json` into your client's configuration.
+The following PowerShell command displays the installed command and arguments.
+
+```powershell
+$config = Get-Content "$env:LOCALAPPDATA\cubase-mcp\runtime\hosts.json" -Raw | ConvertFrom-Json
+$config.mcpServers.'cubase-mcp-16' | ConvertTo-Json
+```
+
+On macOS after installing the `.pkg`, use this entry.
 
 ```json
 {

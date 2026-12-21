@@ -7,11 +7,15 @@ arranging, mixing, melodies and lyrics, and sound choice.
 
 ## Install
 
-**1. Cubase MCP itself.** It runs inside Cubase, on a Mac with Apple silicon and macOS 15 or later. Follow steps 1 to 3 of
-its [Quick start](https://github.com/johannhartmann/cubase-mcp#quick-start). Without it, this plugin has skills but no
-tools.
+**1. Install the Cubase extension.** Follow the [Windows x64](https://github.com/johannhartmann/cubase-mcp#windows-x64)
+or [macOS 15+ on Apple silicon](https://github.com/johannhartmann/cubase-mcp#macos) instructions.
+Open a project in Cubase 16 and enable **Cubase MCP** in the right zone under Project Plug-ins.
+The extension supplies the tools. This assistant plugin supplies the connection and skills.
 
-**2. This plugin**, with the command for your assistant, in a terminal:
+**2. Connect your assistant.** Use one connection per client. If you plan to use this plugin,
+skip that client's registration in Windows setup. If setup already registered `cubase-mcp-16`,
+you can use that connection directly. To install this plugin instead, remove the duplicate server entry
+and run the commands for your assistant.
 
 | Assistant | Command |
 |---|---|
@@ -27,8 +31,9 @@ Cubase, and what sections does it contain? Leave it unchanged."*
 Claude Desktop, other clients, updating, removing, and what to do when it does not work:
 **[Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md)**.
 
-Good to know: the connection goes to `http://127.0.0.1:7720/mcp` on your own Mac. If you added that server by hand
-before, remove that entry, or every tool appears twice. Save your project before you let an assistant change it.
+The plugin connects to `http://127.0.0.1:7720/mcp` on the computer running Cubase.
+Ask for `cubase_status` to check the connection and `diagnostics` for features available on your build.
+Save your project before you let an assistant change it.
 
 ## The skills
 

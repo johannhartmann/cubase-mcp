@@ -1,4 +1,21 @@
-# Reverse-engineering scripts
+# Cubase interface research
+
+The scripts below target **macOS arm64**. Their addresses and instruction patterns are specific to
+that platform. For Windows x64, see the [host adapter](../../source/windows_host.cpp),
+[Windows build and live checks](../windows.md) and [adapter coverage test](../../tests/windows/adapter_test.py).
+The coverage test matches interfaces across platforms. Live tests check their behavior in Cubase.
+
+## Research notes
+
+- [Project saves and copies](save-project.md)
+- [Take previews and track versions](track-versions.md)
+- [Automation lanes for sends and plug-ins](automation-lanes-sends-plugins.md)
+- [Chord tracks, Expression Maps and the arranger](native-chords-articulations-arranger.md)
+
+These notes describe particular builds and experiments. For current support, see the
+[compatibility matrix](../compatibility.md#cubase-15-and-16).
+
+## macOS scripts
 
 Helpers used to work out the interfaces in [../internals.md](../internals.md). They need
 [radare2](https://github.com/radareorg/radare2) (`r2`, with r2ghidra for `pdg`) and Python 3, and work on the

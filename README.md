@@ -6,32 +6,42 @@ a range to listen to it, and take back what got worse. It is built for an iterat
 
 > edit a section → render it and listen → change it → take back what got worse
 
-Changes appear in Cubase's editors immediately. Every result of a change says how to take it back (`recovery`).
+Changes appear in Cubase's editors immediately. Check each result's `recovery` field before taking
+another step. Some operations, such as saving over the active project file, cannot be undone.
 
 ## Cubase 15 and 16
 
-In Cubase 16, activate **Cubase MCP** as a project plug-in in the right zone.
-This works without an insert on Windows x64 with Cubase Pro 16.0.10.208.
-Cubase 15 support is experimental.
-The [compatibility matrix](docs/compatibility.md#cubase-15-and-16) separates live results from
-development targets. The [Windows x64 setup and live tests](docs/windows.md) cover the shared HTTP
-and stdio server, MIDI editing and file exchange, track duplication, project saves,
-mixer, automation, plug-in parameters and WAV rendering.
-Windows support is partial.
+On **Cubase 16**, enable **Cubase MCP** in the right zone under Project Plug-ins. No mixer insert is
+required. Windows and macOS share the MCP tools, HTTP server and stdio bridge. Each platform has its own
+adapter for Cubase's internal interfaces.
+
+| Platform | Tested host | Installation |
+|---|---|---|
+| Windows 11 x64 | Cubase Pro 16.0.10.208 | [Per-user setup or ZIP](#windows-x64) |
+| macOS 15 or later, Apple silicon | Cubase Pro 16.0.5.174 running natively | [Installer package or per-user script](#macos) |
+
+**Cubase 15** is experimental. The Windows wizard skips it. The diagnostic probe on Windows
+could read host status but did not establish project editing. See the [compatibility matrix](docs/compatibility.md#cubase-15-and-16)
+for the separate macOS experiment and edition limits.
+
+See the [Windows live results](docs/windows.md#cubase-pro-16010208-on-windows-11-x64) for the signed
+build, including a playback-stop attribution issue observed during recording with a count-in.
 
 ## Quick start
 
 ### Windows x64
 
-Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe** from a
-[release](https://github.com/johannhartmann/cubase-mcp/releases) with Windows assets.
-The installer detects Cubase 16 and installs for the current user. Select Codex CLI
-or Claude Code if you want to register the local server. Local applications can
-edit projects by default. Choose read-only access during setup to restrict this.
-
-Open a project in Cubase 16. In the right zone, use the puzzle icon to add
-**Cubase MCP** as a project plug-in. See [Windows setup](docs/windows.md) for
-manual client configuration and the ZIP alternative.
+1. Download **CubaseMCP-windows-x64-Setup.exe** from [Releases](https://github.com/johannhartmann/cubase-mcp/releases).
+   Check its [signature and checksum](#windows-installation-and-updates) before running it.
+   The published **v0.9.2** Windows installer predates signing. A later signed test build has the same version.
+2. Quit Cubase and run setup. It detects Cubase 16 and installs for your account without administrator
+   rights. Select Codex CLI or Claude Code to register the bridge if the client is on your PATH.
+   Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
+3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **Cubase MCP**
+   if it is not already active. Setup leaves this Cubase preference to you.
+4. Restart your assistant and ask it to call `cubase_status`. Check for `connected: true`, `cubase.entry: "project"`
+   and `project.open: true`. Then ask for `diagnostics` to check feature availability on your build.
+   [Windows setup](docs/windows.md#connect-a-windows-client) covers custom install locations and manual client configuration.
 
 ### macOS
 
@@ -42,7 +52,7 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
 
 1. **Install.** Quit Cubase, download `CubaseMCP-macos-arm64.pkg` from the
    [latest release](https://github.com/johannhartmann/cubase-mcp/releases/latest) and double-click it. The
-   installer is signed and notarized by Apple; it asks for an administrator and installs for all users (details,
+   installer is signed with a Developer ID and notarized by Apple. It asks for an administrator and installs for all users (details,
    update, uninstall: [Install, update, uninstall](#install-update-uninstall)).
    *Without admin rights* or from a terminal, the per-user installer does the same for your user only:
    `curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash`
@@ -69,27 +79,27 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
 flowchart LR
     A["MCP client<br/>(assistant)"] -- "Streamable HTTP<br/>127.0.0.1:7720/mcp" --> E
     A2["stdio client"] -- stdio --> B["cubase-mcp-stdio<br/>(bridge)"] -- HTTP --> E
-    C["Cubase MCP.app<br/>(optional companion)"] -- HTTP --> E
+    C["Cubase MCP.app<br/>(optional, macOS)"] -- HTTP --> E
     subgraph Cubase["Cubase 16 process"]
         E["CubaseMCP.vst3<br/>(extension, MCP server)"] --> P["open project:<br/>tracks, notes, mixer, renders"]
     end
 ```
 
 cubase-mcp is a VST3 plug-in that Cubase loads as an extension. It drives Cubase's own internal project and edit
-interfaces, worked out by reverse engineering ([docs/internals.md](docs/internals.md)). It does not script the UI,
-needs no MIDI Remote scripts and opens no dialogs.
+interfaces, worked out by reverse engineering ([docs/internals.md](docs/internals.md)). No MIDI Remote script is
+needed. Cubase can still display dialogs, for example when removing an effect with edited settings.
 
-> **Status:** Tested with Cubase Pro 16.0.5 on macOS (Apple silicon). The internal interfaces are undocumented and
-> may change with any Cubase update. Save your project before you let an agent loose on it. The internals are not
-> pinned to that build: cubase-mcp recognizes the code it needs at run time and follows methods that moved; only
-> what cannot be found unambiguously is refused. `cubase_status` shows how each was found
-> ([docs/robustness.md](docs/robustness.md)); `diagnostics` shows per feature whether it is verified on the running
-> build ([docs/compatibility.md](docs/compatibility.md)).
+> **Before editing**, save your project. Cubase updates can change undocumented interfaces.
+> The [Windows adapter](docs/windows.md#cubase-pro-16010208-on-windows-11-x64) checks the executable build
+> before using its x64 method table. The [macOS adapter](docs/robustness.md) also recognizes code patterns
+> at runtime. Check `diagnostics` after an update. A tool can appear in the catalog even if a required
+> interface is unavailable. The [compatibility table](docs/compatibility.md) explains the status for each feature.
 
 ## Connect a client
 
-**[docs/clients.md](docs/clients.md)** has the steps for each assistant, with check, update, removal and what to do
-when it does not work. In short:
+Choose one connection per assistant to avoid duplicate tools. If Windows setup registered
+`cubase-mcp-16`, try that entry first. For manual setup, see [Windows clients](docs/windows.md#connect-a-windows-client)
+or the [client guide](docs/clients.md).
 
 | Assistant | Command or step |
 |---|---|
@@ -98,12 +108,12 @@ when it does not work. In short:
 | Gemini for Mac (its Antigravity button) | `/Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
-| Claude Desktop | open `cubase-mcp.mcpb` from the release ([skills](docs/clients.md#claude-desktop)) |
-| Any other MCP client | add `http://127.0.0.1:7720/mcp` (Streamable HTTP, no login), or the [stdio bridge](docs/clients.md#other-clients) |
-| In a browser or on a phone | not possible: the server listens on your own Mac only |
+| Claude Desktop on macOS | open `cubase-mcp.mcpb` from the release ([skills](docs/clients.md#claude-desktop)) |
+| Other local MCP clients | add `http://127.0.0.1:7720/mcp` (Streamable HTTP) or configure the stdio bridge for [Windows](docs/windows.md#connect-a-windows-client) or [macOS](docs/clients.md#other-clients) |
+| Browser or phone | the server accepts local clients on the computer running Cubase and rejects web origins |
 
 The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the connection and the 25
-[Agent Skills](#agent-skills). Cubase must be running with the extension active. The optional companion app
+[Agent Skills](#agent-skills). Cubase must be running with the extension active. The optional macOS companion app
 (**Cubase MCP** > Connect) shows the same commands to copy and tests the connection.
 
 ### Agent Skills
@@ -112,13 +122,17 @@ The 25 skills are workflows in the [Agent Skills](https://agentskills.io) format
 revert. You need not call them; ask for what you want, and the assistant loads the skill that fits. What each is for:
 [docs/skills.md](docs/skills.md).
 
-They come with the plugin. Other ways, for clients without it: `install.sh --skills` links them into the folders
+They come with the plugin. On macOS, `install.sh --skills` can also link them into the folders
 clients read ([Without the plugin](docs/clients.md#without-the-plugin)), and the server itself offers them to clients
 with MCP's [Skills extension](https://modelcontextprotocol.io/seps/2640-skills-extension). Use one way only.
 
 ## First things to try
 
-In a new empty project, the companion's Listen > **Demo song…** builds a 16-bar song in A minor with stock
+On either platform, open a new empty project and ask *"Create a MIDI track called Sketch, write four quarter
+notes starting at bar 1, then read the notes back."* Check the part in Cubase and ask *"Undo those changes."*
+To hear MIDI, route the track to an instrument.
+
+On macOS, the companion's Listen > **Demo song…** builds a 16-bar song in A minor with stock
 instruments ([docs/companion.md](docs/companion.md#the-demo-song)). Then:
 
 - *"Lower Demo Keys velocities by 25 in the chorus only."* Choose the Chorus range, Render A before and Render B
@@ -140,6 +154,8 @@ then show me what you changed"* (a change set), *"Take that back"* (`revert_chan
 | Notes, controllers, parts, tracks, arrangement, tempo, time signature, markers, automation | Cubase undo steps; the result counts them (`undo_steps`; `write_notes` that creates a part takes 2) |
 | Volume, pan, mute, solo, routing, sends, channel EQ, strip modules, plug-in parameters, bypass, locators | Not in Cubase's undo history: the result holds the exact call that puts the old values back |
 | Replacing or removing a plug-in, a strip module or an instrument | Its settings are lost for good: refused unless the call says `discard: true` |
+| Recording a take | Undo removes the events. Audio files can remain in the project's Audio folder |
+| Saving a project | Undo does not restore an overwritten file. Use `copy: true` on a saved project to keep a separate copy before editing |
 | `run_command` | Depends on the Cubase command: reported as unknown |
 
 Changes are grouped into **change sets**: `begin_changes` / `end_changes` give a request like "make the chorus
@@ -161,6 +177,9 @@ edit or selection. Clients that support the MCP Events extension (SEP-3415) can 
 limits: [docs/events.md](docs/events.md).
 
 ## What it can do
+
+The standard catalog in 0.9.2 contains 98 tools. Call `tools/list` for the installed version.
+The [tool reference](docs/tools.md) also lists five development tools that are disabled by default.
 
 | Tool | What it does |
 |---|---|
@@ -197,7 +216,7 @@ limits: [docs/events.md](docs/events.md).
 | `set_tempo`, `set_time_signature` | Tempo of the song or a section (also ramps); time signature changes |
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
-| `save_project` | Save the open project, or write a copy of it next to it before bigger changes; never replaces another file |
+| `save_project` | Check the destination with `dry_run: true`. Supply a name on first save. Later saves update the active file. A copy keeps the original open |
 | `import_midi` | A MIDI file (.mid) onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
 | `export_midi` | Notes and controllers of the project or a passage as a MIDI file (.mid) with tempo and time signatures, for other programs or notation |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem, or an arranger chain) to a file to listen to |
@@ -255,7 +274,40 @@ as a resource `skill://<skill>/<path>` for `resources/list` and `resources/read`
 
 Quit Cubase before installing, updating or uninstalling: nothing is replaced while it runs.
 
-### The installer package (recommended)
+### Windows installation and updates
+
+The [Windows release workflow](docs/windows.md#github-builds) uses Microsoft Artifact Signing for the installer,
+uninstaller, VST3 binary and stdio bridge. Regular branch and pull request builds are unsigned.
+The [v0.9.2 release](https://github.com/johannhartmann/cubase-mcp/releases/tag/v0.9.2) predates this workflow.
+The [signed rehearsal](https://github.com/johannhartmann/cubase-mcp/actions/runs/50816129448)
+did not replace the published downloads.
+
+In PowerShell, from the download directory, check the exact file you received.
+
+```powershell
+$file = '.\CubaseMCP-windows-x64-Setup.exe'
+Get-FileHash $file -Algorithm SHA256
+$signature = Get-AuthenticodeSignature $file
+$signature.Status
+$signature.SignerCertificate.Subject
+$signature.TimeStamperCertificate.Subject
+```
+
+Compare the hash with the matching entry in the release's `SHA256SUMS`. For a signed build, expect
+`Valid`, the publisher **Mayflower GmbH** and a timestamp certificate.
+
+Run setup again to update. Existing access settings are preserved. For manual connections,
+`%LOCALAPPDATA%\cubase-mcp\runtime\hosts.json` contains the bridge command and arguments.
+Remove setup installations under **Settings → Apps → Installed apps → Cubase MCP**.
+For the PowerShell installer in `CubaseMCP-windows-x64.zip`, use `.\install.ps1 -ProjectOnly`
+to install and `.\install.ps1 -Uninstall` to remove it. See [updates and uninstallation](docs/windows.md#updates-and-uninstallation)
+for the files and client entries that remain.
+
+WAV rendering works without FFmpeg. For compressed previews and delivery checks, see
+[FFmpeg on Windows](docs/windows.md#windows-audio-previews). The plug-in checks specific locations
+or the absolute path in `CUBASE_MCP_FFMPEG`. Adding FFmpeg to the shell's PATH alone is insufficient.
+
+### macOS installer package
 
 `CubaseMCP-macos-arm64.pkg` from the [releases](https://github.com/johannhartmann/cubase-mcp/releases), signed
 with a Developer ID and notarized: double-click it, macOS asks for an administrator. It installs for all users:
@@ -293,7 +345,7 @@ sudo pkgutil --forget io.github.johannhartmann.cubase-mcp
 sudo pkgutil --forget io.github.johannhartmann.cubase-mcp.companion   # only if the companion was installed
 ```
 
-### Per user, without admin rights (`install.sh`)
+### macOS per-user installation (`install.sh`)
 
 ```bash
 curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash
@@ -322,8 +374,23 @@ macOS quarantines the plug-in and Cubase will not load it; install it with `inst
 
 ## Build from source
 
-For Windows x64, see [Windows development](docs/windows.md) for the VST3, HTTP and stdio server,
-portable tests and optional diagnostic plug-in. The following release instructions are for macOS.
+### Windows x64 build
+
+From an x64 Developer PowerShell for Visual Studio 2022 with MSVC, the Windows SDK and CMake 3.25+,
+run the following in the repository root.
+
+```powershell
+git submodule update --init --recursive
+cmake -S . -B build/vs -G "Visual Studio 17 2022" -A x64
+cmake --build build/vs --config Release --parallel 4
+ctest --test-dir build/vs -C Release --output-on-failure
+```
+
+See [Windows development](docs/windows.md#build-and-test) for Ninja, packaging, optional FFmpeg
+and the diagnostic plug-in. [Live tests](docs/windows.md#live-checks-with-cubase-16) use a new,
+empty project at 120 BPM. Recording a take and writing project files require separate opt-in runs.
+
+### macOS build
 
 Needs CMake 3.25 or newer, Ninja and the Xcode Command Line Tools.
 
@@ -357,32 +424,35 @@ The skills are in [.agents/skills/](.agents/skills/), where agents that work on 
 
 ## Troubleshooting
 
-- **Connection refused / the endpoint does not answer:** Cubase is not running, the extension is not switched on
-  in the right zone, or another process uses port 7720 (see the log). The companion's Overview has a read-only
+- **Connection refused / the endpoint does not answer:** open a project, check the extension in the right zone,
+  then check the log for a conflict on port 7720. The macOS companion's Overview has a read-only
   **Test connection** over HTTP and stdio.
-- **Cubase MCP is not listed among the Project Plug-ins:** check that `CubaseMCP.vst3` is in
+- **Cubase MCP is missing in the right zone on Windows:** check for the entire `CubaseMCP.vst3` bundle in
+  `%LOCALAPPDATA%\Programs\Common\VST3\`. Restart Cubase 16 after setup and open a project.
+- **Cubase MCP is missing on macOS:** check that `CubaseMCP.vst3` is in
   `~/Library/Audio/Plug-Ins/VST3/` (or `/Library/…` after the `.pkg`), that Cubase does not run under Rosetta, and
   that a hand-unpacked zip is not quarantined (install it with `install.sh --from`). Restart Cubase after installing.
 - **The assistant has no Cubase tools, has them twice, or misses one:** [docs/clients.md](docs/clients.md#when-it-does-not-work).
 - **`not connected` / host not available:** the extension is not active in Cubase.
-- **Calls hang or fail while Cubase shows a dialog:** a modal dialog in Cubase (an error message, a command that
-  opens a dialog) blocks its main thread, and every tool waits for it. Close the dialog. Commands run with
-  `run_command` that open a dialog block until you close it.
+- **A call stops responding:** look for a modal Cubase dialog, including behind plug-in windows.
+  Removing an edited effect can prompt for confirmation even if the tool received `discard: true`.
+  Check the track and effect names before deciding whether to discard the settings.
 - **The first render after loading an instrument is silent:** instruments such as Groove Agent load their samples in
   the background (drum kits about 15 s). The results say so; render again a little later.
 - **What works with my Cubase build?** Ask the assistant for `diagnostics`: every feature is verified, untested or
   unavailable on the running build, with the reason ([docs/compatibility.md](docs/compatibility.md)). Attach that
   report to issues; it contains no project names, paths or musical content.
-- **Log:** `~/Library/Logs/CubaseMCP.log` (requests, tool calls, errors; at 10 MB it moves to `CubaseMCP.log.1`).
+- **Log:** Windows writes to `%TEMP%\CubaseMCP.log` and macOS to `~/Library/Logs/CubaseMCP.log`.
+  Check for project data and paths before sharing logs.
 - **403 Forbidden:** the request came with a non-local `Host` or `Origin` header. The server only accepts local
   requests, so web pages cannot drive Cubase.
 
 ## Security
 
-The server listens on 127.0.0.1 only and rejects requests from web pages, also from web apps on this Mac
-(DNS-rebinding protection). It has no authentication: any local process can reach it. What a client may do is
-your decision, in `~/Library/Application Support/cubase-mcp/access.json` (no tool writes this file or its folder;
-changes apply to the next call without a restart; the companion's Access page edits it):
+The server listens on 127.0.0.1 and rejects non-local web origins. Any local process can reach it.
+By default, local clients have full editing access. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
+on Windows or `~/Library/Application Support/cubase-mcp/access.json` on macOS. Changes apply on the next
+call. The macOS companion also provides an Access page. Here is an example policy.
 
 ```json
 {

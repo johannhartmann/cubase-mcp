@@ -30,7 +30,7 @@ MAIN = "https://github.com/johannhartmann/cubase-mcp"
 REPO = "https://github.com/johannhartmann/cubase-mcp-plugin"
 SCHEMA = "https://agent-plugins.org/schemas/1.0.0/"
 DESCRIPTION = ("Work in the open Cubase 16 project: edit MIDI, tracks and the mix, render and listen, and take back what "
-               "got worse. Needs the Cubase MCP extension in Cubase (macOS).")
+               "got worse. Requires the Cubase MCP extension on Windows x64 or macOS with Apple silicon.")
 
 
 def version():

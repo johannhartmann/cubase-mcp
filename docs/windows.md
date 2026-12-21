@@ -1,4 +1,4 @@
-# Windows x64 development
+# Cubase MCP on Windows x64
 
 Cubase 16 on Windows x64 runs the shared MCP server, tool registry, project API, event
 watcher and audio analysis in the project plug-in. The Windows adapter supplies the UI
@@ -7,7 +7,8 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
 
 ## Connect a Windows client
 
-1. Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe** from the release.
+1. [Check the downloaded installer](../README.md#windows-installation-and-updates).
+   The Windows EXE published in v0.9.2 is unsigned. Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
    Setup installs for your account without administrator privileges. If detection
    misses a custom installation, choose the directory containing `Cubase 16.exe`.
    Check **Codex CLI** or **Claude Code** to register the bridge with those clients.
@@ -24,7 +25,8 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
    `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` with arguments
    `["--cubase", "16"]`. For a development build use `build/win/bin/cubase-mcp-stdio.exe`
    or `build/vs/bin/Release/cubase-mcp-stdio.exe`. The bridge forwards requests to the same
-   local HTTP server. A client may start before Cubase.
+   local HTTP server. A client may start before Cubase. See the [client guide](clients.md#other-clients)
+   for the generated `hosts.json` entry. Avoid registering both the bridge and HTTP endpoint in the same client.
 4. Call `cubase_status` and `diagnostics` to check the project, host version and feature groups.
    `partial` means one or more internal dependencies are unavailable. The report lists them
    in `missing`. The tool catalog contains the shared schemas even when some operations are unavailable.
@@ -35,7 +37,8 @@ access by default. Local applications can call it. To limit access before starti
 `%LOCALAPPDATA%\cubase-mcp\access.json`. Render files go to
 `%LOCALAPPDATA%\cubase-mcp\cache\renders`. The installer check and `--status --cubase 16`
 use a separate read-only window message that only returns interface flags and project counts.
-Cubase 15 only has the experimental status route.
+Cubase 15 only has the experimental status route. To see the most recent plug-in activity,
+run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnostic probe writes a separate log.
 
 ### Updates and uninstallation
 
@@ -60,7 +63,7 @@ ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
 the Windows digests and publishes both files with macOS and combined `SHA256SUMS`.
 Live Cubase tests require a licensed host and run separately.
 
-Tagged releases use Microsoft Artifact Signing. The protected `windows-release`
+Version tags built with the current workflow use Microsoft Artifact Signing. The protected `windows-release`
 environment permits release tags (`v*`) only. Its variables are
 `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`,
 `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_CERT_PROFILE`
@@ -160,7 +163,7 @@ The protocol suite also sends invalid requests to exercise error handling.
 ```powershell
 python tests/windows/live_project.py
 python tests/protocol_test.py http://127.0.0.1:7720/mcp
-python tests/stdio_test.py build/win/bin/cubase-mcp-stdio.exe 7720
+python tests/stdio_test.py "$env:LOCALAPPDATA\cubase-mcp\runtime\cubase-mcp-stdio.exe" 7720
 python tests/windows/live_delivery.py
 ```
 
@@ -176,7 +179,9 @@ regression suite, open a **new, empty, unsaved** project at 120 bpm, close all o
 projects and leave the test project active. Use full access for the duration of the test.
 The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
 discard prompts only for the test plug-ins. Factory instrument tests require the
-corresponding instruments and MediaBay content, including Retrologue and HALion Sonic.
+corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
+The optional `sing_melody` group warns and returns if Synthesizer V Studio Pro is absent.
+The default run excludes `record_take` and `save_project`. Run those separately as described below.
 
 ```powershell
 $env:PYTHONUTF8='1'
@@ -288,6 +293,23 @@ python tests/windows/live_project.py --exercise --report build/live-project.json
   rule out support in a project instance.
 
 ## Cubase Pro 16.0.10.208 on Windows 11 x64
+
+The [signed 0.9.2 rehearsal](https://github.com/johannhartmann/cubase-mcp/actions/runs/50816129448)
+at commit `104ceb9` was installed over an existing per-user installation. Windows validated
+the Mayflower GmbH signatures and timestamps on setup, the uninstaller, the bridge and the VST3 binary.
+The installed binaries matched the workflow artifact. The published v0.9.2 EXE is an earlier build.
+
+The main live run passed 652 checks in 64 groups with the stock Steinberg instruments.
+Synthesizer V was excluded. All 198 internal dependencies used by the run resolved.
+Cubase asked for confirmation when removing some edited effects. The installed bridge passed
+18 checks, HTTP passed 205, audio analysis passed 109 and Windows paths and codecs passed three.
+
+The two opt-in groups passed separately, with 14 checks for recording and 26 for saving.
+In an earlier combined run, both groups passed their functional checks but the final event check
+reported one stop after a count-in as a user action. The transport call succeeded in the same second.
+The separate recording run attributed both stops to the client. The cause remains open.
+These results do not update the [verification table](compatibility.md#what-the-extension-reports)
+embedded in the installed binary, which can still report `untested`.
 
 The running `Cubase 16.exe` loaded `projectplugin.dll` and the regular `CubaseMCP.vst3`
 after manual activation in the right zone. With one empty project open, `cubase_status`
