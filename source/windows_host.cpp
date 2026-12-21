@@ -66,9 +66,15 @@ static const std::map<std::string, uint32_t> functions {
 	{"MTrackList::insertCommand", 0x277be20},
 	{"MProject::folder", 0x275e3f0},
 	{"PArrangement::isModified", 0x1cfa740},
+	// saveDocument tail-calls this writer. Its version check uses the three
+	// PAppVersion helpers below. Never bypass saveDocument to call it directly.
+	{"PSequencerApplication::writeProject", 0x1d580d0},
 	{"PAppVersion::programName", 0x3639910},
 	{"PAppVersion::programVersion", 0x3639a90},
 	{"PAppVersion::isSame", 0x1cfa180},
+	// Factory registered by the transport at 0x2b6bccc. It returns an owned
+	// controller, initialized with the same settings as Metronome Setup.
+	{"TMetronomeController::create", 0x2b69920},
 	{"MAudioEvent::setVolume", 0x16722d0},
 	{"MAudioEvent::pitchFactor", 0x166e2c0},
 	{"MAudioEvent::stretchFactor", 0x166e720},
@@ -177,7 +183,13 @@ static void* address (const char* id, const std::map<std::string, uint32_t>& tab
 	return p;
 }
 void* function (const char* id) { return address (id, functions, true); }
-void* dataRef (const char* id) { return address (id, resources, false); }
+void* dataRef (const char* id)
+{
+	// On arm64 this reference is resolved through the registration site.
+	// The x64 profile stores the executable factory itself.
+	if (std::string_view (id) == "TMetronomeController::create") return function (id);
+	return address (id, resources, false);
+}
 size_t field (const char* id)
 {
 	auto it = fields.find (id);
@@ -246,6 +258,9 @@ static int nodeSlot (const void* obj, std::string_view id)
 // the implementations checked on this build, including the track subclasses.
 struct CheckedSlot { int slot; std::vector<uint32_t> targets; };
 static const std::map<std::string, CheckedSlot> checkedSlots {
+	// MIDI input menus use a Binding::ValueProxy. Slot 72 returns the
+	// underlying value at +0x48 used by its forwarding methods.
+	{"Binding::ValueProxy::target", {72, {0x15f6210}}},
 	{"GApplication::activeDocument", {56, {0x1d3a8d0}}},
 	{"GApplication::saveDocument", {57, {0x1d58000}}},
 	{"PArrangement::setPath", {27, {0x1cff510}}},
@@ -275,6 +290,17 @@ int slotOf (const void* obj, const Method& m)
 			if (actual == (char*)GetModuleHandleW (nullptr) + rva) slot = method.slot;
 	}
 	if (slot < 0 || !entry (obj, slot)) missing (m.id);
+	if (std::string_view (m.id) == "GApplication::saveDocument")
+	{
+		// Check the writer referenced by the project's E9 branch before
+		// changing a document path or entering automatic backup mode.
+		auto jump = static_cast<const char*> (entry (obj, slot)) + 0xaf;
+		unsigned char opcode;
+		int32_t delta;
+		if (!read (jump, &opcode, 1) || opcode != 0xe9 || !read (jump + 1, &delta, sizeof delta) ||
+		    jump + 5 + delta != function ("PSequencerApplication::writeProject"))
+			missing ("PSequencerApplication::writeProject");
+	}
 	std::lock_guard<std::mutex> lock (mutex);
 	resolved[m.id] = "windows_profile";
 	return slot;

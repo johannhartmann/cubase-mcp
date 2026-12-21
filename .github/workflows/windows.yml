@@ -29,6 +29,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check Windows adapters against the shared Cubase ABI
+        run: python tests/windows/adapter_test.py
       - name: Configure Windows x64
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build plug-in, bridge and tests

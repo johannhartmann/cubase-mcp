@@ -151,6 +151,13 @@ python tests/stdio_test.py build/win/bin/cubase-mcp-stdio.exe 7720
 python tests/windows/live_delivery.py
 ```
 
+The Windows workflow also runs `python tests/windows/adapter_test.py` without
+Cubase. It compares the shared method declarations and the generated macOS ABI
+catalog with the Windows dispatch tables. Three macOS lookup anchors locate
+track version and preset helpers. Windows maps their targets directly. This
+check catches an absent mapping even when a test never selects the relevant
+track type. It cannot verify native calling conventions or object layouts.
+
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
 regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
 projects and leave the test project active. Use full access for the duration of the test.
@@ -161,6 +168,23 @@ corresponding instruments and MediaBay content, including Retrologue and HALion 
 ```powershell
 $env:PYTHONUTF8='1'
 python -u tests/live_test.py http://127.0.0.1:7720/mcp
+```
+
+### Recording
+
+`get_recording_setup` reads track arming, monitoring, inputs and click settings.
+`set_recording_setup` can change them without starting a recording. The same
+project code handles both platforms. On Windows the metronome factory creates
+a controller for the call, and a checked proxy getter resolves MIDI input menus.
+
+Run these checks in an empty scratch project. The first changes monitoring and
+input routing temporarily. The second explicitly records two short takes from
+the first available input and checks their lengths and track assignments. Undo
+removes the events but the WAV files can remain in the scratch project's Audio folder.
+
+```powershell
+python -u tests/live_test.py '--only=recording_setup'
+python -u tests/live_test.py '--only=record_take'
 ```
 
 ### MIDI files and project saves
@@ -258,7 +282,7 @@ reported `connected=true`, `cubase.entry="project"`, `project.count=1` and `proj
 All four interface checks succeeded, including `IProjectPluginHost`, `IHostClasses`,
 `IProjectInformation` and `IProjectObject2`. Automatic selection and `--cubase 16` reached
 the same process. With only 16 running, `--cubase 15` reported a disconnected host.
-The shared HTTP and stdio transports exposed 96 tools. Live tests covered MIDI track and
+The shared HTTP and stdio transports exposed 98 tools. Live tests covered MIDI track and
 part creation, note edits, controllers, markers, undo, tempo, locators, transport position,
 timing and harmony analysis, WAV import, export, preview and analysis. Lowering a channel
 by 6 dB changed the rendered peak from -27.3 to -33.3 dBFS. Restoring it restored the peak.
@@ -268,6 +292,10 @@ The MIDI file tests checked round trips with notes and controllers, tempo change
 undo, copying and moving parts across tracks and duplicating audio, instrument and
 MIDI tracks. Save tests verified first save, saving changes in place and copying
 both clean and modified projects.
+Recording tests switched inputs, arming and monitoring on audio, MIDI and
+instrument tracks. Two live takes confirmed that only the armed audio track
+recorded and that a one-bar count-in at 120 bpm shortened the recorded material
+by about two seconds for the same transport time.
 
 This is partial coverage of a private interface. The Windows adapter checks the executable
 version, PE timestamp and image size before using the x64 method table. It has no arm64

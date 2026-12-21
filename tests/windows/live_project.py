@@ -77,7 +77,8 @@ def main():
         tools = {t["name"] for t in request("tools/list", {})["tools"]}
         require(tools == {t["name"] for t in request("tools/list", {}, http=True)["tools"]},
                 "HTTP and stdio catalogs differ")
-        require({"get_notes", "write_notes", "get_mixer", "export_mix"} <= tools, "Incomplete catalog")
+        require({"get_notes", "write_notes", "get_mixer", "export_mix", "save_project",
+                 "get_recording_setup", "set_recording_setup"} <= tools, "Incomplete catalog")
         status = call("cubase_status")
         require(status["connected"] and status["cubase"]["major"] == 16
                 and status["cubase"]["entry"] == "project" and status["project"]["open"]
@@ -86,8 +87,19 @@ def main():
         project_id = status["project"]["id"]
         report.update(version=status["cubase"]["version"], tool_count=len(tools))
         overview = call("project_overview")
-        for tool in ("get_selection", "get_markers", "get_mixer", "locators", "get_events", "diagnostics"):
+        for tool in ("get_selection", "get_markers", "get_mixer", "locators", "get_events"):
             call(tool)
+        # A working first save used to hide a missing writeProject mapping.
+        # Check the complete feature dependencies, including unused proxy slots.
+        features = {f["id"]: f for f in call("diagnostics")["features"]}
+        report["features"] = {name: feature["status"] for name, feature in features.items()}
+        require({"recording", "save"} <= features.keys(), "Missing recording or save diagnostics")
+        for name, feature in features.items():
+            require(not feature.get("missing") and feature["status"] not in ("partial", "unavailable"),
+                    f"{name}: {feature.get('reason')}")
+        click = call("get_recording_setup")["metronome"]
+        require({"on", "while_recording", "while_playing", "count_in", "count_in_bars"} <= click.keys(),
+                "Incomplete metronome settings")
         call("transport", action="position")
         if args.exercise:
             scratch()

@@ -1594,13 +1594,16 @@ def main():
         r = tool("revert_changes", {"change_set": cs, "confirm": True})
         lane2 = tool("get_automation", {"track": A, "param": "volume"})["points"]
         report(r.get("complete") and lane2 == lane0, "dips reverted: the lane as before", json.dumps(r["plan"])[:200])
-        # clean up: the delay send, the filter, the lane
+    step("gestures", gestures)
+
+    def reset_automation():
+        # The delay and filter belong to automation_targets. A partial run
+        # can skip gestures and still measure the dry signal in audio events.
         tool("set_send", {"track": A, "slot": 3, "destination": None})
         tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
         tool("write_automation", {"track": A, "param": "volume", "mode": "replace", "from": 1, "to": 10, "points": [{"pos": 1, "value": 0}]})
-        expect_lufs("after the gesture checks: back to -20 LUFS", -20)
-        del D
-    step("gestures", gestures)
+        expect_lufs("after automation: back to -20 LUFS", -20)
+    step("automation_targets, cleanup", reset_automation)
 
     # --- tune one control to a measured target (issue #60) ----------------------------------------
     def tune():

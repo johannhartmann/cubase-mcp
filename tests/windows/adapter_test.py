@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Check Windows coverage of the generated macOS ABI catalog without a DAW.
+
+This checks dispatch names, not machine code. Live tests verify targets, calling
+conventions and behavior against the supported Cubase build.
+"""
+import re
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parents[2] / "source"
+
+
+def table(source, name):
+    match = re.search(r"\b" + name + r"(?:\[\])? (?:= )?\{(.*?)^\};", source, re.M | re.S)
+    if not match:
+        raise ValueError(f"Cannot read ABI table {name}")
+    return match[1]
+
+
+def keys(source, *names):
+    return {key for name in names for key in re.findall(r'^\s*\{"([^"]+)",', table(source, name), re.M)}
+
+
+def check(catalog, shared, windows, project, tools):
+    methods = keys(catalog, "kMethodDefs")
+    patterns = keys(catalog, "kPatterns")
+    declared = set(re.findall(r'constexpr Abi::Method \w+ \{"([^"]+)"', shared))
+    if not methods or not patterns or methods != declared:
+        raise ValueError(f"Shared method declarations differ from the catalog: {sorted(methods ^ declared)}")
+
+    # Public interfaces retain their shared slots. Concrete objects require a
+    # mapped slot, a signature-checked getter or an explicit Windows conversion.
+    interfaces = {key for key in methods if key.startswith("I") and "::" in key}
+    slots = keys(windows, "checkedSlots", "secondary")
+    slots.update(re.findall(r'\{"([^"]+)",\s*\d+\}', table(windows, "bindingSlots")))
+    nodes = windows.split("static int nodeSlot (", 1)[1].split("\n}", 1)[0]
+    slots.update(re.findall(r'id == "([^"]+)"', nodes))
+    if "Abi::windowsVolume (" in project and "VSTVolumeValue::positionToGain" in slots:
+        slots.update({"VSTVolumeValue::dbToPosition", "VSTVolumeValue::positionToDb"})
+
+    tables = {lookup: set(re.findall(r'\{"([^"]+)",\s*0x[0-9a-fA-F]+\}', table(windows, name)))
+              for lookup, name in (("function", "functions"), ("field", "fields"), ("dataRef", "resources"))}
+    # A name alone is insufficient if the shared caller uses a different
+    # resolver. Windows redirects the metronome reference to executable code.
+    redirects = set(re.findall(r'id\) == "([^"]+)"\) return function \(id\);', windows))
+    tables["dataRef"].update(redirects & tables["function"])
+    # Two macOS operations have a different native implementation on Windows.
+    if "Abi::activeChainCommand (" in project and "MPlayOrderChangeActiveListCommand::create" in tables["function"]:
+        tables["function"].add("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand")
+    if '"IController::subController"' in project and '"chordtracksettings"' in project:
+        tables["field"].add("PTrackController::chordTrackSettings")
+    native = set().union(*tables.values())
+
+    # Only macOS needs these search anchors. Every child they resolve must
+    # have a Windows binding. A new direct dependency on an anchor must fail.
+    anchors = {"MSwitchToVariation::apply", "VstPresetDropTarget::applyEffect", "VstPresetDropTarget::applyInstrument"}
+    for anchor in anchors:
+        children = set(re.findall(r'\{"([^"]+)", "' + re.escape(anchor) + '"', catalog))
+        if not children or children - native or f'"{anchor}"' in project or f'"{anchor}"' in tools:
+            raise ValueError(f"Check Windows implementation of {anchor}: {sorted(children - native)}")
+
+    missing = (methods - interfaces - slots) | (patterns - native - anchors)
+    for lookup, names in tables.items():
+        callers = set(re.findall(r'Abi::' + lookup + r'\s*\(\s*"([^"]+)"', project + tools))
+        missing.update(callers - names)
+    if missing:
+        raise ValueError("Missing Windows adapters: " + ", ".join(sorted(missing)))
+    print(f"Windows ABI coverage: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
+          f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors.")
+
+
+if __name__ == "__main__":
+    check(*((SOURCE / name).read_text(encoding="utf-8") for name in (
+        "abi_fingerprints.inc", "cubase_abi.h", "windows_host.cpp", "project_api.cpp", "tools.cpp")))

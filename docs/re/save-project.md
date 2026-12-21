@@ -50,6 +50,11 @@ and brackets the same save call with bit 1 of the save flags. The version check
 in the writer at RVA `0x1d580d0` uses the document's version at offset `0x100`.
 The active document's project at `0x108` must match the track owner.
 
+The Windows adapter checks the relative jump at offset `0xaf` in the slot 57
+implementation against the mapped writer before changing the document. This
+also makes the writer visible in diagnostics. Saving still goes through Cubase's
+document method.
+
 The host allocates the reference-counted path. The file name and folder are
 UTF-16 strings. The shared save routine checks the reconstructed native path
 before changing the document and verifies the written container after saving.
