@@ -36,7 +36,16 @@ jobs:
           ctest --test-dir build-portable --output-on-failure
 
   windows:
-    uses: ./.github/workflows/windows.yml
+    # Keep PRs read-only. Calling the release workflow would require id-token
+    # permission even when its protected job is skipped.
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/windows-installer
 
   build-and-test:
     runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml

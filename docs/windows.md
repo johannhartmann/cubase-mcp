@@ -53,7 +53,7 @@ fails, the plug-in remains installed and the log lists the client error.
 
 ### GitHub builds
 
-The reusable [Windows workflow](../.github/workflows/windows.yml) runs for
+The shared [Windows build action](../.github/actions/windows-installer/action.yml) runs for
 pull requests and pushes to main. **Actions → Windows installer → Run workflow**
 also builds the `windows-x64` artifact without publishing. It contains the EXE,
 ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
