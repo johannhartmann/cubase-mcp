@@ -75,7 +75,13 @@ Remove both where you added them, in Claude Desktop's settings.
 
 ## Codex and the ChatGPT desktop app
 
-Both use the same configuration (`~/.codex`), so one installation serves both. In a terminal:
+Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac the installer package
+connects them, and the menu bar app does it later (Connect page, **Connect installed assistants**). By hand, in a
+terminal, first the server, then the plugin for the skills:
+
+```bash
+codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp
+```
 
 ```bash
 codex plugin marketplace add johannhartmann/cubase-mcp-plugin
@@ -90,8 +96,14 @@ codex plugin add cubase-mcp@cubase-mcp
 
 Restart the ChatGPT app. `codex mcp list` shows `cubase-mcp … enabled`; the skills are named `cubase-mcp:cubase-…`.
 
+**Why the server is its own entry:** Codex shows the tools of a plugin only up to 64 KB in all and hides the rest
+without a message. That leaves out most of Cubase MCP's tools (it saw 23, up to `edit_time`). Its own entry has no
+such limit and takes the place of the server of a plugin with the same name, so the plugin brings only
+the skills to Codex. An older plugin installed? Add the server entry: that is all. Check: ask the assistant how many
+`cubase-mcp` tools it has; `cubase_status` alone does not show it.
+
 - **Update:** `codex plugin marketplace upgrade cubase-mcp`, then `codex plugin add cubase-mcp@cubase-mcp`
-- **Remove:** `codex plugin remove cubase-mcp@cubase-mcp`, then `codex plugin marketplace remove cubase-mcp`
+- **Remove:** `codex mcp remove cubase-mcp`, `codex plugin remove cubase-mcp@cubase-mcp`, then `codex plugin marketplace remove cubase-mcp`
 
 ## Gemini for Mac
 

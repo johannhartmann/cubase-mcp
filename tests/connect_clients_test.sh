@@ -109,7 +109,8 @@ newhome 5
 mkdir -p "$H/.codex"
 printf '[plugins."cubase-mcp@cubase-mcp"]\nenabled = true\n' >"$H/.codex/config.toml"
 check "connect with the Codex plugin: runs" RUN connect
-check "... Codex is left as it is" bash -c "! grep -q '^codex mcp add' '$T/calls' && grep -q 'has the Cubase MCP plugin' '$T/out'"
+check "... Codex still gets the server (a plugin shows only 64 KB of tools)" bash -c "grep -q '^codex mcp add' '$T/calls' && grep -q 'its skills stay' '$T/out'"
+check "... and it is recorded" grep -qx codex "$(REC)"
 check "... no skill links in ~/.agents/skills next to the plugin's" test ! -e "$H/.agents/skills/cubase-mixing"
 check "... Claude Code still gets its links" test -L "$H/.claude/skills/cubase-mixing"
 

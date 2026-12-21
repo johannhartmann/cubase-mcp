@@ -11,8 +11,16 @@ release.
   Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop for the user who installs, and links
   the Agent Skills where no plugin brings them. Assistants that already have Cubase MCP are left alone; a command
   that waits (for a sign-in) is stopped after 30 seconds. `connect-clients` can be run again later.
+- Menu bar app, Connect page: **Connect installed assistants** does the installer's step again, without a
+  terminal, for assistants installed later.
 - macOS uninstaller: `sudo "/Library/Application Support/cubase-mcp/uninstall"` takes back exactly the connections
   the installer added, then removes the extension, the bridge, the menu bar app and the package receipts.
+
+### Fixed
+- Codex and the ChatGPT app saw only 23 of the tools (up to `edit_time`): Codex shows a plugin's tools only up to
+  64 KB in all. The plugin no longer brings the server to Codex (no `mcp.json`, it brings the skills); the server
+  is Codex's own entry, which the installer, the menu bar app and the README's command add, also next to an older
+  plugin, whose server it replaces.
 
 ## [1.0.0] - 2026-12-21
 

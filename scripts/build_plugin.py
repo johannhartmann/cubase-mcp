@@ -9,8 +9,11 @@ OUT_DIR must not exist or be empty. The package is what github.com/johannhartman
 (scripts/publish_plugin.sh) and what a release ships as cubase-mcp-plugin.zip. One folder serves all clients, because
 Gemini CLI and Antigravity expect the manifest at the root of the repository:
 
-    plugin.json, mcp.json                Agent Plugins 1.0.0 (agent-plugins.org): Codex, ChatGPT, Antigravity
-    mcp_config.json                      Antigravity: the server (agy 1.5.31 still ignores mcp.json, behind a switch)
+    plugin.json                          Agent Plugins 1.0.0 (agent-plugins.org): Codex, ChatGPT, Antigravity. No
+                                         mcp.json: Codex shows a plugin's tools only up to 64 KB in all (23 of ours),
+                                         so Codex gets the server as its own entry (the .pkg, the menu bar app's
+                                         Connect, or codex mcp add) and the plugin only the skills
+    mcp_config.json                      Antigravity: the server
     .claude-plugin/plugin.json, .mcp.json    Claude Code
     .claude-plugin/marketplace.json, .agents/plugins/marketplace.json    catalogs with this one plugin
     gemini-extension.json                Gemini CLI
@@ -60,8 +63,6 @@ def files(v):
                             "displayName": "Cubase MCP", "shortDescription": "Work in the open Cubase project",
                             "longDescription": DESCRIPTION, "developerName": author["name"],
                             "category": "Productivity", "capabilities": ["Read", "Write"], "websiteURL": MAIN}}}},
-        "mcp.json": {"$schema": SCHEMA + "mcp.schema.json",
-                     "mcpServers": {NAME: {"type": "streamable-http", "url": URL}}},
         "mcp_config.json": {"mcpServers": {NAME: {"serverUrl": URL}}},
         ".claude-plugin/plugin.json": {"displayName": "Cubase MCP", **common},
         ".mcp.json": {"mcpServers": {NAME: {"type": "http", "url": URL}}},

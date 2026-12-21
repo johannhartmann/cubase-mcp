@@ -20,7 +20,8 @@
 # Antigravity, Gemini CLI) and ~/.claude/skills (Claude Code). Claude Desktop takes skills only through its own
 # settings (the Cubase MCP plugin there).
 # An assistant that already has a server named cubase-mcp, or the Cubase MCP plugin, is left as it is: no second
-# entry, no tools twice. What was added is recorded in ~/Library/Application Support/cubase-mcp/installer-connections,
+# entry, no tools twice. Codex is the exception: it shows a plugin's tools only up to 64 KB (23 of ours), so it always
+# gets the server entry, which takes the place of the plugin's server of the same name (the plugin keeps the skills). What was added is recorded in ~/Library/Application Support/cubase-mcp/installer-connections,
 # so "disconnect" removes exactly that. Never fails: what it cannot do is said in its output (the install log).
 #
 # For tests/installer_test.sh: CUBASE_MCP_CONNECT_BRIDGE (the bridge), CUBASE_MCP_CONNECT_SKILLS (the skills folder),
@@ -34,6 +35,13 @@ NAME="cubase-mcp"
 SUPPORT="/Library/Application Support/cubase-mcp"
 BRIDGE="${CUBASE_MCP_CONNECT_BRIDGE:-$SUPPORT/bin/cubase-mcp-stdio}"
 SKILLS_SRC="${CUBASE_MCP_CONNECT_SKILLS:-/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills}"
+# installed for this user only (install.sh): the bridge and the extension are in the home folder
+if [ -z "${CUBASE_MCP_CONNECT_BRIDGE:-}" ] && [ ! -x "$BRIDGE" ] && [ -x "$HOME/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio" ]; then
+    BRIDGE="$HOME/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
+fi
+if [ -z "${CUBASE_MCP_CONNECT_SKILLS:-}" ] && [ ! -d "$SKILLS_SRC" ] && [ -d "$HOME/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills" ]; then
+    SKILLS_SRC="$HOME/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills"
+fi
 RECORD="$HOME/Library/Application Support/cubase-mcp/installer-connections"
 CLAUDE_DIR="$HOME/Library/Application Support/Claude"
 CLAUDE_CONFIG="$CLAUDE_DIR/claude_desktop_config.json"
@@ -211,9 +219,10 @@ for c in $CLIENTS; do
     l="$(label "$c")"
     case "$c" in codex|antigravity|gemini-cli) agents_skills=1 ;; claude-code) claude_skills=1 ;; esac
     if has_plugin "$c"; then
-        say "$l has the Cubase MCP plugin: left as it is"
         case "$c" in codex|antigravity|gemini-cli) agents_plugin=1 ;; claude-code) claude_plugin=1 ;; esac
-        continue
+        if [ "$c" != codex ]; then say "$l has the Cubase MCP plugin: left as it is"; continue; fi
+        # Codex shows a plugin's tools only up to 64 KB: the server entry replaces the plugin's server
+        has_entry codex || say "$l has the Cubase MCP plugin (its skills stay); adding the server so all tools are there"
     fi
     if has_entry "$c"; then say "$l already has a server named $NAME: left as it is"; continue; fi
     if add "$c" "$cli" && has_entry "$c"; then

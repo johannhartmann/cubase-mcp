@@ -102,15 +102,14 @@ def package(tmp):
     check("plugin: every manifest has this version and the same name",
           all(load(m)["version"] == version and load(m)["name"] == "cubase-mcp" for m in manifests))
     # Agent Plugins 1.0.0: closed objects
-    p, m = load("plugin.json"), load("mcp.json")
+    p = load("plugin.json")
     known = {"$schema", "name", "version", "description", "author", "homepage", "repository", "license", "keywords", "extensions"}
     check("plugin: plugin.json is an Agent Plugins 1.0.0 manifest",
           p["$schema"] == "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" and set(p) <= known
           and set(p["author"]) <= {"name", "email", "url"}, p)
     url = "http://127.0.0.1:7720/mcp"
-    check("plugin: mcp.json is an Agent Plugins 1.0.0 file", m == {
-        "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-        "mcpServers": {"cubase-mcp": {"type": "streamable-http", "url": url}}}, m)
+    # Codex shows a plugin's tools only up to 64 KB: it gets the server as its own entry, the plugin brings the skills
+    check("plugin: no mcp.json (Codex gets the server as its own entry)", not os.path.exists(os.path.join(out, "mcp.json")))
     check("plugin: the same server for Antigravity", load("mcp_config.json") == {"mcpServers": {"cubase-mcp": {"serverUrl": url}}})
     check("plugin: the same server for Claude Code and Gemini CLI",
           load(".mcp.json") == {"mcpServers": {"cubase-mcp": {"type": "http", "url": url}}}

@@ -38,5 +38,7 @@ sed "s/@VERSION@/$VERSION/g" "$ROOT/companion/Info.plist.in" > "$APP/Contents/In
 # its license texts (#45): no third-party code in the app; package_release.sh stages the same set
 mkdir -p "$APP/Contents/Resources/licenses"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/packaging/licenses/COMPONENTS.txt" "$APP/Contents/Resources/licenses/"
+# Connect page: "Connect installed assistants" runs the same script as the installer's choice
+install -m 755 "$ROOT/packaging/pkg-scripts/connect-clients" "$APP/Contents/Resources/connect-clients"
 codesign --force --sign - "$APP" >/dev/null 2>&1
 echo "$APP"

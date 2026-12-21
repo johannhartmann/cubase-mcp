@@ -99,6 +99,10 @@ needed. Cubase can still display dialogs, for example when removing an effect wi
 
 ## Connect a client
 
+On a Mac the installer package does this for you (Customize > Connect installed assistants, on by default); for an
+assistant you install later, click **Connect installed assistants** on the Connect page of the menu bar app. No
+terminal needed. By hand:
+
 Choose one connection per assistant to avoid duplicate tools. If Windows setup registered
 `cubase-mcp-16`, try that entry first. For manual setup, see [Windows clients](docs/windows.md#connect-a-windows-client)
 or the [client guide](docs/clients.md).
@@ -106,7 +110,7 @@ or the [client guide](docs/clients.md).
 | Assistant | Command or step |
 |---|---|
 | Claude Code | `claude plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`claude plugin install cubase-mcp@cubase-mcp` |
-| Codex, ChatGPT desktop app | `codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` |
+| Codex, ChatGPT desktop app | `codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp` (the tools)<br>`codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` (the skills) |
 | Gemini for Mac (its Antigravity button) | `/Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
@@ -336,14 +340,15 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
 
 - **Connect installed assistants** (on by default; deselect it under **Customize**, choice `connect`): for the
   user who runs the installer, every supported assistant that is installed gets Cubase MCP, through its own
-  command where it has one: Codex and the ChatGPT app (`codex mcp add`), Antigravity and Gemini for Mac
+  command where it has one: Codex and the ChatGPT app (`codex mcp add`, also next to the Cubase MCP plugin, which
+  in Codex brings only the skills), Antigravity and Gemini for Mac
   (`agy mcp add`), Gemini CLI and Claude Code (their `mcp add`), and Claude Desktop (the bridge, merged into
   `claude_desktop_config.json`; restart Claude Desktop once). It links the [Agent Skills](#agent-skills) into
   `~/.agents/skills` and `~/.claude/skills`, where no Cubase MCP plugin brings them already. An assistant that
   already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
   (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
   uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
-  `"/Library/Application Support/cubase-mcp/connect-clients"`.
+  **Connect installed assistants** on the Connect page of the menu bar app.
 
 Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into

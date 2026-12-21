@@ -75,7 +75,7 @@ check(brokenThrows, "access: a broken file is an error, not an empty config")
 
 // --- client configurations -----------------------------------------------------------------------------------
 check(ClientSetup.claudeCodeCommand(port: 7720) == "claude mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp", "Claude Code command")
-check(ClientSetup.pluginCommands(.codex) == "codex plugin marketplace add johannhartmann/cubase-mcp-plugin && codex plugin add cubase-mcp@cubase-mcp" &&
+check(ClientSetup.pluginCommands(.codex) == "codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp && codex plugin marketplace add johannhartmann/cubase-mcp-plugin && codex plugin add cubase-mcp@cubase-mcp" &&
       ClientSetup.serverCommand(.geminiCLI, port: 7721).hasSuffix("--scope user cubase-mcp http://127.0.0.1:7721/mcp"), "commands for the plugin and for the connection alone")
 check(ClientSetup.stdioEntry(bridge: "/b", port: 7721)["args"] as? [String] == ["--port", "7721"], "stdio entry passes a non-default port")
 check(ClientSetup.stdioEntry(bridge: "/b", port: 7720)["args"] == nil, "stdio entry without args on the default port")

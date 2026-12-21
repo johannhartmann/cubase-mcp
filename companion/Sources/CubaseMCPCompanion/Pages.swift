@@ -281,6 +281,8 @@ struct ConnectPage: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var uiNote = Box<String>("")
     @StateObject private var client = Box<ClientSetup.PluginClient>(.claudeCode)
+    @StateObject private var uiConnecting = Box<Bool>(false)
+    @StateObject private var uiConnectLog = Box<[String]>([])
 
     var mcpb: URL? { Bundle.main.url(forResource: "cubase-mcp", withExtension: "mcpb") }
 
@@ -288,6 +290,16 @@ struct ConnectPage: View {
         let port = model.mcp.port
         let choice = model.bridgeChoice
         VStack(alignment: .leading, spacing: 10) {
+            Group {
+                Text("Installed assistants").bold()
+                Button(uiConnecting.v ? "Connecting…" : "Connect installed assistants") { connectInstalled(bridge: choice.bridge) }
+                    .disabled(uiConnecting.v || port != MCPClient.defaultPort)
+                Text(port == MCPClient.defaultPort
+                     ? "Adds Cubase MCP to Codex and ChatGPT, Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop, as far as they are installed, and links the skills. Assistants that have it already are left alone. Restart them afterwards."
+                     : "Works with the standard port 7720 only: use the commands below.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(uiConnectLog.v, id: \.self) { Text($0).font(.callout).textSelection(.enabled) }
+            }
             Group {
                 Text("Claude Desktop").bold()
                 if mcpb != nil {
@@ -324,6 +336,46 @@ struct ConnectPage: View {
             if !uiNote.v.isEmpty { Text(uiNote.v).font(.callout).fixedSize(horizontal: false, vertical: true) }
             Text("Clients may start before Cubase: the bridge waits and announces the tools once the extension answers.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /** the installer's connect-clients (this app's copy, else the installed one), off the main thread */
+    func connectInstalled(bridge: URL?) {
+        let candidates = [Bundle.main.url(forResource: "connect-clients", withExtension: nil),
+                          URL(fileURLWithPath: "/Library/Application Support/cubase-mcp/connect-clients")]
+        guard let script = candidates.compactMap({ $0 }).first(where: { FileManager.default.isReadableFile(atPath: $0.path) }) else {
+            uiConnectLog.v = ["The connect script is missing: reinstall Cubase MCP."]; return
+        }
+        uiConnecting.v = true
+        uiConnectLog.v = []
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = [script.path, "connect"]
+            var env = ProcessInfo.processInfo.environment
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            // an app started from the Dock has a short PATH: add where the assistants' commands live
+            env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin"
+            if let bridge { env["CUBASE_MCP_CONNECT_BRIDGE"] = bridge.path }
+            p.environment = env
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = out
+            p.standardInput = FileHandle.nullDevice
+            var lines: [String]
+            do {
+                try p.run()
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                p.waitUntilExit()
+                lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+                    .map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }.filter { !$0.isEmpty }
+            } catch {
+                lines = ["Could not run the connect script: \(error.localizedDescription)"]
+            }
+            DispatchQueue.main.async {
+                uiConnectLog.v = lines.isEmpty ? ["Nothing to do."] : lines
+                uiConnecting.v = false
+            }
         }
     }
 

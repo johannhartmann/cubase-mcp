@@ -20,10 +20,14 @@ and run the commands for your assistant.
 | Assistant | Command |
 |---|---|
 | Claude Code | `claude plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`claude plugin install cubase-mcp@cubase-mcp` |
-| Codex, ChatGPT desktop app | `codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` |
+| Codex, ChatGPT desktop app | `codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp` (the tools), then<br>`codex plugin marketplace add johannhartmann/cubase-mcp-plugin`<br>`codex plugin add cubase-mcp@cubase-mcp` (the skills) |
 | Gemini for Mac (its Antigravity button) | `/Applications/Gemini.app/Contents/Helpers/agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Antigravity | `agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin` |
 | Gemini CLI | `gemini extensions install https://github.com/johannhartmann/cubase-mcp-plugin` |
+
+On a Mac the installer package connects these assistants itself, Codex included, and links the skills: you need
+none of the commands. For Codex the plugin brings only the skills: Codex shows the tools of a plugin only up to 64 KB
+in all, which would leave out most of the tools, so the server is its own entry in Codex.
 
 **3. Try it.** Restart the assistant, open a project in Cubase, start a new chat and ask: *"Which project is open in
 Cubase, and what sections does it contain? Leave it unchanged."*
@@ -44,8 +48,8 @@ You need not call them: ask for what you want, and the assistant loads the skill
 ## About this repository
 
 It is generated from [johannhartmann/cubase-mcp](https://github.com/johannhartmann/cubase-mcp) (version @VERSION@); issues and
-changes belong there. The skills are unchanged copies. `plugin.json` and `mcp.json` follow the
-[Agent Plugins](https://agent-plugins.org) format; `.claude-plugin/`, `.mcp.json`, `mcp_config.json` and
+changes belong there. The skills are unchanged copies. `plugin.json` follows the
+[Agent Plugins](https://agent-plugins.org) format (without `mcp.json`, see Codex above); `.claude-plugin/`, `.mcp.json`, `mcp_config.json` and
 `gemini-extension.json` say the same for clients with a format of their own.
 
 License: Apache-2.0. Cubase is a trademark of Steinberg Media Technologies GmbH. This project is not affiliated with

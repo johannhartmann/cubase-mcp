@@ -37,7 +37,8 @@ public enum ClientSetup {
         let repo = "johannhartmann/cubase-mcp-plugin", url = "https://github.com/\(repo)", plugin = "\(serverName)@\(serverName)"
         switch client {
         case .claudeCode: return "claude plugin marketplace add \(repo) && claude plugin install \(plugin)"
-        case .codex: return "codex plugin marketplace add \(repo) && codex plugin add \(plugin)"
+        // Codex shows a plugin's tools only up to 64 KB: the server is its own entry, the plugin brings the skills
+        case .codex: return "codex mcp add \(serverName) --url \(httpURL(port: MCPClient.defaultPort)) && codex plugin marketplace add \(repo) && codex plugin add \(plugin)"
         case .antigravity: return "agy plugin install \(url)"
         case .geminiCLI: return "gemini extensions install \(url)"
         case .geminiMac: return "/Applications/Gemini.app/Contents/Helpers/agy plugin install \(url)" // then its Antigravity button
