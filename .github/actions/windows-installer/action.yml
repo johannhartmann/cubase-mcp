@@ -1,0 +1,53 @@
+name: Windows installer
+description: Build and verify the Windows installer and ZIP
+inputs:
+  sign:
+    description: Use Artifact Signing in the protected release job
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Check Windows adapters against the shared Cubase ABI
+      shell: pwsh
+      run: python tests/windows/adapter_test.py
+    - name: Configure Windows x64
+      shell: pwsh
+      run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+    - name: Build plug-in, bridge and tests
+      shell: pwsh
+      run: cmake --build build --config Release --parallel 4
+    - name: Run VST3, stdio and portable tests
+      shell: pwsh
+      run: ctest --test-dir build -C Release --output-on-failure
+    - name: Install pinned Inno Setup compiler
+      shell: pwsh
+      run: ./scripts/install_inno.ps1
+    - name: Install signing client runtime
+      if: inputs.sign == 'true'
+      uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+      with:
+        dotnet-version: '10.0.x'
+    - name: Sign in to Azure with GitHub OIDC
+      if: inputs.sign == 'true'
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+      with:
+        tenant-id: ${{ env.AZURE_TENANT_ID }}
+        client-id: ${{ env.AZURE_CLIENT_ID }}
+        subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+    - name: Package Windows x64
+      shell: pwsh
+      run: ./scripts/package_windows.ps1 -Build build -Compiler ./build/inno7/ISCC.exe -AzureSigning:(${{ inputs.sign == 'true' && '$true' || '$false' }})
+    - name: Test ZIP installation, update and removal
+      shell: pwsh
+      run: ./tests/windows/installer_test.ps1
+    - name: Test setup and uninstaller with simulated hosts
+      shell: pwsh
+      run: ./tests/windows/setup_test.ps1 -CheckSignature:(${{ inputs.sign == 'true' && '$true' || '$false' }})
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: windows-x64
+        path: |
+          dist/CubaseMCP-windows-x64-Setup.exe
+          dist/CubaseMCP-windows-x64.zip
+          dist/SHA256SUMS-windows
+        if-no-files-found: error

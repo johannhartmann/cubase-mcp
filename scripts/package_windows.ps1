@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding()]
 param([string]$Build = 'build/win', [string]$Output = 'dist',
-      [string]$Compiler, [switch]$TestBuild, [string]$SigningThumbprint)
+      [string]$Compiler, [switch]$TestBuild, [string]$SigningThumbprint, [switch]$AzureSigning)
 $ErrorActionPreference = 'Stop'
+if ($AzureSigning -and $SigningThumbprint) { throw 'Select only one signing provider.' }
 $root = Split-Path $PSScriptRoot -Parent
 if ($TestBuild -and -not $Compiler) { throw 'TestBuild needs an Inno compiler.' }
 if ((Get-Content "$root\CMakeLists.txt" -Raw) -notmatch 'project\(CubaseMCP VERSION (\d+\.\d+\.\d+) ') { throw 'Missing CMake version.' }
@@ -18,19 +19,27 @@ Copy-Item -LiteralPath "$root\LICENSE","$root\NOTICE","$root\packaging\licenses\
 Copy-Item -LiteralPath "$root\third_party\nlohmann\LICENSE.MIT" -Destination "$stage\licenses\nlohmann-json-LICENSE.MIT"
 Copy-Item -LiteralPath "$root\third_party\vst3sdk\LICENSE.txt" -Destination "$stage\licenses\vst3sdk-LICENSE.txt"
 $signArgs = @()
-if ($SigningThumbprint) {
-    if ($SigningThumbprint -notmatch '^[0-9a-f]{40}$') { throw 'Invalid signing certificate thumbprint.' }
+if ($SigningThumbprint -or $AzureSigning) {
     $tool = Get-ChildItem "$([Environment]::GetFolderPath('ProgramFilesX86'))\Windows Kits\10\bin\*\x64\signtool.exe" |
         Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
     if (-not $tool) { throw 'Windows SDK signtool.exe not found.' }
-    $options = "sign /sha1 $SigningThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256"
+    if ($AzureSigning) {
+        . "$PSScriptRoot\azure_signing.ps1"
+        $config = New-ArtifactSigningConfig
+        $flags = @('sign','/fd','SHA256','/tr','http://timestamp.acs.microsoft.com','/td','SHA256',
+                   '/dlib',$config.Dlib,'/dmdf',$config.Metadata)
+    } else {
+        if ($SigningThumbprint -notmatch '^[0-9a-f]{40}$') { throw 'Invalid signing certificate thumbprint.' }
+        $flags = @('sign','/sha1',$SigningThumbprint,'/fd','SHA256','/tr','http://timestamp.digicert.com','/td','SHA256')
+    }
+    $options = ($flags | ForEach-Object { if ($_ -match '\s') { '$q' + $_ + '$q' } else { $_ } }) -join ' '
     $signArgs = @('--define=Sign=1', ('--signtool=authenticode=$q' + $tool + '$q ' + $options + ' $f'))
-    $flags = $options.Split(' ')
     foreach ($file in "$stage\cubase-mcp-stdio.exe", "$stage\CubaseMCP.vst3\Contents\x86_64-win\CubaseMCP.vst3") {
         & $tool @flags $file
         if ($LASTEXITCODE) { throw "Signing failed for $file" }
         & $tool verify /pa $file
         if ($LASTEXITCODE) { throw "Signature verification failed for $file" }
+        if ($AzureSigning) { Assert-ReleaseSignature $file }
     }
 }
 $zip = Join-Path $Output 'CubaseMCP-windows-x64.zip'
@@ -43,9 +52,10 @@ if ($Compiler) {
     if ($TestBuild) { $signArgs += '--define=TestBuild=1' }
     & $Compiler --quiet --no-ide-signtools "--output-dir=$dir" "--define=Payload=$payload" "--define=Version=$version" @signArgs "$root\packaging\windows.iss"
     if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $setup)) { throw 'Inno Setup compilation failed.' }
-    if ($SigningThumbprint) {
+    if ($SigningThumbprint -or $AzureSigning) {
         & $tool verify /pa $setup
         if ($LASTEXITCODE) { throw 'Setup signature verification failed.' }
+        if ($AzureSigning) { Assert-ReleaseSignature $setup }
     }
     $files += $setup
 }
