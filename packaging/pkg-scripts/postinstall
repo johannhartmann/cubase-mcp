@@ -51,8 +51,12 @@ as_user() { # run as the user who owns the home folder (the installer runs this 
 if [ "$COMPONENT" = connect ]; then
     CONNECT="$ROOT/Library/Application Support/cubase-mcp/connect-clients"
     [ -x "$CONNECT" ] || CONNECT="$(dirname "$0")/connect-clients"
-    as_user /usr/bin/env HOME="$HOME_DIR" \
-        PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME_DIR/.local/bin" \
+    CPATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME_DIR/.local/bin"
+    # tests: only the stand-in commands on the caller's PATH, never an assistant installed on the machine
+    [ "${CUBASE_MCP_CONNECT_ONLY_PATH:-0}" = 1 ] && CPATH="$PATH"
+    as_user /usr/bin/env HOME="$HOME_DIR" PATH="$CPATH" \
+        ${CUBASE_MCP_CONNECT_APPS:+CUBASE_MCP_CONNECT_APPS="$CUBASE_MCP_CONNECT_APPS"} \
+        ${CUBASE_MCP_CONNECT_ONLY_PATH:+CUBASE_MCP_CONNECT_ONLY_PATH="$CUBASE_MCP_CONNECT_ONLY_PATH"} \
         ${CUBASE_MCP_CONNECT_BRIDGE:+CUBASE_MCP_CONNECT_BRIDGE="$CUBASE_MCP_CONNECT_BRIDGE"} \
         ${CUBASE_MCP_CONNECT_SKILLS:+CUBASE_MCP_CONNECT_SKILLS="$CUBASE_MCP_CONNECT_SKILLS"} \
         /bin/bash "$CONNECT" connect || say "connecting the assistants failed: connect them in the menu bar app"

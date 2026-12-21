@@ -136,7 +136,7 @@ check "... and points to the menu bar app" grep -q "no supported assistant found
 
 # 9. the .pkg postinstall for the component "connect" runs it for the user
 newhome 9
-check "postinstall (connect): runs" env HOME="$H" PATH="$BIN:/usr/bin:/bin" CUBASE_MCP_PKG_COMPONENT=connect CUBASE_MCP_PKG_HOME="$H" \
+check "postinstall (connect): runs" env HOME="$H" PATH="$BIN:/usr/bin:/bin" CUBASE_MCP_CONNECT_ONLY_PATH=1 CUBASE_MCP_CONNECT_APPS="$H/none" CUBASE_MCP_PKG_COMPONENT=connect CUBASE_MCP_PKG_HOME="$H" \
     CUBASE_MCP_PKG_ROOT="$T/nosuchroot" CUBASE_MCP_CONNECT_BRIDGE="$BRIDGE" CUBASE_MCP_CONNECT_SKILLS="$SKILLS" \
     bash "$ROOT/packaging/pkg-scripts/postinstall"
 check "... Codex is connected" grep -qx codex "$(REC)"
