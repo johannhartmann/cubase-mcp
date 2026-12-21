@@ -582,6 +582,13 @@ check_true("delivery: a codec this Mac cannot encode is reported (or measured if
            (mp3["available"] is False and mp3.get("why")) or (mp3["available"] and "loudness_change_lu" in mp3), json.dumps(mp3)[:200])
 check_true("delivery: Opus preview reported (made or unavailable with a reason)", pv["Full"]["opus"]["available"] or pv["Full"]["opus"].get("why"), json.dumps(pv["Full"]["opus"])[:200])
 check_true("delivery: the WAVs are untouched", all(hashlib.sha256(open(f, "rb").read()).hexdigest() == h for f, h in digest.items()))
+# a preview folder of the caller's: a file already there under the preview's name is not replaced
+with open(aac["file"], "wb") as f:
+    f.write(b"someone else's file")
+r = delivery(files=[{"name": "Full", "file": full_d}], encode=["aac"], preview_folder=prev)
+again = r["versions"][0]["previews"][0]
+check_true("delivery: an existing file in the preview folder is not replaced", again["available"] is False and "already a file" in again.get("why", "")
+           and open(aac["file"], "rb").read() == b"someone else's file", json.dumps(again)[:200])
 # a Mac without the encoder (afconvert missing): every codec is reported unavailable with the reason, the WAV verified
 if len(sys.argv) > 2:
     import socket

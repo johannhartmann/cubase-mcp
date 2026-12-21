@@ -20,6 +20,8 @@ namespace CubaseMcp {
 namespace MidiFile {
 
 constexpr size_t kMaxFileBytes = 16u << 20;
+constexpr size_t kMaxFileTracks = 1024;   // track chunks read from one file
+constexpr size_t kMaxFileEvents = 500000; // notes and controller events read from one file (an import takes far fewer)
 
 struct Note { double beat = 0, length = 0; int pitch = 60, velocity = 100, channel = 0; bool unended = false; }; // beats: quarter notes from the file's start
 enum class CtlType { CC, PitchBend, Aftertouch, PolyPressure, Program };
@@ -202,6 +204,7 @@ inline File parse (const uint8_t* data, size_t size)
 	std::map<double, std::pair<int, int>> sigs;
 	std::vector<Track> raw;
 	bool any = false;
+	size_t events = 0; // notes and controllers of all tracks: bounded while reading, not only after
 	while (r.left () >= 8)
 	{
 		const uint8_t* id = r.take (4);
@@ -212,6 +215,8 @@ inline File parse (const uint8_t* data, size_t size)
 		if (memcmp (id, "MTrk", 4))
 			continue; // unknown chunks are skipped, as the standard asks
 		any = true;
+		if (raw.size () >= kMaxFileTracks)
+			throw std::runtime_error ("the MIDI file has more than " + std::to_string (kMaxFileTracks) + " tracks; that many are not imported");
 		Reader t (body, n);
 		Track tr;
 		uint64_t tick = 0;
@@ -262,6 +267,8 @@ inline File parse (const uint8_t* data, size_t size)
 				d1 = b; // running status
 			else
 				throw std::runtime_error ("damaged MIDI file: data without a status byte");
+			if (++events > kMaxFileEvents)
+				throw std::runtime_error ("the MIDI file has more than " + std::to_string (kMaxFileEvents) + " notes and controller events; that many are not imported");
 			const int kind = status & 0xF0, ch = status & 0x0F;
 			const uint8_t d2 = kind == 0xC0 || kind == 0xD0 ? 0 : t.data ();
 			const int key = (ch << 7) | d1;
@@ -409,6 +416,8 @@ inline std::string write (const File& f, const std::string& name)
 	};
 	auto tickOf = [] (double beat) { return (uint64_t)std::llround (std::max (0.0, beat) * kWritePpq); };
 	auto meta = [&] (int type, const std::string& d) { return std::string ("\xFF") + (char)type + varlen (d.size ()) + d; };
+	if (f.tracks.size () + 1 > 0xFFFF)
+		throw std::runtime_error ("a MIDI file holds at most 65534 tracks: export fewer tracks");
 	std::string out = "MThd" + be (6, 4) + be (1, 2) + be (f.tracks.size () + 1, 2) + be (kWritePpq, 2);
 	auto chunk = [&] (const std::string& title, std::vector<Event>& ev) {
 		std::stable_sort (ev.begin (), ev.end (), [] (const Event& a, const Event& b) { return a.first < b.first; });
@@ -418,6 +427,8 @@ inline std::string write (const File& f, const std::string& name)
 			body += varlen (when.first - at) + bytes, at = when.first;
 		body += varlen (std::max (at, tickOf (f.end)) - at) + meta (0x2F, "");
 		out += "MTrk" + be (body.size (), 4) + body;
+		if (out.size () > kMaxFileBytes) // stop as soon as it is too large, not after building all of it
+			throw std::runtime_error ("the MIDI file would be larger than 16 MB: export fewer tracks or a shorter range");
 	};
 	std::vector<Event> ev;
 	for (auto& s : f.signatures)

@@ -26,6 +26,8 @@ class StatusProvider
 	Steinberg::FUnknown* context = nullptr; // held by SingleComponentEffect through terminate
 	bool projectPlugin = false;
 	bool reading = false;
+	DWORD owner = 0; // the thread that made the window: only it can remove the subclass and destroy the window
+	static constexpr UINT closeMessage = WM_APP + 0x342; // from this process only (SendMessage from stop)
 
 	DWORD_PTR read ()
 	{
@@ -56,6 +58,12 @@ class StatusProvider
 			self.reading = false;
 			return static_cast<LRESULT> (value);
 		}
+		if (msg == closeMessage && w == 0x5354 && GetCurrentThreadId () == self.owner)
+		{
+			RemoveWindowSubclass (hwnd, dispatch, id);
+			DestroyWindow (hwnd);
+			return 1;
+		}
 		if (msg == WM_NCDESTROY)
 		{
 			self.window = nullptr;
@@ -70,6 +78,7 @@ public:
 		if (!ctx || window) return false;
 		context = ctx;
 		projectPlugin = project;
+		owner = GetCurrentThreadId ();
 		window = CreateWindowExW (0, L"STATIC", endpoint, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
 		if (window && SetWindowSubclass (window, dispatch, 1, reinterpret_cast<DWORD_PTR> (this)))
 			return true;
@@ -81,8 +90,16 @@ public:
 	{
 		context = nullptr;
 		if (!window) return;
-		RemoveWindowSubclass (window, dispatch, 1);
-		DestroyWindow (window);
+		if (GetCurrentThreadId () == owner)
+		{
+			RemoveWindowSubclass (window, dispatch, 1);
+			DestroyWindow (window);
+		}
+		else
+		{ // another thread cannot remove the subclass: the owner does it, or the window would keep a dangling 'this'
+			DWORD_PTR done = 0;
+			SendMessageTimeoutW (window, closeMessage, 0x5354, 0, SMTO_BLOCK, 5000, &done);
+		}
 		window = nullptr;
 	}
 	~StatusProvider () { stop (); }

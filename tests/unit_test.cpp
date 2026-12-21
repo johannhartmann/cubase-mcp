@@ -2195,6 +2195,21 @@ static void midiFile ()
 		try { MidiFile::signaturePlan (f); } catch (const std::runtime_error&) { refused = true; }
 		check ("midi file: a time signature inside a bar is refused", refused);
 	}
+	{ // limits apply while the file is read, before a whole file of tiny tracks or notes is held
+		std::vector<std::string> many (MidiFile::kMaxFileTracks + 1, "\x00\x90\x3C\x40"s);
+		check ("midi file: too many tracks are refused while reading", refusedSmf (smf (1, 96, many)).find ("more than") != std::string::npos);
+		std::string notes = "\x00\x90\x3C\x40"s;
+		for (size_t i = 0; i < MidiFile::kMaxFileEvents; ++i)
+			notes += "\x00\x3C\x40"s; // running status
+		check ("midi file: too many events are refused while reading", refusedSmf (smf (0, 96, {notes})).find ("notes and controller events") != std::string::npos);
+	}
+	{
+		MidiFile::File f;
+		f.tracks.resize (0xFFFF);
+		bool refused = false;
+		try { MidiFile::write (f, "x"); } catch (const std::runtime_error&) { refused = true; }
+		check ("midi file: more tracks than a file header counts are refused", refused);
+	}
 }
 
 /** save_project: what is written where, and what is refused */

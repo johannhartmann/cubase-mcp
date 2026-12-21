@@ -7,6 +7,31 @@ release.
 ## [Unreleased]
 
 ### Fixed
+- Arguments are checked against their schema's type. A flag given as `"true"` or `1` (for example `dry_run`) used to
+  count as false, so the action really ran; it is now refused. `null` for an argument that takes no null counts as
+  left out. Wrong types get a plain message instead of a JSON library error.
+- `save_project` with a `path` that names the project's own file needs the consent `save` in the access mode assist,
+  as saving without a path does.
+- Codec previews of `check_delivery` (with `preview_folder`) and `export_delivery` (without `overwrite`) no longer
+  replace a file already there under the preview's name.
+- `import_midi` stops reading a file with more than 1024 tracks or 500000 notes and controller events, instead of
+  holding all of it first. A time signature Cubase cannot take is refused before anything changes.
+- `export_midi` writes the starting tempo also for a range with only controllers at its start, refuses more than
+  65534 tracks, stops as soon as the file passes 16 MB, and works with an absolute path in an empty project.
+- `set_recording_setup` sets back what it changed itself when a later step fails (these switches are no undo steps);
+  `edit_arrangement` (move, copy) and `duplicate_track` say how many undo steps take back an edit that stopped half-way.
+- `save_project` saves an empty project when it is the only one open, follows a project file that is a link, checks
+  again right before Cubase writes that a new file name is still free, and gives a first save that stopped inside
+  Cubase its "no file" back.
+- A Cubase internal that is not in a build is searched for once, not again on every call.
+- A transport event is attributed to the client whose call caused it once only; the count-in before a client's
+  recording is timed from the tempo and time signature, not as 4/4 at 60 bpm.
+- Unloading the plug-in waits for its connections and the project watcher by time, longer for the watcher.
+- Windows: a bad memory access inside a Cubase call is reported as an error instead of ending Cubase; jobs on Cubase's
+  UI thread run one at a time, as on macOS; started with no arguments, the bridge connects when Cubase 16 starts later;
+  paths with characters outside the code page (render files, user folders, the log) work; Key Commands and MediaBay
+  are read from the running Cubase version's folder; a refused connection is answered at once instead of after about
+  2 s; the status window is closed on its own thread.
 - A render replaced at the same path with the same size and modification time got its old revision back when its
   hash had been cached (the first file was more than a few seconds old), so `preview_audio` with the old `revision`
   accepted it and applied the old file's metadata. The cache now also checks the file's identity (inode and change

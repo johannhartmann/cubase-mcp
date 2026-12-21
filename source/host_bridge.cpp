@@ -31,11 +31,23 @@ void log (const char* fmt, ...)
 	static std::mutex m;
 	std::lock_guard<std::mutex> lock (m);
 #ifdef _WIN32
-	if (!getenv ("TEMP")) return;
-	std::string path = std::string (getenv ("TEMP")) + "/CubaseMCP.log";
+	const wchar_t* temp = _wgetenv (L"TEMP");
+	if (!temp || !*temp) return;
+	const std::wstring path = std::wstring (temp) + L"\\CubaseMCP.log";
+	FILE* f = _wfopen (path.c_str (), L"a");
+	if (!f)
+		return;
+	if (ftell (f) > (10 << 20))
+	{
+		fclose (f);
+		_wremove ((path + L".1").c_str ());
+		_wrename (path.c_str (), (path + L".1").c_str ());
+		f = _wfopen (path.c_str (), L"a");
+		if (!f)
+			return;
+	}
 #else
 	std::string path = std::string (getenv ("HOME") ? getenv ("HOME") : "/tmp") + "/Library/Logs/CubaseMCP.log";
-#endif
 	FILE* f = fopen (path.c_str (), "a");
 	if (!f)
 		return;
@@ -47,6 +59,7 @@ void log (const char* fmt, ...)
 		if (!f)
 			return;
 	}
+#endif
 	time_t t = time (nullptr);
 	char ts[32];
 	strftime (ts, sizeof (ts), "%Y-%m-%d %H:%M:%S", localtime (&t));

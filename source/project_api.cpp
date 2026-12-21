@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "project_api.h"
+#include "windows_env.h"
 #include "recording_setup.h"
 #include "introspect.h"
 #include "cubase_abi.h"
@@ -340,6 +341,11 @@ int TimeMap::writeTo (MidiFile::File& f, double fromB) const
 			const double x = a + (b - a) * k / steps, y = a + (b - a) * (k + 1) / steps;
 			f.tempi.push_back ({x - fromB, 60.0 * (y - x) / (beatsToSeconds (y) - beatsToSeconds (x))});
 		}
+	}
+	if (f.tempi.empty () || f.tempi.front ().beat > 1e-9)
+	{ // a range of no length (only controllers at its start): the file still starts with the tempo there
+		const double e = 1e-3;
+		f.tempi.insert (f.tempi.begin (), {0.0, 60.0 * e / (beatsToSeconds (fromB + e) - beatsToSeconds (fromB))});
 	}
 	const auto& first = sigAtBeats (fromB);
 	f.signatures.push_back ({0, first.num, first.den});
@@ -3010,7 +3016,7 @@ json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target,
 				end = std::max (end, k.beat + 1e-3); // an event right on the part's end would not be in it
 				p.c.ctls.push_back (d);
 			}
-			const double last = startBeat + end - 1e-6; // whole bars
+			const double last = startBeat + std::max (end, 1e-3) - 1e-6; // whole bars; at least the bar at 'pos'
 			p.b = tm.beatsToSeconds (tm.barStartBeats (last) + tm.barLengthBeats (last));
 		}
 		if (parts.empty ())
@@ -4972,11 +4978,12 @@ namespace {
 std::string mediaBayPath ()
 {
 #ifdef _WIN32
-	const char* home = getenv ("APPDATA");
-	if (!home) return {};
-	std::vector<std::string> candidates {std::string (home) + "/Steinberg/Cubase 16_64/mediabay3.db"};
-	if (auto local = getenv ("LOCALAPPDATA"))
-		candidates.push_back (std::string (local) + "/Steinberg/Steinberg MediaBay Server/mediabay3.db");
+	const std::string home = envUtf8 ("APPDATA"), local = envUtf8 ("LOCALAPPDATA");
+	if (home.empty ()) return {};
+	const std::string v = Compat::build ().version, major = v.substr (0, v.find ('.'));
+	std::vector<std::string> candidates {home + "/Steinberg/Cubase " + (major.empty () ? "16" : major) + "_64/mediabay3.db"};
+	if (!local.empty ())
+		candidates.push_back (local + "/Steinberg/Steinberg MediaBay Server/mediabay3.db");
 #else
 	const char* home = getenv ("HOME");
 	if (!home)
@@ -4992,7 +4999,7 @@ std::string mediaBayPath ()
 	for (auto& c : candidates)
 	{
 		std::error_code ec;
-		auto t = std::filesystem::last_write_time (c, ec);
+		auto t = std::filesystem::last_write_time (std::filesystem::u8path (c), ec);
 		if (!ec && (best.empty () || t > newest))
 			best = c, newest = t;
 	}
@@ -5041,7 +5048,7 @@ std::string presetKind (const std::string& category)
 /** Plug-in name and category of a .vstpreset file from its Info chunk (MetaInfo XML). */
 std::pair<std::string, std::string> presetFileInfo (const std::string& path)
 {
-	std::ifstream f (path, std::ios::binary);
+	std::ifstream f (std::filesystem::u8path (path), std::ios::binary);
 	char head[48];
 	if (!f.read (head, 48) || memcmp (head, "VST3", 4))
 		return {};
@@ -5090,8 +5097,8 @@ std::vector<json> presetFiles ()
 	std::vector<json> out;
 #ifdef _WIN32
 	std::vector<std::string> roots;
-	if (const char* h = getenv ("USERPROFILE")) roots.push_back (std::string (h) + "/Documents/VST3 Presets");
-	if (const char* h = getenv ("PROGRAMDATA")) roots.push_back (std::string (h) + "/VST3 Presets");
+	if (auto h = envUtf8 ("USERPROFILE"); !h.empty ()) roots.push_back (h + "/Documents/VST3 Presets");
+	if (auto h = envUtf8 ("PROGRAMDATA"); !h.empty ()) roots.push_back (h + "/VST3 Presets");
 #else
 	std::vector<std::string> roots = {"/Library/Audio/Presets"};
 	if (const char* home = getenv ("HOME"))
@@ -5104,19 +5111,19 @@ std::vector<json> presetFiles ()
 	for (auto& r : roots)
 	{
 		std::error_code ec;
-		for (auto it = std::filesystem::recursive_directory_iterator (r, std::filesystem::directory_options::skip_permission_denied, ec);
+		for (auto it = std::filesystem::recursive_directory_iterator (std::filesystem::u8path (r), std::filesystem::directory_options::skip_permission_denied, ec);
 		     it != std::filesystem::recursive_directory_iterator (); it.increment (ec))
 		{
 			if (ec || !it->is_regular_file (ec) || it->path ().extension () != ".vstpreset")
 				continue;
-			auto [plugin, category] = presetFileInfo (it->path ().string ());
+			auto [plugin, category] = presetFileInfo (it->path ().u8string ());
 			if (plugin.empty ())
-				plugin = it->path ().parent_path ().filename ().string ();
-			out.push_back ({{"name", stripExt (it->path ().filename ().string ())},
+				plugin = it->path ().parent_path ().filename ().u8string ();
+			out.push_back ({{"name", stripExt (it->path ().filename ().u8string ())},
 			                {"plugin", plugin},
 			                {"kind", presetKind (category)},
 			                {"plugin_category", category},
-			                {"preset", it->path ().string ()}});
+			                {"preset", it->path ().u8string ()}});
 		}
 	}
 	return out;
@@ -8901,13 +8908,20 @@ json setRecordingSetup (const json& args)
 		need (plan.duringRecording.has_value (), click.whileRecording, "the click while recording");
 		need (plan.duringPlayback.has_value (), click.whilePlaying, "the click while playing");
 
+		// these switches are no undo steps in Cubase: a call that fails half-way sets back what it changed itself
+		struct Done { std::function<void ()> back; std::string what; };
+		std::vector<Done> done;
 		auto set = [&] (void* v, int value, const std::string& what) {
-			if (vcall<int32> (v, MixSlot::GetValue) == value)
+			const int32 old = vcall<int32> (v, MixSlot::GetValue);
+			if (old == value)
 				return;
+			done.push_back ({[v, old] { editValue (v, MixSlot::SetValue, old); }, what});
 			editValue (v, MixSlot::SetValue, (int32)value);
 			if (vcall<int32> (v, MixSlot::GetValue) != value)
 				throw std::runtime_error ("Cubase did not accept " + what);
 		};
+		try
+		{
 		if (plan.onlyThese)
 			for (auto t : s.tracks ())
 				if (!named.count (t))
@@ -8915,8 +8929,14 @@ json setRecordingSetup (const json& args)
 						set (v.armed, 0, "disarming '" + Session::name (t->po) + "'");
 		for (auto& st : steps)
 		{
-			if (st.want->input && vcall<int32> (proxied (st.v.input), MixSlot::GetValue) != st.input)
-				setBus (st.v.input, st.input, "input of '" + st.name + "'");
+			if (st.want->input)
+				if (const int32 old = vcall<int32> (proxied (st.v.input), MixSlot::GetValue); old != st.input)
+				{
+					void* in = st.v.input;
+					const std::string what = "input of '" + st.name + "'";
+					done.push_back ({[in, old, what] { setBus (in, old, what); }, what});
+					setBus (in, st.input, what);
+				}
 			if (st.want->armed)
 				set (st.v.armed, *st.want->armed, "the record switch of '" + st.name + "'");
 			if (st.want->monitor) // after arming: Cubase may switch monitoring along with it
@@ -8932,6 +8952,23 @@ json setRecordingSetup (const json& args)
 			set (click.countIn, *plan.countIn, "the count-in");
 		if (plan.metronome)
 			set (click.on, *plan.metronome, "the metronome");
+		}
+		catch (const std::exception& e)
+		{
+			std::string failed;
+			for (auto it = done.rbegin (); it != done.rend (); ++it)
+				try
+				{
+					it->back ();
+				}
+				catch (const std::exception&)
+				{
+					failed += (failed.empty () ? "" : ", ") + it->what;
+				}
+			throw std::runtime_error (std::string (e.what ()) + (done.empty () ? ". Nothing was changed"
+			                                                    : failed.empty () ? ". What this call had already changed was set back"
+			                                                                      : ". Could not set back: " + failed));
+		}
 		return recordingJson (s, nullptr);
 	});
 }
@@ -8999,7 +9036,11 @@ Document activeDocument (Session& s)
 	// the project every other tool works on must be the one that is saved
 	auto tracks = s.tracks ();
 	if (tracks.empty ())
-		throw std::runtime_error ("internal: the project has no tracks to identify it by");
+	{ // nothing to identify an empty project by: it is the one when no other project is open
+		if (!d.project || vcall<int32> (s.create (kProjectInfoCID), Slot::ProjectCount) != 1)
+			throw std::runtime_error ("the project has no tracks to tell it from the other open projects: close the others, or add a track");
+		return d;
+	}
 	if (!d.project || ((ProjectOf)Abi::function ("projectOf(MTrackEvent)")) (objectTop (tracks.front ()->po)) != d.project)
 		throw std::runtime_error ("another project window is in front than the active project: bring the project you mean to the front in Cubase");
 	return d;
@@ -9089,6 +9130,7 @@ json projectFile ()
 
 json saveProject (const std::string& target, bool copy)
 {
+	void* pathSetOn = nullptr; // the document whose path this call set, until its save is done
 	json r = run ([&] {
 		using PathCtor = void* (*) (void* self, const char16_t* path, int64_t flag);
 		gCopyMode.end ();
@@ -9112,6 +9154,11 @@ json saveProject (const std::string& target, bool copy)
 				throw std::runtime_error ("internal: Cubase reads the path as '" + t + "'. Nothing was changed");
 			}
 		}
+		if (std::error_code ec; path && std::filesystem::exists (std::filesystem::symlink_status (std::filesystem::u8path (target), ec)))
+		{ // checked again right before Cubase writes: a file that appeared since the plan is not replaced
+			releaseObject (path);
+			throw std::runtime_error ("there is already a file " + target + ": choose another name. Nothing was changed");
+		}
 		bool ok = false;
 		if (copy)
 		{
@@ -9132,10 +9179,11 @@ json saveProject (const std::string& target, bool copy)
 		else
 		{
 			if (path)
-				vcall<void> (d.doc, DocSlot::SetPath, path);
+				vcall<void> (d.doc, DocSlot::SetPath, path), pathSetOn = d.doc;
 			ok = (vcall<uint32_t> (d.app, DocSlot::SaveDocument, d.doc, (void*)nullptr) & 1) != 0;
 			if (!ok && path)
 				vcall<void> (d.doc, DocSlot::SetPath, (void*)nullptr); // the project has no file, as before
+			pathSetOn = nullptr;
 		}
 		if (path)
 			releaseObject (path); // the document holds its own reference
@@ -9143,7 +9191,20 @@ json saveProject (const std::string& target, bool copy)
 	});
 	if (r.contains ("error"))
 	{
-		run ([&] { gCopyMode.end (); return json (true); });
+		run ([&] {
+			gCopyMode.end ();
+			// a first save that stopped inside Cubase: the project gets back its "no file", unless the file was written
+			if (pathSetOn)
+			{
+				Session s;
+				Document d = activeDocument (s);
+				std::error_code ec;
+				if (d.doc == pathSetOn && pathText (documentPath (d.doc)) == target && !std::filesystem::exists (std::filesystem::u8path (target), ec))
+					vcall<void> (d.doc, DocSlot::SetPath, (void*)nullptr);
+				pathSetOn = nullptr;
+			}
+			return json (true);
+		});
 		throw std::runtime_error (r["error"].get<std::string> ());
 	}
 	return r;

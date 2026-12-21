@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "introspect.h"
+#include "windows_env.h"
 #include "cubase_abi.h"
 #include "compat.h"
 #include "host_bridge.h"
@@ -1313,8 +1314,9 @@ json command (const std::string& category, const std::string& name, bool checkOn
 json listCommands (const std::string& filter, int limit)
 {
 #ifdef _WIN32
-	const char* home = getenv ("APPDATA");
-	std::string path = std::string (home ? home : "") + "/Steinberg/Cubase 16_64/Key Commands.xml";
+	// the preferences of the running Cubase ("Cubase 16_64", "Cubase 17_64" ...), not a fixed version
+	std::string major = Compat::build ().version.substr (0, Compat::build ().version.find ('.'));
+	std::string path = envUtf8 ("APPDATA") + "/Steinberg/Cubase " + (major.empty () ? "16" : major) + "_64/Key Commands.xml";
 #else
 	const char* home = getenv ("HOME");
 	// preferences folder of the running Cubase ("Cubase 16", "Cubase 17" ...), not a fixed version
@@ -1322,7 +1324,7 @@ json listCommands (const std::string& filter, int limit)
 	std::string path = std::string (home ? home : "") + "/Library/Preferences/Cubase " + (major.empty () ? "16" : major) +
 	                   "/Key Commands.xml";
 #endif
-	std::ifstream f (path);
+	std::ifstream f (std::filesystem::u8path (path));
 	if (!f)
 		return {{"error", "cannot read " + path}};
 	std::stringstream ss;

@@ -144,9 +144,10 @@ int main (int argc, char** argv)
 	// The shared bridge handles reconnects even when the client starts before Cubase.
 	if (!statusOnly && target == 16) return bridgeMain (1, argv);
 	if (!statusOnly && !target)
-	{
+	{ // only a running Cubase 15 needs the read-only endpoint; otherwise the shared bridge, which also answers while
+	  // Cubase 16 is not started yet or still loading, and connects once it is
 		auto host = status (0);
-		if (host["connected"] == true && host["cubase"]["major"] == 16 && host["cubase"]["entry"] == "project")
+		if (host["cubase"].value ("major", 0) != 15)
 			return bridgeMain (1, argv);
 	}
 	std::string line;

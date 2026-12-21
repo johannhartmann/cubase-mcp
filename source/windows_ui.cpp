@@ -10,6 +10,8 @@
 #include <mutex>
 #include <memory>
 #include <atomic>
+#include <cstdio>
+#include <functional>
 
 namespace CubaseMcp::Windows {
 namespace {
@@ -20,8 +22,18 @@ HWND window = nullptr;
 std::atomic<DWORD> threadId {0};
 void (*heartbeat) () = nullptr;
 
+// One job at a time, as on the macOS main queue: a job that enters a message loop of Cubase's (an export, a dialog)
+// sees the wakeups of later jobs, which wait until it is done instead of running inside it. UI thread only.
+bool running = false;
+int deferred = 0;
+
 void runNext ()
 {
+	if (running)
+	{
+		++deferred;
+		return;
+	}
 	std::function<void ()> job;
 	{
 		std::lock_guard<std::mutex> lock (queueMutex);
@@ -29,7 +41,20 @@ void runNext ()
 		job = std::move (jobs.front ());
 		jobs.pop_front ();
 	}
-	job ();
+	running = true;
+	try { job (); } catch (...) {} // the jobs report their own errors; this one must not stop the queue
+	running = false;
+	for (; deferred > 0; --deferred)
+	{
+		std::lock_guard<std::mutex> lock (queueMutex);
+		if (!window || !PostMessageW (window, wake, 0, 0)) break;
+	}
+}
+
+bool queueEmpty ()
+{
+	std::lock_guard<std::mutex> lock (queueMutex);
+	return jobs.empty ();
 }
 
 LRESULT CALLBACK dispatch (HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
@@ -70,7 +95,9 @@ void setHeartbeat (void (*tick) ())
 		RemoveWindowSubclass (old, dispatch, 1);
 		DestroyWindow (old);
 	}
-	while (!jobs.empty ()) runNext ();
+	// the window is gone, so no wakeup is coming: what is still queued runs now (a caller is waiting for it)
+	deferred = 0;
+	while (!running && !queueEmpty ()) runNext ();
 	threadId = 0;
 }
 
@@ -121,6 +148,41 @@ bool sync (std::function<void ()> fn, int timeoutMs)
 }
 }
 
+namespace {
+/** a fault of the processor (a bad address, as a freed object or a wrong offset gives): handled; C++ exceptions and
+ *  everything else go on to their own handlers */
+int faultFilter (DWORD code)
+{
+	switch (code)
+	{
+		case EXCEPTION_ACCESS_VIOLATION:
+		case EXCEPTION_IN_PAGE_ERROR:
+		case EXCEPTION_ILLEGAL_INSTRUCTION:
+		case EXCEPTION_PRIV_INSTRUCTION:
+		case EXCEPTION_DATATYPE_MISALIGNMENT:
+		case EXCEPTION_INT_DIVIDE_BY_ZERO:
+			return EXCEPTION_EXECUTE_HANDLER;
+		default:
+			return EXCEPTION_CONTINUE_SEARCH;
+	}
+}
+
+/** fn under a structured exception handler, as runGuarded's signal handler on macOS: no objects of its own to unwind */
+bool runFaultGuarded (const std::function<void ()>* fn, DWORD* code)
+{
+	__try
+	{
+		(*fn) ();
+		return true;
+	}
+	__except (faultFilter (GetExceptionCode ()))
+	{
+		*code = GetExceptionCode ();
+		return false;
+	}
+}
+}
+
 namespace CubaseMcp::Introspect {
 bool onMain (void (*fn) (void*), void* ctx)
 {
@@ -130,7 +192,18 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 {
 	try
 	{
-		if (Windows::sync (fn, int (kMainStalledMs))) return true;
+		DWORD fault = 0;
+		auto guarded = [&fn, &fault] {
+			if (!runFaultGuarded (&fn, &fault) && !fault) fault = 1;
+		};
+		if (Windows::sync (guarded, int (kMainStalledMs)))
+		{
+			if (!fault) return true;
+			char code[16];
+			snprintf (code, sizeof code, "0x%08lX", (unsigned long)fault);
+			error = std::string ("Cubase raised exception ") + code + " inside the operation (recovered)";
+			return false;
+		}
 		error = "Cubase UI thread unavailable";
 	}
 	catch (const std::exception& e) { error = e.what (); }

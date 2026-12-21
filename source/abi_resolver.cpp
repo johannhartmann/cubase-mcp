@@ -77,6 +77,8 @@ constexpr double kSimilar = 0.85;  // accepted similarity at a position the anch
 std::mutex gMutex;
 std::map<std::pair<const void*, std::string>, int> gSlotCache; // (vtable, method id) -> slot
 std::map<std::string, void*> gAddrCache;
+std::map<std::pair<const void*, std::string>, std::string> gSlotMiss; // (vtable, method) -> why it was not located
+std::map<std::string, std::string> gMissCache; // id -> why it is not in this build: a code segment is scanned once, not on every call
 std::map<std::string, size_t> gFieldCache;
 json gLog = json::object ();
 const uint8_t* gTestBase = nullptr;
@@ -398,7 +400,18 @@ void* locatePattern (const char* id)
 {
 	if (auto it = gAddrCache.find (id); it != gAddrCache.end ())
 		return it->second;
-	void* p = resolvePattern (id);
+	if (auto it = gMissCache.find (id); it != gMissCache.end ())
+		throw std::runtime_error (it->second);
+	void* p = nullptr;
+	try
+	{
+		p = resolvePattern (id);
+	}
+	catch (const std::exception& e)
+	{
+		gMissCache[id] = e.what ();
+		throw;
+	}
 	gAddrCache[id] = p;
 	return p;
 }
@@ -680,6 +693,8 @@ int slotOf (const void* obj, const Method& m)
 	auto key = std::make_pair (vt, std::string (m.id));
 	if (auto it = gSlotCache.find (key); it != gSlotCache.end ())
 		return it->second;
+	if (auto it = gSlotMiss.find (key); it != gSlotMiss.end ())
+		throw std::runtime_error (it->second);
 	const MethodDef* def = methodDef (m.id);
 	if (!def)
 		throw std::runtime_error (std::string ("internal: no fingerprint definition for ") + m.id);
@@ -699,9 +714,12 @@ int slotOf (const void* obj, const Method& m)
 				worst = std::max (worst, i);
 	e["state"] = order[worst];
 	if (r.slot < 0)
-		throw std::runtime_error (std::string ("Cubase internal '") + m.id + "' could not be located unambiguously in " + cls +
-		                          " in this Cubase build; the feature that needs it is unavailable (it is never called at a "
-		                          "guessed position)");
+	{
+		const std::string why = std::string ("Cubase internal '") + m.id + "' could not be located unambiguously in " + cls +
+		                        " in this Cubase build; the feature that needs it is unavailable (it is never called at a guessed position)";
+		gSlotMiss[key] = why; // the search is not repeated on every call
+		throw std::runtime_error (why);
+	}
 	gSlotCache[key] = r.slot;
 	return r.slot;
 }
@@ -832,6 +850,8 @@ void setCodeRangeForTests (const void* base, size_t size)
 	gTestSize = size;
 	gSlotCache.clear ();
 	gAddrCache.clear ();
+	gMissCache.clear ();
+	gSlotMiss.clear ();
 	gFieldCache.clear ();
 	gLog = json::object ();
 }

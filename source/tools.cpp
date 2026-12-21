@@ -2,6 +2,7 @@
 // Copyright 2026 Johann-Peter Hartmann
 
 #include "tools.h"
+#include "windows_env.h"
 #include "events.h"
 #include "compat.h"
 #include "abi_resolver.h"
@@ -237,6 +238,24 @@ static double num (const json& v, double def) { return v.is_number () ? v.get<do
 // Arrangement edits on parts as a whole
 //------------------------------------------------------------------------
 
+/** An edit of several undo steps: when it fails after some of them, the error says how many to undo to take it back
+ *  (what already happened is not taken back on its own: the user may want to see it first) */
+static json undoHintOnFailure (const char* what, const std::function<json ()>& edit)
+{
+	const int steps0 = P::undoStepsRecorded ();
+	try
+	{
+		return edit ();
+	}
+	catch (const std::exception& e)
+	{
+		const int steps = P::undoStepsRecorded () - steps0;
+		if (steps <= 0)
+			throw;
+		throw std::runtime_error (std::string (e.what ()) + ". " + what + " stopped half-way: undo with steps " + std::to_string (steps) + " takes it back");
+	}
+}
+
 static json editArrangement (const json& a)
 {
 	auto tm = timeMap ();
@@ -276,7 +295,7 @@ static json editArrangement (const json& a)
 		json moves = json::array ();
 		for (auto& id : ids)
 			moves.push_back ({{"id", id}, {"to", at (id, to)}});
-		return checked (track.is_null () ? P::moveEvents (moves, tm) : P::copyParts (moves, track, true, tm));
+		return undoHintOnFailure ("The move", [&] { return checked (track.is_null () ? P::moveEvents (moves, tm) : P::copyParts (moves, track, true, tm)); });
 	}
 	if (op == "copy" || op == "duplicate")
 	{
@@ -287,7 +306,7 @@ static json editArrangement (const json& a)
 		for (int i = 0; i < times; ++i)
 			for (auto& id : ids)
 				copies.push_back ({{"id", id}, {"to", at (id, base + i * (last - first))}});
-		return checked (P::copyParts (copies, track, false, tm));
+		return undoHintOnFailure ("The copy", [&] { return checked (P::copyParts (copies, track, false, tm)); });
 	}
 	if (op == "split")
 		return checked (P::splitParts (ids, tm.parsePosition (a.value ("at", json ())), tm));
@@ -1550,6 +1569,9 @@ static json compareTracks (const json& a, const std::vector<Audio::Segment>* seg
 // range, tracks and bar lines, so a later call can use it without rendering again
 //------------------------------------------------------------------------
 extern thread_local std::string tClient;
+/** save_project with a 'path': whether that path is the project's own file is known only in the handler, which then
+ *  refuses with this (the access check's verdict on saving over the file); empty: allowed */
+static thread_local std::string tSaveOverRefusal;
 static std::string nowIso ();
 
 static uint64_t fnv64 (const std::string& s)
@@ -1600,7 +1622,7 @@ static std::string fileRevision (const std::string& path)
 	if (stat (path.c_str (), &st) != 0)
 #endif
 		return "";
-	std::string stamp = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
+	std::string stamp = std::filesystem::u8path (path).filename ().u8string () + "|" + std::to_string ((long long)st.st_size) + "|" +
 	                    std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
 	// The cache key also holds the file's identity (inode and change time), which setting the modification time back
 	// does not restore: a file replaced at the same path with the same size and time is read again.
@@ -7215,7 +7237,10 @@ static std::string afconvertPath ()
 
 /** Encodes one verified WAV to each codec (separate process), decodes it again and compares with the PCM
  *  source. The source is only read; previews go to previewDir, decoded copies to a temporary folder. */
-static json codecPreviews (const std::string& wav, const Audio::Buffer& src, const json& srcResult, const json& codecs, const std::string& previewDir)
+/** replace: whether a file already there may be replaced (cubase-mcp's own cache, or the caller said overwrite);
+ *  otherwise a preview whose name is taken is not written */
+static json codecPreviews (const std::string& wav, const Audio::Buffer& src, const json& srcResult, const json& codecs, const std::string& previewDir,
+                           bool replace)
 {
 	namespace fs = std::filesystem;
 	json out = json::array ();
@@ -7262,6 +7287,13 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 		auto leaf = source.stem ().u8string () + "." + ext;
 		fs::path dst = dirPath / fs::u8path (leaf);
 		fs::path tmp = dirPath / fs::u8path (".encoding-" + leaf);
+		if (!replace && fs::exists (fs::symlink_status (dst, ec)))
+		{
+			one["available"] = false;
+			one["why"] = "there is already a file " + dst.u8string () + ": nothing was replaced (remove it, or choose another folder)";
+			out.push_back (one);
+			continue;
+		}
 		fs::remove (tmp, ec);
 		ProcessResult enc;
 		int kbps = k->bitrate;
@@ -7287,11 +7319,25 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 			out.push_back (one);
 			continue;
 		}
-		fs::rename (tmp, dst, ec);
-		if (ec)
+		bool taken = false; // a file that appeared while the encoder ran is not replaced either
+		if (!replace)
+		{
+#ifdef _WIN32
+			taken = !MoveFileExW (tmp.c_str (), dst.c_str (), MOVEFILE_COPY_ALLOWED) && GetLastError () == ERROR_ALREADY_EXISTS;
+			if (!taken && fs::exists (tmp, ec))
+				ec = std::make_error_code (std::errc::io_error);
+#else
+			if (renamex_np (tmp.c_str (), dst.c_str (), RENAME_EXCL) != 0)
+				taken = errno == EEXIST, ec = std::error_code (errno, std::generic_category ());
+#endif
+		}
+		else
+			fs::rename (tmp, dst, ec);
+		if (taken || ec)
 		{
 			one["available"] = false;
-			one["why"] = "cannot publish encoded file: " + ec.message ();
+			one["why"] = taken ? "there is already a file " + dst.u8string () + ": nothing was replaced (remove it, or choose another folder)"
+			                   : "cannot publish encoded file: " + ec.message ();
 			fs::remove (tmp, ec);
 			out.push_back (one);
 			continue;
@@ -7434,7 +7480,7 @@ static json checkDelivery (const json& a)
 		json res;
 		json v = measureDelivery (name, file, expected, buf, res);
 		if (v.value ("verified", false) && !codecs.empty ())
-			v["previews"] = codecPreviews (file, buf, res, codecs, previewDir);
+			v["previews"] = codecPreviews (file, buf, res, codecs, previewDir, !a.contains ("preview_folder"));
 		versions.push_back (v);
 	}
 	json out = {{"versions", versions}, {"alignment", alignmentOf (versions)}};
@@ -7530,12 +7576,12 @@ static json exportDelivery (const json& a)
 	if (!(to > from))
 		setErrors.push_back ("the range is empty: 'to' must be after 'from' (or set the locators)");
 #ifdef _WIN32
-	const char* home = getenv ("USERPROFILE");
+	const std::string homeDir = envUtf8 ("USERPROFILE");
 #else
-	const char* home = getenv ("HOME");
+	const std::string homeDir = getenv ("HOME") ? getenv ("HOME") : "";
 #endif
 	fs::path folder = a.contains ("folder") ? fs::u8path (a["folder"].get<std::string> ())
-	                                         : fs::path (home ? home : "/tmp") / "Music" / "Cubase MCP Deliveries" / Delivery::safeFileName (project.empty () ? "Project" : project);
+	                                         : fs::u8path (homeDir.empty () ? "/tmp" : homeDir) / "Music" / "Cubase MCP Deliveries" / Delivery::safeFileName (project.empty () ? "Project" : project);
 	if (std::string why = outputFolderRefusal (folder, "folder"); !why.empty ())
 		setErrors.push_back (why);
 	std::error_code ec;
@@ -7634,7 +7680,7 @@ static json exportDelivery (const json& a)
 			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 			r["status"] = r.value ("verified", false) ? "written and verified" : "written, with problems";
 			if (r.value ("verified", false) && !codecs.empty ())
-				r["previews"] = codecPreviews (file.u8string (), buf, res, codecs, (folder / "previews").u8string ());
+				r["previews"] = codecPreviews (file.u8string (), buf, res, codecs, (folder / "previews").u8string (), overwrite);
 		}
 		catch (const Cancelled&)
 		{
@@ -8539,17 +8585,23 @@ static json projectFileOnDisk (const std::string& path)
 	DWORD count = 0;
 	complete = ReadFile (h.value, head, sizeof head, &count, nullptr) && count == sizeof head;
 	auto time = info.ftLastWriteTime;
-	uint64_t ns = (WinFiles::combine (time.dwHighDateTime, time.dwLowDateTime) - 116444736000000000ULL) * 100;
+	const uint64_t ticks = WinFiles::combine (time.dwHighDateTime, time.dwLowDateTime);
+	uint64_t ns = ticks > 116444736000000000ULL ? (ticks - 116444736000000000ULL) * 100 : 0; // before 1970: 0
 	uint64_t inode = WinFiles::combine (info.nFileIndexHigh, info.nFileIndexLow);
 	uint64_t bytes = WinFiles::combine (info.nFileSizeHigh, info.nFileSizeLow);
 #else
 	struct stat st {};
-	if (lstat (path.c_str (), &st) != 0) return nullptr;
-	if (int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC); fd >= 0)
+	// a link to the project is followed (Cubase saves through it); the size and time are those of the file read
+	int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
 	{
-		complete = S_ISREG (st.st_mode) && read (fd, head, sizeof head) == sizeof head;
-		close (fd);
+		if (errno == ENOENT || errno == ENOTDIR) return nullptr;
+		if (lstat (path.c_str (), &st) != 0) return nullptr;
+		return {{"project", false}};
 	}
+	if (fstat (fd, &st) == 0)
+		complete = S_ISREG (st.st_mode) && read (fd, head, sizeof head) == sizeof head;
+	close (fd);
 	int64_t ns = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
 	uint64_t inode = st.st_ino, bytes = st.st_size;
 #endif
@@ -8580,6 +8632,8 @@ static json saveProjectTool (const json& a)
 	{
 		std::string given = a.value ("path", std::string ());
 		plan = SavePlan::plan (state, a.contains ("path") ? &given : nullptr, copy, destinationExists);
+		if (plan.kind == SavePlan::Kind::InPlace && a.contains ("path") && !tSaveOverRefusal.empty ())
+			throw std::runtime_error (tSaveOverRefusal);
 #ifdef _WIN32
 		SavePlan::validateWindowsPath (plan.path);
 #endif
@@ -8657,8 +8711,19 @@ static json saveProjectTool (const json& a)
 //------------------------------------------------------------------------
 static json exportMidi (const json& a)
 {
-	const json project = P::projectFile ();
-	const std::string path = SavePlan::target (a.value ("path", std::string ()), project.value ("folder", ""), ".mid");
+	const std::string given = a.value ("path", std::string ());
+	// only a bare name needs the project's folder; with an absolute path the project file is just the title
+	json project = json::object ();
+	try
+	{
+		project = P::projectFile ();
+	}
+	catch (const std::exception&)
+	{
+		if (!std::filesystem::u8path (given).is_absolute ())
+			throw;
+	}
+	const std::string path = SavePlan::target (given, project.value ("folder", ""), ".mid");
 	const std::string dir = SavePlan::folderOf (path);
 	auto folder = std::filesystem::u8path (dir);
 	if (std::string why = outputFolderRefusal (folder, "path"); !why.empty ())
@@ -8672,7 +8737,7 @@ static json exportMidi (const json& a)
 	json out;
 	const auto file = P::exportMidi (a.value ("tracks", json ()), a.value ("from", json ()), a.value ("to", json ()), a.value ("controllers", true), timeMap (), out);
 	out = checked (out); // a refusal comes back as its answer: nothing is written then
-	std::string title = project["path"].is_string () ? SavePlan::fileOf (project["path"].get<std::string> ()) : "";
+	std::string title = project.contains ("path") && project["path"].is_string () ? SavePlan::fileOf (project["path"].get<std::string> ()) : "";
 	if (SavePlan::isCpr (title))
 		title.resize (title.size () - 4);
 	const std::string data = MidiFile::write (file, title);
@@ -8863,6 +8928,10 @@ static json importMidi (const json& a)
 	if (withTempo)
 	{
 		sigs = MidiFile::signaturePlan (file);
+		for (auto& g : sigs)
+			if (g.num < 1 || g.num > 32 || g.den < 1 || g.den > 32)
+				throw std::runtime_error ("the file has a time signature of " + std::to_string (g.num) + "/" + std::to_string (g.den) +
+				                          "; Cubase takes 1..32 beats of 1, 2, 4, 8, 16 or 32. Nothing was changed; import without 'tempo'");
 		if (!tempi.empty () && P::fixedTempo ())
 			throw std::runtime_error ("the tempo track is switched off in this project (fixed tempo), so the file's tempo cannot be written. Nothing was changed; "
 			                          "import without 'tempo', or switch the tempo track on in Cubase");
@@ -9623,7 +9692,7 @@ static std::vector<Tool> makeTools ()
 	                    {"parts", boolean ("Copy its parts and events too (default true)")}},
 	                   {"track"}),
 	              {false, false, false},
-	              [] (const json& a) { return checked (P::duplicateTrack (a)); }});
+	              [] (const json& a) { return undoHintOnFailure ("The duplicate", [&] { return checked (P::duplicateTrack (a)); }); }});
 
 	t.push_back ({"update_track",
 	              "Rename, move, delete a track or switch its Track Version",
@@ -11424,9 +11493,56 @@ static void resolveMarkerRefs (json& v)
 
 /** Top-level argument check against the tool's schema: unknown names and missing required
  *  arguments are errors, so a misspelled argument never silently does something else. */
-static void checkArgs (const Tool& t, const json& a)
+/** whether a value has one of a schema's types ("number" takes integers, "integer" takes 3.0) */
+static bool hasSchemaType (const json& v, const json& type)
+{
+	auto one = [&v] (const std::string& t) {
+		if (t == "string") return v.is_string ();
+		if (t == "boolean") return v.is_boolean ();
+		if (t == "number") return v.is_number ();
+		if (t == "integer") return v.is_number_integer () || (v.is_number_float () && std::isfinite (v.get<double> ()) && v.get<double> () == std::floor (v.get<double> ()));
+		if (t == "array") return v.is_array ();
+		if (t == "object") return v.is_object ();
+		if (t == "null") return v.is_null ();
+		return true;
+	};
+	if (type.is_string ())
+		return one (type.get<std::string> ());
+	if (type.is_array ())
+	{
+		for (auto& t : type)
+			if (!t.is_string () || one (t.get<std::string> ()))
+				return true;
+		return false;
+	}
+	return true;
+}
+
+/** The arguments as the handlers get them: unknown and missing ones refused, each one of its schema's type (a flag
+ *  given as "true" or 1 is refused, not read as false); null where the schema has no null counts as left out. */
+static json checkArgs (const Tool& t, const json& given)
 {
 	const json& props = t.input.value ("properties", json::object ());
+	json a = given.is_object () ? given : json::object ();
+	for (auto it = a.begin (); it != a.end ();)
+	{
+		const json* p = props.contains (it.key ()) ? &props[it.key ()] : nullptr;
+		if (it->is_null () && p && p->contains ("type") && !hasSchemaType (*it, (*p)["type"]))
+			it = a.erase (it);
+		else
+			++it;
+	}
+	for (auto& [k, v] : a.items ())
+		if (props.contains (k) && props[k].contains ("type") && !hasSchemaType (v, props[k]["type"]))
+		{
+			const json& type = props[k]["type"];
+			std::string want = type.is_string () ? type.get<std::string> () : std::string ();
+			if (type.is_array ())
+				for (auto& x : type)
+					want += (want.empty () ? "" : " or ") + (x.is_string () ? x.get<std::string> () : std::string ("?"));
+			throw std::runtime_error ("argument '" + k + "' must be " + (want == "integer" || want == "array" || want == "object" ? "an " : "a ") + want +
+			                          ", got " + utf8Prefix (v.dump (), 60));
+		}
 	for (auto& [k, v] : a.items ())
 		if (!props.contains (k) && !(k.size () > 1 && k[0] == '_' && debugEnabled ())) // '_' arguments: reverse-engineering aids, debug only
 		{
@@ -11446,6 +11562,7 @@ static void checkArgs (const Tool& t, const json& a)
 		if (!a.contains (x) || !a.contains (y))
 			throw std::runtime_error (std::string ("give '") + x + "' and '" + y + "', or 'section' (a cycle marker's name)");
 	}
+	return a;
 }
 
 static json withMarkers (const Tool& t, json a)
@@ -13279,8 +13396,7 @@ static json runDirect (const std::string& name, const json& args)
 	auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
 	if (it == tools ().end ())
 		throw std::runtime_error ("internal: no tool " + name);
-	checkArgs (*it, args);
-	return it->run (withMarkers (*it, args));
+	return it->run (withMarkers (*it, checkArgs (*it, args)));
 }
 
 //------------------------------------------------------------------------
@@ -14699,6 +14815,7 @@ static std::string stringArg (const json& a, const char* key)
 
 static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 {
+	tSaveOverRefusal.clear ();
 	if (t.name == "cubase_status" || t.name == "diagnostics")
 		return "";
 	auto c = accessConfig ();
@@ -14729,6 +14846,9 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 			need = "discard";
 		else if (t.name == "save_project" && changes && !flagArg (a, "copy") && !a.contains ("path"))
 			need = "save"; // the state in the file before it cannot be taken back; a first save or a copy replaces nothing
+		else if (t.name == "save_project" && changes && !flagArg (a, "copy") && !c.allow.count ("save"))
+			tSaveOverRefusal = "Refused by " + who + ": 'path' names the project's own file, and saving over it needs the user's consent (add \"save\" "
+			                   "to \"allow\", or mode full). The user decides this in " + accessPath ();
 		if (!need.empty () && !c.allow.count (need))
 			return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;
 	}
@@ -14865,6 +14985,12 @@ bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRender
 long long steadyMs () { return steadyNowMs (); }
 
 int transportLeadMs () { return gTransportLeadMs; }
+
+void transportAttributed ()
+{ // one call, one transport event: a later one (the user stopping, then playing) is the user's
+	gTransportCallMs = 0;
+	gTransportLeadMs = 0;
+}
 
 std::string transportClient (int withinMs, std::string* key, long long sinceMs)
 {
@@ -15013,9 +15139,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	bool haveBefore = false, haveAfter = false;
 	try
 	{
-		if (!it->debug)
-			checkArgs (*it, args);
-		json a = it->debug ? args : withMarkers (*it, args);
+		json a = it->debug ? args : withMarkers (*it, checkArgs (*it, args));
 		called = a;
 		if (rec && rec->before)
 		{
@@ -15108,7 +15232,12 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		{
 			const json m = P::getRecordingSetup (json::object ()).value ("metronome", json::object ());
 			if (m.value ("count_in", false))
-				lead = m.value ("count_in_bars", 0) * 4000; // a bar of 4/4 at 60 bpm
+			{ // the count-in's bars as long as the bar at the record position: tempo and time signature there
+				const auto tm = timeMap ();
+				const double at = tm.secondsToBeats (r.structured.value ("position_s", 0.0));
+				const double bar = tm.beatsToSeconds (at + tm.barLengthBeats (at)) - tm.beatsToSeconds (at);
+				lead = (int)std::clamp (m.value ("count_in_bars", 0) * bar * 1000.0 + 1000.0, 0.0, 120000.0);
+			}
 		}
 		gTransportLeadMs = lead;
 		std::lock_guard<std::mutex> l (gTransportClientMutex);

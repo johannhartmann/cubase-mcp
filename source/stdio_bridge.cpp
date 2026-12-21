@@ -85,6 +85,7 @@ static Socket connectServer ()
 	a.sin_family = AF_INET;
 	a.sin_port = htons ((uint16_t)gPort);
 	a.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	fastRefusal (fd);
 	if (connect (fd, (sockaddr*)&a, sizeof (a)) != 0)
 	{
 		closeSocket (fd);
@@ -584,22 +585,23 @@ int main (int argc, char** argv)
 
 	// stdin closed: the client is gone, cancel what still runs
 	std::vector<std::pair<std::string, Pending>> running;
+	bool any = false;
 	{
 		std::lock_guard<std::mutex> lock (gPendingMutex);
 		for (auto& [id, p] : gPending)
 		{
-			p.cancelled = true;
-			running.emplace_back (id, p);
+			p.cancelled = true, any = true;
+			if (p.modern) // under the lock: a request that ends erases itself before it closes its socket
+				shutdown (p.fd, SHUT_RDWR);
+			else
+				running.emplace_back (id, p);
 		}
 	}
 	for (auto& [id, p] : running)
-		if (p.modern)
-			shutdown (p.fd, SHUT_RDWR);
-		else
-			forward ({{"jsonrpc", "2.0"},
-			          {"method", "notifications/cancelled"},
-			          {"params", {{"requestId", json::parse (id)}, {"reason", "client closed stdin"}}}});
-	if (!running.empty ())
+		forward ({{"jsonrpc", "2.0"},
+		          {"method", "notifications/cancelled"},
+		          {"params", {{"requestId", json::parse (id)}, {"reason", "client closed stdin"}}}});
+	if (any)
 		std::this_thread::sleep_for (std::chrono::milliseconds (300));
 	fflush (stdout);
 	_exit (0);

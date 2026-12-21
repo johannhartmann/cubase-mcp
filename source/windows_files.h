@@ -12,9 +12,10 @@ inline bool winFileStat (const std::string& path, WinFileStat& st)
 {
 	namespace fs = std::filesystem;
 	std::error_code ec;
-	auto time = fs::last_write_time (path, ec);
+	const auto p = fs::u8path (path); // a std::string would be read in the ANSI code page
+	auto time = fs::last_write_time (p, ec);
 	if (ec) return false;
-	st.st_size = fs::file_size (path, ec);
+	st.st_size = fs::file_size (p, ec);
 	if (ec) return false;
 	// MSVC's file clock counts 100 ns ticks since 1601.
 	auto ticks = time.time_since_epoch ().count () - 116444736000000000LL;
@@ -56,15 +57,15 @@ inline bool writable (const std::string& path, bool directory)
 
 inline HANDLE openRead (const std::filesystem::path& path)
 {
-	// Open directories too, so the caller can distinguish "not a file" from a missing path.
-	return CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-	                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+	// Open directories too, so the caller can distinguish "not a file" from a missing path. A link is followed, as
+	// on macOS; a file another program has open (Cubase writing it) is read all the same.
+	return CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+	                    FILE_FLAG_BACKUP_SEMANTICS, nullptr);
 }
 
 inline bool regular (HANDLE h, BY_HANDLE_FILE_INFORMATION& info)
 {
-	return GetFileType (h) == FILE_TYPE_DISK && GetFileInformationByHandle (h, &info) &&
-	       !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+	return GetFileType (h) == FILE_TYPE_DISK && GetFileInformationByHandle (h, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 inline uint64_t combine (DWORD high, DWORD low) { return (uint64_t (high) << 32) | low; }
@@ -103,8 +104,8 @@ inline std::vector<std::filesystem::path> windowsPluginRoots ()
 {
 	using std::filesystem::path;
 	std::vector<path> dirs;
-	if (auto p = getenv ("CommonProgramFiles")) dirs.push_back (path (p) / "VST3");
-	if (auto p = getenv ("LOCALAPPDATA")) dirs.push_back (path (p) / "Programs/Common/VST3");
+	if (auto p = _wgetenv (L"CommonProgramFiles")) dirs.push_back (path (p) / "VST3");
+	if (auto p = _wgetenv (L"LOCALAPPDATA")) dirs.push_back (path (p) / "Programs/Common/VST3");
 	wchar_t exe[32768] {};
 	if (GetModuleFileNameW (nullptr, exe, 32768)) dirs.push_back (path (exe).parent_path () / "Components");
 	return dirs;
@@ -112,7 +113,7 @@ inline std::vector<std::filesystem::path> windowsPluginRoots ()
 
 inline std::filesystem::path windowsData ()
 {
-	auto home = getenv ("LOCALAPPDATA");
+	auto home = _wgetenv (L"LOCALAPPDATA"); // wide: a user folder outside the ANSI code page stays intact
 	if (!home || !*home) throw std::runtime_error ("LOCALAPPDATA unavailable");
 	return std::filesystem::path (home) / "cubase-mcp";
 }

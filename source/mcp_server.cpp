@@ -25,6 +25,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <cstring>
 #include <map>
@@ -1095,7 +1096,7 @@ void mcpServerAcquire ()
 	addr.sin_addr.s_addr = htonl (INADDR_LOOPBACK); // localhost only
 	if (bind (fd, (sockaddr*)&addr, sizeof (addr)) != 0 || listen (fd, 16) != 0)
 	{
-		log ("MCP server: cannot listen on 127.0.0.1:%d (%s)", gPort, strerror (errno));
+		log ("MCP server: cannot listen on 127.0.0.1:%d (%s)", gPort, socketError ().c_str ());
 		closeSocket (fd);
 		return;
 	}
@@ -1130,8 +1131,8 @@ void mcpServerRelease ()
 		for (auto& [k, c] : gLegacyCalls)
 			c->cancelled = true;
 	}
-	for (int i = 0; i < 500 && gConnections > 0; ++i)
-	{
+	for (const auto end = std::chrono::steady_clock::now () + std::chrono::seconds (5); gConnections > 0 && std::chrono::steady_clock::now () < end;)
+	{ // in time, not in passes: a pass that handles a job does not sleep
 #ifdef _WIN32
 		Windows::pump ();
 #else

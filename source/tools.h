@@ -67,6 +67,8 @@ bool rendering (int graceMs);
  *  the state, so a change it notices late is still that call's), or "" (the user's). */
 /** How much later than the client's call the transport may start: the count-in of a recording it started, else 0. */
 int transportLeadMs ();
+/** the transport event that followed a client's call was reported as that client's: the call is used up */
+void transportAttributed ();
 std::string transportClient (int withinMs, std::string* key = nullptr, long long sinceMs = -1);
 long long steadyMs ();
 /** Whether the user paused Cubase MCP (access.json). */

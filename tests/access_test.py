@@ -74,6 +74,16 @@ try:
     report(st["access"]["mode"] == "full" and st["access"]["client"] == "access-test", "cubase_status reports mode and client",
            json.dumps(st["access"])[:200])
 
+    # arguments are of their schema's type: a flag given as text is refused, not read as false (then really done)
+    err, text, _ = call("export_midi", {"path": "x", "dry_run": "true"})
+    report(err and "'dry_run' must be a boolean" in text, "a flag given as text is refused", text[:160])
+    err, text, _ = call("save_project", {"dry_run": 1})
+    report(err and "'dry_run' must be a boolean" in text, "a flag given as a number is refused", text[:160])
+    err, text, _ = call("set_tempo", {"bpm": "fast"})
+    report(err and "'bpm' must be" in text, "a number given as text is refused with a plain message", text[:160])
+    err, text, _ = call("export_midi", {"path": None, "dry_run": True})
+    report("must be" not in text and "type_error" not in text, "null counts as left out, not as a wrong type", text[:160])
+
     write({"default": "observe"})
     r, text = refused("set_tempo", {"bpm": 120})
     report(r and "Nothing was changed" in text and "access.json" in text, "observe: a change is refused and says where to change it", text[:160])

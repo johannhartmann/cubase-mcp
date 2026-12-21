@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <set>
 #include <mutex>
@@ -527,7 +528,10 @@ static void checkTransport ()
 	std::string who = client.empty () ? "The user" : client;
 	json ev = {{"by", client.empty () ? "user" : "client"}, {"summary", who + (r ? " started playback" : " stopped playback")}};
 	if (!client.empty ())
+	{
 		ev["client"] = client;
+		Tools::transportAttributed ();
+	}
 	Events::emit (r ? "transport.started" : "transport.stopped", ev, client.empty () ? "user" : client, clientConnection);
 }
 
@@ -860,20 +864,27 @@ void stop ()
 	if (!gRunning.exchange (false))
 		return;
 	// stop() runs on Cubase's main thread (terminate); the watcher may be waiting for that thread right now (every
-	// Cubase read runs there), so keep its queue running until the watcher has left its loop
-	for (int i = 0; i < 500 && !gLoopDone; ++i)
+	// Cubase read runs there), so keep its queue running until the watcher has left its loop. Measured in time, not
+	// in passes (a pass that handles a job does not sleep); longer than a usual wait, as code left running after the
+	// plug-in is unloaded is worse than a slow quit
+	auto pumpUntil = [] (const std::function<bool ()>& done, int ms) {
+		const auto end = std::chrono::steady_clock::now () + std::chrono::milliseconds (ms);
+		while (!done () && std::chrono::steady_clock::now () < end)
 #ifdef _WIN32
-		Windows::pump ();
+			Windows::pump ();
 #else
-		CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+			CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
 #endif
+		return done ();
+	};
+	pumpUntil ([] { return gLoopDone.load (); }, 30000);
 	if (gThread.joinable ())
 	{
 		if (gLoopDone)
 			gThread.join ();
 		else
 		{
-			log ("watch: the watcher did not stop within 5 s; left running");
+			log ("watch: the watcher did not stop within 30 s; left running");
 			gThread.detach ();
 		}
 	}
@@ -881,15 +892,10 @@ void stop ()
 	// a tool call's before-change hook may hold the state lock while it waits for this thread: keep the main queue
 	// running while taking the lock
 	std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
-	for (int i = 0; i < 500 && !l.try_lock (); ++i)
-#ifdef _WIN32
-		Windows::pump ();
-#else
-		CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
-#endif
+	pumpUntil ([&l] { return l.owns_lock () || l.try_lock (); }, 30000);
 	if (!l.owns_lock ())
 	{
-		log ("watch: the state stayed locked for 5 s; the dependent is left registered");
+		log ("watch: the state stayed locked for 30 s; the dependent is left registered");
 		return;
 	}
 	unwatch (); // the dependent goes before the code does (the reference kept the object valid, open or not)
