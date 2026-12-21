@@ -53,19 +53,32 @@ fails, the plug-in remains installed and the log lists the client error.
 
 ### GitHub builds
 
-The reusable [Windows workflow](../.github/workflows/windows.yml) runs for
+The shared [Windows build action](../.github/actions/windows-installer/action.yml) runs for
 pull requests and pushes to main. **Actions → Windows installer → Run workflow**
 also builds the `windows-x64` artifact without publishing. It contains the EXE,
 ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
 the Windows digests and publishes both files with macOS and combined `SHA256SUMS`.
 Live Cubase tests require a licensed host and run separately.
 
-For Authenticode signing configure the release secrets `WINDOWS_CERTIFICATE_PFX`
-(base64 PFX with a code signing key) and `WINDOWS_CERTIFICATE_PASSWORD`.
-Only the release workflow passes them to a tagged build. Both must be set or
-both omitted. Without them the Windows artifacts are unsigned. With them,
-the build signs the bridge, VST3 binary, uninstaller and setup and fails on signing
-errors. The macOS certificate and notarization configuration remains separate.
+Tagged releases use Microsoft Artifact Signing. The protected `windows-release`
+environment permits release tags (`v*`) only. Its variables are
+`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`,
+`AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_CERT_PROFILE`
+and `AZURE_SIGNING_PUBLISHER`. The client ID belongs to this repository's
+managed identity. Grant it **Artifact Signing Certificate Profile Signer** on
+the certificate profile only. Match the GitHub OIDC subject prefix returned by
+`GET /repos/{owner}/{repo}/actions/oidc/customization/sub` and append
+`:environment:windows-release`. Use the GitHub Actions issuer and audience
+`api://AzureADTokenExchange`. No client secret or PFX is needed in Actions.
+
+The job signs and verifies the bridge, VST3 binary, uninstaller and setup,
+including the timestamp and publisher. A failure blocks the release. Pull
+requests, normal CI and manual branch builds stay unsigned on Windows.
+For a signed rehearsal, temporarily allow one exact tag named
+`signing-test-<commit>` in the environment, push that tag at the reviewed
+commit and remove the exception after the run. This builds the Windows
+artifact without invoking the publication workflow. Keep the macOS
+certificate and notarization configuration separate.
 
 ## Build and test
 

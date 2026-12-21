@@ -2,75 +2,58 @@ name: Windows installer
 
 on:
   workflow_dispatch:
+  push:
+    tags: ["signing-test-*"]
   workflow_call:
-    secrets:
-      WINDOWS_CERTIFICATE_PFX:
-        required: false
-      WINDOWS_CERTIFICATE_PASSWORD:
-        required: false
+    inputs:
+      sign:
+        type: boolean
+        default: false
     outputs:
       signed:
-        value: ${{ jobs.package.outputs.signed }}
+        value: ${{ jobs.signed.outputs.signed || '0' }}
 
 permissions:
   contents: read
 
 jobs:
   package:
+    if: ${{ !inputs.sign && !startsWith(github.ref, 'refs/tags/signing-test-') }}
     runs-on: windows-2022
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
-    outputs:
-      signed: ${{ steps.package.outputs.signed }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Check Windows adapters against the shared Cubase ABI
-        run: python tests/windows/adapter_test.py
-      - name: Configure Windows x64
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-      - name: Build plug-in, bridge and tests
-        run: cmake --build build --config Release --parallel 4
-      - name: Run VST3, stdio and portable tests
-        run: ctest --test-dir build -C Release --output-on-failure
-      - name: Install pinned Inno Setup compiler
-        run: ./scripts/install_inno.ps1
-      - name: Package Windows x64
-        id: package
-        env:
-          PFX: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERTIFICATE_PFX || '' }}
-          PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
-        run: |
-          $options = @{}
-          if ($env:PFX -or $env:PASSWORD) {
-            if (-not $env:PFX -or -not $env:PASSWORD) { throw 'Incomplete Windows signing credentials.' }
-            $path = Join-Path $env:RUNNER_TEMP 'signing.pfx'
-            try {
-              [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:PFX))
-              $password = ConvertTo-SecureString $env:PASSWORD -AsPlainText -Force
-              $cert = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
-              $options.SigningThumbprint = ($cert | Where-Object HasPrivateKey | Select-Object -First 1).Thumbprint
-              if (-not $options.SigningThumbprint) { throw 'Missing Windows signing key.' }
-            } finally {
-              if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
-            }
-          }
-          Remove-Item Env:PFX,Env:PASSWORD -ErrorAction SilentlyContinue
-          ./scripts/package_windows.ps1 -Build build -Compiler ./build/inno7/ISCC.exe @options
-          "signed=$([int][bool]$options.SigningThumbprint)" >> $env:GITHUB_OUTPUT
-      - name: Test ZIP installation, update and removal
-        run: ./tests/windows/installer_test.ps1
-      - name: Test setup and uninstaller with simulated hosts
-        run: ./tests/windows/setup_test.ps1
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/windows-installer
+
+  signed:
+    if: inputs.sign || startsWith(github.ref, 'refs/tags/signing-test-')
+    environment: windows-release
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      signed: ${{ steps.verified.outputs.signed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: windows-x64
-          path: |
-            dist/CubaseMCP-windows-x64-Setup.exe
-            dist/CubaseMCP-windows-x64.zip
-            dist/SHA256SUMS-windows
-          if-no-files-found: error
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/windows-installer
+        with:
+          sign: 'true'
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_CERT_PROFILE: ${{ vars.AZURE_SIGNING_CERT_PROFILE }}
+          AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+      - id: verified
+        shell: pwsh
+        run: '"signed=1" >> $env:GITHUB_OUTPUT'

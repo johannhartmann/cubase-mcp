@@ -28,10 +28,12 @@ defaults:
 
 jobs:
   windows:
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/windows.yml
-    secrets:
-      WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    with:
+      sign: ${{ github.event_name == 'push' }}
 
   release:
     needs: windows

@@ -2,7 +2,7 @@
 # Production setup runs only on an ephemeral GitHub-hosted Windows runner.
 # For a local test build use -TestBuild on package_windows.ps1 and here.
 [CmdletBinding()]
-param([string]$Output = 'dist', [switch]$TestBuild)
+param([string]$Output = 'dist', [switch]$TestBuild, [switch]$CheckSignature)
 $ErrorActionPreference = 'Stop'
 if (-not $TestBuild -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted')) {
     throw 'Use an isolated -TestBuild outside GitHub-hosted runners.'
@@ -43,6 +43,10 @@ try {
     if ((Test-Path $app) -or (Test-Path $plugin)) { throw 'Unexpected installation for Cubase 15 alone.' }
     New-Item -ItemType File -Path "$hostsDir\Cubase 16\Cubase 16.exe" -Force | Out-Null
     Invoke-SetupTest 'install' $setup "$options /LANG=de /TASKS=observe"
+    if ($CheckSignature) {
+        . "$PSScriptRoot\..\..\scripts\azure_signing.ps1"
+        Assert-ReleaseSignature $uninstall
+    }
     $state = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($state.hosts.Count -ne 1 -or $state.hosts[0].major -ne 16 -or
         $state.pluginHash -ne (Get-FileHash "$plugin\Contents\x86_64-win\CubaseMCP.vst3").Hash -or
