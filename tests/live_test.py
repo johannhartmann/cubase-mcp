@@ -324,6 +324,50 @@ def main():
     # every edit of this suite is made by a tool: none of them may come out as the user's (checked at the end)
     events_start = tool("get_events", {"limit": 1})["cursor"]
 
+    # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
+    # Run the 1,002 mixer edits before other fixtures grow the project. Each edit fingerprints every track.
+    def history_gap():
+        H = PREFIX + "Gap"
+        h = tool("add_track", {"type": "audio", "name": H})["id"]
+        created.append(h)
+        v0 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+
+        def edits(name, n):
+            cs = tool("begin_changes", {"name": name})["change_set"]
+            for i in range(n):
+                tool("set_mixer", {"track": h, "volume_db": round(-20 + (i % 40) * 0.25, 2)})
+            tool("end_changes")
+            return cs
+        old = edits("LiveTest gap: old", 1)
+        big = edits("LiveTest gap: 501", 501)
+        lc = {c["change_set"]: c for c in tool("list_changes", {"limit": 50})["change_sets"]}
+        report(lc.get(old, {}).get("missing_from_history") == 1 and lc.get(big, {}).get("missing_from_history") == 1,
+               "list_changes marks sets whose oldest changes left the history", json.dumps({k: lc.get(k, {}).get("missing_from_history") for k in (old, big)}))
+        p_old = tool("revert_changes", {"change_set": old})
+        report([x["status"] for x in p_old["plan"]] == ["unsupported"] and "history" in p_old["plan"][0].get("why", ""),
+               "a set whose every change expired: the preview says so, nothing to do", json.dumps(p_old["plan"])[:200])
+        p_big = tool("revert_changes", {"change_set": big})
+        report(any(x["status"] == "unsupported" and "500" in x.get("why", "") for x in p_big["plan"]),
+               "501 changes: the preview names the missing one", json.dumps(p_big["plan"][-1])[:200])
+        r_big = tool("revert_changes", {"change_set": big, "confirm": True}, timeout=600)
+        v1 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+        report(r_big["complete"] is False and abs(v1 - (-20)) < 0.05,
+               "501 changes: reverted as far as the history reaches (the first edit stays), not reported complete",
+               json.dumps({"complete": r_big["complete"], "volume_db": v1}))
+        r_old = tool("revert_changes", {"change_set": old, "confirm": True})
+        report(r_old["complete"] is False, "a set whose every change expired is never reported reverted", json.dumps(r_old)[:200])
+        tool("set_mixer", {"track": h, "volume_db": v0})
+        full = edits("LiveTest gap: 500", 500)
+        report("missing_from_history" not in {c["change_set"]: c for c in tool("list_changes", {"limit": 5})["change_sets"]}.get(full, {}),
+               "500 changes all stay in the history")
+        r_full = tool("revert_changes", {"change_set": full, "confirm": True}, timeout=600)
+        v2 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
+        report(r_full["complete"] is True and abs(v2 - v0) < 0.05, "500 changes: reverted completely, the volume is back",
+               json.dumps({"complete": r_full["complete"], "volume_db": v2, "v0": v0}))
+        tool("update_track", {"track": h, "delete": True})
+        created.remove(h)
+    step("history_gap", history_gap)
+
     # --- audio track and mixer --------------------------------------------------------------------
     def imp():
         r = tool("import_audio", {"track_name": A, "files": [{"path": wav, "pos": 1, "name": "LT clip"}]})
@@ -2109,7 +2153,8 @@ def main():
         tool("undo", {"steps": r["undo_steps"]})
         err, text = tool_error("duplicate_track", {"track": G})
         report(err and "only audio, MIDI and instrument" in text, "duplicate_track refuses an FX channel", text[:120])
-        for t in (T, G, H):  # its notes would sound in the checks for silence that come later
+        # A later instrument can pick up the MIDI track's notes in bar 3.
+        for t in (T, G, H, midi):
             tool("update_track", {"track": t, "delete": True})
             created.remove(t)
     step("duplicate_track", duplicate_track)
@@ -2356,6 +2401,9 @@ def main():
         report(u.get("name") == "Verse", "update_events renames a part", str(u.get("name")))
         tool("undo", {"steps": 2})
         report(len(parts()) == 1, "undo removes the created part")
+        # Keep bar 3 free for the audio event and delivery checks.
+        tool("update_track", {"track": R, "delete": True})
+        created.remove(R)
     step("arrangement", arrangement)
 
     # --- native chord track events (issue #67) -------------------------------------------------------------------
@@ -3140,7 +3188,7 @@ def main():
         tool("load_preset", {"track": S, "preset": lst["presets"][0]["preset"]})
         # a preset of a plug-in Cubase does not offer is refused before Cubase can block on its error dialog
         missing = None
-        if TEST_INSTRUMENT or tool("cubase_status").get("debug_tools"):
+        if TEST_INSTRUMENT or os.name == "nt" or tool("cubase_status").get("debug_tools"):
             mp = missing_plugin_preset()
             missing = next((p for p in tool("list_presets", {"kind": "instrument", "query": "LiveTest Missing Synth"})["presets"]
                             if os.path.normcase(p["preset"]) == os.path.normcase(mp)), None)
@@ -3234,9 +3282,13 @@ def main():
         t0 = time.time()
         fs2 = tool("find_similar_sounds", {"reference": ref, **search, "limit": 4, "adjust": {"brightness": "darker"}}, timeout=900)
         warm = time.time() - t0
-        # the cache persists across runs: a first search that took under a second was already served from it
-        report(all(x.get("cached") for x in fs2.get("ranked", [])) and (warm < cold / 3 or cold < 1), "find_similar_sounds: the second search uses the cache",
-               f"cold {cold:.1f} s, warm {warm:.1f} s")
+        # Both searches can hit the persistent cache. Compare timings only
+        # when the first search actually had to render a preset.
+        already_cached = bool(ranked) and all(x.get("cached") for x in ranked)
+        hits = fs2.get("ranked", [])
+        report(bool(hits) and all(x.get("cached") for x in hits) and (already_cached or warm < cold / 3),
+               "find_similar_sounds: the second search uses the cache",
+               f"first {cold:.2f} s (cached: {already_cached}), second {warm:.2f} s")
         # a stale entry (the same preset measured before it changed) is dropped; duplicate names are marked (#56)
         cpath = os.path.join(CACHE, "sound-descriptors.json")
         with open(cpath, encoding="utf-8") as f:
@@ -4137,49 +4189,6 @@ def main():
             report(reasons and all("sources" in r or "has not been" in r for r in reasons),
                    "an unchecked build says which build was checked, with its sources, or that none was", (reasons or [""])[0][:250])
     step("verified_status", verified_status)
-
-    # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
-    def history_gap():
-        H = PREFIX + "Gap"
-        h = tool("add_track", {"type": "audio", "name": H})["id"]
-        created.append(h)
-        v0 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
-
-        def edits(name, n):
-            cs = tool("begin_changes", {"name": name})["change_set"]
-            for i in range(n):
-                tool("set_mixer", {"track": h, "volume_db": round(-20 + (i % 40) * 0.25, 2)})
-            tool("end_changes")
-            return cs
-        old = edits("LiveTest gap: old", 1)
-        big = edits("LiveTest gap: 501", 501)
-        lc = {c["change_set"]: c for c in tool("list_changes", {"limit": 50})["change_sets"]}
-        report(lc.get(old, {}).get("missing_from_history") == 1 and lc.get(big, {}).get("missing_from_history") == 1,
-               "list_changes marks sets whose oldest changes left the history", json.dumps({k: lc.get(k, {}).get("missing_from_history") for k in (old, big)}))
-        p_old = tool("revert_changes", {"change_set": old})
-        report([x["status"] for x in p_old["plan"]] == ["unsupported"] and "history" in p_old["plan"][0].get("why", ""),
-               "a set whose every change expired: the preview says so, nothing to do", json.dumps(p_old["plan"])[:200])
-        p_big = tool("revert_changes", {"change_set": big})
-        report(any(x["status"] == "unsupported" and "500" in x.get("why", "") for x in p_big["plan"]),
-               "501 changes: the preview names the missing one", json.dumps(p_big["plan"][-1])[:200])
-        r_big = tool("revert_changes", {"change_set": big, "confirm": True}, timeout=600)
-        v1 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
-        report(r_big["complete"] is False and abs(v1 - (-20)) < 0.05,
-               "501 changes: reverted as far as the history reaches (the first edit stays), not reported complete",
-               json.dumps({"complete": r_big["complete"], "volume_db": v1}))
-        r_old = tool("revert_changes", {"change_set": old, "confirm": True})
-        report(r_old["complete"] is False, "a set whose every change expired is never reported reverted", json.dumps(r_old)[:200])
-        tool("set_mixer", {"track": h, "volume_db": v0})
-        full = edits("LiveTest gap: 500", 500)
-        report("missing_from_history" not in {c["change_set"]: c for c in tool("list_changes", {"limit": 5})["change_sets"]}.get(full, {}),
-               "500 changes all stay in the history")
-        r_full = tool("revert_changes", {"change_set": full, "confirm": True}, timeout=600)
-        v2 = tool("get_mixer", {"track": h})["channels"][0]["volume_db"]
-        report(r_full["complete"] is True and abs(v2 - v0) < 0.05, "500 changes: reverted completely, the volume is back",
-               json.dumps({"complete": r_full["complete"], "volume_db": v2, "v0": v0}))
-        tool("update_track", {"track": h, "delete": True})
-        created.remove(h)
-    step("history_gap", history_gap)
 
     report(isinstance(tool("project_overview").get("tracks"), list), "project_overview")
 
