@@ -6,6 +6,12 @@ release.
 
 ## [Unreleased]
 
+### Fixed
+- A render replaced at the same path with the same size and modification time got its old revision back when its
+  hash had been cached (the first file was more than a few seconds old), so `preview_audio` with the old `revision`
+  accepted it and applied the old file's metadata. The cache now also checks the file's identity (inode and change
+  time; volume, file index and change time on Windows); the companion does the same.
+
 ## [0.9.2] - 2026-12-20
 
 ### Added

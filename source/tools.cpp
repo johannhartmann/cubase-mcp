@@ -1588,8 +1588,8 @@ static std::optional<uint64_t> fileContentHash (const std::string& path)
 
 /** A render's revision: its name, size, modification time and content. A file replaced at the same path gets another
  *  one, also when the file system keeps the time in whole seconds (HFS+, exFAT) and the new render has the same size.
- *  The content hash is reused for a file whose time is older than a few seconds and unchanged; a fresh file is read
- *  each time. "" if the file is missing. The companion computes the same (renderRevision in Audition.swift). */
+ *  The content hash is reused for a file whose time is older than a few seconds and that is still the same file (inode
+ *  and change time); a fresh file is read each time. "" if the file is missing. The companion computes the same (renderRevision in Audition.swift). */
 static std::string fileRevision (const std::string& path)
 {
 #ifdef _WIN32
@@ -1602,9 +1602,17 @@ static std::string fileRevision (const std::string& path)
 		return "";
 	std::string stamp = std::filesystem::path (path).filename ().string () + "|" + std::to_string ((long long)st.st_size) + "|" +
 	                    std::to_string ((long long)st.st_mtimespec.tv_sec) + "." + std::to_string ((long long)st.st_mtimespec.tv_nsec);
+	// The cache key also holds the file's identity (inode and change time), which setting the modification time back
+	// does not restore: a file replaced at the same path with the same size and time is read again.
+#ifdef _WIN32
+	const std::string id = WinFiles::identity (path);
+#else
+	const std::string id = std::to_string ((unsigned long long)st.st_dev) + ":" + std::to_string ((unsigned long long)st.st_ino) + ":" +
+	                       std::to_string ((long long)st.st_ctimespec.tv_sec) + "." + std::to_string ((long long)st.st_ctimespec.tv_nsec);
+#endif
 	static std::mutex m;
-	static std::map<std::string, uint64_t> cache; // path + stamp -> content hash, only for files settled when read
-	const std::string ck = path + "\n" + stamp;
+	static std::map<std::string, uint64_t> cache; // path + stamp + identity -> content hash, only for files settled when read
+	const std::string ck = path + "\n" + stamp + "\n" + id;
 	std::optional<uint64_t> content;
 	{
 		std::lock_guard<std::mutex> lock (m);
@@ -1616,7 +1624,7 @@ static std::string fileRevision (const std::string& path)
 		content = fileContentHash (path);
 		if (!content)
 			return "";
-		if ((long long)time (nullptr) - (long long)st.st_mtimespec.tv_sec > 3)
+		if (!id.empty () && (long long)time (nullptr) - (long long)st.st_mtimespec.tv_sec > 3)
 		{
 			std::lock_guard<std::mutex> lock (m);
 			if (cache.size () > 4096)

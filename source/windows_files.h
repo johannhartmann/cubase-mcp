@@ -83,6 +83,20 @@ inline void writeNew (const std::string& path, const std::string& data)
 		throw std::runtime_error ("cannot write " + path);
 	}
 }
+
+/** What tells one file at a path from another put there later: volume, file index and change time. A replaced file
+ *  differs even when its size and modification time were set back. "" if the file cannot be opened. */
+inline std::string identity (const std::string& path)
+{
+	Handle h (CreateFileW (std::filesystem::u8path (path).c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+	                       nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+	BY_HANDLE_FILE_INFORMATION info {};
+	FILE_BASIC_INFO basic {};
+	if (!h || !GetFileInformationByHandle (h.value, &info) || !GetFileInformationByHandleEx (h.value, FileBasicInfo, &basic, sizeof basic))
+		return "";
+	return std::to_string (info.dwVolumeSerialNumber) + ":" + std::to_string (combine (info.nFileIndexHigh, info.nFileIndexLow)) + ":" +
+	       std::to_string ((long long)basic.ChangeTime.QuadPart);
+}
 } // namespace WinFiles
 
 inline std::vector<std::filesystem::path> windowsPluginRoots ()

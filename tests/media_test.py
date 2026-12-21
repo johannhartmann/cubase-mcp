@@ -90,6 +90,9 @@ def render(name, seconds, fn, channels=2):
 
 
 TONE = render("1000-0", 4.0, tone(1000, -6))       # silence until 1.0 s, then a 1 kHz tone at -6 dBFS
+# A minute old: its content hash is cached as on a slow machine, so the check that a replaced file with its old size
+# and time gets another revision covers the cache.
+os.utime(TONE, (time.time() - 60, time.time() - 60))
 SILENCE = render("1001-0", 2.0, lambda t: 0.0)
 
 

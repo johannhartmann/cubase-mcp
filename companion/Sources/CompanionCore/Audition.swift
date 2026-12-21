@@ -319,12 +319,16 @@ public struct AuditionFiles {
 /** a render's revision as the extension computes it (fileRevision in tools.cpp: FNV-1a 64 of
  *  name|size|mtime|content hash); "" when the file is missing. A file re-rendered at the same path gets another
  *  revision, also on a file system that keeps whole seconds (HFS+, exFAT) when the size stays the same. The content
- *  hash is reused for a file whose time is older than a few seconds and unchanged; a fresh file is read each time. */
+ *  hash is reused for a file whose time is older than a few seconds and that is still the same file (inode and change
+ *  time); a fresh file is read each time. */
 public func renderRevision(_ path: String) -> String {
     var st = stat()
     guard stat(path, &st) == 0 else { return "" }
     let stamp = "\((path as NSString).lastPathComponent)|\(Int64(st.st_size))|\(Int64(st.st_mtimespec.tv_sec)).\(Int64(st.st_mtimespec.tv_nsec))"
-    let key = path + "\n" + stamp
+    // The key also holds the file's identity (inode and change time), which setting the modification time back
+    // does not restore: a file replaced at the same path with the same size and time is read again.
+    let identity = "\(UInt64(st.st_dev)):\(UInt64(st.st_ino)):\(Int64(st.st_ctimespec.tv_sec)).\(Int64(st.st_ctimespec.tv_nsec))"
+    let key = path + "\n" + stamp + "\n" + identity
     var content = contentHashCache.get(key)
     if content == nil {
         guard let h = fileContentHash(path) else { return "" }
