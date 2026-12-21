@@ -19,6 +19,7 @@ run() { # run name command...
 }
 run abi_test "$BIN/cubase-mcp-abi-test"
 run scratch_guard_test python3 tests/scratch_guard_test.py
+run connect_clients_test bash tests/connect_clients_test.sh
 run music_test "$BIN/cubase-mcp-music-test"
 run unit_test "$BIN/cubase-mcp-unit-test"
 run compat_table python3 scripts/check_compat_table.py

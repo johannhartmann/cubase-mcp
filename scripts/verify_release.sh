@@ -162,7 +162,8 @@ if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
             check "pkg: a companion component" test -d "$APP_PKG/Payload/Applications/Cubase MCP.app"
             texts "pkg: companion" "$APP_PKG/Payload/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
         fi
-        # the choices: the core is always installed, the companion is selected by default and can be deselected
+        # the choices: the core is always installed, the companion and connecting the assistants are selected by default
+        # and can be deselected
         choices() { python3 - "$WORK/pkg/Distribution" "$1" <<'PY'
 import sys, xml.etree.ElementTree as ET
 r = ET.parse(sys.argv[1]).getroot()
@@ -170,8 +171,8 @@ c = {e.get("id"): e for e in r.findall("choice")}
 opts = r.find("options")
 if sys.argv[2] == "core":
     sys.exit(0 if "core" in c and c["core"].get("enabled") == "false" and c["core"].get("selected") == "true" else 1)
-if sys.argv[2] == "companion":
-    e = c.get("companion")
+if sys.argv[2] in ("companion", "connect"):
+    e = c.get(sys.argv[2])
     sys.exit(0 if e is not None and e.get("enabled") in (None, "true") and e.get("start_selected") == "true"
              and opts is not None and opts.get("customize") == "allow" else 1)
 PY
@@ -180,6 +181,14 @@ PY
         if [ -d "$WORK/zip/Cubase MCP.app" ]; then
             check "pkg: the companion is selected by default and can be deselected (Customize)" choices companion
         fi
+        check "pkg: connecting the installed assistants is selected by default and can be deselected" choices connect
+        CONNECT_PKG="$(find "$WORK/pkg" -maxdepth 1 -name 'connect.pkg' | head -1)"
+        check "pkg connect: no files, only its postinstall and connect-clients" bash -c "test ! -e '$CONNECT_PKG/Payload/Library' && test -x '$CONNECT_PKG/Scripts/postinstall' && test -x '$CONNECT_PKG/Scripts/connect-clients' && test \"\$(cat '$CONNECT_PKG/Scripts/component')\" = connect"
+        check "pkg: connect-clients and the uninstaller are installed" bash -c "test -x '$CORE_PKG/Payload/Library/Application Support/cubase-mcp/connect-clients' && test -x '$CORE_PKG/Payload/Library/Application Support/cubase-mcp/uninstall'"
+        check "pkg: the core is installed before connecting (connect-clients is there)" python3 -c "
+import sys, xml.etree.ElementTree as ET
+o = [l.get('choice') for l in ET.parse(sys.argv[1]).getroot().findall('choices-outline/line')]
+sys.exit(0 if o.index('core') < o.index('connect') else 1)" "$WORK/pkg/Distribution"
         # installed where the package says (a relocatable bundle would update a copy elsewhere, e.g. ~/Applications);
         # an older version installs over a newer one (rollback with the earlier release's .pkg)
         pkginfo() { python3 - "$2" "$1" <<'PY'

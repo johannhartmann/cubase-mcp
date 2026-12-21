@@ -53,7 +53,9 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
 1. **Install.** Quit Cubase, download `CubaseMCP-macos-arm64.pkg` from the
    [latest release](https://github.com/johannhartmann/cubase-mcp/releases/latest) and double-click it. The
    installer is signed with a Developer ID and notarized by Apple. It asks for an administrator and installs for all users (details,
-   update, uninstall: [Install, update, uninstall](#install-update-uninstall)).
+   update, uninstall: [Install, update, uninstall](#install-update-uninstall)). It also connects the assistants
+   installed for you (Codex and the ChatGPT app, Antigravity and Gemini for Mac, Gemini CLI, Claude Code, Claude
+   Desktop): nothing to type afterwards.
    *Without admin rights* or from a terminal, the per-user installer does the same for your user only:
    `curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download/install.sh | bash`
    (append `-s -- --connect claude-code,codex --skills` to also connect Claude Code and Codex and add the skills).
@@ -332,12 +334,30 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   sudo installer -pkg CubaseMCP-macos-arm64.pkg -target / -applyChoiceChangesXML /tmp/no-companion.xml
   ```
 
+- **Connect installed assistants** (on by default; deselect it under **Customize**, choice `connect`): for the
+  user who runs the installer, every supported assistant that is installed gets Cubase MCP, through its own
+  command where it has one: Codex and the ChatGPT app (`codex mcp add`), Antigravity and Gemini for Mac
+  (`agy mcp add`), Gemini CLI and Claude Code (their `mcp add`), and Claude Desktop (the bridge, merged into
+  `claude_desktop_config.json`; restart Claude Desktop once). It links the [Agent Skills](#agent-skills) into
+  `~/.agents/skills` and `~/.claude/skills`, where no Cubase MCP plugin brings them already. An assistant that
+  already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
+  (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
+  uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
+  `"/Library/Application Support/cubase-mcp/connect-clients"`.
+
 Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into
 a link to the installed bridge, so clients configured with either path keep working; settings stay.
 
 **Update:** install the newer `.pkg`. **Go back:** install the earlier release's `.pkg`. **Uninstall** (needs an
-administrator):
+administrator; quit Cubase first). It removes the connections the installer added for you, then the extension, the
+bridge, the menu bar app and the package receipts; your settings stay:
+
+```bash
+sudo "/Library/Application Support/cubase-mcp/uninstall"
+```
+
+The packages up to 1.0.0 have no uninstaller; remove them by hand:
 
 ```bash
 sudo rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Library/Application Support/cubase-mcp" "/Applications/Cubase MCP.app"

@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+#
+# Removes what the .pkg installed, for all users:
+#   sudo "/Library/Application Support/cubase-mcp/uninstall"
+# First, as the user who runs it (sudo's user), the connections the installer added to that user's assistants
+# (connect-clients disconnect: only those, nothing that was there before), then the extension, the bridge, the menu bar
+# app and the package receipts. Settings in ~/Library/Application Support/cubase-mcp (access.json, comparisons) stay.
+# Refuses while Cubase runs: it would keep the extension loaded.
+set -u
+SUPPORT="/Library/Application Support/cubase-mcp"
+say() { printf 'cubase-mcp uninstall: %s\n' "$*"; }
+
+[ "$(id -u)" = 0 ] || { say "needs an administrator: sudo \"$SUPPORT/uninstall\""; exit 1; }
+if pgrep -qf "Cubase [0-9]+\.app/Contents/MacOS" 2>/dev/null; then
+    say "Cubase is running: quit it first. Nothing was changed."
+    exit 1
+fi
+
+USER_NAME="${SUDO_USER:-$(/usr/bin/stat -f%Su /dev/console 2>/dev/null)}"
+case "$USER_NAME" in
+    "" | root | loginwindow | _mbsetupuser) say "no user to disconnect the assistants for: their entries stay" ;;
+    *)
+        HOME_DIR="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+        if [ -x "$SUPPORT/connect-clients" ] && [ -d "$HOME_DIR" ]; then
+            /usr/bin/sudo -u "$USER_NAME" -H /usr/bin/env HOME="$HOME_DIR" PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME_DIR/.local/bin" \
+                "$SUPPORT/connect-clients" disconnect
+        fi
+        ;;
+esac
+
+if pgrep -qf "/Applications/Cubase MCP.app/Contents/MacOS/" 2>/dev/null; then
+    osascript -e 'tell application id "io.github.johannhartmann.cubase-mcp.companion" to quit' >/dev/null 2>&1 || true
+    sleep 1
+fi
+rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Applications/Cubase MCP.app" "$SUPPORT"
+for id in io.github.johannhartmann.cubase-mcp io.github.johannhartmann.cubase-mcp.companion; do
+    pkgutil --pkg-info "$id" >/dev/null 2>&1 && pkgutil --forget "$id" >/dev/null
+done
+say "Cubase MCP is uninstalled. Your settings in ~/Library/Application Support/cubase-mcp stay."

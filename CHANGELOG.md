@@ -6,6 +6,14 @@ release.
 
 ## [Unreleased]
 
+### Added
+- macOS installer: the new choice **Connect installed assistants** (on by default) connects Codex and the ChatGPT app,
+  Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop for the user who installs, and links
+  the Agent Skills where no plugin brings them. Assistants that already have Cubase MCP are left alone; a command
+  that waits (for a sign-in) is stopped after 30 seconds. `connect-clients` can be run again later.
+- macOS uninstaller: `sudo "/Library/Application Support/cubase-mcp/uninstall"` takes back exactly the connections
+  the installer added, then removes the extension, the bridge, the menu bar app and the package receipts.
+
 ## [1.0.0] - 2026-12-21
 
 ### Added

@@ -181,6 +181,9 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
     ditto "$STAGE/zip/CubaseMCP.vst3" "$CORE/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
     ditto "$STAGE/zip/cubase-mcp-stdio" "$CORE/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"
     ditto "$STAGE/zip/licenses" "$CORE/Library/Application Support/cubase-mcp/licenses"
+    # connecting the assistants (the choice "connect" runs it) and the uninstaller, which takes those connections back
+    install -m 755 "$ROOT/packaging/pkg-scripts/connect-clients" "$CORE/Library/Application Support/cubase-mcp/connect-clients"
+    install -m 755 "$ROOT/packaging/pkg-scripts/uninstall" "$CORE/Library/Application Support/cubase-mcp/uninstall"
     HAVE_APP=0
     if [ -d "$STAGE/zip/Cubase MCP.app" ]; then
         HAVE_APP=1
@@ -207,6 +210,13 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
     }
     component core io.github.johannhartmann.cubase-mcp "$CORE"
     [ "$HAVE_APP" = 1 ] && component companion io.github.johannhartmann.cubase-mcp.companion "$APPROOT"
+    # "connect": no files, only its postinstall (connect-clients for the user at the console); without a payload it
+    # leaves no receipt
+    mkdir -p "$STAGE/scripts-connect"
+    cp "$ROOT/packaging/pkg-scripts/postinstall" "$ROOT/packaging/pkg-scripts/connect-clients" "$STAGE/scripts-connect/"
+    printf 'connect\n' >"$STAGE/scripts-connect/component"
+    pkgbuild --nopayload --scripts "$STAGE/scripts-connect" --identifier io.github.johannhartmann.cubase-mcp.connect \
+        --version "$VERSION" "$STAGE/pkgs/connect.pkg"
     {
         cat <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -218,6 +228,7 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         <line choice="core"/>
 XML
         [ "$HAVE_APP" = 1 ] && echo '        <line choice="companion"/>'
+        echo '        <line choice="connect"/>'
         cat <<XML
     </choices-outline>
     <choice id="core" title="Cubase MCP extension and stdio bridge" description="The extension Cubase loads (the MCP server) and the bridge for stdio clients. Required." enabled="false" selected="true">
@@ -233,6 +244,12 @@ XML
     <pkg-ref id="io.github.johannhartmann.cubase-mcp.companion" version="$VERSION" onConclusion="none">companion.pkg</pkg-ref>
 XML
         fi
+        cat <<XML
+    <choice id="connect" title="Connect installed assistants" description="Adds Cubase MCP to the assistants installed for you: Codex and the ChatGPT app, Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop, and links the Agent Skills. An assistant that already has Cubase MCP is left as it is. The uninstaller takes these connections back." start_selected="true">
+        <pkg-ref id="io.github.johannhartmann.cubase-mcp.connect"/>
+    </choice>
+    <pkg-ref id="io.github.johannhartmann.cubase-mcp.connect" version="$VERSION" onConclusion="none">connect.pkg</pkg-ref>
+XML
         echo '</installer-gui-script>'
     } >"$STAGE/distribution.xml"
     sign=()

@@ -1,0 +1,234 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Johann-Peter Hartmann
+#
+# Connects the assistants installed for this user to Cubase MCP, or takes those connections back. The .pkg runs it
+# after installing (its choice "Connect installed assistants", on by default) as the user logged in at the console;
+# "/Library/Application Support/cubase-mcp/uninstall" runs it with "disconnect". It can also be run by hand:
+#
+#   connect-clients [connect]     connect what is installed and not connected yet
+#   connect-clients disconnect    remove what this script added (and nothing else)
+#
+# Each assistant through its own command where it has one, never by editing its files behind its back:
+#   Codex and the ChatGPT app   codex mcp add cubase-mcp --url http://127.0.0.1:7720/mcp
+#   Antigravity, Gemini for Mac agy mcp add --type http cubase-mcp ...
+#   Gemini CLI                  gemini mcp add --transport http --scope user cubase-mcp ...
+#   Claude Code                 claude mcp add --scope user --transport http cubase-mcp ...
+#   Claude Desktop              has no command: the entry {"command": <the installed bridge>} is merged into
+#                               claude_desktop_config.json; everything else in that file is kept as it is
+# The Agent Skills: links into the installed extension (so updates change them too) in ~/.agents/skills (Codex,
+# Antigravity, Gemini CLI) and ~/.claude/skills (Claude Code). Claude Desktop takes skills only through its own
+# settings (the Cubase MCP plugin there).
+# An assistant that already has a server named cubase-mcp, or the Cubase MCP plugin, is left as it is: no second
+# entry, no tools twice. What was added is recorded in ~/Library/Application Support/cubase-mcp/installer-connections,
+# so "disconnect" removes exactly that. Never fails: what it cannot do is said in its output (the install log).
+#
+# For tests/installer_test.sh: CUBASE_MCP_CONNECT_BRIDGE (the bridge), CUBASE_MCP_CONNECT_SKILLS (the skills folder),
+# CUBASE_MCP_CONNECT_APPS (where Claude.app is looked for, otherwise /Applications and ~/Applications) and
+# CUBASE_MCP_CONNECT_ONLY_PATH=1 (find the commands on PATH only, not in the usual install locations) and
+# CUBASE_MCP_CONNECT_TIMEOUT (seconds a client command may take, 30).
+set -u
+
+URL="http://127.0.0.1:7720/mcp"
+NAME="cubase-mcp"
+SUPPORT="/Library/Application Support/cubase-mcp"
+BRIDGE="${CUBASE_MCP_CONNECT_BRIDGE:-$SUPPORT/bin/cubase-mcp-stdio}"
+SKILLS_SRC="${CUBASE_MCP_CONNECT_SKILLS:-/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills}"
+RECORD="$HOME/Library/Application Support/cubase-mcp/installer-connections"
+CLAUDE_DIR="$HOME/Library/Application Support/Claude"
+CLAUDE_CONFIG="$CLAUDE_DIR/claude_desktop_config.json"
+MODE="${1:-connect}"
+
+say() { printf 'cubase-mcp connect: %s\n' "$*"; }
+
+find_cli() { # a client's command: on PATH, or where its installers put it
+    local c
+    if [ "${CUBASE_MCP_CONNECT_ONLY_PATH:-0}" = 1 ]; then command -v "$1" 2>/dev/null; return; fi
+    for c in "$(command -v "$1" 2>/dev/null)" "$HOME/.local/bin/$1" "$HOME/.claude/local/$1" "/opt/homebrew/bin/$1" \
+        "/usr/local/bin/$1" "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/$1" \
+        "/Applications/Codex.app/Contents/Resources/codex" "/Applications/Gemini.app/Contents/Helpers/$1"; do
+        [ -n "$c" ] && [ -x "$c" ] && [ "$(basename "$c")" = "$1" ] && { printf '%s' "$c"; return 0; }
+    done
+    return 1
+}
+
+limited() { # a client command, at most 30 s: one that waits for a sign-in must not hold up the installation
+    "$@" </dev/null >/dev/null 2>&1 &
+    local pid=$! watch
+    (sleep "${CUBASE_MCP_CONNECT_TIMEOUT:-30}"; kill "$pid" 2>/dev/null) </dev/null >/dev/null 2>&1 &
+    watch=$!
+    wait "$pid"
+    local rc=$?
+    pkill -P "$watch" 2>/dev/null # its sleep
+    kill "$watch" 2>/dev/null
+    wait "$watch" 2>/dev/null
+    return $rc
+}
+
+label() {
+    case "$1" in
+        codex) echo "Codex and the ChatGPT app" ;; antigravity) echo "Antigravity and Gemini for Mac" ;;
+        gemini-cli) echo "Gemini CLI" ;; claude-code) echo "Claude Code" ;; claude-desktop) echo "Claude Desktop" ;;
+    esac
+}
+cli_of() { case "$1" in codex) echo codex ;; antigravity) echo agy ;; gemini-cli) echo gemini ;; claude-code) echo claude ;; esac; }
+
+has_plugin() { # the Cubase MCP plugin: it brings the server and the skills itself
+    case "$1" in
+        codex) grep -Eq '^[[:space:]]*\[plugins\."cubase-mcp@' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null ;;
+        antigravity) [ -d "$HOME/.gemini/config/plugins/$NAME" ] ;;
+        gemini-cli) [ -d "$HOME/.gemini/extensions/$NAME" ] ;;
+        claude-code) grep -q '"cubase-mcp@' "$HOME/.claude/plugins/installed_plugins.json" 2>/dev/null ;;
+        claude-desktop) ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -qi cubase ;;
+        *) return 1 ;;
+    esac
+}
+
+has_entry() { # a server named cubase-mcp, whatever it points to
+    case "$1" in
+        codex) grep -Eq '^[[:space:]]*\[mcp_servers\.("cubase-mcp"|cubase-mcp)\]' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null ;;
+        antigravity) grep -Eq '"cubase-mcp"[[:space:]]*:' "$HOME/.gemini/config/mcp_config.json" 2>/dev/null ;;
+        gemini-cli) grep -Eq '"cubase-mcp"[[:space:]]*:' "$HOME/.gemini/settings.json" 2>/dev/null ;;
+        claude-code) grep -q '"cubase-mcp"' "$HOME/.claude.json" 2>/dev/null ;;
+        claude-desktop) claude_json has ;;
+    esac
+}
+
+add() {
+    local cli="$2"
+    case "$1" in
+        codex) limited "$cli" mcp add "$NAME" --url "$URL" ;;
+        antigravity) limited "$cli" mcp add --type http "$NAME" "$URL" ;;
+        gemini-cli) limited "$cli" mcp add --transport http --scope user "$NAME" "$URL" ;;
+        claude-code) limited "$cli" mcp add --scope user --transport http "$NAME" "$URL" ;;
+        claude-desktop) claude_json add ;;
+    esac
+}
+
+remove() {
+    local cli="$2"
+    case "$1" in
+        codex|antigravity) limited "$cli" mcp remove "$NAME" ;;
+        gemini-cli|claude-code) limited "$cli" mcp remove --scope user "$NAME" ;;
+        claude-desktop) claude_json remove ;;
+    esac
+}
+
+# Claude Desktop's configuration file through JavaScript for Automation (on every Mac; python3 is not): "has" is
+# true for any cubase-mcp entry; "add" merges ours (only if there is none) and keeps every other key; "remove" takes
+# out only an entry whose command is the installed bridge. The file is written atomically.
+claude_json() {
+    /usr/bin/osascript -l JavaScript - "$1" "$CLAUDE_CONFIG" "$BRIDGE" "$NAME" >/dev/null 2>&1 <<'JS'
+ObjC.import('Foundation');
+function run(argv) {
+    const [op, path, bridge, name] = argv;
+    const fm = $.NSFileManager.defaultManager;
+    let cfg = {};
+    if (fm.fileExistsAtPath(path)) {
+        const text = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+        if (text.isNil()) throw new Error('unreadable');
+        const s = text.js.trim();
+        cfg = s ? JSON.parse(s) : {};
+        if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) throw new Error('not an object');
+    }
+    const servers = cfg.mcpServers;
+    const has = servers && typeof servers === 'object' && Object.prototype.hasOwnProperty.call(servers, name);
+    if (op === 'has') { if (!has) throw new Error('none'); return; }
+    if (op === 'add') {
+        if (has) throw new Error('exists');
+        if (servers !== undefined && (typeof servers !== 'object' || servers === null || Array.isArray(servers))) throw new Error('mcpServers');
+        cfg.mcpServers = servers || {};
+        cfg.mcpServers[name] = { command: bridge };
+    } else if (op === 'remove') {
+        if (!has || cfg.mcpServers[name].command !== bridge) throw new Error('not ours');
+        delete cfg.mcpServers[name];
+    } else throw new Error('op');
+    fm.createDirectoryAtPathWithIntermediateDirectoriesAttributesError($(path).stringByDeletingLastPathComponent, true, $(), null);
+    if (!$(JSON.stringify(cfg, null, 2) + '\n').writeToFileAtomicallyEncodingError(path, true, $.NSUTF8StringEncoding, null))
+        throw new Error('write');
+}
+JS
+}
+
+claude_desktop_installed() {
+    local d
+    for d in ${CUBASE_MCP_CONNECT_APPS:-/Applications "$HOME/Applications"}; do [ -d "$d/Claude.app" ] && return 0; done
+    return 1
+}
+
+recorded() { grep -qx "$1" "$RECORD" 2>/dev/null; }
+record() { mkdir -p "$(dirname "$RECORD")" && { recorded "$1" || echo "$1" >>"$RECORD"; }; }
+
+# the skills: links into the installed extension; a skill of the same name that is not such a link is left alone
+our_link() { [ -L "$1" ] && case "$(readlink "$1")" in */CubaseMCP.vst3/Contents/Resources/skills/*) return 0 ;; esac; return 1; }
+link_skills() { # $1 = folder
+    local s t n=0
+    [ -d "$SKILLS_SRC" ] || { say "the installed extension has no Agent Skills to link"; return 1; }
+    mkdir -p "$1" || return 1
+    for s in "$SKILLS_SRC"/*/; do
+        s="${s%/}"
+        t="$1/$(basename "$s")"
+        if [ -e "$t" ] || [ -L "$t" ]; then our_link "$t" || continue; rm -f "$t"; fi
+        ln -s "$s" "$t" && n=$((n + 1))
+    done
+    say "linked $n Agent Skills into $1"
+}
+unlink_skills() {
+    local l n=0
+    for l in "$1"/*; do our_link "$l" && rm -f "$l" && n=$((n + 1)); done
+    [ "$n" = 0 ] || say "removed the links to $n Agent Skills from $1"
+}
+
+CLIENTS="codex antigravity gemini-cli claude-code claude-desktop"
+
+if [ "$MODE" = disconnect ]; then
+    [ -f "$RECORD" ] || { say "nothing was connected by the installer"; exit 0; }
+    for c in $CLIENTS; do
+        recorded "$c" || continue
+        cli=""
+        if [ "$c" != claude-desktop ]; then
+            cli="$(find_cli "$(cli_of "$c")")" || { say "$(label "$c"): its command was not found; remove $NAME there yourself"; continue; }
+        fi
+        if remove "$c" "$cli"; then say "removed $NAME from $(label "$c")"; else say "$(label "$c") kept its $NAME entry: remove it there"; fi
+    done
+    recorded skills-agents && unlink_skills "$HOME/.agents/skills"
+    recorded skills-claude && unlink_skills "$HOME/.claude/skills"
+    rm -f "$RECORD"
+    exit 0
+fi
+
+[ "$MODE" = connect ] || { say "usage: connect-clients [connect|disconnect]"; exit 2; }
+
+found=0 agents_skills=0 agents_plugin=0 claude_skills=0 claude_plugin=0
+for c in $CLIENTS; do
+    cli=""
+    if [ "$c" = claude-desktop ]; then
+        claude_desktop_installed || continue
+    else
+        cli="$(find_cli "$(cli_of "$c")")" || continue
+    fi
+    found=1
+    l="$(label "$c")"
+    case "$c" in codex|antigravity|gemini-cli) agents_skills=1 ;; claude-code) claude_skills=1 ;; esac
+    if has_plugin "$c"; then
+        say "$l has the Cubase MCP plugin: left as it is"
+        case "$c" in codex|antigravity|gemini-cli) agents_plugin=1 ;; claude-code) claude_plugin=1 ;; esac
+        continue
+    fi
+    if has_entry "$c"; then say "$l already has a server named $NAME: left as it is"; continue; fi
+    if add "$c" "$cli" && has_entry "$c"; then
+        record "$c"
+        case "$c" in
+            claude-desktop) say "$l: added $NAME ($BRIDGE); restart Claude Desktop to load it" ;;
+            *) say "$l: added $NAME ($URL)" ;;
+        esac
+    else
+        say "$l did not take the server: connect it in the Cubase MCP menu bar app (Connect), or see the README"
+    fi
+done
+[ "$found" = 1 ] || say "no supported assistant found for this user: connect one later in the menu bar app (Connect)"
+
+# the plugin brings the same skills: no second set next to it
+if [ "$agents_skills" = 1 ] && [ "$agents_plugin" = 0 ]; then link_skills "$HOME/.agents/skills" && record skills-agents; fi
+if [ "$claude_skills" = 1 ] && [ "$claude_plugin" = 0 ]; then link_skills "$HOME/.claude/skills" && record skills-claude; fi
+exit 0

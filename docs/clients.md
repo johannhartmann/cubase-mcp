@@ -4,6 +4,9 @@ How to connect an AI assistant to Cubase MCP, check that it works, keep it up to
 section per assistant; you need only yours.
 
 First install the extension on [Windows x64](../README.md#windows-x64) or [macOS](../README.md#macos).
+On macOS the installer package connects the assistants installed for you already
+([Connect installed assistants](../README.md#macos-installer-package)); the steps below are for an assistant you
+install later, the plugin with its skills, or a per-user installation.
 Enable **Cubase MCP** in the right zone of Cubase 16 and open a project.
 If Windows setup registered `cubase-mcp-16` for your client, [check the existing connection](#check-that-it-works)
 before adding a plugin or another server entry.
