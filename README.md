@@ -33,7 +33,7 @@ build, including a playback-stop attribution issue observed during recording wit
 
 1. Download **CubaseMCP-windows-x64-Setup.exe** from [Releases](https://github.com/johannhartmann/cubase-mcp/releases).
    Check its [signature and checksum](#windows-installation-and-updates) before running it.
-   The published **v0.9.2** Windows installer predates signing. A later signed test build has the same version.
+   Starting with **v1.0.0**, expect a valid signature from **Mayflower GmbH**.
 2. Quit Cubase and run setup. It detects Cubase 16 and installs for your account without administrator
    rights. Select Codex CLI or Claude Code to register the bridge if the client is on your PATH.
    Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
@@ -178,7 +178,7 @@ limits: [docs/events.md](docs/events.md).
 
 ## What it can do
 
-The standard catalog in 0.9.2 contains 98 tools. Call `tools/list` for the installed version.
+The standard catalog in 1.0.0 contains 98 tools. Call `tools/list` for the installed version.
 The [tool reference](docs/tools.md) also lists five development tools that are disabled by default.
 
 | Tool | What it does |

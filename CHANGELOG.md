@@ -6,6 +6,19 @@ release.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-21
+
+### Added
+- Windows release builds now sign and timestamp the installer, uninstaller, VST3 binary and stdio bridge
+  with Microsoft Artifact Signing. The expected publisher is **Mayflower GmbH**.
+- Cubase Pro 16.0.10.208 on Windows x64 supports recording setup and project saves through the shared
+  project plug-in. Set track inputs, monitoring, arming, metronome and count-in before a take.
+  Check a save with `dry_run` or use `copy: true` to preserve the active file.
+
+### Known issue
+- In one Windows live run, the event stream attributed a client stop after a count-in to the user.
+  The take was recorded correctly. A separate recording run attributed both stops to the client.
+
 ### Fixed
 - Arguments are checked against their schema's type. A flag given as `"true"` or `1` (for example `dry_run`) used to
   count as false, so the action really ran; it is now refused. `null` for an argument that takes no null counts as
@@ -949,4 +962,5 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - Live suite in Cubase, including events; edits by hand, selection and project open and close checked as events.
   The checked builds, with their check counts, are listed in [docs/compatibility.md](docs/compatibility.md).
 
+[1.0.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v1.0.0
 [0.9.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v0.9.0

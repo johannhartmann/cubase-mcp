@@ -3,6 +3,7 @@
 
 ### Windows x64
 
+Check the installer signature for **Mayflower GmbH** and compare the SHA-256 hash with `SHA256SUMS`.
 Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe** and select any clients to
 configure. The installer targets Cubase 16 and skips experimental Cubase 15.
 Open a project and add **Cubase MCP** under Project Plug-ins in the right zone.
