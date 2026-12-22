@@ -248,7 +248,7 @@ for c in $CLIENTS; do
             *) say "$l: added $NAME ($URL)" ;;
         esac
     else
-        say "$l did not take the server: connect it in the Cubase MCP menu bar app (Connect), or see the README"
+        say "$l did not take the server: connect it in the Cubase MCP menu bar app (Settings > Assistants), or see docs/clients.md"
     fi
 done
 [ "$found" = 1 ] || say "no supported assistant found for this user: connect one later in the menu bar app (Connect)"

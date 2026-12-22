@@ -7,7 +7,7 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
 
 ## Connect a Windows client
 
-1. [Check the downloaded installer](../README.md#windows-installation-and-updates).
+1. [Check the downloaded installer](install.md#windows-check-update-uninstall).
    Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
    Setup installs for your account without administrator privileges. If detection
    misses a custom installation, choose the directory containing `Cubase 16.exe`.

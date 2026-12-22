@@ -65,7 +65,7 @@ while [ $# -gt 0 ]; do
             for c in $(printf '%s' "${2:-}" | tr ',' ' '); do
                 case "$c" in
                     claude-code|codex|antigravity|gemini-cli) CONNECT="$CONNECT $c" ;;
-                    *) die "--connect: '$c' is not supported; supported: $CLIENTS. Other clients: add the server URL $URL in the client (see the README, Connect a client). Nothing was changed." ;;
+                    *) die "--connect: '$c' is not supported; supported: $CLIENTS. Other clients: add the server URL $URL in the client (see docs/clients.md, Other clients). Nothing was changed." ;;
                 esac
             done
             [ -n "${2:-}" ] || die "--connect needs a client: $CLIENTS"

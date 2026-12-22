@@ -32,7 +32,7 @@ public enum ClientSetup {
         public var id: String { rawValue }
     }
 
-    /** the same commands as in the README (Connect a client) */
+    /** the same commands as in docs/clients.md */
     public static func pluginCommands(_ client: PluginClient) -> String {
         let repo = "johannhartmann/cubase-mcp-plugin", url = "https://github.com/\(repo)", plugin = "\(serverName)@\(serverName)"
         switch client {

@@ -9,6 +9,11 @@ release.
 ## [1.0.2] - 2026-12-22
 
 ### Changed
+- The README is written for musicians who want to install and use Cubase MCP: what you need, installing on macOS and
+  Windows without a terminal, a first check, first steps with the demo song, listening and taking back, permissions
+  and what to do when something does not work. The details moved to docs/install.md (installers, the per-user
+  script, signatures, building from source), docs/capabilities.md (every tool, how changes come back, the
+  protocol) and docs/permissions.md (`access.json` and security).
 - The menu bar app is rebuilt around what a musician does, in German or English as the system speaks, without
   ids, ports or paths outside Troubleshooting. The menu bar shows the state in one sentence with the one thing to
   do, Pause, and the latest changes by assistants in plain words (which assistant, which tracks and bars), each

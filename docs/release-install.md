@@ -18,7 +18,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
 - **Recommended, for all users:** download `CubaseMCP-macos-arm64.pkg` below (signed and notarized) and
   double-click it. The menu bar app is optional: deselect it under **Customize**.
   It replaces a per-user installation (that copy goes to the Trash). To go back, install an earlier
-  release's `.pkg`; to uninstall, see the README (Install).
+  release's `.pkg`; to uninstall, see docs/install.md (Update and uninstall) in the repository.
 - **For your user only, no admin rights:**
 
   ```bash
@@ -39,7 +39,7 @@ connect your client:
   former).
 - Claude Desktop: download `cubase-mcp.mcpb` below and open it. The menu bar app does that too (Settings > Assistants).
 
-Configuration snippets and troubleshooting: see the README.
+Connecting each assistant: docs/clients.md; troubleshooting: the README, "If something does not work".
 
 | File | What it is |
 |---|---|

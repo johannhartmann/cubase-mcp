@@ -23,8 +23,7 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
    account will do), download `CubaseMCP-macos-arm64.pkg` from it with a browser and check:
    - `spctl --assess --type install -vv CubaseMCP-macos-arm64.pkg` says `accepted`, `source=Notarized Developer ID`
    - double-click installs it without a Gatekeeper warning
-   - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (README,
-     Connect a client) gets an answer when asked for the project overview
+   - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
 6. Commit, then tag and push:

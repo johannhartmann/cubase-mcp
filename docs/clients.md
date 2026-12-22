@@ -3,9 +3,9 @@
 How to connect an AI assistant to Cubase MCP, check that it works, keep it up to date and remove it again. One
 section per assistant; you need only yours.
 
-First install the extension on [Windows x64](../README.md#windows-x64) or [macOS](../README.md#macos).
+First install the extension on [Windows x64](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
 On macOS the installer package connects the assistants installed for you already
-([Connect installed assistants](../README.md#macos-installer-package)); the steps below are for an assistant you
+([Connect installed assistants](install.md#macos-installer-package)); the steps below are for an assistant you
 install later, the plugin with its skills, or a per-user installation.
 Enable **Cubase MCP** in the right zone of Cubase 16 and open a project.
 Starting in 1.0.1, the [Windows wizard](windows.md#desktop-connections) preselects ChatGPT Desktop,
@@ -26,12 +26,12 @@ before adding a plugin or another server entry.
 | Gemini, ChatGPT or Claude in a browser or on a phone | not possible | | |
 
 **Server** and **skills** are two things. The server gives the assistant the tools: read notes, write notes, render.
-The 25 [skills](skills.md) teach it how to use them well: how to judge a mix by ear, write a bass line, compare
+The 27 [skills](skills.md) teach it how to use them well: how to judge a mix by ear, write a bass line, compare
 versions. The tools work without the skills. The
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings both.
 
 The server listens on the loopback interface of the computer running Cubase.
-Local applications have full access by default. See [access modes](../README.md#security) to restrict them.
+Local applications have full access by default. See [access modes](permissions.md) to restrict them.
 
 ## Check that it works
 
@@ -204,7 +204,7 @@ them from the server. For one that reads `~/.agents/skills`, see the next sectio
 
 ## Without the plugin
 
-Use this if you want only the server, a port other than 7720, or an [access key](../README.md#security); the plugin
+Use this if you want only the server, a port other than 7720, or an [access key](permissions.md); the plugin
 has a fixed address and no key. Do not combine it with the plugin, or every tool appears twice.
 
 ```bash
@@ -243,15 +243,15 @@ others) and can see spectrograms. The skills tell it to say so then, instead of 
 | What you see | Why, and what to do |
 |---|---|
 | The assistant knows no Cubase tools | The chat is older than the installation: restart the assistant, start a new chat |
-| `Connection refused`, `Failed to connect` | Cubase is not running, or **Cubase MCP** is off in the right zone (Project Plug-ins). Test: the call in [Quick start](../README.md#quick-start), step 3 |
+| `Connection refused`, `Failed to connect` | Cubase is not running, or **Cubase MCP** is off in the right zone (Project Plug-ins). Test: [Check from a terminal](install.md#check-from-a-terminal) |
 | It connects but finds no project | Open a project in Cubase |
 | Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
 | Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
 | The assistant says a tool from a skill is missing | Plugin and Cubase MCP are of different versions: update both |
-| A change is refused with the name of an access mode | Your own setting: the menu bar app (Settings > Permissions), or `access.json` ([Security](../README.md#security)) |
+| A change is refused with the name of an access mode | Your own setting: the menu bar app (Settings > Permissions), or `access.json` ([Security](permissions.md)) |
 | Everything waits | Cubase shows a dialog: close it |
 
-More: [Troubleshooting](../README.md#troubleshooting) in the README.
+More: [If something does not work](../README.md#if-something-does-not-work) in the README.
 
 ## What has been tested
 

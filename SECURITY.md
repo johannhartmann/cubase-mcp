@@ -3,7 +3,7 @@
 cubase-mcp runs inside Cubase and accepts requests on `127.0.0.1:7720` only. It rejects requests with a
 non-local `Host` or `Origin` header and requests browsers mark as coming from a page, so web pages cannot reach it.
 It has no authentication: every program on the Mac can edit the open project, as with other local MCP servers.
-What each client may do is set in `access.json` (README, section Security), which no tool can write. A client
+What each client may do is set in `access.json` ([docs/permissions.md](docs/permissions.md)), which no tool can write. A client
 names itself: a mode above the default needs the client's key from that file, so a client that only speaks MCP
 cannot take another's rights; a program that reads your files can. Events tell every client that is not paused what
 the user and other clients did in the open project (track names, change sets, client names). The debug tools that can call arbitrary code are off

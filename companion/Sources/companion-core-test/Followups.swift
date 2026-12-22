@@ -122,7 +122,7 @@ func runFollowupTests() async {
     if let raw = try? String(contentsOf: readme, encoding: .utf8) {
         let text = raw.split(whereSeparator: { $0 == " " || $0 == "\n" }).joined(separator: " ") // Markdown wraps lines
         check(text.contains(DemoSong.prompts[0].prompt) && text.contains("Dry run first: let Demo Bass follow the groove of Demo Drums"),
-              "the README quick start uses the same first prompts as the companion")
+              "the README first steps use the same first prompts as the companion")
     }
     check(Metrics(lufs: nil, truePeak: nil, seconds: 4, sampleRate: 48000).silent, "a silent render is recognized (instrument check offered)")
 

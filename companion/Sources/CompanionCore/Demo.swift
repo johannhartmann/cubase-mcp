@@ -241,7 +241,7 @@ public enum DemoSong {
         public var back: String   // how to take it back
     }
 
-    /** the first one is the predictable one: same wording as the README's quick start */
+    /** the first one is the predictable one: same wording as the README's first steps */
     public static let prompts: [Prompt] = [
         Prompt(prompt: "Lower Demo Keys velocities by 25 in the chorus only.",
                hear: "From bar 9 the chords are softer; drums and bass are unchanged, and so are the intro and verse.",
