@@ -42,10 +42,14 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [CustomMessages]
+en.Companion=Cubase MCP in the notification area
+de.Companion=Cubase MCP im Infobereich
+en.Launch=Open Cubase MCP
+de.Launch=Cubase MCP öffnen
 en.Title=Connect Cubase 16
 de.Title=Cubase 16 verbinden
-en.Subtitle=Close Cubase before installing. Only your Windows account will be changed.
-de.Subtitle=Bitte Cubase vor der Installation schließen. Die Installation gilt nur für dein Benutzerkonto.
+en.Subtitle=Quit Cubase and Cubase MCP before installing. Only your Windows account will be changed.
+de.Subtitle=Bitte Cubase und Cubase MCP vor der Installation beenden. Die Installation gilt nur für dein Benutzerkonto.
 en.Details=The project plug-in is tested with Cubase Pro 16.0.10.208. Other builds may have limited functionality. Cubase 15 is experimental and will be skipped.
 de.Details=Das Projekt-Plug-in wurde mit Cubase Pro 16.0.10.208 getestet. Andere Builds können eingeschränkt sein. Cubase 15 ist experimentell und wird übersprungen.
 en.Browse=Choose Cubase folder...
@@ -74,6 +78,7 @@ en.Error=Could not run the installation helper. Check the setup log.
 de.Error=Das Installationsskript konnte nicht ausgeführt werden. Bitte das Setup-Protokoll prüfen.
 
 [Tasks]
+Name: "companion"; Description: "{cm:Companion}"
 Name: "observe"; Description: "{cm:Observe}"; GroupDescription: "{cm:Access}"; Flags: unchecked; Check: NewPolicy
 Name: "chatgpt"; Description: "ChatGPT Desktop / Codex"; GroupDescription: "{cm:Clients}"; Check: HasChatGPT
 Name: "desktop"; Description: "Claude Desktop"; GroupDescription: "{cm:Clients}"; Check: HasClaude
@@ -91,6 +96,13 @@ Source: "windows_clients.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_skills.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\.agents\skills\*"; Excludes: "__pycache__,*.pyc,.*"; DestDir: "{tmp}\skills"; Flags: dontcopy recursesubdirs
 Source: "{#Payload}\*"; Excludes: "install.ps1"; DestDir: "{tmp}"; Flags: dontcopy recursesubdirs
+
+#ifndef TestBuild
+[Icons]
+Name: "{userprograms}\Cubase MCP"; Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Tasks: companion
+[Run]
+Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Description: "{cm:Launch}"; Tasks: companion; Flags: nowait postinstall skipifsilent
+#endif
 
 [Code]
 var
@@ -215,6 +227,7 @@ begin
   if CurStep <> ssInstall then Exit;
   ExtractTemporaryFiles('{tmp}\*');
   Args := RootOption;
+  if not WizardIsTaskSelected('companion') then Args := Args + ' -NoCompanion';
   if WizardIsTaskSelected('observe') then Args := Args + ' -Observe';
   Clients := '';
   if WizardIsTaskSelected('codex') then Clients := 'codex';

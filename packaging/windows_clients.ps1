@@ -193,3 +193,24 @@ function Update-DesktopClient([ValidateSet('chatgpt','desktop','antigravity')][s
         @{path=$path;hash=$hash} | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
     }
 }
+
+function Get-ClientCommand([string]$Client) {
+    $name = if ($Client -eq 'codex') { 'codex' } else { 'claude' }
+    return (Get-Command $name -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+}
+
+function Test-ClientConnection([string]$Cli, [string]$Server) {
+    # Windows PowerShell 5.1 turns redirected stderr into a terminating error
+    # under Stop when a server is missing. Scope Continue to this probe only.
+    $ErrorActionPreference = 'Continue'
+    $null = & $cli mcp get $Server 2>$null
+    return $LASTEXITCODE -eq 0
+}
+
+function Set-ClientConnection([string]$Client, [string]$Server, [int]$Major) {
+    $cli = Get-ClientCommand $Client
+    if (Test-ClientConnection $cli $Server) { Write-Host "$Client already has $Server. Keeping that entry."; return }
+    if ($Client -eq 'codex') { & $cli mcp add $Server -- $bridge --cubase $Major }
+    else { & $cli mcp add --scope user --transport stdio $Server -- $bridge --cubase $Major }
+    if ($LASTEXITCODE -ne 0) { throw "Could not register $Server in $Client." }
+}

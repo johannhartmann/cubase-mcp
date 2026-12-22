@@ -1,5 +1,9 @@
 # The menu bar companion
 
+On Windows, the [notification area companion](windows.md#windows-companion) uses the
+same project plug-in tools, access policy, audition choices and reference format.
+This page describes the macOS app and its installation paths.
+
 `Cubase MCP.app` is optional. MCP clients talk to the extension in Cubase directly; the app only helps you set it
 up, decide what assistants may do, see what they did, listen to it and take it back. Quitting the app changes
 nothing for connected clients. It talks to the extension through the same MCP endpoint as every client (as

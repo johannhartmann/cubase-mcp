@@ -33,6 +33,14 @@ release.
   bar offers to connect an assistant it finds. `connect-clients status` lists the assistants and changes nothing.
 - A logo: the app icon of the menu bar app and its menu bar symbol, the icon of the Claude Desktop bundle and of the
   Windows setup, and in the README (`docs/images/logo/`, `packaging/icons/`).
+- Windows includes a German and English notification area companion with the same logo,
+  project status, assistant setup, access controls, listening and change history.
+
+### Fixed
+- On Windows, selecting Claude Code in setup now registers Cubase MCP on first
+  installation even when the CLI reports a missing server on stderr. Existing
+  registrations are preserved. The ZIP installer also locates its files when
+  started with `powershell.exe -File` on Windows PowerShell 5.1.
 
 ## [1.0.1] - 2026-12-22
 

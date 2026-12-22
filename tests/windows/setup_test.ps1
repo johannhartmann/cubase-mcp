@@ -21,6 +21,7 @@ $oldRoaming = $env:APPDATA
 $oldCodex = $env:CODEX_HOME
 $oldProfile = $env:USERPROFILE
 $oldHome = $env:HOME
+$oldPath = $env:PATH
 $agy = Join-Path $oldLocal 'agy\bin\agy.exe'
 $oldCommon = $env:CommonProgramFiles
 $hostsDir = Join-Path $root 'Steinberg'
@@ -28,6 +29,7 @@ $app = Join-Path $root 'user\cubase-mcp'
 $runtime = Join-Path $app 'runtime'
 $plugin = Join-Path $root 'user\Programs\Common\VST3\CubaseMCP.vst3'
 $manifest = Join-Path $runtime 'hosts.json'
+$companion = Join-Path $runtime 'companion\Cubase MCP.exe'
 $uninstall = Join-Path $app 'setup\unins000.exe'
 
 function Invoke-SetupTest([string]$Name, [string]$File, [string]$Options, [switch]$ExpectFailure) {
@@ -67,7 +69,29 @@ try {
     New-Item -ItemType Directory -Path "$env:APPDATA\Claude" | Out-Null
     $prefs = '{"preferences":{"keep":true},"mcpServers":{"other":{"command":"keep","args":[]}}}'
     [IO.File]::WriteAllText($claude, $prefs)
-    Invoke-SetupTest 'install' $setup "$options /LANG=de /TASKS=observe"
+    # Exercise the wizard's actual Windows PowerShell 5.1 process. Claude
+    # writes to stderr and exits 1 on a first install with no server entry.
+    $cli = Join-Path $root 'claude.cmd'
+    @'
+@echo off
+if "%2"=="get" (
+    if exist "%~dp0added.txt" exit /b 0
+    echo No MCP server found with name: %3 1>&2
+    exit /b 1
+)
+if not "%2"=="add" exit /b 2
+>>"%~dp0added.txt" echo %*
+'@ | Set-Content -LiteralPath $cli -Encoding ASCII
+    $env:PATH = "$root;$oldPath"
+    if ((Get-Command claude -CommandType Application | Select-Object -First 1).Source -ne $cli) {
+        throw 'Test Claude CLI not found first on PATH.'
+    }
+    Invoke-SetupTest 'install' $setup "$options /LANG=de /TASKS=observe,claude"
+    if (Test-Path -LiteralPath $companion) { throw 'Companion opt-out ignored.' }
+    $expectedAdd = 'mcp add --scope user --transport stdio cubase-mcp-16 -- "' + $runtime + '\cubase-mcp-stdio.exe" --cubase 16'
+    if ([IO.File]::ReadAllText("$root\added.txt").Trim() -cne $expectedAdd) {
+        throw 'Claude Code first registration failed.'
+    }
     if ([IO.File]::ReadAllText($claude) -cne $prefs) { throw 'Desktop opt-out ignored.' }
     $toml = "$env:CODEX_HOME\config.toml"
     if (Test-Path $toml) { throw 'ChatGPT opt-out ignored.' }
@@ -94,7 +118,10 @@ try {
     if ([IO.File]::ReadAllText($module) -ne 'local change') { throw 'Overwrote a changed VST3.' }
     [IO.File]::WriteAllBytes($module, $original)
     [IO.File]::WriteAllText($claude,'{broken')
-    Invoke-SetupTest 'bad-profile' $setup "$options /TASKS=desktop"
+    Invoke-SetupTest 'bad-profile' $setup "$options /TASKS=desktop,claude"
+    if ([IO.File]::ReadAllText("$root\added.txt").Trim() -cne $expectedAdd) {
+        throw 'Setup registered an existing Claude Code server twice.'
+    }
     if ([IO.File]::ReadAllText($claude) -cne '{broken' -or
         (Get-Content "$root\bad-profile.log" -Raw) -notmatch 'Invalid Claude JSON') {
         throw 'Invalid client configuration must be preserved and reported.'
@@ -103,6 +130,47 @@ try {
     New-Item -ItemType Directory -Path (Split-Path $agyConfig) -Force | Out-Null
     [IO.File]::WriteAllText($agyConfig,$prefs)
     Invoke-SetupTest 'upgrade' $setup "$options /LANG=en"
+    if (!(Test-Path -LiteralPath $companion)) { throw 'Missing companion.' }
+    if ($CheckSignature) { Assert-ReleaseSignature $companion }
+    $report = Join-Path $root 'companion.log'
+    $check = Start-Process -FilePath $companion -ArgumentList ('--test "' + $report + '"') -WindowStyle Hidden -PassThru
+    if (!$check.WaitForExit(30000) -or $check.ExitCode -or !(Test-Path -LiteralPath $report)) {
+        throw "Companion self-test failed. See $report"
+    }
+    Get-Content -LiteralPath $report
+    $helper = Join-Path $runtime 'companion\windows_assistants.ps1'
+    $states = & $helper -Action Status | ConvertFrom-Json
+    if ($states.desktop -ne 'connected' -or $states.antigravity -ne 'connected' -or $states.gemini -ne 'unavailable') {
+        throw 'Companion client detection failed.'
+    }
+    # A fresh profile after setup. Use the same host and PowerShell as the tray app.
+    $later = Join-Path $root 'later'
+    try {
+        $env:APPDATA = $later
+        $env:LOCALAPPDATA = Join-Path $later 'local'
+        $newRuntime = "$env:LOCALAPPDATA\cubase-mcp\runtime"
+        [IO.Directory]::CreateDirectory("$env:LOCALAPPDATA\Programs\Claude") | Out-Null
+        [IO.Directory]::CreateDirectory($newRuntime) | Out-Null
+        New-Item -ItemType File -Path "$env:LOCALAPPDATA\Programs\Claude\Claude.exe" | Out-Null
+        Copy-Item -LiteralPath "$runtime\cubase-mcp-stdio.exe" -Destination $newRuntime
+        $newProfile = Join-Path $later 'Claude\claude_desktop_config.json'
+        [IO.Directory]::CreateDirectory((Split-Path $newProfile)) | Out-Null
+        [IO.File]::WriteAllText($newProfile, $prefs)
+        $opts = @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File',$helper)
+        $before = & powershell.exe @opts -Action Status | ConvertFrom-Json
+        if ($before.desktop -ne 'available' -or [IO.File]::ReadAllText($newProfile) -cne $prefs) {
+            throw 'Companion status modified the new client.'
+        }
+        $after = & powershell.exe @opts -Action Connect -Client desktop | ConvertFrom-Json
+        $saved = [IO.File]::ReadAllText($newProfile) | ConvertFrom-Json
+        if ($after.desktop -ne 'connected' -or !$saved.preferences.keep -or
+            $saved.mcpServers.'cubase-mcp-16'.command -ne "$newRuntime\cubase-mcp-stdio.exe") {
+            throw 'Companion registration for a later assistant failed.'
+        }
+    } finally {
+        $env:APPDATA = Join-Path $root 'roaming'
+        $env:LOCALAPPDATA = Join-Path $root 'user'
+    }
     $agyData = [IO.File]::ReadAllText($agyConfig) | ConvertFrom-Json
     if ($agyData.mcpServers.'cubase-mcp'.serverUrl -cne 'http://127.0.0.1:7720/mcp' -or
         $agyData.mcpServers.'cubase-mcp'.disabled -or $agyData.mcpServers.other.command -cne 'keep' -or
@@ -162,5 +230,6 @@ try {
     $env:CODEX_HOME = $oldCodex
     $env:USERPROFILE = $oldProfile
     $env:HOME = $oldHome
+    $env:PATH = $oldPath
     $env:CommonProgramFiles = $oldCommon
 }

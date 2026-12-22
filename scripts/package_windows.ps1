@@ -13,6 +13,7 @@ $bridge = Join-Path $Build 'bin\Release\cubase-mcp-stdio.exe'
 if (-not (Test-Path -LiteralPath $bridge)) { $bridge = Join-Path $Build 'bin\cubase-mcp-stdio.exe' }
 $stage = Join-Path $Build ('package-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\licenses",$Output -Force | Out-Null
+& "$PSScriptRoot\build_companion.ps1" -Output "$stage\companion" -Version $version
 Copy-Item -LiteralPath $bundle -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath $bridge,"$root\packaging\install.ps1","$root\docs\windows.md" -Destination $stage
 Copy-Item -LiteralPath "$root\LICENSE","$root\NOTICE","$root\packaging\licenses\COMPONENTS.txt" -Destination "$stage\licenses"
@@ -34,7 +35,7 @@ if ($SigningThumbprint -or $AzureSigning) {
     }
     $options = ($flags | ForEach-Object { if ($_ -match '\s') { '$q' + $_ + '$q' } else { $_ } }) -join ' '
     $signArgs = @('--define=Sign=1', ('--signtool=authenticode=$q' + $tool + '$q ' + $options + ' $f'))
-    foreach ($file in "$stage\cubase-mcp-stdio.exe", "$stage\CubaseMCP.vst3\Contents\x86_64-win\CubaseMCP.vst3") {
+    foreach ($file in "$stage\cubase-mcp-stdio.exe", "$stage\CubaseMCP.vst3\Contents\x86_64-win\CubaseMCP.vst3", "$stage\companion\Cubase MCP.exe") {
         & $tool @flags $file
         if ($LASTEXITCODE) { throw "Signing failed for $file" }
         & $tool verify /pa $file

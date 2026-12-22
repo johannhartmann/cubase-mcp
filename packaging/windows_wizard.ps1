@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][string]$Report,
     [string]$CubaseRoot,
     [string]$Clients,
+    [switch]$NoCompanion,
     [switch]$Observe
 )
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,7 @@ Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell
 $backend = Join-Path $PSScriptRoot 'install.ps1'
 . "$PSScriptRoot\windows_clients.ps1"
 . "$PSScriptRoot\windows_skills.ps1"
-$params = @{ProjectOnly=$true}
+$params = @{ProjectOnly=$true; NoCompanion=$NoCompanion}
 if ($CubaseRoot) { $params.CubaseRoot = $CubaseRoot }
 try {
     if ($Action -eq 'Clients') {

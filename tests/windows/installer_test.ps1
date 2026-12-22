@@ -20,7 +20,13 @@ try {
     foreach ($v in 15,16) {
         $name = if ($v -eq 16) { 'Cubase 16.exe' } else { 'Cubase15.exe' }
         New-Item -ItemType File -Path "$app\Cubase $v\$name" -Force | Out-Null
-        & $setup -CubaseRoot "$app\Cubase $v"
+        if ($v -eq 16) {
+            # Direct -File invocation must resolve the extracted ZIP on 5.1.
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $setup -CubaseRoot "$app\Cubase $v"
+            if ($LASTEXITCODE) { throw 'Windows PowerShell ZIP installation failed.' }
+        } else {
+            & $setup -CubaseRoot "$app\Cubase $v"
+        }
         $m = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
         if ($m.bridgeHash -ne (Get-FileHash -LiteralPath "$runtime\cubase-mcp-stdio.exe").Hash) {
             throw 'Manifest contains an invalid bridge hash.'

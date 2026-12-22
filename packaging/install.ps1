@@ -2,14 +2,17 @@
 # Windows PowerShell 5.1 or PowerShell 7. Per-user install from an extracted release.
 [CmdletBinding()]
 param(
-    [string]$Source = $PSScriptRoot,
+    [string]$Source,
     [string[]]$CubaseRoot,
     [string[]]$Connect = @(),
     [switch]$ProjectOnly,
+    [switch]$NoCompanion,
     [switch]$Observe,
     [switch]$Detect, [switch]$Check, [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
+# With powershell.exe -File, 5.1 sets PSScriptRoot after parameter binding.
+if (-not $PSBoundParameters.ContainsKey('Source')) { $Source = $PSScriptRoot }
 if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
     throw 'Use an x64 PowerShell session on Windows.'
 }
@@ -101,18 +104,17 @@ if ($Check) {
     return
 }
 
-function Get-ClientCommand([string]$Client) {
-    $name = if ($Client -eq 'codex') { 'codex' } else { 'claude' }
-    return (Get-Command $name -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+if ($clients) {
+    $helpers = Join-Path $PSScriptRoot 'windows_clients.ps1'
+    if (!(Test-Path -LiteralPath $helpers)) { $helpers = Join-Path $PSScriptRoot 'companion\windows_clients.ps1' }
+    . $helpers
 }
 
-function Set-ClientConnection([string]$Client, [string]$Server, [int]$Major) {
-    $cli = Get-ClientCommand $Client
-    $null = & $cli mcp get $Server 2>$null
-    if ($LASTEXITCODE -eq 0) { Write-Host "$Client already has $Server. Keeping that entry."; return }
-    if ($Client -eq 'codex') { & $cli mcp add $Server -- $bridge --cubase $Major }
-    else { & $cli mcp add --scope user --transport stdio $Server -- $bridge --cubase $Major }
-    if ($LASTEXITCODE -ne 0) { throw "Could not register $Server in $Client." }
+function Assert-CompanionClosed {
+    if (Get-Process 'Cubase MCP' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq "$runtime\companion\Cubase MCP.exe" }) {
+        throw 'Quit Cubase MCP from the notification area first.'
+    }
 }
 
 # Move only complete managed directories. Never delete a project, preference file or backup.
@@ -125,6 +127,7 @@ function Assert-RegularPath([string]$Path) {
 foreach ($p in $baseDir,$runtime,$vstDir,$bundle) { Assert-RegularPath $p }
 $previous = Join-Path $baseDir ('backup-' + [guid]::NewGuid().ToString('N'))
 if ($Uninstall) {
+    Assert-CompanionClosed
     if (-not $state -or $state.product -ne 'cubase-mcp') { throw 'No managed user installation found.' }
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $state.pluginHash -or
         (Get-FileHash -LiteralPath $bridge).Hash -ne $state.bridgeHash) { throw 'Installed files changed. Preserving them.' }
@@ -171,13 +174,22 @@ foreach ($h in $hostsFound) {
     $servers[$h.server] = [ordered]@{command=$bridge; args=@('--cubase', [string]$h.major)}
 }
 $manifest = [ordered]@{product='cubase-mcp'; pluginHash=$pluginHash; bridgeHash=$bridgeHash; hosts=$hostsFound; mcpServers=$servers}
+if (!$NoCompanion -and (Test-Path -LiteralPath "$Source\companion\Cubase MCP.exe" -PathType Leaf)) {
+    $manifest.companionHash = (Get-FileHash -LiteralPath "$Source\companion\Cubase MCP.exe").Hash
+    $manifest.helperHashes = @(Get-ChildItem -LiteralPath "$Source\companion" -Filter '*.ps1' | Sort-Object Name |
+        ForEach-Object { (Get-FileHash -LiteralPath $_.FullName).Hash })
+}
 $json = $manifest | ConvertTo-Json -Depth 6
 $replaceRuntime = -not $state -or $json -ne (Get-Content -LiteralPath $config -Raw).Trim()
 if ($replacePlugin -or $replaceRuntime) {
+    Assert-CompanionClosed
     New-Item -ItemType Directory -Force -Path $baseDir,$vstDir | Out-Null
     $stage = Join-Path $baseDir ('staging-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path "$stage\runtime" -Force | Out-Null
     Copy-Item -LiteralPath $sourceBridge -Destination "$stage\runtime"
+    if ($manifest.companionHash) {
+        Copy-Item -LiteralPath "$Source\companion" -Destination "$stage\runtime" -Recurse
+    }
     # Keep a locally installed standalone encoder on upgrade. New installations
     # can use tools\ffmpeg.exe outside the managed runtime.
     $encoder = Join-Path $runtime 'ffmpeg.exe'

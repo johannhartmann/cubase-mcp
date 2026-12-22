@@ -41,6 +41,9 @@ build, including a playback-stop attribution issue observed during recording wit
    Antigravity connections and installs the bundled Cubase skills. Clear any checkbox to skip it.
    Gemini for Windows is detected separately and did not pick up Antigravity's local tools in testing.
    Codex CLI and Claude Code remain optional.
+   Starting with 1.0.2, setup also offers the [Windows companion](docs/windows.md#windows-companion).
+   Open **Cubase MCP** from Start and click its logo in the notification area to check the
+   connection, pause assistants, listen to changes or take them back.
    Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
 3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **Cubase MCP**
    if it is not already active. Setup leaves this Cubase preference to you.
@@ -124,8 +127,9 @@ or the [client guide](docs/clients.md).
 | Browser or phone | the server accepts local clients on the computer running Cubase and rejects web origins |
 
 The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the connection and the 25
-[Agent Skills](#agent-skills). Cubase must be running with the extension active. The optional macOS companion app
-(**Cubase MCP** > Connect) shows the same commands to copy and tests the connection.
+[Agent Skills](#agent-skills). Cubase must be running with the extension active. In the optional companion
+on macOS and Windows, use **Settings > Assistants** to connect clients installed later and
+**Settings > Troubleshooting** to test the connection.
 
 ### Agent Skills
 
@@ -144,7 +148,7 @@ On either platform, open a new empty project and ask *"Create a MIDI track calle
 notes starting at bar 1, then read the notes back."* Check the part in Cubase and ask *"Undo those changes."*
 To hear MIDI, route the track to an instrument.
 
-On macOS, the menu bar app's **⋯ > Build the demo song** builds a 16-bar song in A minor with stock
+On macOS and Windows, the companion's **⋯** menu offers a 16-bar demo song in A minor with stock
 instruments ([docs/companion.md](docs/companion.md#the-demo-song)). Then:
 
 - *"Lower Demo Keys velocities by 25 in the chorus only."* In the menu bar app, click **Keep “before”** first (the
