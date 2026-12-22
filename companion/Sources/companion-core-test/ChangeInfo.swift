@@ -31,6 +31,13 @@ func runChangeInfoTests() {
     let mid = ChangeScope.of(records: [["summary": "Change notes track=X from=1.1.1.0 to=4.3.1.0"]])
     check(mid.toBar == 4, "scope: an end inside a bar keeps that bar")
 
+    let fresh = try? Audition(record: ["id": "aud_1", "created": "2026-12-22T10:00:00", "blind": true, "revealed": false,
+                                       "takes": [["file": "/x.wav", "revision": "r", "label": "a", "metrics": ["integrated_lufs": -14.0, "length_s": 4.0]]],
+                                       "order": [0], "gain_db": [0.0], "votes": [JSON]()])
+    let iso = DateFormatter(); iso.locale = Locale(identifier: "en_US_POSIX"); iso.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+    let now = iso.date(from: "2026-12-22T12:00:00")!
+    check(fresh?.isRecent(now: now) == true, "audition: two hours old is recent")
+    check(fresh?.isRecent(now: now.addingTimeInterval(86400)) == false, "audition: a day old is not offered in the menu")
     let out = "status\tcodex\tCodex and the ChatGPT app\tconnected\nnoise\nstatus\tgemini-cli\tGemini CLI\tnot-installed\nstatus\tx\tX\tweird\n"
     let list = AssistantConnection.parse(out)
     check(list.map(\.id) == ["codex", "gemini-cli"] && list[0].state == .connected && list[1].state == .notInstalled,

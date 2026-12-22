@@ -58,6 +58,14 @@ final class AppModel: ObservableObject {
     var effectiveAccess: EffectiveAccess { EffectiveAccess(file: access, error: accessError, client: activity.lastClient) }
     /** the one stdio bridge for the probe, the shown command and the client settings (#36) */
     var bridgeChoice: Installation.BridgeChoice { install.resolveBridge() }
+    /** a blind comparison to offer in the menu: waiting for a pick, prepared recently, every take still there
+     *  (older ones, for example left by tests, stay under ⋯ > Earlier blind comparisons) */
+    var waitingAudition: Audition? {
+        auditions.first { a in
+            a.isPending && a.isRecent() && (simulated || a.takes.allSatisfy { FileManager.default.fileExists(atPath: $0.file) })
+        }
+    }
+
     /** the menu bar symbol: its shape says the state */
     var menuSymbol: String {
         if state.isReady && effectiveAccess.mode == .paused { return "pause.circle" }

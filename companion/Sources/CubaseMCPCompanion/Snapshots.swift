@@ -81,7 +81,7 @@ enum Snapshots {
             ["file": tones.appendingPathComponent("\(f).wav").path, "revision": renderRevision(tones.appendingPathComponent("\(f).wav").path), "label": l, "candidate": NSNull(),
              "metrics": ["integrated_lufs": lufs, "true_peak_dbtp": -1.0, "length_s": 8.0, "silent": false]]
         }
-        if let au = try? Audition(record: ["id": "aud_5f2c9e01aa", "created": "2026-12-16T10:04:11", "blind": true, "revealed": false,
+        if let au = try? Audition(record: ["id": "aud_5f2c9e01aa", "created": { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; return f.string(from: Date().addingTimeInterval(-600)) }(), "blind": true, "revealed": false,
                                            "takes": [take("a", "original", -14), take("b", "var 1", -12), take("c", "var 2", -13)],
                                            "order": [1, 2, 0], "gain_db": [-2.0, -1.0, 0.0],
                                            "level_note": "Matched by turning take 1 down 2.0 dB and take 2 down 1.0 dB.", "votes": [JSON]()]) {

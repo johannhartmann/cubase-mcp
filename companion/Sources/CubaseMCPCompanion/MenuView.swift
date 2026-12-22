@@ -108,7 +108,7 @@ struct HomeView: View {
         let st = StatusText(model: model)
         VStack(alignment: .leading, spacing: 12) {
             StatusHeader(st: st, act: act)
-            if let au = model.auditions.first(where: { $0.isPending }) {
+            if let au = model.waitingAudition {
                 Banner(symbol: "square.stack", text: L("A blind comparison with %d takes is waiting for you.", au.takes.count), button: L("Open")) {
                     openWindow(id: WindowID.audition); bringToFront()
                 }
@@ -247,7 +247,7 @@ struct MoreMenu: View {
             if RangeOptions.isDemo(model.summary) {
                 Button(L("Check the demo keys")) { model.checkDemoKeys() }
             }
-            if model.auditions.contains(where: { !$0.isPending }) {
+            if !model.auditions.isEmpty && model.auditions.first?.id != model.waitingAudition?.id || model.auditions.count > 1 {
                 Button(L("Earlier blind comparisons…")) { openWindow(id: WindowID.audition); bringToFront() }
             }
         } label: {

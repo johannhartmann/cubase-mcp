@@ -199,6 +199,15 @@ public struct Audition: Codable, Identifiable, Equatable {
     /** waiting for the musician (no choice yet, also none written by the companion) */
     public var isPending: Bool { choice == nil }
 
+    /** prepared within the last hours (created is local time, "2026-12-19T10:55:27") */
+    public func isRecent(hours: Double = 12, now: Date = Date()) -> Bool {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        guard let d = f.date(from: String(created.prefix(19))) else { return false }
+        return now.timeIntervalSince(d) < hours * 3600 && d.timeIntervalSince(now) < 300
+    }
+
     /** the labels and candidates from audition_takes reveal */
     public mutating func reveal(_ r: JSON) {
         guard let list = r["takes"] as? [JSON] else { return }
