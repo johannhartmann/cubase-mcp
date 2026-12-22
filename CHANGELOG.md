@@ -6,7 +6,14 @@ release.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-22
+
 ### Added
+- Windows setup detects ChatGPT Desktop, Claude Desktop and Google Antigravity and preselects
+  their local MCP connections. You can deselect each client. Setup backs up existing configurations
+  before editing them and removes only its own unchanged desktop entries on uninstall.
+- Windows setup includes 25 Cubase skills for Antigravity and Codex. Selecting Claude Code also
+  installs the skills there. Setup preserves locally edited skills during updates and removal.
 - macOS installer: the new choice **Connect installed assistants** (on by default) connects Codex and the ChatGPT app,
   Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop for the user who installs, and links
   the Agent Skills where no plugin brings them. Assistants that already have Cubase MCP are left alone; a command
@@ -21,6 +28,10 @@ release.
   64 KB in all. The plugin no longer brings the server to Codex (no `mcp.json`, it brings the skills); the server
   is Codex's own entry, which the installer, the menu bar app and the README's command add, also next to an older
   plugin, whose server it replaces.
+
+### Known issue
+- Gemini Desktop for Windows 1.29.2 did not pick up Antigravity's server or skills in live tests.
+  Antigravity Desktop 2.42.0 and its CLI 1.6.1 connected to Cubase Pro 16.0.10.208.
 
 ## [1.0.0] - 2026-12-21
 
@@ -978,5 +989,6 @@ A review of what the tools answer and do (not whether they hold up) found these,
 - Live suite in Cubase, including events; edits by hand, selection and project open and close checked as events.
   The checked builds, with their check counts, are listed in [docs/compatibility.md](docs/compatibility.md).
 
+[1.0.1]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v1.0.1
 [1.0.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v1.0.0
 [0.9.0]: https://github.com/johannhartmann/cubase-mcp/releases/tag/v0.9.0

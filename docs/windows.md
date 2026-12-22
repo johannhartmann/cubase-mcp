@@ -8,11 +8,11 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
 ## Connect a Windows client
 
 1. [Check the downloaded installer](../README.md#windows-installation-and-updates).
-   The Windows EXE published in v0.9.2 is unsigned. Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
+   Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
    Setup installs for your account without administrator privileges. If detection
    misses a custom installation, choose the directory containing `Cubase 16.exe`.
-   Check **Codex CLI** or **Claude Code** to register the bridge with those clients.
-   The corresponding commands must be on PATH. Existing server entries are kept.
+   Starting in 1.0.1, review the [desktop connections](#desktop-connections) selected by setup.
+   Separate **Codex CLI** and **Claude Code** tasks require their commands on PATH.
    The wizard skips Cubase 15. To use the ZIP instead, extract it and run
    `.\install.ps1 -ProjectOnly` in x64 PowerShell. Use `.\install.ps1 -Detect`
    for discovery only, including experimental 15 installations. A developer can instead
@@ -21,7 +21,7 @@ Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
 2. Open a scratch project in Cubase 16. Click the puzzle icon in the right zone and choose
    **Erweiterung hinzufügen → Cubase MCP** in the German UI. No mixer insert or probe is required.
    The installer does not change this Cubase preference.
-3. Connect to `http://127.0.0.1:7720/mcp` or launch the installed
+3. Restart the selected apps. For a manual connection use `http://127.0.0.1:7720/mcp` or launch the installed
    `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` with arguments
    `["--cubase", "16"]`. For a development build use `build/win/bin/cubase-mcp-stdio.exe`
    or `build/vs/bin/Release/cubase-mcp-stdio.exe`. The bridge forwards requests to the same
@@ -40,17 +40,51 @@ use a separate read-only window message that only returns interface flags and pr
 Cubase 15 only has the experimental status route. To see the most recent plug-in activity,
 run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnostic probe writes a separate log.
 
+### Desktop connections
+
+The EXE preselects detected desktop clients. Clear a checkbox to skip that client.
+Setup registers `cubase-mcp-16` through the local stdio bridge for ChatGPT and Claude,
+or `cubase-mcp` over loopback HTTP for Antigravity. It skips existing
+`cubase-mcp` or `cubase-mcp-16` server names.
+
+| Windows client | What setup does |
+|---|---|
+| ChatGPT Desktop | Uses the app's bundled Codex executable and the [shared MCP configuration](https://developers.openai.com/codex/mcp/). One registration covers ChatGPT and Codex. |
+| Claude Desktop | Adds the command to `mcpServers` in `claude_desktop_config.json`. Checks the Store profile under `%LOCALAPPDATA%\Claude-Data`, the older package LocalCache and the classic desktop installation under `%APPDATA%\Claude`. |
+| Google Antigravity Desktop / CLI | Uses the Google-signed `agy.exe` in `%LOCALAPPDATA%\agy\bin` or on PATH. When only the desktop app is installed, setup writes the same [shared configuration](https://antigravity.google/docs/mcp/) under `%USERPROFILE%\.gemini\config\mcp_config.json`. |
+| Gemini Desktop | Reports detection. In testing, [Gemini for Windows](https://support.google.com/gemini/answer/18263854?hl=en) 1.29.2 did not expose the Antigravity server in chat. Setup leaves Gemini CLI settings alone. |
+
+The **Cubase skills** task is selected by default. It installs the bundled skills, scripts
+and references in `%USERPROFILE%\.agents\skills`, shared by Antigravity and Codex. Selecting
+Claude Code as well adds a copy in `%USERPROFILE%\.claude\skills`. Claude Desktop account
+skills are managed separately in Claude. Setup skips existing unmanaged and edited skill
+folders. It updates or removes only installations matching the saved file hashes.
+
+To check the connection, open **Plugins → Installed** in Antigravity Desktop and expand
+**MCP Servers** and **Skills & Rules**. In the CLI, run `agy mcp list` and ask for
+`cubase_status` in a new local conversation. Avoid installing another plugin that
+registers the same server. Antigravity Desktop 2.42.0 and agy 1.6.1 saw all 25 skills
+and the server in a local test with Cubase Pro 16.0.10.208.
+
+If a Store profile is missing, launch the app once, close it and rerun setup.
+Before editing existing desktop settings, setup saves a sibling `.cubase-mcp-*.bak` file.
+Keep backups private. They may contain credentials from other servers.
+
 ### Updates and uninstallation
 
 Run a new setup with Cubase closed to update. The installer backs up replaced
 files in `%LOCALAPPDATA%\cubase-mcp\backup-*`. It preserves existing access settings,
 including on upgrades. The read-only task creates a policy only if none exists.
 Remove the wizard installation under **Settings → Apps → Installed apps → Cubase MCP**.
-For a ZIP installation run `.\install.ps1 -Uninstall`. Client entries, settings,
-backups and projects remain. The installer refuses to replace an unknown plug-in.
+The wizard removes its own unchanged desktop entries when the original client and profile
+are available. It keeps existing or edited entries, CLI-only registrations, settings, backups
+and projects. For a ZIP installation run `.\install.ps1 -Uninstall`. The ZIP does not
+automatically configure desktop apps. The installer refuses to replace an unknown plug-in.
 
 An unattended installation with a non-standard Cubase directory can use
-`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CUBASEROOT="D:\Audio\Cubase 16" /TASKS="observe,codex,claude"`.
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CUBASEROOT="D:\Audio\Cubase 16" /TASKS="observe,chatgpt,desktop,antigravity,skills"`.
+Omit `/TASKS` to accept detected defaults or use `/TASKS=""` to skip all optional tasks.
+The separate CLI task names are `codex` and `claude`.
 The wizard writes a setup log to the Windows temporary directory. If registration
 fails, the plug-in remains installed and the log lists the client error.
 

@@ -8,7 +8,10 @@ On macOS the installer package connects the assistants installed for you already
 ([Connect installed assistants](../README.md#macos-installer-package)); the steps below are for an assistant you
 install later, the plugin with its skills, or a per-user installation.
 Enable **Cubase MCP** in the right zone of Cubase 16 and open a project.
-If Windows setup registered `cubase-mcp-16` for your client, [check the existing connection](#check-that-it-works)
+Starting in 1.0.1, the [Windows wizard](windows.md#desktop-connections) preselects ChatGPT Desktop,
+Claude Desktop and Google Antigravity when detected and bundles the skills. Gemini for Windows
+is a separate client. If setup registered `cubase-mcp-16` or `cubase-mcp` for your client,
+[check the existing connection](#check-that-it-works)
 before adding a plugin or another server entry.
 
 | Your assistant | What to do | Server | Skills |
@@ -131,6 +134,15 @@ mode, or in a new chat when you mention them with @.
 - **Remove:** `/Applications/Gemini.app/Contents/Helpers/agy plugin uninstall cubase-mcp`
 
 ## Antigravity
+
+On Windows, the [1.0.1 setup wizard](windows.md#desktop-connections) can register
+the server with `agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp`
+and install the skills locally. Check `agy mcp list` and **Plugins → Installed**
+in Antigravity Desktop. These standalone skills and the server do not create an
+entry in `agy plugin list`. In two tests, Gemini Desktop for Windows 1.29.2
+could not call `cubase_status` through this configuration.
+
+If you prefer the plugin, skip the wizard's Antigravity and skills tasks and run
 
 ```bash
 agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin

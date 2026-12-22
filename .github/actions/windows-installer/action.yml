@@ -40,6 +40,9 @@ runs:
     - name: Test ZIP installation, update and removal
       shell: pwsh
       run: ./tests/windows/installer_test.ps1
+    - name: Test desktop configuration in isolated profiles
+      shell: powershell
+      run: ./tests/windows/desktop_test.ps1 -Build build
     - name: Test setup and uninstaller with simulated hosts
       shell: pwsh
       run: ./tests/windows/setup_test.ps1 -CheckSignature:(${{ inputs.sign == 'true' && '$true' || '$false' }})

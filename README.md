@@ -35,7 +35,10 @@ build, including a playback-stop attribution issue observed during recording wit
    Check its [signature and checksum](#windows-installation-and-updates) before running it.
    Starting with **v1.0.0**, expect a valid signature from **Mayflower GmbH**.
 2. Quit Cubase and run setup. It detects Cubase 16 and installs for your account without administrator
-   rights. Select Codex CLI or Claude Code to register the bridge if the client is on your PATH.
+   rights. From 1.0.1, setup preselects detected ChatGPT Desktop, Claude Desktop and Google
+   Antigravity connections and installs the bundled Cubase skills. Clear any checkbox to skip it.
+   Gemini for Windows is detected separately and did not pick up Antigravity's local tools in testing.
+   Codex CLI and Claude Code remain optional.
    Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
 3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **Cubase MCP**
    if it is not already active. Setup leaves this Cubase preference to you.

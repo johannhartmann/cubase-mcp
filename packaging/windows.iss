@@ -1,7 +1,12 @@
 ; SPDX-License-Identifier: Apache-2.0
 ; Compile with scripts/package_windows.ps1 -Compiler (Inno Setup 7).
 [Setup]
+#ifdef TestBuild
+AppId=JohannHartmann.CubaseMCP.Test
+VersionInfoDescription=Cubase MCP isolated setup test
+#else
 AppId=JohannHartmann.CubaseMCP
+#endif
 AppName=Cubase MCP
 AppPublisher=Johann-Peter Hartmann
 AppPublisherURL=https://github.com/johannhartmann/cubase-mcp
@@ -47,6 +52,14 @@ en.NotFound=Cubase 16 was not detected. Select the folder containing Cubase 16.e
 de.NotFound=Cubase 16 wurde nicht gefunden. Bitte den Ordner mit Cubase 16.exe auswählen.
 en.Clients=Add a local MCP server to installed clients (existing entries stay unchanged)
 de.Clients=Lokalen MCP-Server in installierten Clients einrichten (bestehende Einträge bleiben erhalten)
+en.Gemini=Gemini Desktop detected. No automatic local MCP configuration is available for this Windows app.
+de.Gemini=Gemini Desktop erkannt. Für diese Windows-App ist keine automatische lokale MCP-Einrichtung verfügbar.
+en.Skills=Install Cubase skills for Antigravity and Codex (also Claude Code when selected)
+de.Skills=Cubase-Skills für Antigravity und Codex installieren (bei Auswahl auch für Claude Code)
+en.Restart=Restart connected desktop apps to load their local MCP servers.
+de.Restart=Starte die verbundenen Desktop-Apps neu, damit sie ihre lokalen MCP-Server laden.
+en.Disconnect=Check these client entries after removal:
+de.Disconnect=Bitte diese Client-Einträge nach der Deinstallation prüfen:
 en.Access=Local applications can edit projects by default. Existing access settings are preserved.
 de.Access=Lokale Programme dürfen standardmäßig Projekte bearbeiten. Vorhandene Zugriffsregeln bleiben erhalten.
 en.Observe=Start with read-only access
@@ -60,22 +73,44 @@ de.Error=Das Installationsskript konnte nicht ausgeführt werden. Bitte das Setu
 
 [Tasks]
 Name: "observe"; Description: "{cm:Observe}"; GroupDescription: "{cm:Access}"; Flags: unchecked; Check: NewPolicy
+Name: "chatgpt"; Description: "ChatGPT Desktop / Codex"; GroupDescription: "{cm:Clients}"; Check: HasChatGPT
+Name: "desktop"; Description: "Claude Desktop"; GroupDescription: "{cm:Clients}"; Check: HasClaude
+Name: "antigravity"; Description: "Google Antigravity Desktop / agy"; GroupDescription: "{cm:Clients}"; Check: HasAntigravity
 Name: "codex"; Description: "Codex CLI"; GroupDescription: "{cm:Clients}"; Flags: unchecked
 Name: "claude"; Description: "Claude Code"; GroupDescription: "{cm:Clients}"; Flags: unchecked
+Name: "skills"; Description: "{cm:Skills}"
 
 [Files]
-; Only these two scripts belong to Inno. The shared installer owns the runtime
+; Only these scripts belong to Inno. The shared installer owns the runtime
 ; and VST3 and verifies their hashes before upgrades and removal.
 Source: "{#Payload}\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_wizard.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "windows_clients.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "windows_skills.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\.agents\skills\*"; Excludes: "__pycache__,*.pyc,.*"; DestDir: "{tmp}\skills"; Flags: dontcopy recursesubdirs
 Source: "{#Payload}\*"; Excludes: "install.ps1"; DestDir: "{tmp}"; Flags: dontcopy recursesubdirs
 
 [Code]
 var
   Hosts: TOutputMsgWizardPage;
   Browse: TNewButton;
-  Root, Report: String;
+  Root, Report, Apps, AppNotice: String;
   Detected: Boolean;
+
+function HasChatGPT: Boolean;
+begin
+  Result := Pos('chatgpt' + #13#10, Apps) > 0;
+end;
+
+function HasClaude: Boolean;
+begin
+  Result := Pos('desktop' + #13#10, Apps) > 0;
+end;
+
+function HasAntigravity: Boolean;
+begin
+  Result := Pos('antigravity' + #13#10, Apps) > 0;
+end;
 
 function NewPolicy: Boolean;
 begin
@@ -112,7 +147,7 @@ procedure Detect;
 begin
   Detected := RunHelper('Detect', ExpandConstant('{tmp}'), RootOption);
   if Detected then
-    Hosts.MsgLabel.Caption := CustomMessage('Details') + #13#10#13#10 + Report
+    Hosts.MsgLabel.Caption := CustomMessage('Details') + #13#10#13#10 + Report + AppNotice
   else
     Hosts.MsgLabel.Caption := CustomMessage('NotFound') + #13#10#13#10 + Report;
 end;
@@ -131,7 +166,13 @@ end;
 procedure InitializeWizard;
 begin
   ExtractTemporaryFile('windows_wizard.ps1');
+  ExtractTemporaryFile('windows_clients.ps1');
+  ExtractTemporaryFile('windows_skills.ps1');
   ExtractTemporaryFile('install.ps1');
+  if RunHelper('Clients', ExpandConstant('{tmp}'), '') then begin
+    Apps := Report;
+    if Pos('gemini' + #13#10, Apps) > 0 then AppNotice := #13#10 + CustomMessage('Gemini');
+  end;
   Hosts := CreateOutputMsgPage(wpWelcome, CustomMessage('Title'), CustomMessage('Subtitle'), '');
   Browse := TNewButton.Create(Hosts);
   Browse.Parent := Hosts.Surface;
@@ -175,7 +216,14 @@ begin
   if WizardIsTaskSelected('observe') then Args := Args + ' -Observe';
   Clients := '';
   if WizardIsTaskSelected('codex') then Clients := 'codex';
+  if WizardIsTaskSelected('chatgpt') then Clients := 'chatgpt';
+  if WizardIsTaskSelected('desktop') then Clients := Clients + ',desktop';
+  if WizardIsTaskSelected('antigravity') then Clients := Clients + ',antigravity';
   if WizardIsTaskSelected('claude') then Clients := Clients + ',claude-code';
+  if WizardIsTaskSelected('skills') then begin
+    Clients := Clients + ',skills';
+    if WizardIsTaskSelected('claude') then Clients := Clients + ',claude-skills';
+  end;
   if Clients <> '' then Args := Args + ' -Clients "' + Clients + '"';
   if not RunHelper('Install', ExpandConstant('{tmp}'), Args) then begin
     SuppressibleMsgBox(Report, mbError, MB_OK, IDOK);
@@ -188,7 +236,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpFinished then begin
-    WizardForm.FinishedLabel.Caption := CustomMessage('Finish');
+    WizardForm.FinishedLabel.Caption := CustomMessage('Finish') + #13#10#13#10 + CustomMessage('Restart');
     WizardForm.FinishedLabel.AdjustHeight;
   end;
 end;
@@ -199,5 +247,6 @@ begin
     if not RunHelper('Uninstall', ExpandConstant('{app}'), '') then begin
       SuppressibleMsgBox(Report, mbError, MB_OK, IDOK);
       Abort;
-    end;
+    end else if Report <> '' then
+      SuppressibleMsgBox(CustomMessage('Disconnect') + #13#10 + Report, mbInformation, MB_OK, IDOK);
 end;
