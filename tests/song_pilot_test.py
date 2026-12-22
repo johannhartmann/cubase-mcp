@@ -215,6 +215,22 @@ print("done", sys.argv[1][:40])
         mcp3("add_track", {"name": n_, "type": "instrument"})
     sp.clear(mcp3, bs[3])
     report(mcp3.tracks == ["Pilot v10 direct Voice", "Other"], "after its audition a brief's tracks leave the project, no others", json.dumps(mcp3.tracks))
+
+    # the test's auditions leave the musician's list again (audition_cleanup), nothing else is touched
+    import audition_cleanup as ac
+    sup = os.path.join(tmp, "support")
+    os.makedirs(os.path.join(sup, "audition-choices"))
+    json.dump([{"id": "aud_mine"}, {"id": "aud_test1"}, {"id": "aud_test2"}], open(os.path.join(sup, "auditions.json"), "w"))
+    open(os.path.join(sup, "audition-choices", "aud_test1.json"), "w").write("{}")
+    open(os.path.join(sup, "audition-choices", "aud_mine.json"), "w").write("{}")
+    n = ac.forget(["aud_test1", "aud_test2", "aud_gone"], sup)
+    left = json.load(open(os.path.join(sup, "auditions.json")))
+    report(n == 2 and left == [{"id": "aud_mine"}] and os.listdir(os.path.join(sup, "audition-choices")) == ["aud_mine.json"]
+           and not [f for f in os.listdir(sup) if "tmp" in f], "a test's auditions and choices are removed, the musician's stay", json.dumps(left))
+    open(os.path.join(sup, "auditions.json"), "w").write("{ broken")
+    report(ac.forget(["aud_mine"], sup) == 0 and open(os.path.join(sup, "auditions.json")).read() == "{ broken",
+           "an auditions file that cannot be read is left as it is")
+    report(ac.forget([], os.path.join(tmp, "nowhere")) == 0, "nothing to remove, no file: nothing happens")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

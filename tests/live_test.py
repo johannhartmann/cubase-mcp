@@ -25,6 +25,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from audition_cleanup import forget as forget_auditions  # noqa: E402
 from scratch_guard import disposable  # noqa: E402
 import tmpdirs  # noqa: E402
 
@@ -3782,12 +3783,14 @@ def main():
 
     def auditions():
         tool("set_insert", {"track": A, "slot": 1, "plugin": "DJ-Eq"})
+        made = []  # this step's auditions: taken out of the musician's list again at the end
         try:
             files = []
             for g in (0, -3, -6):
                 tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"name": "MidGain", "value": g}]})
                 files.append({"file": tool("export_mix", {"from": 1, "to": 3, "tracks": [A]})["file"], "label": f"MidGain {g}"})
             au = tool("audition_takes", {"action": "prepare", "takes": files})
+            made.append(au["audition"])
             gains = sorted(t["gain_db"] for t in au["takes"])
             report(len(au["takes"]) == 3 and "MidGain" not in json.dumps(au["takes"]) and gains[-1] == 0 and gains[0] < -2,  # DJ-Eq's mid band at -6 dB takes about 2.5 dB off a 1 kHz sine
                    "audition_takes: three blind takes of one passage, matched by turning down", json.dumps(au.get("takes"))[:400])
@@ -3799,6 +3802,7 @@ def main():
                    "a vote does not reveal: only the musician's pick in the companion does")
             # the companion's pick (#51): a choice file in audition-choices/, read by the next call; reveal only after it
             au2 = tool("audition_takes", {"action": "prepare", "takes": files})
+            made.append(au2["audition"])
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au2["audition"]})[1],
                    "a blind audition is not revealed before a choice")
             b = next(t for t in au2["takes"] if t["take"] == 2)
@@ -3813,7 +3817,9 @@ def main():
             # controls and rounds on real renders: a copy and a level-only copy hidden among the takes, a second round
             au3 = tool("audition_takes", {"action": "prepare", "takes": files[:2], "anonymous": True,
                                           "controls": [{"kind": "copy", "of": 1}, {"kind": "gain", "of": 2, "gain_db": -3}]})
+            made.append(au3["audition"])
             au4 = tool("audition_takes", {"action": "prepare", "round_of": au3["audition"]})
+            made.append(au4["audition"])
             report(len(au3["takes"]) == 4 and au3.get("controls") == 2 and "MidGain" not in json.dumps(au3) and au4.get("round") == 2,
                    "audition_takes: controls hidden among real renders, and a second round", json.dumps(au4)[:300])
             report("after the choice" in tool_error("audition_takes", {"action": "reveal", "audition": au4["audition"]})[1],
@@ -3825,6 +3831,7 @@ def main():
                    "a pick that names no exact render reveals nothing", json.dumps(st3)[:200])
         finally:
             tool("set_insert", {"track": A, "slot": 1, "plugin": None, "discard": True})
+            forget_auditions(made, SUPPORT)
     step("audition_takes", auditions)
 
     # --- a sung demo line (Synthesizer V Studio, when installed) ------------------------------------------------

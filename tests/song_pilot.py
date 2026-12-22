@@ -11,13 +11,15 @@ Per run it counts failures, lock violations (song.py check), renders against the
 different ideas (song.py dupes), whether the hook was sung, and the time taken. Per brief the three final hooks go
 into a blind audition with an identical and a level-only control, and into a second round in another order; the
 musician picks in the companion's blind comparison window, and `report` reads how stable the preferences were
-(rounds_compared) and whether the controls held (control_checks).
+(rounds_compared) and whether the controls held (control_checks). `report` then takes the picked auditions out of
+the musician's list; `cleanup` takes out all of this run's, also the ones nobody picked.
 
 The agent client is any command that loads Agent Skills and calls MCP tools (CUBASE_MCP_EVAL_AGENT, as for
 tests/listening_eval.py); nothing here is specific to one client, and model spending is opt-in:
 
   python3 tests/song_pilot.py run --out DIR [--briefs s1,v2] [--methods direct,chain,variants] [--budget 6]
   python3 tests/song_pilot.py report --out DIR
+  python3 tests/song_pilot.py cleanup --out DIR
 
 The twelve briefs are for finding faults in the methods. A comparison worth reporting needs further briefs that no
 method was tuned on.
@@ -42,6 +44,7 @@ VOCALS = os.path.expanduser("~/Library/Caches/cubase-mcp/vocals")  # one state f
 URL = os.environ.get("CUBASE_MCP_URL", "http://127.0.0.1:7720/mcp")
 sys.path.insert(0, HERE)
 import listening_eval as le  # noqa: E402  (agent_command, skills_dirs)
+from audition_cleanup import forget as forget_auditions  # noqa: E402
 
 METHODS = {
     "direct": [],
@@ -372,6 +375,16 @@ def report(args):
     s = summarize(state, reveal)
     json.dump(s, open(os.path.join(args.out, "summary.json"), "w"), indent=1)
     print(json.dumps(s, indent=1))
+    # a picked audition is in the summary now: out of the musician's list; one still waiting stays for the pick
+    done = [a for e in s["briefs"].values() if "choice" in e for a in e["auditions"]]
+    if done:
+        print(f"removed {forget_auditions(done)} picked auditions of this run from the list")
+
+
+def cleanup(args):
+    state = json.load(open(os.path.join(args.out, "pilot.json")))
+    ids = [a[k] for a in state.get("auditions", {}).values() for k in ("first", "second")]
+    print(f"removed {forget_auditions(ids)} auditions of this run from the list")
 
 
 def main():
@@ -386,11 +399,13 @@ def main():
     r.add_argument("--keep-tracks", action="store_true", help="leave each brief's tracks in the project")
     p = sub.add_parser("report")
     p.add_argument("--out", required=True)
+    c = sub.add_parser("cleanup")
+    c.add_argument("--out", required=True)
     a = ap.parse_args()
     for m in getattr(a, "methods", "direct").split(","):
         if m not in METHODS:
             ap.error(f"unknown method {m}")
-    run(a) if a.cmd == "run" else report(a)
+    {"run": run, "report": report, "cleanup": cleanup}[a.cmd](a)
 
 
 if __name__ == "__main__":
