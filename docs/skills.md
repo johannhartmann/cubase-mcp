@@ -66,7 +66,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-song-session` | A song from a brief: ideas, versions of the key moment, blind choice, full form, kept in a song folder |
 | `cubase-song-audition` | Versions of one song moment compared blind in passes, with a control, a diagnosis and keep/change/equal/undecidable |
 | `cubase-delivery` | Release files: checked before export, the versions exported with one range and tail, every file and codec preview checked, a delivery sheet |
-| `cubase-vocal-direction` | A melody and its lyrics sung by a synthetic voice (Synthesizer V Studio), listened to and directed section by section |
+| `cubase-vocal-direction` | A melody and its lyrics sung by Omnivocal, the singer that comes with Cubase, listened to and directed |
 
 ## How they are chosen
 
@@ -183,9 +183,8 @@ tests/media_test.py and on real renders in the live suite.
 
 Case `vocal-demo-gain`, fixture `gain_only` against `original`: a version directed to sound more urgent that differs
 only in level is reported as louder, not as a changed performance. `sing_melody` itself is tested without Cubase in
-tests/unit_test.cpp (syllables, held notes, direction curves, the plug-in state and the .vstpreset file) and with
-Synthesizer V in the live suite: the written pitches sung in time, the syllable count and overlapping notes refused,
-a second line only with discard, a louder direction that measures louder.
+tests/unit_test.cpp (syllables, held notes, overlaps) and in the live suite: the written pitches sung in time, the
+syllable count and overlapping notes refused, new words as undo steps, another instrument only with discard.
 
 ### cubase-delivery
 

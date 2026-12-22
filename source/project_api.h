@@ -63,6 +63,8 @@ nlohmann::json createPart (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json listPresets (const nlohmann::json& args);
 nlohmann::json loadPreset (const nlohmann::json& args);
 nlohmann::json writeNotes (const nlohmann::json& args, const TimeMap& tm);
+/** {"ok": true} when writeNotes can write the lyrics of these notes in this Cubase, else {"error"}; changes nothing */
+nlohmann::json checkLyrics (const nlohmann::json& notes, const std::string& language);
 nlohmann::json editNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json addTrack (const nlohmann::json& args);
 nlohmann::json updateTrack (const nlohmann::json& args);

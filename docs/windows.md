@@ -251,7 +251,7 @@ track version and preset helpers. Windows maps their targets directly. This
 check catches an absent mapping even when a test never selects the relevant
 track type. It cannot verify native calling conventions or object layouts.
 Features without Windows addresses are named in the test's `KNOWN_GAPS`. At present
-that is lyrics on notes: `write_notes` refuses a `lyric` before anything changes, and
+that is lyrics on notes: `sing_melody` is refused, `write_notes` refuses a `lyric` before anything changes, and
 `get_notes` returns the notes without lyrics.
 
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
@@ -260,7 +260,7 @@ projects and leave the test project active. Use full access for the duration of 
 The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
 discard prompts only for the test plug-ins. Factory instrument tests require the
 corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
-The optional `sing_melody` group warns and returns if Synthesizer V Studio Pro is absent.
+The `sing_melody` and `lyrics` groups warn and return: lyrics have no Windows addresses yet.
 The default run excludes `record_take` and `save_project`. Run those separately as described below.
 
 ```powershell
@@ -380,7 +380,7 @@ the Mayflower GmbH signatures and timestamps on setup, the uninstaller, the brid
 The installed binaries matched the workflow artifact. The published v0.9.2 EXE is an earlier build.
 
 The main live run passed 652 checks in 64 groups with the stock Steinberg instruments.
-Synthesizer V was excluded. All 198 internal dependencies used by the run resolved.
+`sing_melody` was not part of it. All 198 internal dependencies used by the run resolved.
 Cubase asked for confirmation when removing some edited effects. The installed bridge passed
 18 checks, HTTP passed 205, audio analysis passed 109 and Windows paths and codecs passed three.
 

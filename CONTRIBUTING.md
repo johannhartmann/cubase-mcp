@@ -116,8 +116,7 @@ you close it without saving. Never run the suites in a real song: they add and d
    checks the events (no tool edit may come out as the user's), and removes what it created. Its sounds are
    Steinberg's factory presets that come with Cubase Pro, chosen by name (HALion Sonic's sampled grand pianos, a
    Compressor preset), never whatever library sorts first; a missing one falls back to another factory preset with
-   a warning. Third-party plug-ins are optional: Synthesizer V is tested only where it is installed (a warning
-   otherwise). For the refusal of a preset whose plug-in is not installed, the suite writes its own preset of a
+   a warning. The server and its tests use only what Cubase brings, never a third-party plug-in. For the refusal of a preset whose plug-in is not installed, the suite writes its own preset of a
    plug-in no Mac has into `~/Library/Caches/cubase-mcp/test-presets` (read in debug mode only, so start Cubase
    with `CUBASE_MCP_DEBUG=1`) and removes it again:
 
@@ -160,8 +159,8 @@ lock violations, sung lines against the budget, usable demos, time per usable de
 Per brief the three hooks go into a blind audition with an identical and a level-only control and a second round in
 another order; you pick in the companion's blind comparison window, and `report` shows the choices, whether a preference
 followed the place and whether the controls held. Any agent client that loads Agent Skills and calls MCP tools works
-(`CUBASE_MCP_EVAL_AGENT`, a JSON list with `{dir}` and `{prompt}`, as for `tests/listening_eval.py`); it needs
-Synthesizer V Studio for `sing_melody`:
+(`CUBASE_MCP_EVAL_AGENT`, a JSON list with `{dir}` and `{prompt}`, as for `tests/listening_eval.py`). The
+hooks are sung by Omnivocal, whose terms of use have to be accepted once in its window:
 
 ```bash
 python3 tests/song_pilot.py run --out pilot --briefs s1,v1,t1,g1

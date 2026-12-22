@@ -40,7 +40,6 @@ ROOT = os.path.dirname(HERE)
 SKILLS = os.path.join(ROOT, ".agents", "skills")
 SONG_PY = os.path.join(SKILLS, "cubase-song-session", "scripts", "song.py")
 RENDERS = os.path.expanduser("~/Library/Caches/cubase-mcp/renders")
-VOCALS = os.path.expanduser("~/Library/Caches/cubase-mcp/vocals")  # one state file per line sing_melody sang
 URL = os.environ.get("CUBASE_MCP_URL", "http://127.0.0.1:7720/mcp")
 sys.path.insert(0, HERE)
 import listening_eval as le  # noqa: E402  (agent_command, skills_dirs)
@@ -162,6 +161,16 @@ def renders_between(t0, t1):
     return sorted(f for f in glob.glob(os.path.join(RENDERS, "render-*.wav")) if t0 <= os.path.getmtime(f) <= t1)
 
 
+def sung_calls(mcp):
+    """the sing_melody calls that went through, from the server's change history"""
+    out = set()
+    for c in mcp("list_changes", {"limit": 100})["change_sets"]:
+        for r in mcp("list_changes", {"change_set": c["change_set"]})["records"]:
+            if r.get("tool") == "sing_melody" and "error" not in r:
+                out.add(r["seq"])
+    return out
+
+
 def song_check(folder):
     """song.py check and dupes on a run's folder: (errors, lock violations, candidates, ideas)"""
     if not os.path.exists(os.path.join(folder, "brief.json")):
@@ -192,6 +201,7 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
     setup(mcp, brief, method, first)
     text = prompt(brief, method, budget, first, last, folder)
     cmd = [x.replace("{dir}", work).replace("{prompt}", text) for x in agent_cmd]
+    sung0 = sung_calls(mcp)
     t0 = time.time()
     try:
         proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=timeout_s)
@@ -203,7 +213,7 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
            "seconds": round(t1 - t0), "exit": exit_code, "agent_tail": tail}
     rec.update(song_check(folder))
     rec["renders"] = len(renders_between(t0, t1))
-    rec["sung_lines"] = len([f for f in glob.glob(os.path.join(VOCALS, "sung-*.vstpreset")) if t0 <= os.path.getmtime(f) <= t1])
+    rec["sung_lines"] = len(sung_calls(mcp) - sung0)
     rec["over_budget"] = rec["sung_lines"] > budget
     result = None
     try:
@@ -231,7 +241,7 @@ def run_one(mcp, brief, method, index, budget, agent_cmd, out, timeout_s):
 
 def clear(mcp, brief):
     """the brief's tracks out of the project once its audition is rendered (the audition plays the files): every
-    sung line is a voice instance that keeps synthesizing, and a few dozen of them stall Cubase for minutes"""
+    sung line is a voice instance of its own, and they add up over a run"""
     clear_prefix(mcp, f"Pilot {brief['id']}")
 
 

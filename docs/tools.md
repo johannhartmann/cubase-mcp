@@ -836,22 +836,13 @@ Load a preset from list_presets, as dropping it in Cubase does. An instrument pr
 
 **Sing a melody with lyrics**
 
-Let a synthetic voice sing a line, to hear a melody and its words as a vocal demo: Synthesizer V Studio (Dreamtonics, installed with at least one voice) on the instrument track 'track' sings the notes of a MIDI track (melody: track, optionally from/to) or the given notes, one syllable of lyrics per note. lyrics: words split at spaces, a word into syllables at hyphens ("ne-ver"); a lone "-" holds the syllable before over the next note, also across a rest. Each syllable is pronounced as a word of its own, so spell a split word by its sound: "weh-ther", "neh-ver" ("wea-ther", "ne-ver" come out as wee-ther, nee-ver). Without lyrics every note is sung on "la". direction shapes the performance over a range (from/to) or the whole line: tension, breathiness and gender -1..1 (0 = the voice as it is), loudness_db -12..12, vibrato 0..2 (1 = the voice's own). One voice sings one note at a time: overlapping notes are refused. The voice follows the project tempo and renders in the background (ready_in_s); export_mix waits for it. Every sung voice keeps synthesizing: remove lines no longer needed (voices_in_project). Not an undo step in Cubase: the result's recovery says how to take it back. It replaces the track's instrument (refused unless discard: true when one is loaded, also an earlier sung line).
+Let Omnivocal, the singer that comes with Cubase, sing a line, to hear a melody and its words as a vocal demo: loads it on the instrument track 'track' and writes the notes of a MIDI track (melody: track, optionally from/to) or the given notes there, one syllable of lyrics per note. The line stays on the track as ordinary notes with lyrics and replaces the notes it had in that range (one undo step, two when a part is created). lyrics: words split at spaces, a word into syllables at hyphens ("ne-ver"); a lone "-" holds the syllable before over the next note, also across a rest. Without lyrics the melody keeps the ones on its notes, else every note is sung on "la". One voice sings one note at a time: overlapping notes are refused. Shape the voice with set_plugin_params (slot instrument: Singing Style, Power, Air, Formant, vibrato). export_mix waits until the voice is ready (ready_in_s). Omnivocal is silent until the user has accepted its terms of use once in its window. Another instrument on the track is replaced only with discard: true. Not on Windows yet.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `dictionary` | string |  | A user dictionary of Synthesizer V (e.g. words of another language spelled with this language's sounds) |
-| `direction` | array of objects |  |  |
-| `direction[].breathiness` | number |  | -1..1 |
-| `direction[].from` | number or string |  | Position (format: see instructions) |
-| `direction[].gender` | number |  | -1..1 |
-| `direction[].loudness_db` | number |  | -12..12 |
-| `direction[].tension` | number |  | -1..1 |
-| `direction[].to` | number or string |  | Position (format: see instructions) |
-| `direction[].vibrato` | number |  | 0..2 |
 | `discard` | boolean |  | Confirm that settings which cannot be restored may be thrown away (see the description) |
-| `language` | `english` \| `japanese` \| `mandarin` \| `cantonese` \| `spanish` \| `korean` |  | Language the lyrics are in (default english) |
-| `lyrics` | string |  | One syllable per note, in order: "Ich dreh noch 'ne Run-de" |
+| `language` | `english` \| `japanese` |  | Language the lyrics are in (default english) |
+| `lyrics` | string |  | One syllable per note, in order: "When the morn-ing comes" |
 | `melody` | object |  |  |
 | `notes` | array of objects |  |  |
 | `notes[].length` | number | yes | Beats (1 = quarter note) |
@@ -859,7 +850,6 @@ Let a synthetic voice sing a line, to hear a melody and its words as a vocal dem
 | `notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
 | `notes[].start` | number or string | yes | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
-| `voice` | string |  | An installed voice (an error lists them); default: the only one |
 
 ## set_instrument
 

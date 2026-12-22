@@ -67,6 +67,12 @@ class FakeMcp:
         if name == "update_track" and args.get("delete"):
             self.tracks.remove(args["track"])
             return {}
+        if name == "list_changes":  # one line sung per look, a refused one and another tool beside it
+            if "change_set" not in args:
+                self.looks = getattr(self, "looks", 0) + 1
+                return {"change_sets": [{"change_set": "cs_1"}]}
+            return {"records": [{"seq": 100 + i, "tool": "sing_melody"} for i in range(self.looks)] +
+                    [{"seq": 1, "tool": "sing_melody", "error": "refused"}, {"seq": 2, "tool": "write_notes"}]}
         if name == "export_mix":
             return {"file": self.render, "revision": "rv_1", "length_s": 8.0}
         if name == "analyze_audio":
@@ -123,6 +129,7 @@ print("done", sys.argv[1][:40])
     report(rec["exit"] == 0 and not rec["failed"] and rec["usable"] and rec["candidates"] == 2 and rec["ideas"] == 1,
            "the run record: done, usable, two candidates, one idea (a transposition is the same idea)",
            json.dumps({k: rec.get(k) for k in ("exit", "failed", "usable", "candidates", "ideas", "errors")}))
+    report(rec["sung_lines"] == 1 and not rec["over_budget"], "only the lines this run sang count against the budget", str(rec["sung_lines"]))
     ex = [c for c in mcp.calls if c[0] == "export_mix"]
     report(ex and ex[0][1]["from"] == 26 and ex[0][1]["tracks"] == ["Pilot v1 chain Voice"], "the hook is rendered from the run's sounding tracks only", json.dumps(ex))
     # a lock broken by the agent counts

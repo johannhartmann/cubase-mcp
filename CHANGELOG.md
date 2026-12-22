@@ -13,6 +13,12 @@ release.
   terms of use have to be accepted once in its window; until then it is silent. macOS only for now: on Windows a
   `lyric` is refused before anything changes.
 
+### Changed
+- `sing_melody` sings with Omnivocal, the singer that comes with Cubase, and with nothing else: Synthesizer V is gone, and with
+  it `voice`, `dictionary`, `direction` and the languages other than English and Japanese. The line is written on
+  the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
+  On Windows `sing_melody` is refused until lyrics can be written there.
+
 ## [1.0.2] - 2026-12-22
 
 ### Changed

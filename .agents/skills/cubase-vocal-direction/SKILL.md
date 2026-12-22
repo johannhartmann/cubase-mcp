@@ -1,13 +1,13 @@
 ---
 name: cubase-vocal-direction
-description: Turn a melody and its lyrics in Cubase into a sung demo with a synthetic voice (Synthesizer V Studio through sing_melody), check that every syllable sits on its note, listen for words, stress, breath and range, and direct the performance section by section (tension, breathiness, loudness, vibrato), comparing versions blind. Use when the musician wants to hear a topline sung before anyone records it, wants a vocal demo for a song draft, or asks why a line does not sing well. Not for writing the melody or the words (use cubase-topline or cubase-lyrics-to-melody) or backing vocals (use cubase-vocal-arrangement).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, Synthesizer V Studio (Dreamtonics) with at least one voice installed, and the cubase-tool-guide and cubase-listening skills. Works with cubase-topline, cubase-lyrics-to-melody and cubase-song-audition.
+description: Turn a melody and its lyrics in Cubase into a sung demo with Omnivocal, the singer that comes with Cubase (through sing_melody), check that every syllable sits on its note, listen for words, stress, breath and range, and direct the voice (singing style, power, air, formant, vibrato), comparing versions blind. Use when the musician wants to hear a topline sung before anyone records it, wants a vocal demo for a song draft, or asks why a line does not sing well. Not for writing the melody or the words (use cubase-topline or cubase-lyrics-to-melody) or backing vocals (use cubase-vocal-arrangement).
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, Omnivocal (comes with Cubase; its terms of use accepted once in its window, macOS only for now), and the cubase-tool-guide and cubase-listening skills. Works with cubase-topline, cubase-lyrics-to-melody and cubase-song-audition.
 ---
 
 # Direct a sung demo
 
-**Trigger example:** "Here is the chorus melody and the words. Let me hear it sung, and make the second line sound
-more intimate than the first."
+**Trigger example:** "Here is the chorus melody and the words. Let me hear it sung, and make it sound
+more intimate."
 
 Follow `cubase-listening`: judge only audio you received. If no audio block reached you, say so, report what the
 project data shows (notes, syllables, positions) and stop before any claim about how it sounds.
@@ -20,11 +20,11 @@ line strains and how a section should feel. It does not show what a singer will 
 - The melody as notes on a MIDI or instrument track, **one voice**: no two notes at the same time. A double or a
   harmony goes on its own track and gets its own voice (`cubase-vocal-arrangement` plans them).
 - The lyrics, or the decision to hear the line on "la" first (no lyrics: every note is sung on "la").
-- An instrument track for the voice (`add_track` type instrument). Singing replaces its instrument.
-- The voice and the language. An unknown `voice` is refused with the list of installed voices; pick one whose
-  character suits the brief and say why. Languages: english, japanese, mandarin, cantonese, spanish, korean. For
-  words in another language, either sing them with the sounds of a supported one (write the lyric as it sounds, or
-  use a user dictionary of Synthesizer V with `dictionary`) or say that pronunciation cannot be judged.
+- An instrument track for the voice (`add_track` type instrument). `sing_melody` loads Omnivocal there.
+- Omnivocal's terms of use, accepted by the musician once in its window. Until then every render is silent; only the
+  musician can accept them.
+- The language: english or japanese. For words in another language say that Omnivocal does not sing it; a line written
+  as it sounds in English gives the melody, not the pronunciation.
 
 ## 1. Fit the words to the notes
 
@@ -36,9 +36,7 @@ Read the melody with `get_notes` over the passage. Write the lyric syllable by s
 | `ne-ver` | one word split into two syllables, two notes |
 | `go - -` | a lone hyphen holds the syllable before over the next note (a melisma): three notes, one vowel |
 
-The voice pronounces each syllable as a word of its own: `wea-ther` is sung "wee-ther", `ne-ver` "nee-ver". Spell a
-split word by its sound, `weh-ther`, `neh-ver`, `biz-ness`, and keep the real spelling in the lyric sheet. Then listen to
-those words first.
+Keep the real spelling: the hyphen tells the voice which syllables make one word. Listen to split words first.
 
 Punctuation is ignored. Before singing, check on the grid (`cubase-lyrics-to-melody` gives the full method):
 
@@ -52,17 +50,17 @@ lyric or the notes, never pad with filler syllables silently.
 
 ## 2. Sing
 
-`sing_melody` with `track` (the voice track), `melody` (`track`, and `from` / `to` for a passage), `lyrics`,
-`voice` and `language`. Its result lists the line: position, pitch and syllable of each note. Compare that list with
-the lyric you meant before you listen. The voice follows the project tempo.
+`sing_melody` with `track` (the voice track), `melody` (`track`, and `from` / `to` for a passage), `lyrics` and
+`language`. Its result lists the line: position, pitch and syllable of each note. Compare that list with the lyric you
+meant before you listen.
 
-The voice renders in the background: wait about ten seconds, then render with `export_mix` (`tracks`: the voice
-track alone) and in context (`render_contexts`: the mix, the voice alone, the mix without it). A silent render right
-after singing: wait and render again before you conclude anything.
+Render with `export_mix` (`tracks`: the voice track alone; it waits until the voice is ready) and in context
+(`render_contexts`: the mix, the voice alone, the mix without it). If the voice alone is silent, ask the musician to
+open Omnivocal's window once and accept its terms of use, then render again.
 
-Singing again on the same track needs `discard: true`: the previous line is replaced. A line made by
-`sing_melody` comes back from the same melody, lyrics and direction. A line someone edited in Synthesizer V's own
-window does not: ask before replacing it.
+The line is on the voice track as ordinary notes with lyrics. Change a word or a note there with `write_notes`
+(`lyric`) or `edit_notes`, or sing again: that replaces the notes in the same range, and `undo` brings them back.
+Another instrument on the track is replaced only with `discard: true`: ask before that.
 
 ## 3. Listen
 
@@ -77,47 +75,43 @@ One pass on the voice alone, one in the mix, with times in the clip:
 | Symptom | Likely cause | One counter-test |
 | --- | --- | --- |
 | a word not understood | a consonant cluster on a short note, or the word on a weak beat | move the word to a longer note, or split the syllables differently |
-| a split word has the wrong vowel | its syllable read as a word of its own | spell that syllable by its sound (step 1) |
+| a split word has the wrong vowel | the syllables are not joined, or split at the wrong place | join them with a hyphen, or split the word elsewhere |
 | a stress sounds wrong | the unstressed syllable sits on the downbeat | shift the line by one note, or swap two words |
 | a phrase sounds breathless | no rest before it | shorten the last note before it by an eighth |
 | the top note sounds forced | the range, not the performance | the line an octave or a third lower (`cubase-topline`) |
-| the voice is flat over a long note | no movement | `vibrato` above 1 over that range |
-| the section sounds the same as the one before | the same direction everywhere | a direction for that range (step 4) |
+| the voice is flat over a long note | no movement | more vibrato (step 4) |
+| the section sounds the same as the one before | the same voice settings everywhere | that section on a second voice track with its own settings (step 4) |
 
 ## 4. Direct
 
-`direction` shapes the performance over ranges (`from` / `to`) or, without them, the whole line. Change one thing
-at a time, sing again (`discard: true`) and compare (step 5). Values:
+Omnivocal's settings hold for its whole track. Read them with `get_plugin_params` (`slot`: "instrument") and change one
+at a time with `set_plugin_params`, then render and compare (step 5):
 
-| Setting | Range | Use |
-| --- | --- | --- |
-| `tension` | -1..1 | above 0 for pressure and edge (a lift, a climax), below 0 for a relaxed tone |
-| `breathiness` | -1..1 | above 0 for an intimate, close sound (verses, a quiet bridge); it also sounds softer |
-| `gender` | -1..1 | small values change the timbre (darker above 0, lighter below 0); large ones change the character |
-| `loudness_db` | -12..12 | the voice's own level within the line; balance the track with the mixer, not with this |
-| `vibrato` | 0..2 | 1 is the voice's own; 0 straight tone, above 1 more on held notes |
+| Setting | Use |
+| --- | --- |
+| Singing Style | the character of the voice |
+| Power | lower for a quiet, close line, higher for a lift; it changes the level a lot |
+| Air | breath in the tone; the effect is small |
+| Formant | the timbre, darker or lighter; small steps |
+| Vibrato | how much held notes move |
 
-Directions are applied with short ramps at their edges. Two ranges that set the same setting may not overlap.
-Typical starting points, to be confirmed by ear, not assumed:
+For a section that needs its own performance, put it on a second voice track with its own settings and leave the first
+one empty there. Balance the tracks with the mixer, not with Power.
 
-- verse close to the listener: `breathiness` 0.3 to 0.5, `tension` -0.2;
-- chorus lift: `tension` 0.2 to 0.4, `loudness_db` 2 to 4;
-- a last held note: `vibrato` 1.3 over that note only.
-
-A change of direction that makes the voice louder also changes what you hear. When you compare a direction with
-the version before, let the audition match levels, and say whether the difference you hear is more than level.
+A change that makes the voice louder also changes what you hear. When you compare it with the version before, let the
+audition match levels, and say whether the difference you hear is more than level.
 
 ## 5. Compare
 
 Render each version over the same window. Use `audition_takes` as `cubase-song-audition` describes: blind, level
 matched, with a control, and a second round in another order (`round_of`) before you call a preference stable. Keep
-the direction that wins; record what each version changed.
+the setting that wins; record what each version changed.
 
 ## 6. Report
 
-- the voice, the language, the passage, the lyric as sung (from the result's line);
+- the singing style, the language, the passage, the lyric as sung (from the result's line);
 - what was heard, with times, and what was only checked on the grid;
-- each direction tried, what it changed audibly, and which was kept;
+- each setting tried, what it changed audibly, and which was kept;
 - what a real singer should be told (the places where the synthetic voice strained or the words were unclear);
 - the limits: a synthetic voice, a language it may not sing natively, audio not received.
 

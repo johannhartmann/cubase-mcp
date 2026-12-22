@@ -3834,10 +3834,10 @@ def main():
             forget_auditions(made, SUPPORT)
     step("audition_takes", auditions)
 
-    # --- a sung demo line (Synthesizer V Studio, when installed) ------------------------------------------------
+    # --- a sung demo line (Omnivocal, which comes with Cubase) --------------------------------------------------
     def sing():
-        if not any(os.path.exists(os.path.join(root, "Synthesizer V Studio Pro.vst3")) for root in PLUGIN_DIRS):
-            warn("sing_melody", "Synthesizer V Studio is not installed: not tested")
+        if next((f["status"] for f in tool("diagnostics")["features"] if f["id"] == "lyrics"), "") == "unavailable":
+            warn("sing_melody", "lyrics are not available in this Cubase: not tested")
             return
         M, V = PREFIX + "Melody", PREFIX + "Voice"
         tool("add_track", {"type": "midi", "name": M})
@@ -3845,67 +3845,55 @@ def main():
         tool("add_track", {"type": "instrument", "name": V})
         created.append(V)
         tool("write_notes", {"track": M, "start": 9, "notes": [{"pitch": p, "start": i, "length": 2 if i == 4 else 1} for i, p in enumerate([60, 62, 64, 65, 67])]})
-        voice = (re.search(r'installed: \[\"([^"]+)\"', tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": "no such voice"})[1]) or [None, None])[1]
-        report(bool(voice), "sing_melody: an unknown voice is refused with the installed ones", voice)
-        bad = tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "lyrics": "one two three"})[1]
+        song = {"track": V, "melody": {"track": M}}
+
+        def sung():
+            return [(n["pos"], n["pitch"]["number"] if isinstance(n["pitch"], dict) else n["pitch"], n.get("lyric"))
+                    for p in tool("get_notes", {"track": V}).get("parts", []) for n in p["notes"]]
+        bad = tool_error("sing_melody", {**song, "lyrics": "one two three"})[1]
         report("3 syllables for 5 notes" in bad, "sing_melody: one syllable per note", bad[:160])
-        bad = tool_error("sing_melody", {"track": V, "voice": voice, "notes": [{"start": 9, "length": 2, "pitch": 60}, {"start": "9.2.1.0", "length": 1, "pitch": 64}]})[1]
+        bad = tool_error("sing_melody", {"track": V, "notes": [{"start": 9, "length": 2, "pitch": 60}, {"start": "9.2.1.0", "length": 1, "pitch": 64}]})[1]
         report("one note at a time" in bad, "sing_melody: overlapping notes are refused", bad[:160])
-        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})
-        report(r.get("notes") == 5 and r["line"][0]["pos"] == "9.1.1.0" and r["line"][0]["lyric"] == "la" and r.get("recovery", {}).get("kind") == "restore",
-               "sing_melody: the MIDI track's line, on la, undone by removing the instrument", json.dumps(r)[:300])
-        report("discard" in tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1], "sing_melody: singing again asks for discard")
-        # right after the line: export_mix waits for the voice (a render before it is done would block Cubase)
+        report(sung() == [] and tool("get_inserts", {"track": V})["instrument"] is None, "sing_melody: a refusal changes nothing", sung())
+        if not tool("list_plugins", {"kind": "instrument", "filter": "Omnivocal", "track": V})["instruments"]:
+            warn("sing_melody", "Omnivocal is not installed: not tested")
+            return
+        r = tool("sing_melody", song)
+        rec = r.get("recovery", {})
+        report(r.get("notes") == 5 and r["line"][0] == {"pos": "9.1.1.0", "pitch": 60, "lyric": "la"} and rec.get("kind") == "restore" and rec.get("undo_steps", 0) > 0,
+               "sing_melody: the MIDI track's line, on la, with its way back", json.dumps(r)[:300])
+        # right after the line: export_mix waits for the voice
         x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]}, timeout=240)
         report(x.get("waited_for_voice_s", 0) > 0, "sing_melody: a render right after waits for the voice", json.dumps(x)[:200])
-        got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
-        report(got == [60, 62, 64, 65, 67], "sing_melody: the voice sings the written pitches in time", got)
-        before = tool("analyze_audio", {"file": x["file"]})["loudness"]["integrated_lufs"]
-        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True, "direction": [{"loudness_db": 6}]})
-        report(r.get("recovery", {}).get("kind") == "lost", "sing_melody: replacing a sung line says it is lost", json.dumps(r.get("recovery")))
-        time.sleep(10)
-        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
-        after = tool("analyze_audio", {"file": x["file"]})["loudness"]["integrated_lufs"]
-        report(after > before + 4, "sing_melody: direction loudness_db +6 sings louder", f"{before} -> {after} LUFS")
-        r = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "lyrics": "ne-ver let - go", "discard": True,
-                                 "direction": [{"from": 9, "to": 10, "breathiness": 0.5}]})
-        report([n["lyric"] for n in r["line"]] == ["ne", "ver", "let", "-", "go"] and r.get("direction") == 1,
-               "sing_melody: syllables, a held note and a direction over a range", json.dumps(r)[:300])
-        # a tempo change before the line: the voice places notes with one tempo, so the server converts
+        if x.get("silent"):
+            warn("sing_melody", "Omnivocal is silent: its terms of use are accepted once in its window")
+        else:
+            got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
+            report(got == [60, 62, 64, 65, 67], "sing_melody: the voice sings the written pitches in time", got)
+        r = tool("sing_melody", {**song, "lyrics": "ne-ver let - go"})
+        report([n[2] for n in sung()] == ["ne-", "ver", "let", None, "go"] and r.get("replaced_notes") == 5 and r["recovery"].get("kind") == "undo",
+               "sing_melody: new words replace the line as undo steps", (sung(), r.get("recovery")))
+        tool("undo", {"steps": r["recovery"]["undo_steps"]})
+        report([n[2] for n in sung()] == ["la"] * 5, "sing_melody: undo brings the line before back", sung())
+        # a tempo change before the line: it stays on its notes
         bpm = tool("project_overview")["tempo"][0]["bpm"]
         tool("set_tempo", {"bpm": bpm * 0.75, "at": 5, "until": 9})
         try:
-            tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True})
-            x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]}, timeout=240)
-            got = [sung_midi(x["file"], s) for s in (0.3, 0.8, 1.3, 1.8, 2.5)]
-            report(got == [60, 62, 64, 65, 67], "sing_melody: after a slower section the voice still sings on its notes", got)
+            tool("sing_melody", song)
+            report([n[0] for n in sung()] == ["9.1.1.0", "9.2.1.0", "9.3.1.0", "9.4.1.0", "10.1.1.0"], "sing_melody: after a slower section the line is on its notes", sung())
         finally:
             tool("set_tempo", {"bpm": bpm})
-        tool("set_instrument", {"track": V, "plugin": None, "discard": True})
-        x = tool("export_mix", {"from": 9, "to": 12, "tracks": [V]})
-        gone = tool("analyze_audio", {"file": x["file"]})
-        report(gone.get("silent"), "sing_melody: removing the instrument silences the voice (the recovery holds)",
-               json.dumps(gone.get("loudness")))
-        tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})
-        bad = tool_error("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice})[1]
-        report("discard" in bad, "sing_melody: a line sung after a removal is not replaced without discard", bad[:160])
-        # lines still synthesizing share the machine: a second voice waits after the first, never instead of it
-        V2 = PREFIX + "Voice2"
-        tool("add_track", {"type": "instrument", "name": V2})
-        created.append(V2)
-        a = tool("sing_melody", {"track": V2, "melody": {"track": M}, "voice": voice})
-        b = tool("sing_melody", {"track": V, "melody": {"track": M}, "voice": voice, "discard": True})
-        report(a.get("voices_in_project") == 2 and b.get("ready_in_s", 0) >= a.get("ready_in_s", 0) + 10,
-               "sing_melody: voices in the project counted, a new line waits after the pending one",
-               json.dumps({k: (a.get(k), b.get(k)) for k in ("voices_in_project", "ready_in_s")}))
-        x = tool("export_mix", {"from": 9, "to": 10}, timeout=240)
-        report(x.get("waited_for_voice_s", 0) > 0 and "tracks" not in x,
-               "export_mix of the whole mix waits for the voices and says so (no tracks entry)", json.dumps(x)[:200])
-        tool("update_track", {"track": V2, "delete": True})
-        created.remove(V2)
+        tool("set_instrument", {"track": V, "plugin": SYNTH, "discard": True})
+        bad = tool_error("sing_melody", song)[1]
+        report("discard" in bad, "sing_melody: another instrument is replaced only with discard", bad[:160])
+        r = tool("sing_melody", {**song, "discard": True})
+        report(r["recovery"].get("kind") == "lost", "sing_melody: the instrument replaced is named as lost", json.dumps(r["recovery"])[:200])
     step("sing_melody", sing)
 
     def lyrics():
+        if next((f["status"] for f in tool("diagnostics")["features"] if f["id"] == "lyrics"), "") == "unavailable":
+            warn("lyrics", "lyrics are not available in this Cubase: not tested")
+            return
         L = PREFIX + "Lyrics"
         tool("add_track", {"type": "instrument", "name": L})
         created.append(L)

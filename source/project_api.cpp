@@ -1720,6 +1720,14 @@ json writeNotes (const json& args, const TimeMap& tm)
 	});
 }
 
+json checkLyrics (const json& notes, const std::string& language)
+{
+	return run ([&] {
+		lyricsOf (notes, language);
+		return json {{"ok", true}};
+	});
+}
+
 json editNotes (const json& args, const TimeMap& tm)
 {
 	return run ([&] {
