@@ -6,6 +6,13 @@ release.
 
 ## [Unreleased]
 
+### Added
+- Lyrics on notes: `write_notes` takes a `lyric` per note (`"ne-"`, `"ver"`; English or Japanese with
+  `lyric_language`), as Cubase's Key Editor stores it, `get_notes` reads it back and `edit_notes` moves it along with
+  its note. Omnivocal, the singer that comes with Cubase, sings them, so a sung line needs no other software. Its
+  terms of use have to be accepted once in its window; until then it is silent. macOS only for now: on Windows a
+  `lyric` is refused before anything changes.
+
 ## [1.0.2] - 2026-12-22
 
 ### Changed

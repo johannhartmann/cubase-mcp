@@ -1427,6 +1427,18 @@ json getSelection (const json& args, const TimeMap& tm)
 	});
 }
 
+namespace {
+struct Lyric
+{
+	std::string text;     // UTF-8
+	int position = 0;     // 0 a whole word, 1 the start of a word, 2 its middle, 3 its end
+	std::string language; // "en", "ja"
+};
+bool readLyric (FUnknown* po, Lyric& out);
+FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l);
+std::vector<Lyric> lyricsOf (const json& notes, const std::string& language);
+}
+
 json getNotes (const json& args, const TimeMap& tm)
 {
 	return run ([&] {
@@ -1446,12 +1458,19 @@ json getNotes (const json& args, const TimeMap& tm)
 				continue;
 			auto pctx = partCtx (s, p->po);
 			json notes = json::array ();
+			std::vector<std::pair<double, Lyric>> lyrics;
+			for (auto c : Session::children (p->po))
+				if (Lyric l; readLyric (c, l))
+					lyrics.push_back ({Session::start (c, pctx.ctx), l});
 			for (auto n : notesOf (p->po))
 			{
 				auto d = readNote (n, pctx);
 				if (d.start < from || d.start >= to)
 					continue;
 				notes.push_back (noteJson (s, n, d, tm, anchor));
+				for (auto& [at, l] : lyrics)
+					if (std::fabs (at - d.start) < kPositionSlackS)
+						notes.back ()["lyric"] = l.text + (l.position == 1 || l.position == 2 ? "-" : "");
 				if (exact) // for the analyses: the start without rounding (a move is applied to the exact one)
 					notes.back ()["beat_exact"] = tm.secondsToBeats (d.start);
 			}
@@ -1552,6 +1571,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 			throw std::runtime_error ("replace without notes clears a range: give its 'length' in beats (> 0); nothing was changed");
 		double rangeEndB = args.contains ("length") ? startB + args["length"].get<double> () : maxEndB;
 		double rangeEndS = tm.beatsToSeconds (rangeEndB);
+		const std::vector<Lyric> lyrics = lyricsOf (notesIn, args.value ("lyric_language", "en")); // checks them too
 
 		auto tctx = s.context (t.po);
 		{ // checked before a part is made (its own undo step): every note must start in a part that will hold it
@@ -1648,8 +1668,29 @@ json writeNotes (const json& args, const TimeMap& tm)
 					}
 				}
 			}
+		// a lyric is an event of its own beside the note: it goes with the notes replace removes, and a new one takes
+		// the place of the one that was there
+		for (auto p : midiParts (t))
+		{
+			if (!only.empty () && p->po != part)
+				continue;
+			auto c = partCtx (s, p->po, &t);
+			for (auto ev : Session::children (p->po))
+			{
+				Lyric old;
+				if (!readLyric (ev, old))
+					continue;
+				const double at = Session::start (ev, c.ctx);
+				bool gone = mode == "replace" && at >= (only.empty () ? startS : std::min (startS, partStart)) - 1e-9 && at < rangeEndS - 1e-9;
+				for (size_t i = 0; i < notes.size () && !gone; ++i)
+					gone = home[i] == p->po && !lyrics[i].text.empty () && std::fabs (notes[i].start - at) < kPositionSlackS;
+				if (gone)
+					e.remove (c.ctx, ev);
+			}
+		}
 		json ids = json::array ();
 		std::set<FUnknown*> used;
+		int sung = 0;
 		for (size_t i = 0; i < notes.size (); ++i)
 		{
 			auto c = home[i] == part ? pctx : partCtx (s, home[i], &t);
@@ -1657,9 +1698,14 @@ json writeNotes (const json& args, const TimeMap& tm)
 			e.insert (c.ctx, me);
 			ids.push_back (idOf ("note_", qiNoRef (me, kProjectObject2IID)));
 			used.insert (home[i]);
+			if (!lyrics[i].text.empty ())
+			{
+				e.insert (c.ctx, makeLyric (s, c, notes[i].start, lyrics[i]));
+				++sung;
+			}
 		}
 		e.commit (mode == "replace" ? "MCP: Noten ersetzen" : "MCP: Noten schreiben");
-		return json {{"track", Session::name (t.po)},
+		json out {{"track", Session::name (t.po)},
 		             {"part_id", idOf ("prt_", part)},
 		             {"part_created", created},
 		             {"range", {tm.format (startS), tm.format (rangeEndS)}},
@@ -1668,6 +1714,9 @@ json writeNotes (const json& args, const TimeMap& tm)
 		             {"removed", removed},
 		             {"note_ids", ids},
 		             {"undo_steps", created ? 2 : 1}};
+		if (sung)
+			out["lyrics"] = sung;
+		return out;
 	});
 }
 
@@ -1692,6 +1741,11 @@ json editNotes (const json& args, const TimeMap& tm)
 		int changed = 0, deleted = 0;
 		json newIds = json::object ();
 		OnceEach once;
+		// A lyric is an event of its own at the note's start: it goes along when the note moves. Cubase drops the lyric
+		// of a deleted note itself.
+		struct Move { FUnknown* part; double from, to; };
+		std::vector<Move> moves;
+		std::set<FUnknown*> gone; // notes that leave their start
 		for (auto& id : args.value ("delete", json::array ()))
 		{
 			once (id, "note");
@@ -1735,9 +1789,38 @@ json editNotes (const json& args, const TimeMap& tm)
 				FUnknown* me = makeNote (s, pctx, nd);
 				e.remove (pctx.ctx, r.note);
 				e.insert (pctx.ctx, me);
+				if (std::fabs (nd.start - d.start) >= 1e-9)
+				{
+					moves.push_back ({r.part, d.start, nd.start});
+					gone.insert (r.note);
+				}
 				newIds[c["id"].get<std::string> ()] = idOf ("note_", qiNoRef (me, kProjectObject2IID));
 			}
 			++changed;
+		}
+		std::set<FUnknown*> scanned;
+		for (auto& m : moves)
+		{
+			if (!scanned.insert (m.part).second)
+				continue;
+			auto pctx = partCtx (s, m.part);
+			for (auto ev : Session::children (m.part))
+			{
+				Lyric l;
+				if (!readLyric (ev, l))
+					continue;
+				const double at = Session::start (ev, pctx.ctx);
+				auto mv = std::find_if (moves.begin (), moves.end (), [&] (const Move& x) { return x.part == m.part && std::fabs (x.from - at) < kPositionSlackS; });
+				if (mv == moves.end ())
+					continue;
+				bool stays = false; // another note of a chord keeps it
+				for (auto n : notesOf (m.part))
+					stays = stays || (!gone.count (n) && std::fabs (readNote (n, pctx).start - at) < kPositionSlackS);
+				if (stays)
+					continue;
+				e.remove (pctx.ctx, ev);
+				e.insert (pctx.ctx, makeLyric (s, pctx, mv->to, l));
+			}
 		}
 		e.commit ("MCP: Noten bearbeiten");
 		return json {{"changed", changed}, {"deleted", deleted}, {"replaced_ids", newIds}};
@@ -9563,6 +9646,107 @@ bool isScoreEvent (FUnknown* po)
 {
 	std::string c = Introspect::className (po);
 	return c.size () >= 11 && c.compare (c.size () - 11, 11, "MScoreEvent") == 0;
+}
+
+/** the lyric attribute of an event, or null. A lyric is an MScoreEvent of its own at the note's position, with a
+ *  ScLyricAttrib in its 'ScAr' collection (docs/re/lyrics.md) */
+void* lyricAttribute (FUnknown* po)
+{
+	if (!isScoreEvent (po))
+		return nullptr;
+	for (void* a : attributesOf (objectTop (po)))
+	{
+		std::string c = Introspect::className (a);
+		if (c.size () >= 13 && c.compare (c.size () - 13, 13, "ScLyricAttrib") == 0)
+			return a;
+	}
+	return nullptr;
+}
+
+/** false when the event is no lyric, also in a Cubase whose lyrics cannot be read (notes stay readable) */
+bool readLyric (FUnknown* po, Lyric& out)
+{
+	if (!isScoreEvent (po))
+		return false;
+	try
+	{
+		const char* a = (const char*)lyricAttribute (po);
+		if (!a)
+			return false;
+		out.text = *(const std::string*)(a + Abi::field ("ScLyricAttrib::text"));
+		out.language = *(const std::string*)(a + Abi::field ("ScLyricAttrib::language"));
+		out.position = fieldOf<int32> (a + Abi::field ("ScLyricAttrib::tail"), "ScLyricAttrib::tailPosition");
+		return true;
+	}
+	catch (const std::exception&)
+	{
+		return false;
+	}
+}
+
+FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l)
+{
+	using MakeEvent = void (*) (void* self, int type);
+	using MakeAttribute = void* (*) (void* self, const std::string& text, int position, bool, int, bool);
+	using AddAttribute = int64_t (*) (void* event, void* attribute, int index);
+	auto makeEvent = (MakeEvent)Abi::function ("MScoreEvent::MScoreEvent");
+	auto makeAttribute = (MakeAttribute)Abi::function ("ScLyricAttrib::ScLyricAttrib");
+	auto addAttribute = (AddAttribute)Abi::function ("MScoreEvent::addAttribute");
+	const size_t eventSize = Abi::field ("MScoreEvent::size"), attributeSize = Abi::field ("ScLyricAttrib::size");
+	const size_t language = Abi::field ("ScLyricAttrib::language");
+	constexpr int kLyricEvent = 0x3e;
+
+	void* ev = allocateHost (eventSize);
+	makeEvent (ev, kLyricEvent);
+	s.fresh.insert (Session::identity ((FUnknown*)ev));
+	void* attr = allocateHost (attributeSize);
+	makeAttribute (attr, l.text, l.position, true, 0, false);
+	*(std::string*)((char*)attr + language) = l.language;
+	addAttribute (ev, attr, -1); // takes its own reference
+	((FUnknown*)attr)->release ();
+	FUnknown* po = qiNoRef ((FUnknown*)ev, kProjectObject2IID);
+	if (!po || !isScoreEvent (po))
+		throw std::runtime_error ("internal: Cubase made no lyric event");
+	vcall<int32> (po, Slot::SetStart, c.ctx, start, (FUnknown*)nullptr);
+	return (FUnknown*)ev;
+}
+
+/** The 'lyric' of each note given (empty: none), as Cubase stores it: "ne-" and "ver" are one word. In the order the
+ *  notes are given, which is the order they are sung in. */
+std::vector<Lyric> lyricsOf (const json& notes, const std::string& language)
+{
+	if (language != "en" && language != "ja")
+		throw std::runtime_error ("lyric_language must be 'en' or 'ja'; nothing was changed");
+	std::vector<Lyric> v;
+	bool joined = false;
+	for (auto& n : notes)
+	{
+		Lyric l;
+		l.language = language;
+		std::string text = n.contains ("lyric") && n["lyric"].is_string () ? n["lyric"].get<std::string> () : "";
+		if (text == "-")
+			text.clear (); // the syllable before goes on: Cubase has no event for it
+		if (!text.empty ())
+		{
+			bool more = text.back () == '-';
+			if (more)
+				text.pop_back ();
+			if (text.find_first_not_of ('-') == std::string::npos || text.size () > 200 || text.find_first_of (" \t\r\n") != std::string::npos)
+				throw std::runtime_error ("lyric: one syllable per note (\"ne-\", \"ver\"); nothing was changed");
+			l.text = text;
+			l.position = joined ? (more ? 2 : 3) : (more ? 1 : 0);
+			joined = more;
+		}
+		v.push_back (l);
+	}
+	if (std::any_of (v.begin (), v.end (), [] (const Lyric& l) { return !l.text.empty (); }))
+	{ // a Cubase whose lyrics are not known is refused here, before a part is made
+		for (const char* id : {"MScoreEvent::MScoreEvent", "ScLyricAttrib::ScLyricAttrib", "MScoreEvent::addAttribute", "CmAttributes::find"})
+			Abi::function (id);
+		for (const char* id : {"MScoreEvent::size", "ScLyricAttrib::size", "ScLyricAttrib::language"})
+			Abi::field (id);
+	}
+	return v;
 }
 
 json trackMapJson (Session&, Node& t)

@@ -141,7 +141,7 @@ No parameters.
 
 **Read MIDI notes**
 
-MIDI notes of a track, optionally only those starting in [from, to). Per note: id, pitch (number and name, C3 = 60), pos (bar.beat.sixteenth.tick), start (beats after 'from', or after the project start), length (beats, 1 = quarter note), velocity, channel. Notes are grouped by part.
+MIDI notes of a track, optionally only those starting in [from, to). Per note: id, pitch (number and name, C3 = 60), pos (bar.beat.sixteenth.tick), start (beats after 'from', or after the project start), length (beats, 1 = quarter note), velocity, channel, lyric (when one is written). Notes are grouped by part.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -318,15 +318,17 @@ Create an empty MIDI part on a MIDI or instrument track from 'start' to 'end' (d
 
 **Write MIDI notes**
 
-Write notes onto a MIDI or instrument track. Note start is given in beats after 'start' (0, 0.5, 1.25 ...) or as an absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created).
+Write notes onto a MIDI or instrument track. Note start is given in beats after 'start' (0, 0.5, 1.25 ...) or as an absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created). lyric puts a syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `length` | number |  | Length of the range in beats, > 0 (default: up to the end of the last note; required for replace without notes) |
+| `lyric_language` | `en` \| `ja` |  | Language of the lyrics (default en) |
 | `mode` | `add` \| `replace` |  | add (default) or replace |
 | `notes` | array of objects | yes |  |
 | `notes[].channel` | integer |  | 1-16 (default 1) |
 | `notes[].length` | number |  | Beats (default 1) |
+| `notes[].lyric` | string |  | One syllable; a hyphen at its end joins the next one ("ne-", "ver"). Left out or "-": the syllable before goes on |
 | `notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
 | `notes[].pos` | number or string |  | Position (format: see instructions) |
 | `notes[].start` | number |  | Beats after the range start (default 0) |

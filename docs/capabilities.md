@@ -45,7 +45,7 @@ The [tool reference](tools.md) also lists five development tools that are disabl
 | `analyze_timing`, `transfer_groove` | How a MIDI or audio track sits against the grid (offsets, swing, drift, velocity per grid step), and moving notes onto another track's groove with a strength |
 | `get_selection` | The parts, audio events and MIDI notes selected in Cubase, and the locators, so "these notes" can be edited by id |
 | `get_notes` | Notes of a track, optionally in a range: pitch, position, length, velocity |
-| `write_notes` | Write notes; `replace` rewrites a section; creates or extends parts as needed |
+| `write_notes` | Write notes; `replace` rewrites a section; creates or extends parts as needed; `lyric` puts a syllable on a note, which Omnivocal sings |
 | `edit_notes` | Change pitch, velocity, position or length of notes; delete notes |
 | `create_variations` | Propose, hear and keep variations of a MIDI part (also revoicing and combining takes) |
 | `get_controllers`, `write_controllers` | MIDI CC, pitchbend and aftertouch of a track |

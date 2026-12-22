@@ -9008,7 +9008,7 @@ static std::vector<Tool> makeTools ()
 	              "Read MIDI notes",
 	              "MIDI notes of a track, optionally only those starting in [from, to). Per note: id, pitch (number and name, "
 	              "C3 = 60), pos (bar.beat.sixteenth.tick), start (beats after 'from', or after the project start), length "
-	              "(beats, 1 = quarter note), velocity, channel. Notes are grouped by part.",
+	              "(beats, 1 = quarter note), velocity, channel, lyric (when one is written). Notes are grouped by part.",
 	              obj ({{"track", kTrack}, {"from", kPos}, {"to", kPos}}, {"track"}),
 	              {true, false, true},
 	              [] (const json& a) { return checked (P::getNotes (a, timeMap ())); }});
@@ -9255,7 +9255,8 @@ static std::vector<Tool> makeTools ()
 	     "Write notes onto a MIDI or instrument track. Note start is given in beats after 'start' (0, 0.5, 1.25 ...) or as an "
 	     "absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which "
 	     "is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start "
-	     "in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created).",
+	     "in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created). lyric puts a "
+	     "syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it.",
 	     obj ({{"track", kTrack},
 	           {"start", kPos},
 	           {"length", number ("Length of the range in beats, > 0 (default: up to the end of the last note; required for replace without notes)")},
@@ -9268,8 +9269,10 @@ static std::vector<Tool> makeTools ()
 	                    {"pos", kPos},
 	                    {"length", number ("Beats (default 1)")},
 	                    {"velocity", integer ("1-127 (default 100)")},
-	                    {"channel", integer ("1-16 (default 1)")}},
-	                   {"pitch"})}}}},
+	                    {"channel", integer ("1-16 (default 1)")},
+	                    {"lyric", str ("One syllable; a hyphen at its end joins the next one (\"ne-\", \"ver\"). Left out or \"-\": the syllable before goes on")}},
+	                   {"pitch"})}}},
+	           {"lyric_language", oneOf ({"en", "ja"}, "Language of the lyrics (default en)")}},
 	          {"track", "start", "notes"}),
 	     {false, true, false},
 	     [] (const json& a) { return checked (P::writeNotes (a, timeMap ())); }});
@@ -11630,6 +11633,10 @@ static const std::vector<Feature>& features ()
 	      "USlotVisuals::display", "USlotVisuals::text", "USlotVisuals::kind", "USlotVisuals::description", "USlotVisuals::group",
 	      "CmArray::count", "CmArray::items", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove"},
 	     [] { P::expressionMaps (); }},
+	    {"lyrics", "Lyrics on notes", {},
+	     {"MScoreEvent::MScoreEvent", "MScoreEvent::size", "MScoreEvent::addAttribute", "ScLyricAttrib::ScLyricAttrib", "ScLyricAttrib::size",
+	      "ScLyricAttrib::text", "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language", "CmAttributes::find", "CmObject::attributes"},
+	     nullptr},
 	    {"tracks", "Add, duplicate, rename, move and delete tracks", {"add_track", "duplicate_track", "update_track"},
 	     {"MMacroCommand::MMacroCommand", "MMacroCommand::size", "FolderGroup::Services::createTrack", "CommandManager::registerExecuted",
 	      "projectOf(MTrackEvent)", "ResourceString::get", "AddTrack FX Channel drop", "AddTrack undo name", "GAction::GAction", "GAction::setInt",

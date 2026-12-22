@@ -229,6 +229,13 @@ FUNCTIONS = [
     # attribute in the event's 'ScAr' collection (what the Key Editor's info line builds)
     ("MAddData::MAddData", 0x101ac1cf0),
     ("MRemoveData::MRemoveData", 0x101ac2168),
+    # Lyrics (docs/re/lyrics.md), what the Key Editor's lyric entry builds for a note without one:
+    # MScoreEvent (this, type): type 0x3e is a lyric
+    ("MScoreEvent::MScoreEvent", 0x101ab52d0),
+    # ScLyricAttrib (this, const std::string& text, int position in the word, uint8 1, int 0, uint8 0), one reference
+    ("ScLyricAttrib::ScLyricAttrib", 0x101ac571c),
+    # (event, attribute, index or -1): puts the attribute into the event's 'ScAr' collection, which takes a reference
+    ("MScoreEvent::addAttribute", 0x101ac1778),
     # Track Versions (issue #50, docs/re/track-versions.md), read only, the track (most derived MTrackEvent) as x0:
     # (track) -> number of versions (1 when it has none of its own, -1 when the track cannot have versions)
     ("TrackVersions::count", 0x10092b8b4),
@@ -374,6 +381,18 @@ FIELDS = [
     # sizeof (MAddData), sizeof (MRemoveData): mov w0, #0x38; bl new; ...; bl ctor
     ("MAddData::size", 0x100a17410, 0, 7, 0x38),
     ("MRemoveData::size", 0x1009c3b58, 0, 7, 0x38),
+    # Lyrics, in the lyric entry: sizeof (MScoreEvent): mov w0, #0xb0; bl new; mov x22, x0; mov w1, #0x3e; bl ctor
+    ("MScoreEvent::size", 0x100b81844, 0, 13, 0xb0),
+    # sizeof (ScLyricAttrib): mov w0, #0x98; bl new; ... the word position (0-3) in w2; bl ctor
+    ("ScLyricAttrib::size", 0x100b8187c, 0, 12, 0x98),
+    # add x0, x21, #0x80 (std::string), assigned the project's lyric language
+    ("ScLyricAttrib::language", 0x100b818a8, 6, 9, 0x80),
+    # the constructor: add x0, x19, #0x20 (std::string), assigned the text
+    ("ScLyricAttrib::text", 0x101ac57a0, 2, 13, 0x20),
+    # the constructor: stp xzr, xzr, [x25, #0x38]! (the fields after the text); stp w24, w23, [x25, #0x18]: the word
+    # position there (0 a word, 1 its start, 2 its middle, 3 its end)
+    ("ScLyricAttrib::tail", 0x101ac5774, 3, 14, 0x38),
+    ("ScLyricAttrib::tailPosition", 0x101ac5774, 5, 14, 0x18),
     # Saving (docs/re/save-project.md). isModified: ldr x0, [x19, #0x108] (the document's MProject)
     ("PArrangement::project", 0x101752e74, 12, 20, 0x108),
     # GDocument::setPath: ldr x0, [x0, #0x30] (the document's FNPath), released and replaced by the new one
@@ -395,6 +414,7 @@ FIELD_CALLS = [
     ("VstPresetMedium::size", 4, "VstPresetMedium::VstPresetMedium"),
     ("MAddData::size", 6, "MAddData::MAddData"),
     ("MRemoveData::size", 6, "MRemoveData::MRemoveData"),
+    ("MScoreEvent::size", 4, "MScoreEvent::MScoreEvent"),
 ]
 CONSENSUS = {"MMacroCommand::size", "PAudioPitchCommand::size", "PAudioStretchCommand::size"}
 

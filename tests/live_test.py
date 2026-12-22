@@ -3905,6 +3905,49 @@ def main():
         created.remove(V2)
     step("sing_melody", sing)
 
+    def lyrics():
+        L = PREFIX + "Lyrics"
+        tool("add_track", {"type": "instrument", "name": L})
+        created.append(L)
+
+        def on_notes():
+            return [(n["pos"], n.get("lyric")) for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
+
+        def write(words, **more):
+            return tool("write_notes", {"track": L, "start": 9, "length": 8, "mode": "replace",
+                                        "notes": [dict({"pitch": 60, "start": i, "length": 1}, **({"lyric": w} if w else {})) for i, w in enumerate(words)], **more})
+        r = write(["morn-", "ing", None, "sun"])
+        four = [("9.1.1.0", "morn-"), ("9.2.1.0", "ing"), ("9.3.1.0", None), ("9.4.1.0", "sun")]
+        report(r.get("lyrics") == 3 and on_notes() == four, "write_notes: lyrics are on their notes", on_notes())
+        ids = [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
+        tool("edit_notes", {"changes": [{"id": i, "move": 1} for i in ids]})
+        moved = [("9.2.1.0", "morn-"), ("9.3.1.0", "ing"), ("9.4.1.0", None), ("10.1.1.0", "sun")]
+        report(on_notes() == moved, "edit_notes: lyrics move with their notes", on_notes())
+        tool("undo", {"steps": 1})
+        report(on_notes() == four, "undo: notes and lyrics are one step", on_notes())
+        bad = tool_error("write_notes", {"track": L, "start": 9, "notes": [{"pitch": 60, "lyric": "two words"}]})[1]
+        report("one syllable per note" in bad and on_notes() == four, "write_notes: two words on a note are refused", bad[:160])
+        if not tool("list_plugins", {"kind": "instrument", "filter": "Omnivocal", "track": L})["instruments"]:
+            warn("lyrics", "Omnivocal is not installed: not listened to")
+            return
+        tool("set_instrument", {"track": L, "plugin": "Omnivocal"})
+        time.sleep(20)
+
+        def vowel(word):  # energy at 700-1100 Hz against 2000-3200 Hz: far apart for "ah" and "ee"
+            write([word] * 4)
+            time.sleep(3)
+            x = tool("analyze_audio", {"from": 9, "to": 10, "tracks": [L]})
+            if x.get("silent"):
+                return None
+            level = {b["band"]: b["level_db"] for b in x["spectrum"]["bands"]}
+            return level["mid"] - level["high_mid"]
+        ah, ee = vowel("ah"), vowel("ee")
+        if ah is None or ee is None:
+            warn("lyrics", "Omnivocal is silent: its terms of use are accepted once in its window")
+            return
+        report(ah > ee + 10, "write_notes: Omnivocal sings the written vowel", f"ah {ah:.1f} dB, ee {ee:.1f} dB")
+    step("lyrics", lyrics)
+
     # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------
     def review():
         RV = PREFIX + "Review"
