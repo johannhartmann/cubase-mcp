@@ -6,6 +6,8 @@ release.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-22
+
 ### Changed
 - The menu bar app is rebuilt around what a musician does, in German or English as the system speaks, without
   ids, ports or paths outside Troubleshooting. The menu bar shows the state in one sentence with the one thing to
