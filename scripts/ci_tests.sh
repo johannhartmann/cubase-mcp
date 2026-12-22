@@ -23,6 +23,7 @@ run connect_clients_test bash tests/connect_clients_test.sh
 run music_test "$BIN/cubase-mcp-music-test"
 run unit_test "$BIN/cubase-mcp-unit-test"
 run compat_table python3 scripts/check_compat_table.py
+run windows_adapter_test python3 tests/windows/adapter_test.py
 "$BIN/cubase-mcp-testhost" "$PORT" >"$OUT/testhost.log" 2>&1 &
 HOST=$!
 trap 'kill $HOST 2>/dev/null' EXIT

@@ -9741,10 +9741,18 @@ std::vector<Lyric> lyricsOf (const json& notes, const std::string& language)
 	}
 	if (std::any_of (v.begin (), v.end (), [] (const Lyric& l) { return !l.text.empty (); }))
 	{ // a Cubase whose lyrics are not known is refused here, before a part is made
-		for (const char* id : {"MScoreEvent::MScoreEvent", "ScLyricAttrib::ScLyricAttrib", "MScoreEvent::addAttribute", "CmAttributes::find"})
-			Abi::function (id);
-		for (const char* id : {"MScoreEvent::size", "ScLyricAttrib::size", "ScLyricAttrib::language"})
-			Abi::field (id);
+		try
+		{
+			for (const char* id : {"MScoreEvent::MScoreEvent", "ScLyricAttrib::ScLyricAttrib", "MScoreEvent::addAttribute", "CmAttributes::find"})
+				Abi::function (id);
+			for (const char* id : {"MScoreEvent::size", "ScLyricAttrib::size", "ScLyricAttrib::language"})
+				Abi::field (id);
+		}
+		catch (const std::exception& e)
+		{
+			throw std::runtime_error (std::string ("lyrics cannot be written in this Cubase (on Windows not yet); nothing was changed. "
+			                                       "Write the notes without lyric. (") + e.what () + ")");
+		}
 	}
 	return v;
 }

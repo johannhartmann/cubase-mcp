@@ -8,6 +8,14 @@ conventions and behavior against the supported Cubase build.
 import re
 from pathlib import Path
 
+# Features that Windows refuses for now, by their name in the diagnostics table of tools.cpp, with exactly the internals
+# that have no Windows address yet. Everything else must be mapped. An entry goes once its internals are mapped.
+KNOWN_GAPS = {
+    "lyrics": {"MScoreEvent::MScoreEvent", "MScoreEvent::size", "MScoreEvent::addAttribute", "ScLyricAttrib::ScLyricAttrib",
+               "ScLyricAttrib::size", "ScLyricAttrib::text", "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition",
+               "ScLyricAttrib::language"},
+}
+
 SOURCE = Path(__file__).resolve().parents[2] / "source"
 
 
@@ -64,10 +72,19 @@ def check(catalog, shared, windows, project, tools):
     for lookup, names in tables.items():
         callers = set(re.findall(r'Abi::' + lookup + r'\s*\(\s*"([^"]+)"', project + tools))
         missing.update(callers - names)
+    for feature, names in KNOWN_GAPS.items():
+        if names - missing:
+            raise ValueError(f"No longer missing on Windows, remove from KNOWN_GAPS[{feature!r}]: {sorted(names - missing)}")
+        # diagnostics must say that the feature is missing there
+        row = re.search(r'\{"' + feature + r'", "[^"]*", \{[^}]*\},\s*\{([^}]*)\}', tools)
+        if not row or names - set(re.findall(r'"([^"]+)"', row[1])):
+            raise ValueError(f"The diagnostics feature {feature!r} does not name its internals")
+        missing -= names
     if missing:
         raise ValueError("Missing Windows adapters: " + ", ".join(sorted(missing)))
     print(f"Windows ABI coverage: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
-          f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors.")
+          f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors. "
+          f"Not on Windows yet: {', '.join(sorted(KNOWN_GAPS)) or 'nothing'}.")
 
 
 if __name__ == "__main__":

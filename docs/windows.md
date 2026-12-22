@@ -250,6 +250,9 @@ catalog with the Windows dispatch tables. Three macOS lookup anchors locate
 track version and preset helpers. Windows maps their targets directly. This
 check catches an absent mapping even when a test never selects the relevant
 track type. It cannot verify native calling conventions or object layouts.
+Features without Windows addresses are named in the test's `KNOWN_GAPS`. At present
+that is lyrics on notes: `write_notes` refuses a `lyric` before anything changes, and
+`get_notes` returns the notes without lyrics.
 
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
 regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
