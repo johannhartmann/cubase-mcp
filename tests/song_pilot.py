@@ -10,7 +10,7 @@
 Per run it counts failures, lock violations (song.py check), renders against the budget, the number of really
 different ideas (song.py dupes), whether the hook was sung, and the time taken. Per brief the three final hooks go
 into a blind audition with an identical and a level-only control, and into a second round in another order; the
-musician picks in the companion's Auditions page, and `report` reads how stable the preferences were
+musician picks in the companion's blind comparison window, and `report` reads how stable the preferences were
 (rounds_compared) and whether the controls held (control_checks).
 
 The agent client is any command that loads Agent Skills and calls MCP tools (CUBASE_MCP_EVAL_AGENT, as for
@@ -295,7 +295,7 @@ def run(args):
             au = audition(mcp, recs)
             if au:
                 state["auditions"][b["id"]] = au
-                print(f"brief {b['id']}: pick in the companion's Auditions page (audition {au['first']}, then {au['second']})")
+                print(f"brief {b['id']}: pick in the companion's blind comparison window (audition {au['first']}, then {au['second']})")
         except Exception as e:  # noqa: BLE001 - the runs are kept; only this brief's audition is missing
             print(f"brief {b['id']}: no audition ({e})")
             wait_for_cubase(mcp)

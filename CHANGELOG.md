@@ -6,6 +6,22 @@ release.
 
 ## [Unreleased]
 
+### Changed
+- The menu bar app is rebuilt around what a musician does, in German or English as the system speaks, without
+  ids, ports or paths outside Troubleshooting. The menu bar shows the state in one sentence with the one thing to
+  do, Pause, and the latest changes by assistants in plain words (which assistant, which tracks and bars), each
+  to **Listen before/after** and to **Take back…**. Taking back first says in words what happens to each part of a
+  change. The eight pages are gone: a setup window appears only until every step is done, a blind comparison
+  opens in its own window, and everything else is in Settings (Assistants, Permissions, References, Updates,
+  Troubleshooting). Permissions are three choices: only listen, change with a way back (recommended), everything.
+
+### Added
+- The menu bar app connects assistants installed after Cubase MCP: Settings > Assistants lists each supported
+  assistant on this Mac and whether it is connected, **Connect all** adds the server and the skills, and the menu
+  bar offers to connect an assistant it finds. `connect-clients status` lists the assistants and changes nothing.
+- A logo: the app icon of the menu bar app and its menu bar symbol, the icon of the Claude Desktop bundle and of the
+  Windows setup, and in the README (`docs/images/logo/`, `packaging/icons/`).
+
 ## [1.0.1] - 2026-12-22
 
 ### Added

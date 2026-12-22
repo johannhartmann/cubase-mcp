@@ -139,9 +139,9 @@ mkdir -p "$STAGE/mcpb/server"
 sed "s/@VERSION@/$VERSION/g" "$ROOT/packaging/mcpb/manifest.json.in" >"$STAGE/mcpb/manifest.json"
 python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$STAGE/mcpb/manifest.json"
 ditto "$STAGE/zip/cubase-mcp-stdio" "$STAGE/mcpb/server/cubase-mcp-stdio"
-cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/mcpb/"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/packaging/icons/icon.png" "$STAGE/mcpb/"
 stage_licenses "$STAGE/mcpb/licenses" bridge
-(cd "$STAGE/mcpb" && zip -q -X -r "$DIST/cubase-mcp.mcpb" manifest.json server LICENSE NOTICE licenses)
+(cd "$STAGE/mcpb" && zip -q -X -r "$DIST/cubase-mcp.mcpb" manifest.json icon.png server LICENSE NOTICE licenses)
 
 # the optional menu bar companion (scripts/build_companion.sh), with the MCP bundle inside for "Install in Claude Desktop"
 APP_SRC="$BUILD/companion/Cubase MCP.app"

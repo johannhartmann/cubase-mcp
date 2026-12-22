@@ -142,6 +142,21 @@ check "postinstall (connect): runs" env HOME="$H" PATH="$BIN:/usr/bin:/bin" CUBA
     bash "$ROOT/packaging/pkg-scripts/postinstall"
 check "... Codex is connected" grep -qx codex "$(REC)"
 
+# 10. status (the menu bar app's list) changes nothing and says per assistant what it has
+newhome 10
+check "status before connecting: runs" RUN status
+check "... every assistant is installed, none connected" test "$(grep -c $'\tnot-connected$' "$T/out")" = 5
+check "... and nothing was called" test ! -s "$T/calls"
+check "... no record" test ! -e "$(REC)"
+RUN connect
+check "status after connecting: runs" RUN status
+check "... all five connected" test "$(grep -c $'\tconnected$' "$T/out")" = 5
+mkdir -p "$H/.gemini/extensions/cubase-mcp"
+sed -i '' '/cubase-mcp/d' "$H/.gemini/settings.json"
+check "... a plugin alone counts as connected for Gemini CLI" bash -c "RUN() { :; }; HOME='$H' PATH='$BIN:/usr/bin:/bin' CUBASE_MCP_CONNECT_ONLY_PATH=1 CUBASE_MCP_CONNECT_APPS='$H/Apps' bash '$SCRIPT' status | grep -q $'^status\tgemini-cli\tGemini CLI\tplugin$'"
+H="$T/home10b"; mkdir -p "$H"
+check "... nothing installed: every assistant not-installed" bash -c "HOME='$H' PATH=/usr/bin:/bin CUBASE_MCP_CONNECT_ONLY_PATH=1 CUBASE_MCP_CONNECT_APPS='$H/none' bash '$SCRIPT' status | grep -c $'\tnot-installed$' | grep -qx 5"
+
 echo
 echo "$FAIL failure(s)"
 [ "$FAIL" = 0 ]

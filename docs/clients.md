@@ -79,7 +79,7 @@ Remove both where you added them, in Claude Desktop's settings.
 ## Codex and the ChatGPT desktop app
 
 Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac the installer package
-connects them, and the menu bar app does it later (Connect page, **Connect installed assistants**). By hand, in a
+connects them, and the menu bar app does it later (Settings > Assistants, **Connect all**, or its offer when it finds a new assistant). By hand, in a
 terminal, first the server, then the plugin for the skills:
 
 ```bash
@@ -248,7 +248,7 @@ others) and can see spectrograms. The skills tell it to say so then, instead of 
 | Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
 | Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
 | The assistant says a tool from a skill is missing | Plugin and Cubase MCP are of different versions: update both |
-| A change is refused with the name of an access mode | Your own setting: companion, Access page, or `access.json` ([Security](../README.md#security)) |
+| A change is refused with the name of an access mode | Your own setting: the menu bar app (Settings > Permissions), or `access.json` ([Security](../README.md#security)) |
 | Everything waits | Cubase shows a dialog: close it |
 
 More: [Troubleshooting](../README.md#troubleshooting) in the README.

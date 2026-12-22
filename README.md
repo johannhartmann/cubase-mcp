@@ -1,3 +1,5 @@
+<img src="docs/images/logo/E4.svg" width="96" height="96" align="right" alt="Cubase MCP logo">
+
 # cubase-mcp
 
 An [MCP](https://modelcontextprotocol.io) server that runs **inside Cubase 16** and lets an AI assistant edit
@@ -78,7 +80,7 @@ tracks ...), which `cubase_status` reports ([Cubase editions](docs/compatibility
    and ask: *"Which project is open in Cubase, and what sections does it contain? Leave it unchanged."*
 5. **Try an edit you can hear** ([First things to try](#first-things-to-try)).
 
-<img src="docs/images/companion-setup.png" width="380" alt="The companion's setup page: five steps, each checked"> <img src="docs/images/companion-listen.png" width="380" alt="The Listen page: A rendered, changes arrived, render B">
+<img src="docs/images/companion-menu.png" width="340" alt="The menu bar app: ready, the latest changes by assistants, each to hear before and after and to take back"> <img src="docs/images/companion-listen.png" width="340" alt="Listening to a change: before and after in sync, at the same loudness, then keep or take back">
 
 ```mermaid
 flowchart LR
@@ -103,7 +105,7 @@ needed. Cubase can still display dialogs, for example when removing an effect wi
 ## Connect a client
 
 On a Mac the installer package does this for you (Customize > Connect installed assistants, on by default); for an
-assistant you install later, click **Connect installed assistants** on the Connect page of the menu bar app. No
+assistant you install later, the menu bar app offers to connect it, or click **Connect all** under Settings > Assistants. No
 terminal needed. By hand:
 
 Choose one connection per assistant to avoid duplicate tools. If Windows setup registered
@@ -141,13 +143,14 @@ On either platform, open a new empty project and ask *"Create a MIDI track calle
 notes starting at bar 1, then read the notes back."* Check the part in Cubase and ask *"Undo those changes."*
 To hear MIDI, route the track to an instrument.
 
-On macOS, the companion's Listen > **Demo song…** builds a 16-bar song in A minor with stock
+On macOS, the menu bar app's **⋯ > Build the demo song** builds a 16-bar song in A minor with stock
 instruments ([docs/companion.md](docs/companion.md#the-demo-song)). Then:
 
-- *"Lower Demo Keys velocities by 25 in the chorus only."* Choose the Chorus range, Render A before and Render B
-  after: from bar 9 the chords are softer, intro and verse are unchanged. **Check Demo Keys** confirms the 24 chorus
-  chord notes at velocity 60 instead of 85; after **Revert to A…** the same check shows 85 again. If A is silent,
-  an instrument is still loading its samples: wait a few seconds and render A again.
+- *"Lower Demo Keys velocities by 25 in the chorus only."* In the menu bar app, click **Keep “before”** first (the
+  locators are on the chorus), then ask, then **Listen before/after** on the new change: from bar 9 the chords are
+  softer, intro and verse are unchanged. **⋯ > Check the demo keys** confirms the 24 chorus chord notes at velocity
+  60 instead of 85; after **Take back…** the same check shows 85 again. If the “before” is silent, an instrument is
+  still loading its samples: wait a few seconds and keep it again.
 - *"Dry run first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the timing moves, change
   nothing yet."* The chorus hi-hats are swung, so the dry run moves the bass off-beats about 80 ticks later.
 - *"Which chords are in the chorus? Put a marker on each bar."* Markers Am, F, C, G on bars 9–12.
@@ -351,7 +354,7 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
   (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
   uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
-  **Connect installed assistants** on the Connect page of the menu bar app.
+  **Connect all** under Settings > Assistants in the menu bar app (it also offers a newly found assistant itself).
 
 Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into
@@ -394,7 +397,7 @@ Cubase MCP for all users. The `FlowMCPBridge.vst3` of versions before 0.6.0 goes
 | `--skills` | Also link the [Agent Skills](#agent-skills) into `~/.agents/skills` and, if you use Claude Code, `~/.claude/skills`. A skill of the same name that is not from here is left alone. With the `.pkg` installed it only links. Not needed with the plugin |
 | `--uninstall` | Move what it installed to the Trash (`… \| bash -s -- --uninstall`) and remove the links to the skills; `access.json` and comparisons stay |
 
-**Update:** run it again. The companion's Updates page shows the installed, loaded and latest versions.
+**Update:** run it again. The menu bar app says when Cubase still runs an older version, and Settings > Updates checks for a new one.
 
 The server listens on `http://127.0.0.1:7720/mcp`; set `CUBASE_MCP_PORT` for the Cubase process to use another
 port. If you unpack `CubaseMCP-macos-arm64.zip` by hand from a browser download and the release is not notarized,
@@ -453,8 +456,8 @@ The skills are in [.agents/skills/](.agents/skills/), where agents that work on 
 ## Troubleshooting
 
 - **Connection refused / the endpoint does not answer:** open a project, check the extension in the right zone,
-  then check the log for a conflict on port 7720. The macOS companion's Overview has a read-only
-  **Test connection** over HTTP and stdio.
+  then check the log for a conflict on port 7720. The macOS menu bar app's Settings > Troubleshooting has a
+  read-only **Check connection** over HTTP and stdio.
 - **Cubase MCP is missing in the right zone on Windows:** check for the entire `CubaseMCP.vst3` bundle in
   `%LOCALAPPDATA%\Programs\Common\VST3\`. Restart Cubase 16 after setup and open a project.
 - **Cubase MCP is missing on macOS:** check that `CubaseMCP.vst3` is in
@@ -480,7 +483,7 @@ The skills are in [.agents/skills/](.agents/skills/), where agents that work on 
 The server listens on 127.0.0.1 and rejects non-local web origins. Any local process can reach it.
 By default, local clients have full editing access. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
 on Windows or `~/Library/Application Support/cubase-mcp/access.json` on macOS. Changes apply on the next
-call. The macOS companion also provides an Access page. Here is an example policy.
+call. On macOS the menu bar app sets it under Settings > Permissions. Here is an example policy.
 
 ```json
 {
@@ -504,11 +507,11 @@ the longest match wins. A client chooses its name, so a name alone can only lowe
 A mode above the default counts only with the client's key from `"keys"` (at least 16 characters): sent as the
 header `X-Cubase-MCP-Key` (`claude mcp add ... --header "X-Cubase-MCP-Key: <key>"`, or `"headers"` in an HTTP
 entry), or as `CUBASE_MCP_KEY` in the stdio bridge's environment (`"env"`). Without it the client gets the
-default, and `cubase_status` says why (`access.unproven`). The companion's Access page makes and copies keys.
+default, and `cubase_status` says why (`access.unproven`). The menu bar app makes and copies keys (Settings > Permissions > Individual assistants).
 This keeps a client that reaches Cubase only through MCP (an assistant steered by text it read) to its own mode;
 a program that can read your files can read the key too.
 
-<img src="docs/images/companion-access.png" width="380" alt="The companion's Access page: pause, default mode, consents in Assist and a mode per assistant">
+<img src="docs/images/companion-permissions.png" width="420" alt="Settings > Permissions: pause, only listen, change with a way back (recommended) or everything, the extras and each assistant">
 
 `"paused": true` stops every client, cancels a render that is running (Cubase removes the
 partial file) and stops delivering events. A file that is not valid JSON lets clients only read. Events

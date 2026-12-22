@@ -205,7 +205,23 @@ if [ "$MODE" = disconnect ]; then
     exit 0
 fi
 
-[ "$MODE" = connect ] || { say "usage: connect-clients [connect|disconnect]"; exit 2; }
+if [ "$MODE" = status ]; then # the menu bar app's list: one tab-separated line per assistant, nothing is changed
+    for c in $CLIENTS; do
+        if [ "$c" = claude-desktop ]; then
+            claude_desktop_installed || { printf 'status\t%s\t%s\tnot-installed\n' "$c" "$(label "$c")"; continue; }
+        else
+            find_cli "$(cli_of "$c")" >/dev/null || { printf 'status\t%s\t%s\tnot-installed\n' "$c" "$(label "$c")"; continue; }
+        fi
+        st=not-connected
+        if has_entry "$c"; then st=connected
+        elif has_plugin "$c" && [ "$c" != codex ]; then st=plugin # Codex: a plugin alone shows only part of the tools
+        fi
+        printf 'status\t%s\t%s\t%s\n' "$c" "$(label "$c")" "$st"
+    done
+    exit 0
+fi
+
+[ "$MODE" = connect ] || { say "usage: connect-clients [connect|disconnect|status]"; exit 2; }
 
 found=0 agents_skills=0 agents_plugin=0 claude_skills=0 claude_plugin=0
 for c in $CLIENTS; do

@@ -53,7 +53,7 @@ a pending user edit is recorded, and after it the tool's result becomes the new 
 are never taken for the user's. Tests: `tests/events_test.py` (test host) and the `events` step of
 `tests/live_test.py` (in Cubase: another client's edits, no edit taken for the user's across the whole suite,
 renders, timeouts). The companion ([companion.md](companion.md)) subscribes to `project.edited` and `mixer.changed` through
-`events/stream` and refreshes Activity and Listen at once.
+`events/stream` and refreshes the menu bar app at once.
 
 ## Reviewing a recording or an edit (issue #63)
 

@@ -21,7 +21,7 @@ struct AuditionsPage: View {
         VStack(alignment: .leading, spacing: 8) {
             if let e = model.auditionsError { Label(e, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
             if model.auditions.count > 1 {
-                Picker("Audition", selection: Binding(get: { current?.id ?? "" }, set: { uiSelected.v = $0 })) {
+                Picker(L("Comparison"), selection: Binding(get: { current?.id ?? "" }, set: { uiSelected.v = $0 })) {
                     ForEach(model.auditions) { a in Text(Self.title(a)).lineLimit(1).tag(a.id) }
                 }
             }
@@ -29,8 +29,8 @@ struct AuditionsPage: View {
                 AuditionView(au: au, player: player)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("No auditions yet.").font(.callout.bold())
-                    Text("Ask your assistant to compare several takes blind, for example “Make three variations of the bass in the chorus and let me pick one blind.” It renders them and prepares an audition (audition_takes); it shows up here. You hear the takes as A, B, C … and see what they are only after you pick.")
+                    Text(L("No blind comparison yet.")).font(.callout.bold())
+                    Text(L("Ask your assistant for a few versions to choose from, for example “Make three variations of the bass in the chorus and let me pick one blind.” You hear them as A, B, C … and see which is which only after you picked."))
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -57,8 +57,8 @@ struct AuditionsPage: View {
 
     static func title(_ a: Audition) -> String {
         let when = a.created.count >= 16 ? String(a.created.dropFirst(11).prefix(5)) : a.created
-        let state = a.choice.map { "picked \(auditionLetter($0.take))" } ?? (a.blind && !a.revealed ? "waiting for your pick" : "open")
-        return "\(when) · \(a.takes.count) takes\(a.blind ? ", blind" : "") · \(state)"
+        let state = a.choice.map { L("picked %@", auditionLetter($0.take)) } ?? (a.blind && !a.revealed ? L("waiting for your pick") : L("open"))
+        return "\(when) · " + L("%d takes", a.takes.count) + " · \(state)"
     }
 }
 
@@ -77,45 +77,45 @@ struct AuditionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(au.takes.count) takes\(au.blind ? ", blind" : "") · \(au.id)").bold()
+            Text(L("%d takes", au.takes.count) + (au.blind ? " · " + L("blind") : "")).font(.title3.bold())
             if let p = au.passage {
                 Label(p, systemImage: "music.note.list").font(.callout).lineLimit(2).truncationMode(.middle)
-                    .help("What every take renders: project, tracks and range").accessibilityLabel("Passage: \(p)")
+                    .accessibilityLabel(L("Passage: %@", p))
             }
             Text(statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
             if au.blind && au.revealed && au.choice == nil {
-                Label("Your assistant revealed the takes already: this is no longer blind.", systemImage: "eye").font(.caption)
+                Label(L("Your assistant has shown which take is which already: this is no longer blind."), systemImage: "eye").font(.caption)
             }
             if let r = au.choiceRefused, au.choice == nil {
-                Label("Your earlier pick was not taken: \(r).", systemImage: "exclamationmark.triangle").font(.caption).fixedSize(horizontal: false, vertical: true)
+                Label(L("Your earlier pick was not taken: %@.", r), systemImage: "exclamationmark.triangle").font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(au.notes + player.problems, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption).fixedSize(horizontal: false, vertical: true) }
             if !au.levelNote.isEmpty { Text(au.levelNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 
             PlayheadBar(player: player)
             HStack {
-                Button(player.playing ? "Stop" : "Play") { player.playing ? player.stop() : player.play() }.keyboardShortcut(.space, modifiers: [])
+                Button(player.playing ? L("Stop") : L("Play")) { player.playing ? player.stop() : player.play() }.keyboardShortcut(.space, modifiers: [])
                     .disabled(player.length == 0)
-                Picker("Hear", selection: Binding(get: { player.current }, set: { player.select($0) })) {
+                Picker(L("Hear"), selection: Binding(get: { player.current }, set: { player.select($0) })) {
                     ForEach(au.takes, id: \.number) { t in
                         Text(hidden ? t.letter : au.displayName(t.number)).tag(t.number)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .accessibilityLabel("Take heard")
-                Toggle("Match loudness", isOn: $player.matching).toggleStyle(.checkbox)
-                    .help("Each take at the gain audition_takes matched: the louder ones turned down to the quietest, never up.")
+                .accessibilityLabel(L("Take you hear"))
+                Toggle(L("Same loudness"), isOn: $player.matching).toggleStyle(.checkbox)
+                    .help(L("Plays the louder takes quieter, so you judge the music and not the level."))
             }
             HStack {
-                Button("Loop start") { player.setLoopStart() }.help("Loop from the playhead (I)")
-                Button("Loop end") { player.setLoopEnd() }.help("Loop up to the playhead (O)")
-                Button("Whole passage") { player.clearLoop() }.disabled(player.loop == nil).help("Loop all of it again (L)")
+                Button(L("Loop from here")) { player.setLoopStart() }.help("I")
+                Button(L("Loop to here")) { player.setLoopEnd() }.help("O")
+                Button(L("Whole passage")) { player.clearLoop() }.disabled(player.loop == nil).help("L")
             }
             .controlSize(.small)
             .disabled(player.length == 0)
             if let e = player.error { Text(e).font(.callout) }
-            Text("Keys: \(letters) or 1–\(au.takes.count) choose, ← → step, Space play/stop, I and O set the loop, L loops all. All takes play in sync; switching keeps the position.")
+            Text(L("Keys: %@ or 1–%d choose, ← → next, Space play, I and O loop, L all. Switching keeps the position.", letters, au.takes.count))
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 .onAppear { load() }
                 .onChange(of: loadKey) { _, _ in load() }
@@ -126,31 +126,31 @@ struct AuditionView: View {
 
     var statusText: String {
         guard let c = au.choice else {
-            return hidden ? "Listen and pick the take you like best. What each take is shows after your pick."
-                          : "Listen and pick the take you like best."
+            return hidden ? L("Listen and pick the one you like best. Which is which shows after your pick.")
+                          : L("Listen and pick the one you like best.")
         }
         return c.by == "companion" || c.by.lowercased().contains("companion")
-            ? "You picked \(auditionLetter(c.take))." : "Picked \(auditionLetter(c.take)) through \(c.by)."
+            ? L("You picked %@.", auditionLetter(c.take)) : L("%@ was picked by %@.", auditionLetter(c.take), c.by)
     }
 
     @ViewBuilder var choosing: some View {
         let pick = player.current
         VStack(alignment: .leading, spacing: 4) {
-            TextField("Ranking, best first (optional), e.g. \(auditionLetter(min(2, au.takes.count))) \(auditionLetter(1))", text: $uiRanking.v)
-            TextField("Notes for your assistant (optional)", text: $uiNotes.v)
+            TextField(L("Order, best first (optional), e.g. %@ %@", auditionLetter(min(2, au.takes.count)), auditionLetter(1)), text: $uiRanking.v)
+            TextField(L("Notes for your assistant (optional)"), text: $uiNotes.v)
         }
         .textFieldStyle(.roundedBorder)
         HStack {
-            Button("Pick \(auditionLetter(pick))…") { uiConfirm.v = true }
+            Button(L("Take %@…", auditionLetter(pick))) { uiConfirm.v = true }.buttonStyle(.borderedProminent)
                 .disabled(player.unplayable.contains(pick) || player.length == 0)
-                .help("Picks the take you hear now")
-                .confirmationDialog("Pick take \(auditionLetter(pick))?", isPresented: $uiConfirm.v) {
-                    Button("Pick \(auditionLetter(pick))") {
+                .help(L("Picks the take you hear now"))
+                .confirmationDialog(L("Take %@?", auditionLetter(pick)), isPresented: $uiConfirm.v) {
+                    Button(L("Take %@", auditionLetter(pick))) {
                         uiError.v = model.choose(au.id, take: pick, ranking: uiRanking.v, notes: uiNotes.v)
                         if uiError.v == nil { player.stop() }
                     }
                 } message: {
-                    Text("Your assistant reads the pick with audition_takes and can keep that take.\(hidden ? " The names show once Cubase MCP has checked that you heard exactly the prepared takes." : "") One pick per audition.")
+                    Text(L("Your assistant learns your pick and can keep that take. One pick per comparison."))
                 }
             Spacer()
         }
@@ -159,27 +159,26 @@ struct AuditionView: View {
 
     @ViewBuilder var revealed: some View {
         if let c = au.choice, hidden {
-            Text("Picked \(auditionLetter(c.take)). The names show once Cubase MCP has checked the pick against the prepared takes: "
-                 + "right away while Cubase runs, otherwise with your assistant's next audition_takes call.")
+            Text(L("You picked %@. Which is which shows in a moment, once Cubase MCP has checked the pick.", auditionLetter(c.take)))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else if let c = au.choice {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
-                GridRow { Text("Take").bold(); Text("Was").bold(); Text("Loudness").bold(); Text("Rank").bold() }
+                GridRow { Text(L("Take")).bold(); Text(L("Was")).bold(); Text(L("Loudness")).bold(); Text(L("Place")).bold() }
                 ForEach(au.takes, id: \.number) { t in
                     GridRow {
-                        Text(t.letter + (t.number == c.take ? " ★" : "")).accessibilityLabel(t.number == c.take ? "\(t.letter), your pick" : t.letter)
+                        Text(t.letter + (t.number == c.take ? " ★" : "")).accessibilityLabel(t.number == c.take ? L("%@, your pick", t.letter) : t.letter)
                         Text((t.label ?? "–") + (t.candidate.map { " (\($0))" } ?? "")).lineLimit(1).truncationMode(.middle)
-                        Text(t.silent ? "silent" : t.lufs.map { String(format: "%.1f LUFS", $0) } ?? "–")
+                        Text(t.silent ? L("silent") : t.lufs.map { String(format: "%.1f LUFS", $0) } ?? "–")
                         Text(c.ranking.firstIndex(of: t.number).map { "\($0 + 1)" } ?? "–")
                     }
                 }
             }
             .font(.caption)
             .accessibilityElement(children: .contain)
-            if !c.notes.isEmpty { Text("Notes: \(c.notes)").font(.caption).fixedSize(horizontal: false, vertical: true) }
+            if !c.notes.isEmpty { Text(L("Notes: %@", c.notes)).font(.caption).fixedSize(horizontal: false, vertical: true) }
             Text(au.choicePending
-                 ? "Saved. Tell your assistant you picked \(auditionLetter(c.take)) in audition \(au.id): it reads the pick with audition_takes status and can keep that take."
-                 : "Your assistant's next audition_takes call has read the pick; it can keep that take now.")
+                 ? L("Saved. Tell your assistant that you picked %@.", auditionLetter(c.take))
+                 : L("Your assistant knows your pick and can keep that take now."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -213,10 +212,10 @@ struct PlayheadBar: View {
                 .gesture(SpatialTapGesture().onEnded { e in player.seek(Double(e.location.x / max(w, 1)) * player.length) })
             }
             .frame(height: 22)
-            Text("\(fmt(player.position)) of \(fmt(player.length))" + (player.loop.map { " · loop \(fmt($0.start))–\(fmt($0.end))" } ?? ""))
+            Text(L("%@ of %@", fmt(player.position), fmt(player.length)) + (player.loop.map { " · " + L("loop %@–%@", fmt($0.start), fmt($0.end)) } ?? ""))
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
         }
         .accessibilityElement()
-        .accessibilityLabel("Playhead at \(fmt(player.position)) of \(fmt(player.length))\(player.loop.map { ", looping \(fmt($0.start)) to \(fmt($0.end))" } ?? "")")
+        .accessibilityLabel(L("Position %@ of %@", fmt(player.position), fmt(player.length)))
     }
 }

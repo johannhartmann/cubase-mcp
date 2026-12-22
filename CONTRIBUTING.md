@@ -148,7 +148,7 @@ another, and the variant comparison of `cubase-song-session`. Every run gets its
 project, a fresh folder with only its method's skills, and must leave a sung hook. Per method it counts failures,
 lock violations, sung lines against the budget, usable demos, time per usable demo and really different ideas.
 Per brief the three hooks go into a blind audition with an identical and a level-only control and a second round in
-another order; you pick in the companion's Auditions page, and `report` shows the choices, whether a preference
+another order; you pick in the companion's blind comparison window, and `report` shows the choices, whether a preference
 followed the place and whether the controls held. Any agent client that loads Agent Skills and calls MCP tools works
 (`CUBASE_MCP_EVAL_AGENT`, a JSON list with `{dir}` and `{prompt}`, as for `tests/listening_eval.py`); it needs
 Synthesizer V Studio for `sing_melody`:

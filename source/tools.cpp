@@ -3231,11 +3231,11 @@ static json auditionTakes (const json& a)
 		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
 		                      "shows only the numbers). "
 		                    : "") +
-		             "The companion's Auditions page plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
+		             "The companion's blind comparison window plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
 		             "status then shows the choice. vote records a choice against the exact audio heard; " +
 		             (blind ? std::string ("reveal shows what each take was, after the musician's pick in the companion. ") : std::string ()) + "Nothing in the project changes.";
 		if (anonymous)
-			out["how"] = "The companion's Auditions page plays the takes looped on one clock at their matched levels and saves the musician's "
+			out["how"] = "The companion's blind comparison window plays the takes looped on one clock at their matched levels and saves the musician's "
 			             "pick; only that pick reveals what each take is. vote records the assistant's impression against the exact audio, "
 			             "without revealing. Nothing in the project changes.";
 		return out;
@@ -3295,7 +3295,7 @@ static json auditionTakes (const json& a)
 		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && !groupChose)
 			throw std::runtime_error ("audition " + rec["id"].get<std::string> () +
 			                          " is blind and the musician has not picked yet: the reveal comes after the choice in the companion "
-			                          "(Auditions page), so it cannot sway it. Votes are recorded but do not reveal; status shows the state "
+			                          "(blind comparison window), so it cannot sway it. Votes are recorded but do not reveal; status shows the state "
 			                          "without revealing.");
 		if (action == "reveal" && !rec.value ("revealed", false))
 		{
@@ -3427,7 +3427,7 @@ static json auditionTakes (const json& a)
 		else
 			out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
 			                     "Keeping the original needs nothing: auditioning changed nothing."
-			                   : "Waiting for a choice: the musician picks in the companion (Auditions page); only that pick reveals what "
+			                   : "Waiting for a choice: the musician picks in the companion (blind comparison window); only that pick reveals what "
 			                     "each take is. A take the musician names to you can be recorded with vote (it does not reveal).";
 		return out;
 	}
@@ -3464,7 +3464,7 @@ static json referencePreview (const json& a)
 					entry = r;
 	}
 	if (!entry.is_object () || !entry["path"].is_string ())
-		throw std::runtime_error ("unknown reference '" + id + "': it was never selected or the musician revoked it (companion, Listen page). "
+		throw std::runtime_error ("unknown reference '" + id + "': it was never selected or the musician revoked it (companion, Settings > References). "
 		                          "Nothing was sent.");
 	std::string open, openName;
 	try
@@ -10638,7 +10638,7 @@ t.push_back ({"list_presets",
 	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
 	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
 	                    {"reference", str ("Instead of file: a reference recording the musician selected for the open project in the "
-	                                       "companion (Listen page), as its reference_id; offset_s / length_s in its own seconds, never bars")},
+	                                       "companion (Settings > References), as its reference_id; offset_s / length_s in its own seconds, never bars")},
 	                    {"audition", str ("Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it "
 	                                      "(the render pinned at prepare, at its matched level). While blind nothing names its source")},
 	                    {"take", {{"description", "With audition: the take heard, a number (1 ...) or letter (A ...)"}}},
@@ -10706,7 +10706,7 @@ t.push_back ({"list_presets",
 	              "to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, "
 	              "never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) "
 	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C "
-	              "... in the companion). The musician plays and picks in the companion's Auditions page (synchronized, "
+	              "... in the companion). The musician plays and picks in the companion's blind comparison window (synchronized, "
 	              "level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a "
 	              "preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; "
 	              "it does not reveal. round_of prepares another round of an audition (the same takes, every one in another place); "

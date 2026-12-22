@@ -6,6 +6,7 @@
 	<key>CFBundleIdentifier</key><string>io.github.johannhartmann.cubase-mcp.companion</string>
 	<key>CFBundleName</key><string>Cubase MCP</string>
 	<key>CFBundleDisplayName</key><string>Cubase MCP</string>
+	<key>CFBundleIconFile</key><string>Cubase-MCP</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
 	<key>CFBundleVersion</key><string>@VERSION@</string>

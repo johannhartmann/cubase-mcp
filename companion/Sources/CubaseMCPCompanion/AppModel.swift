@@ -35,7 +35,12 @@ final class AppModel: ObservableObject {
     @Published var auditions: [Audition] = []      // audition_takes, newest first (#51)
     @Published var auditionsError: String?
     @Published var takeRevisions: [String: String] = [:] // each take's render as it is now (re-rendered or missing = changed)
+    @Published var assistants: [AssistantConnection] = [] // connect-clients status: what is installed and connected
+    @Published var assistantsChecked = false
+    @Published var connecting = false
+    @Published var connectLog: [String] = []
     let auditionFiles = AuditionFiles()
+    private var lastAssistantCheck = Date.distantPast
     private var readOnlyTools: Set<String> = []
 
     private var streams: [EventStream] = []
@@ -53,6 +58,41 @@ final class AppModel: ObservableObject {
     var effectiveAccess: EffectiveAccess { EffectiveAccess(file: access, error: accessError, client: activity.lastClient) }
     /** the one stdio bridge for the probe, the shown command and the client settings (#36) */
     var bridgeChoice: Installation.BridgeChoice { install.resolveBridge() }
+    /** the menu bar symbol: its shape says the state */
+    var menuSymbol: String {
+        if state.isReady && effectiveAccess.mode == .paused { return "pause.circle" }
+        return state.isReady ? "waveform.circle" : state.symbol
+    }
+    /** a newer extension is installed than the one Cubase loaded: Cubase needs a restart */
+    var updateWaiting: (installed: String, loaded: String)? {
+        guard !simulated, let i = install.extensionVersion, !extensionVersion.isEmpty, i != extensionVersion, isNewer(i, than: extensionVersion) else { return nil }
+        return (i, extensionVersion)
+    }
+    /** assistants are installed, none is connected and none has answered */
+    var noAssistantConnected: Bool {
+        assistantsChecked && !activity.verified && !assistants.isEmpty
+            && !assistants.contains { $0.state == .connected || $0.state == .plugin }
+            && assistants.contains { $0.state == .notConnected }
+    }
+    /** installed but not connected, and not waved away */
+    var newAssistants: [AssistantConnection] {
+        guard !noAssistantConnected else { return [] }
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: "dismissedAssistants") ?? [])
+        return assistants.filter { $0.state == .notConnected && !dismissed.contains($0.id) }
+    }
+    func dismissAssistant(_ id: String) {
+        var d = UserDefaults.standard.stringArray(forKey: "dismissedAssistants") ?? []
+        d.append(id)
+        UserDefaults.standard.set(d, forKey: "dismissedAssistants")
+        objectWillChange.send()
+    }
+    /** the comparison whose "before" was kept before this change set, in the open project */
+    func comparison(covering changeSet: String) -> Comparison? {
+        comparisons.first { c in
+            c.projectId == projectId && [.readyToRenderB, .ready, .bFailed, .kept].contains(c.status)
+                && (c.revertTargets.contains(changeSet) || c.changeSets.contains(changeSet))
+        }
+    }
     private var comparing: Bool { comparisons.contains { [.waitingForEdit, .readyToRenderB, .ready, .bFailed].contains($0.status) } }
 
     /** simulated: no polling, no files read (snapshots of every state, see Snapshots.swift) */
@@ -98,6 +138,7 @@ final class AppModel: ObservableObject {
         guard !simulated else { return }
         lastPoll = Date()
         loadAuditions() // files only: also while Cubase is closed
+        if Date().timeIntervalSince(lastAssistantCheck) > 120 { refreshAssistants() }
         let running = Self.cubaseRunning
         do {
             let s = try await mcp.call("cubase_status", timeout: 5)
@@ -173,7 +214,7 @@ final class AppModel: ObservableObject {
 
     // --- connection tests (read-only) ------------------------------------------------------------------------
     func testConnections() {
-        busy = "Testing connections"
+        busy = L("Checking the connection…")
         testResult = []
         Task {
             var lines: [String] = []
@@ -248,7 +289,7 @@ final class AppModel: ObservableObject {
 
     /** applies the plans newest first; returns a summary line per set */
     func revert(_ ids: [String]) async -> (lines: [String], complete: Bool) {
-        busy = "Reverting"
+        busy = L("Taking back…")
         defer { busy = nil }
         var lines: [String] = []
         var complete = true
@@ -256,14 +297,19 @@ final class AppModel: ObservableObject {
             do {
                 let r = try await mcp.call("revert_changes", ["change_set": id, "confirm": true], timeout: 120)
                 if r["plan_changed"] as? Bool == true { // #24: nothing applied; the new plan needs a fresh decision
-                    lines.append("• \(id): the plan changed since it was shown, nothing was reverted. Review it again.")
+                    lines.append("• " + L("Something changed in the meantime, so nothing was taken back. Look at it again."))
                     complete = false
                     continue
                 }
                 for item in r["plan"] as? [JSON] ?? [] {
                     let st = item["status"] as? String ?? ""
-                    let why = (item["why"] as? String).map { " – \($0)" } ?? ""
-                    lines.append("\(st == "done" ? "✓" : "•") \(item["change"] as? String ?? ""): \(st)\(why)")
+                    let what = Self.changeWords(item["change"] as? String ?? "")
+                    switch st {
+                    case "done": lines.append("✓ \(what)")
+                    case "conflict": lines.append("– \(what): " + L("left as it is, it was changed again since"))
+                    case "unsupported": lines.append("– \(what): " + L("cannot come back"))
+                    default: lines.append("• \(what): \(st)" + ((item["why"] as? String).map { " (\($0))" } ?? ""))
+                    }
                 }
                 complete = complete && (r["complete"] as? Bool ?? false)
             } catch {
@@ -297,7 +343,7 @@ final class AppModel: ObservableObject {
         guard preview.ok, let from = preview.from, let to = preview.to else { message = preview.problems.joined(separator: " "); return }
         let shownProject = summaryProject
         guard shownProject == projectId else { message = "Another project was opened: check the range again."; Task { await refreshRange() }; return }
-        busy = "Rendering A"
+        busy = L("Keeping the “before”…")
         Task {
             defer { busy = nil }
             do {
@@ -322,10 +368,9 @@ final class AppModel: ObservableObject {
                 }
                 try store.save(c)
                 comparisons = store.all()
-                message = c.aMetrics?.silent == true ? c.message
-                    : "A is rendered. Now ask your assistant for the change; B can be rendered once it has changed something."
+                message = c.aMetrics?.silent == true ? c.message : nil
             } catch {
-                message = "A could not be rendered: \(error)"
+                message = L("The “before” could not be recorded: %@", "\(error)")
             }
         }
     }
@@ -381,7 +426,7 @@ final class AppModel: ObservableObject {
     func renderB(_ id: String) {
         guard var c = comparisons.first(where: { $0.id == id }) else { return }
         guard projectId == c.projectId else { message = "Another project is open: B must come from \(c.projectName)."; return }
-        busy = "Rendering B"
+        busy = L("Recording the “after”…")
         Task {
             defer { busy = nil }
             let start = await history() ?? changeSets
@@ -446,9 +491,102 @@ final class AppModel: ObservableObject {
         comparisons = store.all()
     }
 
+    // --- assistants: the installer's connect-clients, also after the installation ---------------------------
+    static func connectScript() -> URL? {
+        [Bundle.main.url(forResource: "connect-clients", withExtension: nil),
+         URL(fileURLWithPath: "/Library/Application Support/cubase-mcp/connect-clients")]
+            .compactMap { $0 }.first { FileManager.default.isReadableFile(atPath: $0.path) }
+    }
+
+    /** runs connect-clients off the main thread; its output lines */
+    nonisolated static func runConnect(_ mode: String, script: URL, bridge: URL?) -> [String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script.path, mode]
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        // an app started from the Dock has a short PATH: add where the assistants' commands live
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin"
+        if let bridge { env["CUBASE_MCP_CONNECT_BRIDGE"] = bridge.path }
+        p.environment = env
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        p.standardInput = FileHandle.nullDevice
+        do {
+            try p.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        } catch {
+            return ["Could not run the connect script: \(error.localizedDescription)"]
+        }
+    }
+
+    /** which assistants are installed and connected (reads only) */
+    func refreshAssistants() {
+        guard !simulated, let script = Self.connectScript() else { assistantsChecked = !simulated ? true : assistantsChecked; return }
+        lastAssistantCheck = Date()
+        let bridge = bridgeChoice.bridge
+        Task.detached {
+            let found = AssistantConnection.parse(Self.runConnect("status", script: script, bridge: bridge).joined(separator: "\n"))
+            await MainActor.run {
+                self.assistants = found.filter { $0.state != .notInstalled } + found.filter { $0.state == .notInstalled }
+                self.assistantsChecked = true
+            }
+        }
+    }
+
+    /** adds Cubase MCP and its skills to every installed assistant that has neither (nothing else is touched) */
+    func connectAssistants() {
+        guard !simulated, !connecting else { return }
+        guard let script = Self.connectScript() else { connectLog = [L("The connect script is missing: install Cubase MCP again.")]; return }
+        guard mcp.port == MCPClient.defaultPort else { connectLog = [L("Works with the standard address only: see Troubleshooting.")]; return }
+        connecting = true
+        connectLog = []
+        let bridge = bridgeChoice.bridge
+        Task.detached {
+            let lines = Self.runConnect("connect", script: script, bridge: bridge).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
+            await MainActor.run {
+                self.connectLog = lines.isEmpty ? [L("Nothing to do.")] : lines
+                self.connecting = false
+                self.message = ([L("Connected.")] + lines.filter { $0.contains("did not take") || $0.contains("restart") }).joined(separator: "\n")
+                    + "\n" + L("Restart an assistant that was open, so it loads Cubase MCP.")
+                self.refreshAssistants()
+            }
+        }
+    }
+
+    func openCubase() {
+        let apps = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []
+        guard let name = apps.filter({ $0.hasPrefix("Cubase") && $0.hasSuffix(".app") }).sorted().last else {
+            message = L("Cubase was not found in Applications."); return
+        }
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/\(name)"), configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /** the connection test passed over every way it tried */
+    var testOK: Bool { !testResult.isEmpty && testResult.allSatisfy { $0.contains(" tools") && !$0.contains("not from Cubase") } }
+
+    /** versions, state and the last check as text, for a bug report (no paths of the user's projects) */
+    var diagnosis: String {
+        var l = ["Cubase MCP diagnosis", "state: \(state.title)", "Cubase: \(cubaseVersion)", "extension loaded: \(extensionVersion)",
+                 "extension installed: \(install.extensionVersion ?? "-")", "companion: \(appVersion)", "endpoint: \(mcp.url.absoluteString)",
+                 "access: \(effectiveAccess.summary)", "assistant: \(activity.describe(currentProject: projectId))"]
+        l += assistants.map { "assistant \($0.id): \($0.state.rawValue)" }
+        l += testResult.map { "check: \($0)" }
+        return l.joined(separator: "\n")
+    }
+
+    static func changeWords(_ summary: String) -> String {
+        let (title, v) = ChangeScope.parse(summary: summary)
+        let short = title.replacingOccurrences(of: " …", with: "").trimmingCharacters(in: .whitespaces)
+        return [short, v["track"] ?? v["name"]].compactMap { $0 }.joined(separator: " · ")
+    }
+
     // --- updates (#15): only when the user asks; nothing is contacted on its own ------------------------------
     func checkForUpdates() {
-        busy = "Checking for updates"
+        busy = L("Checking for updates…")
         Task {
             defer { busy = nil }
             do {

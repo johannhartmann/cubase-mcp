@@ -224,6 +224,7 @@ do {
     check(first.cursor == "c-20", "event cursor: a stream from now stores where it starts")
 }
 
+runChangeInfoTests()
 await runFollowupTests()
 await runAuditionTests()
 

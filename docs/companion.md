@@ -8,60 +8,81 @@ nothing for connected clients. It talks to the extension through the same MCP en
 `install.sh` puts it in `~/Applications`, the signed `.pkg` in `/Applications` (deselect it there under
 **Customize** to install without it).
 
-![Setup](images/companion-setup.png)
+It speaks German or English, as the system does, and uses a musician's words: no ids, ports or paths outside
+Settings > Troubleshooting.
 
-## Pages
+## The menu bar
 
-| Page | What it does |
-|---|---|
-| Overview | Project, Cubase and extension versions, the endpoint, the latest change; **Test connection** (read-only: tools/list and `cubase_status` over HTTP and through the stdio bridge) |
-| Setup | The five steps from installation to a connected assistant, each checked live. Shown on first launch until the extension answered once |
-| Activity | Change sets, newest first: name, client, time, each change with its recovery kind and undo steps. **Revert this…** shows the plan first (`revert_changes` without `confirm`) |
-| Listen | A/B comparison of an edit and the demo song (below) |
-| Auditions | Blind auditions of several takes an assistant prepared with `audition_takes` (below) |
-| Access | Pause, the default mode, consents in Assist, a mode per assistant (`access.json`, see the README, Security) |
-| Connect | **Connect installed assistants** (the installer's step again, for assistants installed later: Codex and ChatGPT, Antigravity and Gemini for Mac, Gemini CLI, Claude Code, Claude Desktop, and the skills), install in Claude Desktop (the bundled `.mcpb`), add the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing Cubase MCP entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`), the commands for Claude Code, Codex, Gemini for Mac, Antigravity and Gemini CLI (plugin or connection alone), HTTP and stdio configurations to copy, and a test of both transports |
-| Updates | Installed and loaded versions, the version kept for rollback, the latest release and its notes on request, **Roll back** |
+<img src="images/companion-menu.png" width="360" alt="The menu bar app: ready, a blind comparison waiting, the latest changes with listen and take back"> <img src="images/companion-menu-dark.png" width="360" alt="The same in dark mode">
 
-<img src="images/companion-overview.png" width="380" alt="The Overview page: project, Cubase and extension versions, the endpoint and Test connection"> <img src="images/companion-activity-dark.png" width="380" alt="The Activity page in dark mode: change sets with their recovery and Revert">
+- **One sentence on the state** and at most one thing to do: Cubase is not running (**Open Cubase**), Cubase MCP is
+  not switched on (**Show me how**), no connection (**Try again**), no project open, Cubase still runs an older
+  version (restart it), no assistant connected yet (**Connect assistants**), paused (**Resume**), or ready, with
+  what assistants may do. Always as text next to a symbol, never by color alone; the menu bar symbol's shape
+  says the same.
+- **Pause** stops every assistant at once.
+- A **blind comparison** waiting for your pick, and an **assistant found** on this Mac that is not connected yet
+  (**Connect**, or wave it away).
+- **Hear the next change**: **Keep “before”** records a range first (the locators, the selected parts, a cycle
+  marker, or bars you type; optionally only some tracks), then you ask your assistant.
+- **Latest changes**, newest first: what the assistant called it, which assistant, which tracks and bars, and
+  whether you edited it yourself afterwards (taking it back keeps your edits). **Listen before/after** when a
+  “before” was kept before the change; **Take back…** always. **All changes of this session…** shows the rest.
+- **Settings…** (⌘,), **⋯** (the setup again, the demo song, earlier blind comparisons) and **Quit**.
 
 The app reads the state every 3 seconds (`cubase_status`, `list_changes`) and listens to the events
-([events.md](events.md)): an assistant's change or your own edit in Cubase refreshes Activity and Listen at once.
-Activity lists your recent edits in Cubase (notes, tracks, markers, tempo, faders, mute, solo, inserts, sends, EQ and strip modules) and marks each change
-set you changed by hand since; a revert keeps those edits.
+([events.md](events.md)): an assistant's change or your own edit in Cubase refreshes it at once. Every control has
+a VoiceOver label; it follows the system's light or dark appearance and is reachable by keyboard.
 
-The menu bar symbol and the header show one of five states, always as text next to a symbol, never by color alone:
-Cubase is not running, extension not active (Cubase runs, nothing answers), connection problem (with the reason),
-no project open, ready. Every control has a VoiceOver label; the pages follow the system's light or dark appearance
-and are reachable by keyboard (Tab, Return, Escape; ⌘R reconnects).
+## Listening to a change, keeping it or taking it back
 
-## Listening to an edit (A/B, Keep or Revert)
+<img src="images/companion-listen.png" width="360" alt="Before and after of a change, in sync and at the same loudness"> <img src="images/companion-revert.png" width="360" alt="Taking a change back: what happens to each part, in words, before anything is done">
 
-![Listen](images/companion-listen.png)
+A change that already happened cannot be rendered as it was before, so the “before” is recorded first:
 
-1. Enter a range (bars, `9.1.1.0`, or `marker:Chorus` … `marker:Chorus@end`; empty = the cycle marker "Chorus") and
-   optionally tracks, then **Render A (before)**. The render is copied out of the render cache into
+1. **Keep “before”** in the menu renders the range now. The render is copied out of the render cache into
    `~/Library/Application Support/cubase-mcp/comparisons/<id>/`, so it stays while you compare.
-2. Ask your assistant for the change. The comparison picks up every change set made in that project after A, by
-   any client except the companion. The edits are applied in Cubase right away; the page says so.
-3. **Render B (after)** renders the same range and tracks. More changes after B: the page asks to render B again.
-4. Listen. A and B play at the same time from the same start, looped; **A**, **B** and **D** (B − A) switch what you
-   hear without restarting or drifting. **Match loudness** turns the louder one down to the quieter one (never up,
-   so it cannot clip); the files stay as they are. B − A is offered only when both have the same sample rate and
-   length. Loudness, true peak, loudness range and stereo correlation are shown for both; a silent render is said
-   to be silent instead of being matched.
-5. **Keep B** leaves the project as it is. **Revert to A…** runs `revert_changes` for the change sets, newest first,
-   and lists what was restored, undone, deleted, or left alone and why (a value you changed by hand since is a
-   conflict and stays). **Save B as…** keeps a copy anywhere; **Delete comparison** moves the comparison's own files
-   to the Trash.
+2. Ask your assistant for the change. Every change set made in that project afterwards, by any client except the
+   companion, belongs to it.
+3. **Listen before/after** on the change records the “after” of the same range and tracks, then plays both at the
+   same time from the same start, looped: **Before** and **After** (or A and B; D for the difference) switch what
+   you hear without restarting. **Same loudness** turns the louder one down to the quieter one (never up, so it
+   cannot clip); the files stay as they are. **Measurements** shows loudness, peak, dynamics and stereo width of
+   both; a silent render is said to be silent.
+4. **Keep** leaves the project as it is. **Take back…** shows first, in words, what will happen to each part of the
+   change: back to the values before, notes removed, undone in Cubase; a value changed again since (by you or
+   another assistant) stays and is listed; settings of a replaced plug-in cannot come back. Nothing is done until you
+   confirm (`revert_changes`, newest first). **⋯** records the “after” again, saves it anywhere, or deletes the
+   comparison (its own files go to the Trash).
 
-A comparison survives a restart of the app (`record.json`). If the project is closed, its comparisons say so and
-nothing is rendered or reverted for them; if B fails to render, the edits stay applied and can still be reverted.
+**Take back…** on a change without a “before” works the same way, without listening. A comparison survives a
+restart of the app (`record.json`). If the project is closed, nothing is rendered or taken back for it; if the
+“after” fails to render, the change stays applied and can still be taken back.
 
 Checked against Cubase by `companion-live-test` (see CONTRIBUTING): the chorus of the demo song, a MIDI velocity
-edit and a channel EQ change by another client, A/B, revert, and a render after the revert that matches A within
-the render-to-render difference of the instruments (Groove Agent and HALion vary by about 0.2 dB between two
-renders of the same chorus), with the velocities and the EQ band exactly as before.
+edit and a channel EQ change by another client, before and after, take back, and a render after taking it back
+that matches the “before” within the render-to-render difference of the instruments (Groove Agent and HALion vary
+by about 0.2 dB between two renders of the same chorus), with the velocities and the EQ band exactly as before.
+
+## Settings
+
+<img src="images/companion-assistants.png" width="420" alt="Settings > Assistants: each assistant on this Mac and whether it is connected, Connect all"> <img src="images/companion-permissions.png" width="420" alt="Settings > Permissions: only listen, change with a way back, everything">
+
+| Section | What it does |
+|---|---|
+| Assistants | Each supported assistant on this Mac (Codex and the ChatGPT app, Antigravity and Gemini for Mac, Gemini CLI, Claude Code, Claude Desktop): connected, connected through its plugin, not connected, not installed. **Connect all** does the installer's step again, without a terminal, for assistants installed later: it adds the server and links the skills, and leaves an assistant that has either alone (`connect-clients connect`; the list is `connect-clients status`, which changes nothing). Also: install as a Claude Desktop extension (the bundled `.mcpb`) |
+| Permissions | Pause; what assistants may do: **Only listen**, **Change, with a way back** (recommended), **Everything**; the extras allowed when changes can be taken back; under **Individual assistants** a mode per assistant and its key (`access.json`, see the README, Security) |
+| References | A reference recording your assistant may hear excerpts of (below) |
+| Updates | The installed version, the latest release and its notes when you ask, **Go back** to the version kept |
+| Troubleshooting | **Check connection** (read-only: the tools and `cubase_status` over HTTP and through the stdio bridge) with a plain answer, **Reconnect**, **Copy diagnosis**; technical details (versions, address, bridge); configurations and commands to copy for other assistants, adding the bridge to Claude Desktop's configuration (other servers and settings are kept; an existing entry is detected; a copy of the old file is kept as `claude_desktop_config.json.before-cubase-mcp`); the demo song |
+
+## The setup
+
+<img src="images/companion-setup.png" width="420" alt="The setup window: five steps, each checked, with the action for the next one">
+
+On first launch, until Cubase MCP answered once, a window walks through five steps, each checked live: installed,
+Cubase started (**Open Cubase**), Cubase MCP switched on once in the right zone, a project open, an assistant
+connected (**Connect assistants**). **⋯ > Show the setup** opens it again.
 
 ## Blind auditions of several takes
 
@@ -69,18 +90,18 @@ Ask your assistant to compare takes blind, for example "make three variations of
 pick one blind". It renders them and prepares an audition with `audition_takes`; the extension binds each take to
 its exact render (file and revision), matches the levels and shuffles the takes once, and keeps the audition in
 `~/Library/Application Support/cubase-mcp/auditions.json`. The **Auditions** page shows the newest audition that
-waits for your pick (older ones in the menu).
+waits for your pick in its own window, **Blind comparison** (the menu bar shows it; older ones under **⋯**).
 
-1. **Play**. All takes play at the same time from the same position, looped, like A and B on Listen; **A**, **B**,
-   **C** … (or 1, 2, 3 …, ← and →) switch what you hear without a gap and without losing the position. **Match
+1. **Play**. All takes play at the same time from the same position, looped, like before and after; **A**, **B**,
+   **C** … (or 1, 2, 3 …, ← and →) switch what you hear without a gap and without losing the position. **Same
    loudness** plays each take at the gain the extension matched: the louder ones turned down to the quietest, never
    up, so nothing clips that did not; the files stay as they are.
-2. **Loop** a passage: **Loop start** (I) and **Loop end** (O) at the playhead, **Whole passage** (L). Click the bar to
+2. **Loop** a passage: **Loop from here** (I) and **Loop to here** (O) at the playhead, **Whole passage** (L). Click the bar to
    move the playhead. The loop is never longer than the shortest take.
 3. While the audition is blind the page shows only letters: no names, metrics or waveforms. A missing or silent
    take, takes of different lengths and a take re-rendered since the audition was prepared (not played: it is not
    the audio that was measured) are explained.
-4. **Pick** the take you hear, optionally with a ranking (best first, e.g. `B C A`) and notes. The pick is written to
+4. **Take A…** picks the take you hear, optionally with a ranking (best first, e.g. `B C A`) and notes. The pick is written to
    `~/Library/Application Support/cubase-mcp/audition-choices/<id>.json`, and the companion asks Cubase MCP to check
    it at once (`audition_takes status`). Only once the extension has accepted the pick against the exact revision you
    heard does the page show which take was which, with loudness and your ranking; a take re-rendered in between
@@ -95,7 +116,7 @@ has read.
 
 ## A reference your assistant may hear
 
-Choose a reference recording (WAV or AIFF) on the Listen page, under **Reference for your assistant**. This approves
+Choose a reference recording (WAV or AIFF) under Settings > References, **Add a reference…**. This approves
 the file for the open project and gives it an opaque id, for example `ref_3f09a1c2d4e5b6a7`. Tell your assistant that
 id, or let it read the id from you.
 
@@ -122,7 +143,7 @@ access). An assistant elsewhere can't, so this is how it hears your reference.
 
 ## The demo song
 
-**Demo song…** on the Listen page builds a 16-bar song in A minor at 96 BPM in an **empty** project (File > New
+**⋯ > Build the demo song** in the menu (or Settings > Troubleshooting) builds a 16-bar song in A minor at 96 BPM in an **empty** project (File > New
 Project > Empty): Groove Agent SE drums, HALion Sonic bass and piano (stock Cubase Pro content, found with `list_presets`), sections
 Intro (bars 1–4), Verse (5–8) and Chorus (9–16) as cycle markers, the locators on the chorus. The chorus hi-hats are
 swung, the bass is straight. The demo starts only after a check that the open project is empty and unchanged, and its
@@ -135,9 +156,9 @@ Prompts to try, what you should hear, and how to take it back:
 
 | Prompt | What changes | Taking it back |
 |---|---|---|
-| "Lower Demo Keys velocities by 25 in the chorus only." | From bar 9 the chords are softer; **Check Demo Keys** reads 24 chorus chord notes at velocity 60 instead of 85, intro and verse as before | Revert to A in Listen, or Revert in Activity |
-| "Dry run first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the timing moves, change nothing yet." | Nothing yet: the dry run lists the chorus bass off-beats moving about 80 ticks (1/6 beat) later onto the swung hi-hats | Nothing to take back; once applied, Revert or one undo step |
-| "Which chords are in the chorus? Put a marker on each bar." | Markers Am, F, C, G on bars 9–12 (and again 13–16) | Revert in Activity |
+| "Lower Demo Keys velocities by 25 in the chorus only." | From bar 9 the chords are softer; **⋯ > Check the demo keys** reads 24 chorus chord notes at velocity 60 instead of 85, intro and verse as before | **Take back…** on the change |
+| "Dry run first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the timing moves, change nothing yet." | Nothing yet: the dry run lists the chorus bass off-beats moving about 80 ticks (1/6 beat) later onto the swung hi-hats | Nothing to take back; once applied, **Take back…** or one undo step |
+| "Which chords are in the chorus? Put a marker on each bar." | Markers Am, F, C, G on bars 9–12 (and again 13–16) | **Take back…** on the change |
 
 ## Updates and rollback
 
@@ -146,12 +167,12 @@ that must match (the extension, which may only be replaced while Cubase is close
 the extension can live in a per-user or a system folder. Sparkle would need its own EdDSA-signed appcast next to the
 GitHub releases and an installer script for the extension anyway. Instead:
 
-- **Updates** shows the installed and loaded versions and, when you ask, the latest release with its notes and a
+- Settings > **Updates** shows the installed version and, when you ask, the latest release with its notes and a
   link; downloads stay manual (the release page, `install.sh`, the `.pkg`).
 - `install.sh` refuses to replace anything while Cubase runs ("quit it first"), refuses a per-user copy when the
   `.pkg` already installed one for all users (Cubase would find the extension twice; the app warns about the same),
   and keeps the version it replaces in `~/Library/Application Support/cubase-mcp/previous`.
-- `install.sh --rollback` or **Roll back** swaps the installed and the kept version (extension, bridge and, if one
+- `install.sh --rollback` or **Go back** swaps the installed and the kept version (extension, bridge and, if one
   is kept, the companion with its MCP bundle) as one set; doing it again goes forward. If a move fails, the moves
   before it are undone, and otherwise the message says exactly what is installed. An interrupted download fails the checksum and a broken archive is refused; neither changes
   what is installed.
@@ -164,5 +185,5 @@ bridge, app and MCP bundle after every case.
 `scripts/build_companion.sh [build]` compiles it with `swiftc` (the Command Line Tools are enough; SwiftPM's
 manifest does not link with them, and SwiftUI's `@State` macro plugin is missing there, so view state uses a small
 `ObservableObject` box). Outputs: `build/companion/Cubase MCP.app`, `companion-core-test` (CI), `companion-live-test` (against Cubase) and
-`companion-player-test` (the Auditions player, silent; needs an audio output, not in CI). `"Cubase MCP" --snapshot DIR` renders every page in simulated states, light
-and dark, to PNG files.
+`companion-player-test` (the Auditions player, silent; needs an audio output, not in CI). `"Cubase MCP" --snapshot DIR` renders the menu, the windows and the settings in
+simulated states, light and dark, English and German, to PNG files (`scripts/companion_snapshot_check.sh` checks them in CI).

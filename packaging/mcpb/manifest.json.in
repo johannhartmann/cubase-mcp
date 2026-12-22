@@ -13,6 +13,7 @@
     "type": "git",
     "url": "https://github.com/johannhartmann/cubase-mcp.git"
   },
+  "icon": "icon.png",
   "homepage": "https://github.com/johannhartmann/cubase-mcp",
   "documentation": "https://github.com/johannhartmann/cubase-mcp/blob/main/docs/tools.md",
   "support": "https://github.com/johannhartmann/cubase-mcp/issues",
