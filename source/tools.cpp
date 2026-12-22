@@ -11370,6 +11370,7 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"get_events",
 	              "What happened in Cubase",
+	              "A log of what happened in Cubase, not the project's parts or audio events (those are in project_overview). "
 	              "Events in Cubase that you did not cause: the user edited the project by hand (tracks, parts, notes, "
 	              "markers, tempo; with the change sets it may conflict with), moved faders, mute/solo, inserts, sends, the EQ or strip modules, started or "
 	              "stopped playback, opened or closed a project, changed the selection; another MCP client changed something or finished a render. Without cursor: the latest "

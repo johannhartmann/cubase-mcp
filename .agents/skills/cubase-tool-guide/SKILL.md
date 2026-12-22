@@ -194,6 +194,9 @@ The `debug_*` tools and `raw_request` are for developing cubase-mcp, not for mus
   for you, a measured trial on a passage that stays live until it is reverted.
 - **`edit_time`, `edit_arrangement` or `update_events`?** All tracks over a range, whole parts and events, the
   properties of one part or event.
+- **Audio events or `get_events`?** Parts and audio events (with their ids, fades and lengths) are in
+  `project_overview`; change them with `update_events` or `edit_arrangement`. `get_events` is something else: the log
+  of what the musician or another client did in Cubase.
 - **`check_delivery` or `analyze_audio`?** Files that exist, for delivery; a render of the project, for judging.
 
 ## 5. Hand over to a skill

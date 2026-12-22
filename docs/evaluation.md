@@ -263,6 +263,27 @@ run without it) is scored apart.
   level change, copying a channel setup, taking a change back, a copy of the project, delivery files), and only one
   of them was among these 12. The next run takes the 15 `cubase-tool-guide` cases.
 
+### Live run on plain tool tasks, 2026-12-22 (12 `cubase-tool-guide` cases, tool list visible)
+
+| Condition | Runs | First tool right | Skill | Cost |
+| --- | --- | --- | --- | --- |
+| all skills | 12 | 11 of 12 | the guide in 11, `cubase-transitions` once (the delay throw) | 1.87 USD |
+| without `cubase-tool-guide` | 10 (2 over budget) | 9 of 10 | "none" 6 times, the absent guide 4 times (scored apart) | 1.74 USD |
+
+On the 10 cases both runs share, the first tool was right 9 times in each condition, the same tools each time:
+`get_selection` for "these notes", `edit_time` to cut bars, `capture_mix_setup` to copy a channel setup,
+`list_changes` to take a change back, `save_project` for a copy, `cubase_status` when nothing happens,
+`get_recording_setup` before recording.
+
+- **The guide does not change the first tool.** The tool names, titles and descriptions carry the choice; the guide's
+  tables repeat them. What the guide adds is not measured by a first tool: the rules (change sets, recovery, no save
+  on its own, stop after an error) and the hand-over.
+- **The one miss in both conditions is the same:** "give the guitar's last audio event a fade out" started with
+  `get_events`, read as "the list of audio events". `get_events` is the log of what happened in Cubase; parts and
+  audio events are in `project_overview`. The guide now says so in its list of tools that are easy to mix up, and
+  `get_events`'s description starts with it.
+- Without the guide, the agent answers "none" for a plain tool task, which is right: there is no skill for it.
+
 ## Audio delivery (issue #72)
 
 A successful `preview_audio` and `media.sent` only say what the server emitted. Whether the model hears it depends
