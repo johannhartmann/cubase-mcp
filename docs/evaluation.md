@@ -201,6 +201,28 @@ runner with a stand-in agent that uses the helper: every case under each conditi
 key, no audio in the measurements condition, the skills in each run's folder, the budget stop,
 and opt-in only.
 
+## Routing: the right skill and the first tool
+
+With about a hundred tools and 27 skills, an agent has to pick the right skill for what a musician says, and a
+sensible first tool. `tests/routing_cases.json` holds 46 such requests in the musician's words, each with the
+expected skill (`cubase-tool-guide` for plain tool tasks), the first tools that make sense, and, where there is one,
+the neighbouring skill it is easily confused with. No request names a skill.
+
+```bash
+python3 tests/routing_eval.py check      # CI: the cases, the scorer and the runner (stand-in client), and the baseline
+CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/routing_eval.py live --budget-usd 2 --out routing.json
+CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/routing_eval.py live --budget-usd 2 --without-guide --out routing-no-guide.json
+```
+
+A live run puts each case in a fresh folder that holds only the skills, asks the agent not to call tools, and scores
+the skill it would load first and the tool it would call first. The report gives both accuracies, per skill, and the
+confusions (expected -> chosen). `--without-guide` leaves `cubase-tool-guide` out, so two runs show what it adds.
+Cubase is not needed; the model usage is (opt-in, within the budget).
+
+Baseline without a model: the description that shares the most rare words with the request picks the right skill
+in 0.435 of the cases (`routing_eval.py baseline`). Its misses are mostly plain tool tasks sent to a workflow skill.
+An agent should do clearly better; no live run is recorded yet.
+
 ## Audio delivery (issue #72)
 
 A successful `preview_audio` and `media.sent` only say what the server emitted. Whether the model hears it depends

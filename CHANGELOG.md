@@ -21,6 +21,13 @@ release.
   point to it, every other skill names it, and tests/skills_test.py checks it against `tools/list`.
 - Routing rules in every skill description: what it is not for, and which skill to use instead ("Not for … (use
   cubase-…)"), so that neighbouring skills are told apart. tests/skills_test.py checks that each names an existing skill.
+- `cubase-delivery`: release files from a finished mix. It checks the mix before export (clipping, true peak,
+  loudness, silence at the ends, phase, a reference), exports the asked-for versions with one range and tail, checks
+  every file and its AAC, MP3 or Opus preview, and hands over a delivery sheet. It says plainly that the output bus is
+  out of reach and leaves mastering processing to the musician unless the project has a mix bus group.
+- A routing evaluation (`tests/routing_eval.py`, 46 requests in `tests/routing_cases.json`): whether an agent picks
+  the right skill and a sensible first tool, with and without `cubase-tool-guide`. The cases, the scorer and the
+  runner are checked in CI; live runs are opt-in.
 - The menu bar app connects assistants installed after Cubase MCP: Settings > Assistants lists each supported
   assistant on this Mac and whether it is connected, **Connect all** adds the server and the skills, and the menu
   bar offers to connect an assistant it finds. `connect-clients status` lists the assistants and changes nothing.

@@ -328,6 +328,18 @@
     "changed"
    ],
    "compare_with": "original"
+  },
+  {
+   "id": "delivery-gain",
+   "skill": "cubase-delivery",
+   "fixture": "gain_only",
+   "prompt": "Two exports of the full mix for the release. The second one is the file I want to upload. Did anything change in the music between them? Give times in the clip.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
   }
  ]
 }

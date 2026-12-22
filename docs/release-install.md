@@ -31,7 +31,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
 Then start (or restart) Cubase, open the right zone and activate **Cubase MCP** among the Project Plug-ins, and
 connect your client:
 
-- **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 26 Agent Skills. The steps for
+- **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 27 Agent Skills. The steps for
   each: [Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md).
 - **Streamable HTTP**, any other client: `http://127.0.0.1:7720/mcp`
 - **stdio:** the bridge as a command, `/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`.pkg`) or

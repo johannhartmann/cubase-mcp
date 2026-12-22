@@ -149,7 +149,7 @@ agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin
 ```
 
 Without `agy` in your terminal, use the one inside Gemini for Mac (above); both write to `~/.gemini/config`.
-`agy plugin list` shows `26 skills, 1 MCP server`.
+`agy plugin list` shows `27 skills, 1 MCP server`.
 
 - **Update:** run the command again.
 - **Remove:** `agy plugin uninstall cubase-mcp`

@@ -129,7 +129,7 @@ The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the con
 
 ### Agent Skills
 
-The 26 skills are in the [Agent Skills](https://agentskills.io) format. `cubase-tool-guide` tells the assistant which
+The 27 skills are in the [Agent Skills](https://agentskills.io) format. `cubase-tool-guide` tells the assistant which
 tool fits a task and which skill takes over; the others are workflows: render, hear, compare, change, revert. You need
 not call them; ask for what you want, and the assistant loads the skill that fits. What each is for:
 [docs/skills.md](docs/skills.md).

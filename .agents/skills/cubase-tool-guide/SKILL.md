@@ -220,8 +220,9 @@ The `debug_*` tools and `raw_request` are for developing cubase-mcp, not for mus
 | A reference's idea in this song; a passage rebuilt as parts | `cubase-adapt-reference`, `cubase-rebuild-reference` |
 | Feedback on a recorded take | `cubase-take-coach` |
 | Music to picture cues | `cubase-score-to-picture` |
+| Export, release files, a check before upload | `cubase-delivery` |
 
-For a task no skill covers (delivery, preparing a recording, tidying tracks), use the tables above and the rules in
+For a task no skill covers (preparing a recording, tidying tracks, editing audio), use the tables above and the rules in
 section 2.
 
 ## 6. When a call fails
