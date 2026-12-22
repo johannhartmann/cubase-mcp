@@ -1,7 +1,7 @@
 ---
 name: cubase-score-to-picture
 description: Fit music to picture cues in Cubase. Turn the musician's hit points (timecode or seconds) into markers, choose a tempo map so the important hits land on strong beats, and check that the music's events happen at the cue times. Use when the musician scores a film, game trailer or ad and gives the times where something must happen.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill. The agent does not watch the video; it works from the cue times the musician gives.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills. The agent does not watch the video; it works from the cue times the musician gives.
 ---
 
 # Score to picture

@@ -18,7 +18,8 @@ there, for example from the installed extension:
 for d in ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills/*/; do ln -s "$d" /path/your/client/loads/skills/from/; done
 ```
 
-(`/Library/Audio/…` after the `.pkg`.) Take `cubase-listening` with any other skill: they rely on its rules. The agent
+(`/Library/Audio/…` after the `.pkg`.) Take `cubase-tool-guide` and `cubase-listening` with any other skill: they
+rely on their rules. The agent
 also needs cubase-mcp connected as an MCP server.
 
 ### The listening helper
@@ -38,6 +39,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 
 | Skill | For |
 | --- | --- |
+| `cubase-tool-guide` | Start here: which tool for which task, the rules every change follows, what to do when a call fails, which skill takes over |
 | `cubase-listening` | The base: how to render, hear, measure and record evidence, and what to say when no audio arrives |
 | `cubase-arrange-by-ear` | An entrance that should land harder by arrangement, not by level |
 | `cubase-rebuild-reference` | A passage of a recording rebuilt as separate editable parts |
@@ -127,6 +129,11 @@ Test these cases:
   baseline.
 
 In accompaniment-only trials, check that the melody is intact (`get_notes` of the melody before and after).
+
+### cubase-tool-guide
+
+No listening case: it is a map, not a workflow. tests/skills_test.py checks that every tool it names exists, that it
+names every tool except the debug tools, and that it hands over to every other skill.
 
 ### cubase-listening
 

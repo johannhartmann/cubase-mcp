@@ -155,6 +155,22 @@ def offline_bridge():
         b.wait(timeout=10)
 
 
+def tool_guide(tools):
+    """cubase-tool-guide is the map: it names only tools that exist, every tool but the debug ones, and every skill"""
+    text = FILES[os.path.join("cubase-tool-guide", "SKILL.md")].decode()
+    named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+|undo|transport|locators|diagnostics)`", text))
+    fields = {"dry_run", "undo_steps", "before_undo", "after_undo", "since_your_last_call", "raw_request"}  # debug tools: only with CUBASE_MCP_DEBUG
+    check("tool guide: every tool it names exists", named - fields <= set(tools), sorted(named - fields - set(tools)))
+    missing = [t for t in tools if t not in named and not t.startswith("debug_") and t != "raw_request"]
+    check("tool guide: it names every tool except the debug tools", not missing, missing)
+    skills = set(re.findall(r"`(cubase-[a-z-]+)`", text))
+    check("tool guide: it hands over to every other skill, and only to skills that exist",
+          skills == set(os.listdir(SKILLS)) - {"cubase-tool-guide"}, sorted(skills ^ (set(os.listdir(SKILLS)) - {"cubase-tool-guide"})))
+    others = [n for n in os.listdir(SKILLS) if n != "cubase-tool-guide"
+              and "cubase-tool-guide" not in re.search(r"^compatibility: (.*)$", FILES[os.path.join(n, "SKILL.md")].decode(), re.M).group(1)]
+    check("tool guide: every other skill names it in its compatibility", not others, others)
+
+
 FILES = tree(SKILLS)
 host = subprocess.Popen([TESTHOST, str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 tmp = tempfile.mkdtemp()
@@ -184,6 +200,7 @@ try:
           rpc("resources/read", {"uri": "skill://x/y"}, modern=True, name="skill://x/y")[1].get("error", {}).get("code") == -32602)
     st, r = rpc("resources/read", {"uri": "skill://cubase-listening/SKILL.md"}, modern=True, name="skill://other")
     check(f"{V}: Mcp-Name must name the resource", st == 400 and r["error"]["code"] == -32020, (st, r))
+    tool_guide([t["name"] for t in rpc("tools/list")[1]["result"]["tools"]])
     offline_bridge()
     package(tmp)
 finally:

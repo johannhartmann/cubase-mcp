@@ -1,7 +1,7 @@
 ---
 name: cubase-counterline
 description: Write an instrumental countermelody, answer phrase or obbligato line around an existing lead in Cubase, so that it moves when the lead holds or rests and never competes with it, and check that by ear. Use when the musician wants a second line, call-and-response or fills for an instrument (for vocal backing parts use cubase-vocal-arrangement).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # A line that answers the lead

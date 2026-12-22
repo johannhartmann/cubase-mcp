@@ -1,7 +1,7 @@
 ---
 name: cubase-topline
 description: Write melody candidates (a vocal topline or an instrumental lead) over an existing chord progression in Cubase, shaped by contour, range and phrase, optionally set to given lyrics with their stresses, and compare them by ear. Use when the musician has chords or a backing and wants a melody, or wants a lyric set to music.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Write a topline

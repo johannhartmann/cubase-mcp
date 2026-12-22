@@ -1,7 +1,7 @@
 ---
 name: cubase-rhythm-section
 description: Write a bass line and a drum part that fit an existing chord progression and groove in Cubase, lock the bass to the kick, and check the pocket by ear. Use when the musician has chords or a sketch and wants a rhythm section, or a bass line under existing drums, or drums under an existing bass.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Bass and drums for a progression

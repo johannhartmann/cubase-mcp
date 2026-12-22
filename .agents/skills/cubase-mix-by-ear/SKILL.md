@@ -1,7 +1,7 @@
 ---
 name: cubase-mix-by-ear
 description: Diagnose a mix problem (a masked word, a lost entrance, a muddy passage) by listening to controlled alternatives in Cubase, then try the smallest useful change. Use when the musician describes something they hear in the mix and wants the cause found and a fix auditioned.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Mix problems by ear

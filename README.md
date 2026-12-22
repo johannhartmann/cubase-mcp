@@ -129,8 +129,9 @@ The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the con
 
 ### Agent Skills
 
-The 25 skills are workflows in the [Agent Skills](https://agentskills.io) format: render, hear, compare, change,
-revert. You need not call them; ask for what you want, and the assistant loads the skill that fits. What each is for:
+The 26 skills are in the [Agent Skills](https://agentskills.io) format. `cubase-tool-guide` tells the assistant which
+tool fits a task and which skill takes over; the others are workflows: render, hear, compare, change, revert. You need
+not call them; ask for what you want, and the assistant loads the skill that fits. What each is for:
 [docs/skills.md](docs/skills.md).
 
 They come with the plugin. On macOS, `install.sh --skills` can also link them into the folders

@@ -1,7 +1,7 @@
 ---
 name: cubase-motif-development
 description: Develop a short motif through a song in Cubase (sequence, inversion, rhythmic displacement, augmentation, fragmentation, register and harmony changes) so each section varies it instead of repeating it, and hear the variants in place. Use when a hook or riff repeats unchanged and the musician wants it to evolve, or wants material for a new section built from an existing idea.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Develop a motif

@@ -1,7 +1,7 @@
 ---
 name: cubase-phrase-to-part
 description: Turn a hummed, sung, played or beatboxed phrase into an editable MIDI part in Cubase (melody or drums), keeping the intended phrasing. Use when the musician gives a recorded idea and wants it as notes for an instrument.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # A phrase into an editable part

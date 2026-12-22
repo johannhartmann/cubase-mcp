@@ -1,7 +1,7 @@
 ---
 name: cubase-loop-to-song
 description: Grow a looping 4- or 8-bar idea into a song form (intro, verse, pre-chorus, chorus, bridge, outro) with contrast and an energy curve, laid out on Cubase's arranger track and checked by ear at every section change. Use when the musician is stuck on a loop and wants it turned into a full arrangement or a form to try.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # From a loop to a song

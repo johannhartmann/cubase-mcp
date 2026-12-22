@@ -207,8 +207,10 @@ try:
         report(False, "live runner: a skills folder outside the run's folder is refused")
     except ValueError:
         report(True, "live runner: a skills folder outside the run's folder is refused")
-    report({c["skill"] for c in cases["cases"]} >= set(os.listdir(skills_dir)), "every skill has an evaluation case",
-           str(set(os.listdir(skills_dir)) - {c["skill"] for c in cases["cases"]}))
+    # cubase-tool-guide is a map of the tools, not a listening workflow: tests/skills_test.py checks it against tools/list
+    workflows = set(os.listdir(skills_dir)) - {"cubase-tool-guide"}
+    report({c["skill"] for c in cases["cases"]} >= workflows, "every listening skill has an evaluation case",
+           str(workflows - {c["skill"] for c in cases["cases"]}))
     report(all("answer" not in json.dumps(c["prompt"]).lower() and "pitch" not in c["prompt"].lower() for c in cases["cases"]),
            "case prompts carry no answer key")
     # live runner with a stand-in agent: it hears the clip only when it is there, and writes answer.json

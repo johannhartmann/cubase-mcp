@@ -16,6 +16,9 @@ release.
   Troubleshooting). Permissions are three choices: only listen, change with a way back (recommended), everything.
 
 ### Added
+- `cubase-tool-guide`, a skill to start from: which tool fits which task (with the pairs that are easy to mix up),
+  the rules every change follows, what to do when a call fails, and which skill takes over. The server instructions
+  point to it, every other skill names it, and tests/skills_test.py checks it against `tools/list`.
 - The menu bar app connects assistants installed after Cubase MCP: Settings > Assistants lists each supported
   assistant on this Mac and whether it is connected, **Connect all** adds the server and the skills, and the menu
   bar offers to connect an assistant it finds. `connect-clients status` lists the assistants and changes nothing.

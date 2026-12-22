@@ -15326,8 +15326,9 @@ const char* instructions ()
 	       "that you did not do (edits by hand, another project opened, a new selection, another client's change); "
 	       "re-read what it names before you change it again. When the user wants to do something in Cubase first, "
 	       "wait_for_event waits for it. Agent Skills for this server (listening, mixing, arranging, writing) are its skill:// "
-	       "resources: when the client does not have them as skills, read skill://cubase-listening/SKILL.md before you judge "
-	       "sound.";
+	       "resources: when the client does not have them as skills, read skill://cubase-tool-guide/SKILL.md (which tool for "
+	       "which task, and which skill takes over) before the first change and skill://cubase-listening/SKILL.md before you "
+	       "judge sound.";
 }
 
 } // namespace CubaseMcp::Tools

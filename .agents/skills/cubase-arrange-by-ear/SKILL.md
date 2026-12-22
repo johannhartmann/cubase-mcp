@@ -1,7 +1,7 @@
 ---
 name: cubase-arrange-by-ear
 description: Make a section entrance (usually a chorus) land harder by changing the arrangement, not the level. Use when the musician says a chorus, drop or entrance does not stand out although it is loud enough, and wants arrangement ideas or edits checked by ear in Cubase.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-listening skill.
+compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Arrange by ear
