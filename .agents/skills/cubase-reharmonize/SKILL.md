@@ -1,6 +1,6 @@
 ---
 name: cubase-reharmonize
-description: Offer two or three alternative chord paths for a section (substitutions, a new bass line under the same tune, a key change into a section), write them on Cubase's chord track and compare them by ear against the original while the melody stays fixed. Use when the musician wants fresher, darker or more lifting harmony, or asks for a modulation.
+description: Offer two or three alternative chord paths for a section (substitutions, a new bass line under the same tune, a key change into a section), write them on Cubase's chord track and compare them by ear against the original while the melody stays fixed. Use when the musician wants fresher, darker or more lifting harmony, or asks for a modulation. Not for a new melody over the chords (use cubase-topline) or a new bass line and drums (use cubase-rhythm-section).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 

@@ -19,6 +19,8 @@ release.
 - `cubase-tool-guide`, a skill to start from: which tool fits which task (with the pairs that are easy to mix up),
   the rules every change follows, what to do when a call fails, and which skill takes over. The server instructions
   point to it, every other skill names it, and tests/skills_test.py checks it against `tools/list`.
+- Routing rules in every skill description: what it is not for, and which skill to use instead ("Not for … (use
+  cubase-…)"), so that neighbouring skills are told apart. tests/skills_test.py checks that each names an existing skill.
 - The menu bar app connects assistants installed after Cubase MCP: Settings > Assistants lists each supported
   assistant on this Mac and whether it is connected, **Connect all** adds the server and the skills, and the menu
   bar offers to connect an assistant it finds. `connect-clients status` lists the assistants and changes nothing.

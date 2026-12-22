@@ -1,6 +1,6 @@
 ---
 name: cubase-orchestrate
-description: Turn a piano or keyboard sketch into idiomatic, playable parts for strings, woodwinds and brass in Cubase, keeping protected melody and bass. Use when the musician wants a sketch orchestrated or arranged for an ensemble.
+description: Turn a piano or keyboard sketch into idiomatic, playable parts for strings, woodwinds and brass in Cubase, keeping protected melody and bass. Use when the musician wants a sketch orchestrated or arranged for an ensemble. Not for programmed parts that sound stiff (use cubase-performance-realism) or new harmony under the sketch (use cubase-reharmonize).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 

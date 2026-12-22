@@ -1,6 +1,6 @@
 ---
 name: cubase-take-coach
-description: After a recorded take, listen to the confirmed passage in context and give one concrete performance note (or none for a clean take). Use when the musician records and wants feedback per take. Observational only.
+description: After a recorded take, listen to the confirmed passage in context and give one concrete performance note (or none for a clean take). Use when the musician records and wants feedback per take. Observational only. Not for preparing the recording or editing the take (use cubase-tool-guide).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 

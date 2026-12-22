@@ -1,6 +1,6 @@
 ---
 name: cubase-listening
-description: Listen to a Cubase passage or an approved reference through Cubase MCP and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound.
+description: Listen to a Cubase passage or an approved reference through Cubase MCP and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound. Not for choosing between versions of a song (use cubase-song-audition) or fixing a mix problem (use cubase-mix-by-ear); those skills follow this one.
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide skill. scripts/listen.py needs Python 3 (standard library only).
 ---
 

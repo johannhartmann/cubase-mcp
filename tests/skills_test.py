@@ -166,6 +166,15 @@ def tool_guide(tools):
     skills = set(re.findall(r"`(cubase-[a-z-]+)`", text))
     check("tool guide: it hands over to every other skill, and only to skills that exist",
           skills == set(os.listdir(SKILLS)) - {"cubase-tool-guide"}, sorted(skills ^ (set(os.listdir(SKILLS)) - {"cubase-tool-guide"})))
+    # routing rules: each description says what it is not for and which skill to use instead (DCC-MCP's "Not for ...")
+    bad = []
+    for n in os.listdir(SKILLS):
+        d = re.search(r"^description: (.*)$", FILES[os.path.join(n, "SKILL.md")].decode(), re.M).group(1)
+        rule = d[d.find("Not for "):] if "Not for " in d else ""
+        targets = set(re.findall(r"cubase-[a-z-]+", rule))
+        if n != "cubase-tool-guide" and (not targets or not targets <= set(os.listdir(SKILLS)) or n in targets) or len(d) > 1024:
+            bad.append(n)
+    check("routing: every description says what it is not for and names an existing skill instead (at most 1024 characters)", not bad, bad)
     others = [n for n in os.listdir(SKILLS) if n != "cubase-tool-guide"
               and "cubase-tool-guide" not in re.search(r"^compatibility: (.*)$", FILES[os.path.join(n, "SKILL.md")].decode(), re.M).group(1)]
     check("tool guide: every other skill names it in its compatibility", not others, others)

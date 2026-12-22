@@ -1,6 +1,6 @@
 ---
 name: cubase-song-session
-description: Run a songwriting session in Cubase from a brief to chosen, comparable versions of a song's key moment and onward to a full form, the way a writing camp works - several short attempts, a separate blind listening session, then focused work by the right skill on what holds the best draft back. Keeps a song folder (brief, candidates with locks, reviews) checked by a script. Use when the musician wants a song written or finished rather than one part, starts from a title, a hummed idea, a beat or a half-finished song, or asks for several hook or chorus options to choose from.
+description: Run a songwriting session in Cubase from a brief to chosen, comparable versions of a song's key moment and onward to a full form, the way a writing camp works - several short attempts, a separate blind listening session, then focused work by the right skill on what holds the best draft back. Keeps a song folder (brief, candidates with locks, reviews) checked by a script. Use when the musician wants a song written or finished rather than one part, starts from a title, a hummed idea, a beat or a half-finished song, or asks for several hook or chorus options to choose from. Not for one part of a song (use the skill for that part, such as cubase-topline, cubase-lyrics-to-melody or cubase-rhythm-section).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, Python 3 for scripts/song.py, and the cubase-tool-guide, cubase-listening and cubase-song-audition skills.
 ---
 

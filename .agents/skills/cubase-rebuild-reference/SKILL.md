@@ -1,6 +1,6 @@
 ---
 name: cubase-rebuild-reference
-description: Rebuild a passage of a stereo recording or stems as separate, editable Cubase tracks (drums, bass, chords, lead, answers). Use when the musician wants the actual parts of a recording reconstructed, not a production technique borrowed (that is cubase-adapt-reference).
+description: Rebuild a passage of a stereo recording or stems as separate, editable Cubase tracks (drums, bass, chords, lead, answers). Use when the musician wants the actual parts of a recording reconstructed. Not for borrowing a reference's production idea (use cubase-adapt-reference) or turning a hummed idea into notes (use cubase-phrase-to-part).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
 ---
 

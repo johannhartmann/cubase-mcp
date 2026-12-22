@@ -1,6 +1,6 @@
 ---
 name: cubase-adapt-reference
-description: Find the production decision that makes a reference section work (a delayed bass entry, a subdivision change, an added octave, a pre-chorus gap, a widening return) and realize it with the target song's own material. Use when the musician wants their song to do what a reference does, not to copy its parts (that is cubase-rebuild-reference).
+description: Find the production decision that makes a reference section work (a delayed bass entry, a subdivision change, an added octave, a pre-chorus gap, a widening return) and realize it with the target song's own material. Use when the musician wants their song to do what a reference does. Not for copying a reference's parts (use cubase-rebuild-reference) or matching its loudness and tonal balance (compare_reference, see cubase-tool-guide).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills (its scripts/listen.py needs Python 3).
 ---
 

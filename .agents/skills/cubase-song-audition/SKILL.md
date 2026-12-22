@@ -1,6 +1,6 @@
 ---
 name: cubase-song-audition
-description: Compare versions of the same song moment (choruses, hooks, verses, endings) in Cubase blind and level-matched, in separate passes - first the audio alone, then against the brief, then in another order with an unchanged control - place every weakness at a time in the clip, narrow its cause with one counter-test, and return keep, change, equal or undecidable with one concrete revision to try. Use when several song versions or ideas must be chosen between, when a session asks which chorus works, or before keeping a change to a song.
+description: Compare versions of the same song moment (choruses, hooks, verses, endings) in Cubase blind and level-matched, in separate passes - first the audio alone, then against the brief, then in another order with an unchanged control - place every weakness at a time in the clip, narrow its cause with one counter-test, and return keep, change, equal or undecidable with one concrete revision to try. Use when several song versions or ideas must be chosen between, when a session asks which chorus works, or before keeping a change to a song. Not for choosing an instrument sound (use cubase-preset-by-role) or a mix change on one passage (use cubase-mix-by-ear).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills. Works with the song folder of cubase-song-session.
 ---
 

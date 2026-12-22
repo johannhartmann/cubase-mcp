@@ -66,6 +66,13 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-song-audition` | Versions of one song moment compared blind in passes, with a control, a diagnosis and keep/change/equal/undecidable |
 | `cubase-vocal-direction` | A melody and its lyrics sung by a synthetic voice (Synthesizer V Studio), listened to and directed section by section |
 
+## How they are chosen
+
+A client picks a skill by its description. Every description says what the skill is for ("Use when …") and what it
+is not for, with the skill to use instead ("Not for … (use cubase-…)"), so that neighbours such as
+`cubase-adapt-reference` and `cubase-rebuild-reference`, or `cubase-topline` and `cubase-lyrics-to-melody`, are told
+apart. `cubase-tool-guide` maps tasks to tools and hands over to the skills. tests/skills_test.py checks both.
+
 ## How they behave
 
 All skills share these rules:

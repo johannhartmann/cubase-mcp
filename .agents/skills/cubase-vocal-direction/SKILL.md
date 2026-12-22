@@ -1,6 +1,6 @@
 ---
 name: cubase-vocal-direction
-description: Turn a melody and its lyrics in Cubase into a sung demo with a synthetic voice (Synthesizer V Studio through sing_melody), check that every syllable sits on its note, listen for words, stress, breath and range, and direct the performance section by section (tension, breathiness, loudness, vibrato), comparing versions blind. Use when the musician wants to hear a topline sung before anyone records it, wants a vocal demo for a song draft, or asks why a line does not sing well.
+description: Turn a melody and its lyrics in Cubase into a sung demo with a synthetic voice (Synthesizer V Studio through sing_melody), check that every syllable sits on its note, listen for words, stress, breath and range, and direct the performance section by section (tension, breathiness, loudness, vibrato), comparing versions blind. Use when the musician wants to hear a topline sung before anyone records it, wants a vocal demo for a song draft, or asks why a line does not sing well. Not for writing the melody or the words (use cubase-topline or cubase-lyrics-to-melody) or backing vocals (use cubase-vocal-arrangement).
 compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, Synthesizer V Studio (Dreamtonics) with at least one voice installed, and the cubase-tool-guide and cubase-listening skills. Works with cubase-topline, cubase-lyrics-to-melody and cubase-song-audition.
 ---
 
