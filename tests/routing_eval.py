@@ -58,12 +58,18 @@ def load_cases(path=CASES):
     return json.load(open(path, encoding="utf-8"))["cases"]
 
 
+# the two ways to read the project first are equivalent (cubase-tool-guide: the summary in a large project, the overview
+# in a small one): a case that accepts one accepts the other
+SAME_FIRST_READ = {"project_summary", "project_overview"}
+
+
 def score(case, ans):
     """one frozen answer: the skill, the first tool, and whether a wrong skill was the case's known neighbour"""
     got = (ans.get("skill") or "").strip()
     tool = (ans.get("first_tool") or "").strip()
+    ok_tools = set(case["first_tools"]) | (SAME_FIRST_READ if SAME_FIRST_READ & set(case["first_tools"]) else set())
     rep = {"case": case["id"], "expected": case["skill"], "skill": got, "first_tool": tool,
-           "skill_ok": got == case["skill"], "tool_ok": tool in case["first_tools"]}
+           "skill_ok": got == case["skill"], "tool_ok": tool in ok_tools}
     if not rep["skill_ok"] and got and got == case.get("confusable"):
         rep["confused_with_neighbour"] = True
     return rep
@@ -140,6 +146,12 @@ def run_case(case, agent_cmd, timeout_s, work_root, without_guide=False):
     except subprocess.TimeoutExpired:
         status = "timeout"
     rep = {"case": case["id"], "seconds": round(time.time() - t0, 1), "exit": status}
+    try:  # a client that prints JSON with its cost (claude -p --output-format json) is counted at that cost
+        cost = json.loads(r.stdout).get("total_cost_usd") if status != "timeout" else None
+        if isinstance(cost, (int, float)):
+            rep["usd"] = round(cost, 4)
+    except (ValueError, AttributeError):
+        pass
     path = os.path.join(work, "answer.json")
     if not os.path.exists(path):
         rep["result"] = "no answer written"
@@ -164,16 +176,16 @@ def live(budget, only=None, out=None, without_guide=False, cases_path=CASES, env
         return 2, None
     plan = [c for c in load_cases(cases_path) if not only or c["id"] in only]
     per_run = float(env.get("CUBASE_MCP_EVAL_USD_PER_RUN", "0.05"))
-    max_runs = int(budget // per_run) if per_run > 0 else len(plan)
     root = tempfile.mkdtemp(prefix="routing-eval-live-")
-    results, skipped = [], []
+    results, skipped, spent = [], [], 0.0
     for c in plan:
-        if len(results) >= max_runs:
+        if spent + per_run > budget + 1e-9:  # the cost a run reports, else the assumed cost per run
             skipped.append(c["id"])
             continue
         results.append(run_case(c, agent_cmd, float(env.get("CUBASE_MCP_EVAL_TIMEOUT_S", "300")), root, without_guide))
+        spent += results[-1].get("usd", per_run)
     rep = {"client": os.path.basename(agent_cmd[0]), "without_guide": without_guide, "budget_usd": budget,
-           "usd_per_run_assumed": per_run, "skipped_for_budget": skipped, "summary": summarize(results), "results": results}
+           "usd_per_run_assumed": per_run, "usd_spent": round(spent, 4), "skipped_for_budget": skipped, "summary": summarize(results), "results": results}
     text = json.dumps(rep, indent=1)
     if out:
         open(out, "w").write(text)
@@ -234,6 +246,14 @@ def check():
         rc, rep = live(1, cases_path=cases_path, env=env, without_guide=True, quiet=True)
         report(rc == 0 and all("cubase-tool-guide" not in r["why"] and "cubase-listening" in r["why"] for r in rep["results"]),
                "runner: --without-guide leaves only the guide out")
+        with open(stand_in, "a") as f:
+            f.write("print(json.dumps({'total_cost_usd': 0.04}))\n")
+        rc, rep = live(0.08, cases_path=cases_path, env=dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="0.05"), quiet=True)
+        report(len(rep["results"]) == 1 and rep["results"][0]["usd"] == 0.04 and rep["usd_spent"] == 0.04,
+               "runner: a cost the client reports is counted instead of the assumed one", rep["usd_spent"])
+        c = {"id": "z", "skill": "cubase-topline", "first_tools": ["project_summary"]}
+        report(score(c, {"skill": "cubase-topline", "first_tool": "project_overview"})["tool_ok"],
+               "scorer: project_overview and project_summary count as the same first read")
         rc, rep = live(0.05, cases_path=cases_path, env=dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="0.05"), quiet=True)
         report(len(rep["results"]) == 1 and rep["skipped_for_budget"] == [sel[1]["id"]], "runner: the budget limits the runs", rep["skipped_for_budget"])
     finally:

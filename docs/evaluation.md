@@ -221,7 +221,27 @@ Cubase is not needed; the model usage is (opt-in, within the budget).
 
 Baseline without a model: the description that shares the most rare words with the request picks the right skill
 in 0.435 of the cases (`routing_eval.py baseline`). Its misses are mostly plain tool tasks sent to a workflow skill.
-An agent should do clearly better; no live run is recorded yet.
+An agent should do clearly better.
+
+### Live run, 2026-12-22 (Claude Code 2.1.347, default model, one case per skill)
+
+Isolated: `--setting-sources project,local` (no user skills, the installed 1.0.1 skills in `~/.claude/skills` stay
+out), `--strict-mcp-config` (no MCP server), the skills in the run's `.claude/skills`. Budget 2 USD per condition;
+a run cost 0.13 to 0.19 USD, so 12 of the 27 chosen cases ran per condition (the same 12 in both).
+
+| Condition | Runs | Skill right | First tool right | Cost |
+| --- | --- | --- | --- | --- |
+| all skills | 12 | 12 (1.0) | 4 (0.33) | 1.97 USD |
+| without `cubase-tool-guide` | 12 | 12 (1.0) | 3 (0.25) | 1.91 USD |
+
+- **The skill choice holds**, including the neighbours these cases test (mix vs arrangement, rebuild vs adapt a
+  reference, realism vs orchestration). The descriptions alone are enough for these 12; the guide adds nothing there.
+- **The first-tool score says little.** Without an MCP server the agent does not see `tools/list` and invents names
+  (`get_project_info`, `list_tracks`, `list_markers`, `listen`), with or without the guide. Several runs start with
+  `cubase_status`, a harmless check the cases do not accept. The next run connects a server without Cubase
+  (`--mcp-config` with the test host), so the real tool list is visible and the first tool can be judged.
+- Without the guide, the plain tool task (`tighten-drums-audio`) was still answered with `cubase-tool-guide`: the
+  other skills name it in their compatibility. A case for a skill that is absent should be scored apart.
 
 ## Audio delivery (issue #72)
 
