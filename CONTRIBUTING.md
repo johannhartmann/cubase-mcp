@@ -80,6 +80,15 @@ It runs, against a test host on port 7799 (third argument to change it), and wri
 | `tests/access_test.py` | access modes from `access.json` (own test host with a temporary HOME, port + 1): every mode, consent in assist, per-client prefixes, pause, a broken file or values of the wrong type, HTTP and stdio |
 | `tests/events_test.py` | events (own test host with a temporary HOME, port + 2): `since_your_last_call`, `get_events`, `wait_for_event`, the Events extension (`events/list`, `events/poll`, `events/stream` with replay, heartbeat, pause), cursors, filters, the stdio bridge |
 | `tests/robustness_test.py` | hostile input (own test host, port + 3): JSON-RPC fields of the wrong type, invalid UTF-8 in headers, broken chunked bodies, deep nesting, clients that vanish mid-answer, too many connections, audio files that lie about their size; the host must keep answering |
+| `tests/connect_clients_test.sh` | the installer's `connect-clients` script (connect, disconnect, status) against stand-in clients in a throwaway home folder |
+| `scripts/check_compat_table.py`, tool docs | the compatibility table, and that [docs/tools.md](docs/tools.md) equals what `tools/list` generates |
+| `tests/media_test.py` | previews of renders, render variation baselines and blind auditions (own test host with a temporary HOME, port + 5) |
+| `tests/edition_test.py` | what Artist and Elements lack is refused with the edition named, and only that (port + 7) |
+| `tests/skills_test.py` | the skills over MCP and in the plugin package; `cubase-tool-guide` against `tools/list`; every skill description has a routing rule (port + 8) |
+| `tests/listen_helper_test.py`, `tests/listening_eval_test.py` | the listening helper and the listening evaluation's fixtures, scorer and runner |
+| `tests/routing_eval.py check` | the routing cases, scorer and runner ([evaluation.md](docs/evaluation.md#routing-the-right-skill-and-the-first-tool)) |
+| `tests/song_tool_test.py`, `tests/song_pilot_test.py` | the song folder script of `cubase-song-session` and the songwriting pilot runner |
+| `tests/audio_delivery_test.py` | the audio delivery probe |
 
 CI runs the same script on every push and pull request, then packages the release files and checks them
 (`scripts/package_release.sh`, `scripts/verify_release.sh`) and tests the installer in a throwaway home folder.
@@ -87,7 +96,8 @@ CI runs the same script on every push and pull request, then packages the releas
 The menu bar companion: `scripts/build_companion.sh` builds it and `build/companion/companion-core-test` tests its
 core (states, `access.json`, client configurations, loudness matching, comparison records, rollback, the demo song);
 CI runs both, and `tests/installer_test.sh dist` after packaging. `"build/companion/Cubase MCP.app/Contents/MacOS/Cubase MCP" --snapshot DIR`
-renders every page in simulated states to look at.
+renders the menu, the listen and take-back views, every Settings tab, the setup and the blind comparison window in
+simulated states, in English and German, to look at; `scripts/companion_snapshot_check.sh` checks them.
 
 ## Tests that need Cubase
 
@@ -181,6 +191,19 @@ Close the project with **Don't Save**.
   ```bash
   python3 scripts/gen_tool_docs.py http://127.0.0.1:7799/mcp > docs/tools.md
   ```
+
+## Changing skills
+
+The skills are in `.agents/skills/` ([docs/skills.md](docs/skills.md)); they are compiled into the extension, so
+rebuild before `tests/skills_test.py`.
+
+- Follow the [Agent Skills](https://agentskills.io/specification) format, written for any client; no person's name.
+- The description says what the skill is for ("Use when …") and ends with what it is not for and the skill to use
+  instead ("Not for … (use cubase-…)"), within 1024 characters.
+- Name `cubase-tool-guide` (and `cubase-listening`, when the skill judges sound) in `compatibility`, and add the
+  skill to the hand-over table of `cubase-tool-guide`. A tool that is added to the server goes into its tables too.
+- Add a case to `tests/listening_eval_cases.json` (a skill that judges sound) and to `tests/routing_cases.json`,
+  and a row to [docs/skills.md](docs/skills.md).
 
 ## Reverse engineering
 

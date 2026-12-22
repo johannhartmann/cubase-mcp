@@ -238,7 +238,8 @@ a run cost 0.13 to 0.19 USD, so 12 of the 27 chosen cases ran per condition (the
   reference, realism vs orchestration). The descriptions alone are enough for these 12; the guide adds nothing there.
 - **The first-tool score says little.** Without an MCP server the agent does not see `tools/list` and invents names
   (`get_project_info`, `list_tracks`, `list_markers`, `listen`), with or without the guide. Several runs start with
-  `cubase_status`, a harmless check the cases do not accept. The next run connects a server without Cubase
+  `cubase_status`, which 15 skills read first for the edition and its limits; the cases do not accept it, and the
+  tool guide now names it as a first call before such plans. The next run connects a server without Cubase
   (`--mcp-config` with the test host), so the real tool list is visible and the first tool can be judged.
 - Without the guide, the plain tool task (`tighten-drums-audio`) was still answered with `cubase-tool-guide`: the
   other skills name it in their compatibility. A case for a skill that is absent should be scored apart.

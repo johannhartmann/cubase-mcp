@@ -37,7 +37,7 @@ connect your client:
 - **stdio:** the bridge as a command, `/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`.pkg`) or
   `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`install.sh`; after the `.pkg` a link to the
   former).
-- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The menu bar companion (Connect) does that too.
+- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The menu bar app does that too (Settings > Assistants).
 
 Configuration snippets and troubleshooting: see the README.
 

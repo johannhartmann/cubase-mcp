@@ -1,10 +1,11 @@
-# Agent skills for listening workflows
+# Agent skills
 
 `.agents/skills/` holds skills in the [Agent Skills](https://agentskills.io/specification) format: each is a folder
 with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening` and `cubase-song-session`, a
 `scripts/` helper. Nothing in
 them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and every client
-is assumed to receive audio the same way. A skill decides what to
+is assumed to receive audio the same way. `cubase-tool-guide` is the map: which tool for which task, the rules
+every change follows, and which skill takes over. The other skills are workflows: they decide what to
 listen for, how to read what it hears, and which alternative to try. cubase-mcp itself only provides project
 state, renders, previews, auditions, edits and recovery. No model, credentials or music-analysis dependencies
 run inside Cubase.
@@ -91,7 +92,8 @@ All skills share these rules:
 
 ## Evaluation
 
-Each skill has a case in `tests/listening_eval_cases.json`. The cases run on the synthetic fixtures of
+Each skill that judges sound has a case in `tests/listening_eval_cases.json` (all but `cubase-tool-guide`), and
+every skill has routing cases in `tests/routing_cases.json` ([evaluation.md](evaluation.md#routing-the-right-skill-and-the-first-tool)). The cases run on the synthetic fixtures of
 `tests/listening_eval.py`. See [evaluation.md](evaluation.md#listening-evaluation-issue-80).
 
 CI checks that every tool, argument and field a skill names exists in the generated tool reference, so a renamed

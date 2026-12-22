@@ -93,8 +93,9 @@ connected (**Connect assistants**). **⋯ > Show the setup** opens it again.
 Ask your assistant to compare takes blind, for example "make three variations of the bass in the chorus and let me
 pick one blind". It renders them and prepares an audition with `audition_takes`; the extension binds each take to
 its exact render (file and revision), matches the levels and shuffles the takes once, and keeps the audition in
-`~/Library/Application Support/cubase-mcp/auditions.json`. The **Auditions** page shows the newest audition that
-waits for your pick in its own window, **Blind comparison** (the menu bar shows it; older ones under **⋯**).
+`~/Library/Application Support/cubase-mcp/auditions.json`. The window **Blind comparison** shows the newest audition
+that waits for your pick. The menu bar offers it when it was prepared in the last 12 hours and all its takes still
+exist; older open ones and finished ones are under **⋯ > Earlier blind comparisons…**.
 
 1. **Play**. All takes play at the same time from the same position, looped, like before and after; **A**, **B**,
    **C** … (or 1, 2, 3 …, ← and →) switch what you hear without a gap and without losing the position. **Same
@@ -102,14 +103,14 @@ waits for your pick in its own window, **Blind comparison** (the menu bar shows 
    up, so nothing clips that did not; the files stay as they are.
 2. **Loop** a passage: **Loop from here** (I) and **Loop to here** (O) at the playhead, **Whole passage** (L). Click the bar to
    move the playhead. The loop is never longer than the shortest take.
-3. While the audition is blind the page shows only letters: no names, metrics or waveforms. A missing or silent
+3. While the audition is blind the window shows only letters: no names, metrics or waveforms. A missing or silent
    take, takes of different lengths and a take re-rendered since the audition was prepared (not played: it is not
    the audio that was measured) are explained.
 4. **Take A…** picks the take you hear, optionally with a ranking (best first, e.g. `B C A`) and notes. The pick is written to
    `~/Library/Application Support/cubase-mcp/audition-choices/<id>.json`, and the companion asks Cubase MCP to check
    it at once (`audition_takes status`). Only once the extension has accepted the pick against the exact revision you
-   heard does the page show which take was which, with loudness and your ranking; a take re-rendered in between
-   refuses the pick, the page says so and nothing was revealed. One pick per audition.
+   heard does the window show which take was which, with loudness and your ranking; a take re-rendered in between
+   refuses the pick, the window says so and nothing was revealed. One pick per audition.
 5. Tell your assistant. Its next `audition_takes` call answers what you chose and how to keep it:
    `create_variations` `apply` for a variation; the original needs nothing. (If Cubase was not running when you
    picked, that call is the one that checks the pick.)

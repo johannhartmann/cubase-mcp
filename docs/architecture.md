@@ -173,7 +173,7 @@ in Cubase. `tests/skills_test.py` checks the skills over MCP and the plugin pack
 temporary home folder), `tests/robustness_test.py` malformed and hostile input, `tests/audio_test.py` and `cubase-mcp-music-test` the analysis, `cubase-mcp-abi-test` the
 resolver ([CONTRIBUTING.md](../CONTRIBUTING.md) lists all suites).
 `tests/listen_helper_test.py` and `tests/listening_eval_test.py` check the skills' listening helper and the
-listening evaluation ([evaluation.md](evaluation.md)).
+listening evaluation, `tests/routing_eval.py check` the routing cases ([evaluation.md](evaluation.md)).
 `scripts/gen_tool_docs.py` generates [tools.md](tools.md) from `tools/list`.
 The editing tools themselves need a running Cubase: `tests/live_test.py` checks them there by what they do to the
 sound. CI (GitHub Actions) runs everything that needs no Cubase on every push; see [release.md](release.md).

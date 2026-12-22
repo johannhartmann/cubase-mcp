@@ -70,7 +70,7 @@ On Windows, use the [installed stdio bridge](#other-clients) for the server.
 The release's `.mcpb` bundles the macOS binary. On macOS, follow these steps.
 
 1. **Server:** open `cubase-mcp.mcpb` from the [release](https://github.com/johannhartmann/cubase-mcp/releases) and
-   confirm the installation. The menu bar companion has a button for it: Connect > **Install in Claude Desktop…**
+   confirm the installation. The menu bar app has a button for it: Settings > Assistants > **Install as a Claude Desktop extension…**
 2. **Skills:** in the plugin settings, add the marketplace `johannhartmann/cubase-mcp-plugin` and install
    `cubase-mcp`. The chat takes the skills from it and ignores its server entry, which is why step 1 is needed.
 

@@ -14,6 +14,14 @@ release.
   change. The eight pages are gone: a setup window appears only until every step is done, a blind comparison
   opens in its own window, and everything else is in Settings (Assistants, Permissions, References, Updates,
   Troubleshooting). Permissions are three choices: only listen, change with a way back (recommended), everything.
+- `get_events` says first that it is a log of what happened in Cubase, not the project's parts or audio events:
+  in the routing evaluation it was taken for the list of audio events.
+
+### Fixed
+- The menu bar offers a blind comparison only when it was prepared in the last 12 hours and its takes still exist;
+  older open ones stay under **⋯ > Earlier blind comparisons…**.
+- The live test and the songwriting pilot take the blind comparisons they prepare out of the musician's list again
+  (`song_pilot.py report` the picked ones, `cleanup` all of a run's).
 
 ### Added
 - `cubase-tool-guide`, a skill to start from: which tool fits which task (with the pairs that are easy to mix up),

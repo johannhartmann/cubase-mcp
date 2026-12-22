@@ -126,7 +126,7 @@ or the [client guide](docs/clients.md).
 | Other local MCP clients | add `http://127.0.0.1:7720/mcp` (Streamable HTTP) or configure the stdio bridge for [Windows](docs/windows.md#connect-a-windows-client) or [macOS](docs/clients.md#other-clients) |
 | Browser or phone | the server accepts local clients on the computer running Cubase and rejects web origins |
 
-The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the connection and the 25
+The [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings the connection and the 27
 [Agent Skills](#agent-skills). Cubase must be running with the extension active. In the optional companion
 on macOS and Windows, use **Settings > Assistants** to connect clients installed later and
 **Settings > Troubleshooting** to test the connection.
@@ -454,7 +454,7 @@ Releases are built by GitHub Actions from a version tag; see [docs/release.md](d
 Build, tests with and without Cubase, scratch projects, the agent evaluation and how to change tools:
 [CONTRIBUTING.md](CONTRIBUTING.md). How the pieces fit together: [docs/architecture.md](docs/architecture.md).
 Cubase internals and the reverse-engineering tools: [docs/internals.md](docs/internals.md), [docs/re/](docs/re/).
-The agent and listening evaluations: [docs/evaluation.md](docs/evaluation.md).
+The agent, listening and routing evaluations: [docs/evaluation.md](docs/evaluation.md).
 The skills are in [.agents/skills/](.agents/skills/), where agents that work on this repository load them;
 `scripts/build_plugin.py` makes the plugin from them.
 

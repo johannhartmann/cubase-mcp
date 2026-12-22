@@ -16,9 +16,11 @@ The tool descriptions have the parameters; read the one you call.
    section the musician is in); `project_overview` when the project is small or you need every track's parts and ids.
 2. When the musician says "this", "here", "these notes": `get_selection`, and pass the ids it returns.
 3. Positions you will need: `get_markers` (sections, cycle markers), `locators`, `get_arranger`.
-4. Every result carries `since_your_last_call`: what the musician or another client did in between. Re-read what it
+4. Before a plan that adds tracks, insert effects or sends, or uses Expression Maps: `cubase_status` for the
+   Cubase edition and `cubase.limits` (what the edition lacks, how many tracks, slots and sends it allows).
+5. Every result carries `since_your_last_call`: what the musician or another client did in between. Re-read what it
    names before you change it again.
-5. If a call reports that Cubase or the project is not reachable: `cubase_status`, then tell the musician what it
+6. If a call reports that Cubase or the project is not reachable: `cubase_status`, then tell the musician what it
    says (Cubase not running, no project open, the extension not switched on). Do not retry in a loop.
 
 ## 2. Rules for every change
