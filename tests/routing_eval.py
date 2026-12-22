@@ -76,7 +76,8 @@ def score(case, ans):
 
 
 def summarize(results):
-    scored = [r for r in results if "skill_ok" in r]
+    answered = [r for r in results if "skill_ok" in r]
+    scored = [r for r in answered if not r.get("expected_skill_absent")]
     by_skill = {}
     for r in scored:
         s = by_skill.setdefault(r["expected"], {"cases": 0, "skill_ok": 0, "tool_ok": 0})
@@ -89,8 +90,14 @@ def summarize(results):
             k = f'{r["expected"]} -> {r["skill"] or "(none)"}'
             confusions[k] = confusions.get(k, 0) + 1
     n = len(scored)
+    first = {}
+    for r in answered:
+        first[r["first_tool"] or "(none)"] = first.get(r["first_tool"] or "(none)", 0) + 1
+    m = len(answered)
     return {"runs": len(results), "scored": n, "skill_accuracy": round(sum(r["skill_ok"] for r in scored) / n, 3) if n else None,
-            "first_tool_accuracy": round(sum(r["tool_ok"] for r in scored) / n, 3) if n else None,
+            "first_tool_accuracy": round(sum(r["tool_ok"] for r in answered) / m, 3) if m else None,
+            "expected_skill_absent": [r["case"] for r in answered if r.get("expected_skill_absent")],
+            "first_tools": dict(sorted(first.items(), key=lambda x: -x[1])),
             "unanswered": [r["case"] for r in results if "skill_ok" not in r], "by_skill": by_skill,
             "confusions": dict(sorted(confusions.items(), key=lambda x: -x[1]))}
 
@@ -162,6 +169,8 @@ def run_case(case, agent_cmd, timeout_s, work_root, without_guide=False):
         rep["result"] = f"answer is not JSON: {e}"
         return rep
     rep.update(score(case, ans))
+    if without_guide and case["skill"] == "cubase-tool-guide":
+        rep["expected_skill_absent"] = True  # the guide was not there to load: scored apart from the skill accuracy
     rep["why"] = ans.get("why")
     return rep
 
@@ -246,6 +255,10 @@ def check():
         rc, rep = live(1, cases_path=cases_path, env=env, without_guide=True, quiet=True)
         report(rc == 0 and all("cubase-tool-guide" not in r["why"] and "cubase-listening" in r["why"] for r in rep["results"]),
                "runner: --without-guide leaves only the guide out")
+        c = {"id": "g", "skill": "cubase-tool-guide", "first_tools": ["project_summary"]}
+        s = summarize([dict(score(c, {"skill": "cubase-tool-guide", "first_tool": "project_summary"}), expected_skill_absent=True)])
+        report(s["scored"] == 0 and s["expected_skill_absent"] == ["g"] and s["first_tool_accuracy"] == 1.0,
+               "scorer: a case for a skill left out of the run is scored apart", s)
         with open(stand_in, "a") as f:
             f.write("print(json.dumps({'total_cost_usd': 0.04}))\n")
         rc, rep = live(0.08, cases_path=cases_path, env=dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="0.05"), quiet=True)

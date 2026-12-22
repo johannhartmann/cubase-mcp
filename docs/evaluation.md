@@ -243,6 +243,26 @@ a run cost 0.13 to 0.19 USD, so 12 of the 27 chosen cases ran per condition (the
 - Without the guide, the plain tool task (`tighten-drums-audio`) was still answered with `cubase-tool-guide`: the
   other skills name it in their compatibility. A case for a skill that is absent should be scored apart.
 
+### Live run with the tool list, 2026-12-22 (same 12 cases)
+
+As above, plus `--mcp-config` with the test host (`cubase-mcp-testhost`, no Cubase): the agent sees the real
+`tools/list` (98 tools) and is told not to call any. A case whose skill was left out of the run (the guide, in the
+run without it) is scored apart.
+
+| Condition | Skill right | First tool right | Cost |
+| --- | --- | --- | --- |
+| all skills | 12 of 12 | 11 of 12 | 1.88 USD |
+| without `cubase-tool-guide` | 11 of 11 (+1 apart) | 12 of 12 | 1.86 USD |
+
+- With the tool list the first tool is sensible in every run: `project_summary` 18 times, otherwise
+  `get_chords_and_keys`, `analyze_timing`, `import_audio`, `get_selection`. The one miss with the guide was
+  `get_selection` for "this piano sketch", which the server instructions ask for when the musician says "this"; the
+  case accepts it now.
+- **The guide shows no measurable effect on these 12 cases.** They are workflow requests whose first step is reading
+  the project; both conditions are at the ceiling. Where the guide should matter is the plain tool tasks (a measured
+  level change, copying a channel setup, taking a change back, a copy of the project, delivery files), and only one
+  of them was among these 12. The next run takes the 15 `cubase-tool-guide` cases.
+
 ## Audio delivery (issue #72)
 
 A successful `preview_audio` and `media.sent` only say what the server emitted. Whether the model hears it depends
