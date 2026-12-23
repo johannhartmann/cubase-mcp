@@ -3915,6 +3915,13 @@ def main():
         report(on_notes() == four, "undo: notes and lyrics are one step", on_notes())
         bad = tool_error("write_notes", {"track": L, "start": 9, "notes": [{"pitch": 60, "lyric": "two words"}]})[1]
         report("one syllable per note" in bad and on_notes() == four, "write_notes: two words on a note are refused", bad[:160])
+        # Repeated creation and removal catches released temporary identity adapters
+        # on Windows. Include UTF-8 and a string beyond the short-string buffer.
+        for words in (["あ", "い", "う", "え"], ["everlastinglylong", "ing", None, "sun"]):
+            change = write(words, lyric_language="ja" if words[0] == "あ" else "en")
+            report([w for _, w in on_notes()] == words, "lyrics: fresh attributes survive the call", on_notes())
+            tool("undo", {"steps": change["recovery"]["undo_steps"]})
+            report(on_notes() == four, "lyrics: replacement undo restores every syllable", on_notes())
         if not tool("list_plugins", {"kind": "instrument", "filter": "Omnivocal", "track": L})["instruments"]:
             warn("lyrics", "Omnivocal is not installed: not listened to")
             return

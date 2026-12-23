@@ -110,6 +110,9 @@ static const std::map<std::string, uint32_t> functions {
 	{"MProject::undoManager", 0x275e3e0},
 	{"PChordTrackAtrributesController::setFollow", 0x19a2f80},
 	{"CmAttributes::find", 0x166e020},
+	{"MScoreEvent::MScoreEvent", 0x1f17060},
+	{"MScoreEvent::addAttribute", 0x1ef8570},
+	{"ScLyricAttrib::ScLyricAttrib", 0x1ef69a0},
 	{"ExpressionMapPool::get", 0x1b29d70},
 	{"ExpressionMapPool::createFromTrack", 0x1b29940},
 	{"ExpressionMapPool::remove", 0x1b2a260},
@@ -159,6 +162,11 @@ static const std::map<std::string, size_t> fields {
 	{"MTrackEvent::chordTrackParam", 0x10}, // relative to IChordTrackFollower
 	{"GActionNode::previous", 0x10}, {"GUndoManager::current", 0x90}, // manager interface at +0x10
 	{"CmObject::attributes", 0x28}, {"CmArray::count", 0x1c}, {"CmArray::items", 0x20},
+	// LyricEntryController creates a score event of type 0x3e. The UTF-8
+	// string is followed by a UTF-16 copy and the word position (docs/re/lyrics.md).
+	{"MScoreEvent::size", 0xb0}, {"ScLyricAttrib::size", 0xb8},
+	{"ScLyricAttrib::text", 0x28}, {"ScLyricAttrib::tail", 0x48},
+	{"ScLyricAttrib::tailPosition", 0x20}, {"ScLyricAttrib::language", 0x98},
 	{"MTrackEvent::track", 0x50}, {"MTrack::root", 0x18},
 	{"MMidiTrack::expressionDevice", 0x4a8}, {"PExpressionMapDevice::map", 0x130},
 	{"ExpressionMapPool::count", 0x2c}, {"ExpressionMapPool::maps", 0x30},

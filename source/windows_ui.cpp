@@ -11,6 +11,7 @@
 #include <memory>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 
 namespace CubaseMcp::Windows {
@@ -168,14 +169,20 @@ int faultFilter (DWORD code)
 }
 
 /** fn under a structured exception handler, as runGuarded's signal handler on macOS: no objects of its own to unwind */
-bool runFaultGuarded (const std::function<void ()>* fn, DWORD* code)
+int captureFault (EXCEPTION_POINTERS* info, DWORD* code, uintptr_t* address)
+{
+	*code = info->ExceptionRecord->ExceptionCode;
+	*address = reinterpret_cast<uintptr_t> (info->ExceptionRecord->ExceptionAddress);
+	return faultFilter (*code);
+}
+bool runFaultGuarded (const std::function<void ()>* fn, DWORD* code, uintptr_t* address)
 {
 	__try
 	{
 		(*fn) ();
 		return true;
 	}
-	__except (faultFilter (GetExceptionCode ()))
+	__except (captureFault (GetExceptionInformation (), code, address))
 	{
 		*code = GetExceptionCode ();
 		return false;
@@ -193,8 +200,9 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 	try
 	{
 		DWORD fault = 0;
-		auto guarded = [&fn, &fault] {
-			if (!runFaultGuarded (&fn, &fault) && !fault) fault = 1;
+		uintptr_t address = 0;
+		auto guarded = [&fn, &fault, &address] {
+			if (!runFaultGuarded (&fn, &fault, &address) && !fault) fault = 1;
 		};
 		if (Windows::sync (guarded, int (kMainStalledMs)))
 		{
@@ -202,6 +210,17 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 			char code[16];
 			snprintf (code, sizeof code, "0x%08lX", (unsigned long)fault);
 			error = std::string ("Cubase raised exception ") + code + " inside the operation (recovered)";
+			HMODULE module = nullptr;
+			if (GetModuleHandleExA (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			                       reinterpret_cast<LPCSTR> (address), &module))
+			{
+				char path[MAX_PATH] = {}, location[64];
+				GetModuleFileNameA (module, path, MAX_PATH);
+				const char* name = strrchr (path, '\\');
+				snprintf (location, sizeof location, "+0x%llX",
+				          static_cast<unsigned long long> (address - reinterpret_cast<uintptr_t> (module)));
+				error += std::string (" in ") + (name ? name + 1 : path) + location;
+			}
 			return false;
 		}
 		error = "Cubase UI thread unavailable";

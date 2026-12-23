@@ -1,8 +1,21 @@
 # Lyrics on notes
 
 Cubase Pro 16.0.5.174, arm64, static analysis, checked live (`tests/live_test.py` step `lyrics`). Used by `write_notes` and `get_notes` (`lyric`). Addresses are static
-ones of that build; at run time everything is found by code (`docs/robustness.md`). Not looked up for Windows x64 yet:
-there `write_notes` refuses a `lyric` before it changes anything.
+ones of that build; at run time everything is found by code (`docs/robustness.md`).
+Windows x64 uses the version-gated profile in `source/windows_host.cpp` for Cubase Pro 16.0.10.208.
+
+## Windows object ownership
+
+The Windows score event constructor is at RVA `0x1f17060`, its attribute insertion method at
+`0x1ef8570`, and the lyric attribute constructor at `0x1ef69a0`. The latter accepts three
+32-bit trailing arguments. The score event occupies 0xb0 bytes and the lyric attribute 0xb8 bytes.
+The UTF-8 string is at +0x28, its UTF-16 copy at +0x48, the word position at +0x68, and the
+language string at +0x98.
+
+Calling `queryInterface(FUnknown)` on a directly constructed score event can allocate a temporary
+adapter on each call. Releasing it and keeping its address as the object's identity leaves a dangling
+pointer in the session's cleanup list. Track the constructor reference itself and erase that exact
+entry after successful insertion. This also applies to newly created articulation direction events.
 
 ## Where a lyric is
 A lyric is no property of a note. It is an event of its own in the MIDI part, at the note's position: an `MScoreEvent`

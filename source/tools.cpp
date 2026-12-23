@@ -9711,7 +9711,7 @@ t.push_back ({"list_presets",
 	              "note at a time: overlapping notes are refused. Shape the voice with set_plugin_params (slot instrument: Singing "
 	              "Style, Power, Air, Formant, vibrato). export_mix waits until the voice is ready (ready_in_s). Omnivocal is silent "
 	              "until the user has accepted its terms of use once in its window. Another instrument on the track is replaced only "
-	              "with discard: true. Not on Windows yet.",
+	              "with discard: true.",
 	              obj ({{"track", kTrack},
 	                    {"melody", obj ({{"track", kTrack}, {"from", kPos}, {"to", kPos}}, {"track"})},
 	                    {"notes", {{"type", "array"},

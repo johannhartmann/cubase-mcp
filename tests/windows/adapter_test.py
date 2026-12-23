@@ -10,11 +10,7 @@ from pathlib import Path
 
 # Features that Windows refuses for now, by their name in the diagnostics table of tools.cpp, with exactly the internals
 # that have no Windows address yet. Everything else must be mapped. An entry goes once its internals are mapped.
-KNOWN_GAPS = {
-    "lyrics": {"MScoreEvent::MScoreEvent", "MScoreEvent::size", "MScoreEvent::addAttribute", "ScLyricAttrib::ScLyricAttrib",
-               "ScLyricAttrib::size", "ScLyricAttrib::text", "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition",
-               "ScLyricAttrib::language"},
-}
+KNOWN_GAPS = {}
 
 SOURCE = Path(__file__).resolve().parents[2] / "source"
 

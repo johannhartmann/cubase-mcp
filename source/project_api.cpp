@@ -614,7 +614,6 @@ struct Session
 		fresh.insert (identity (o));
 		return o;
 	}
-	void handedOver (FUnknown* o) { fresh.erase (identity (o)); }
 	static FUnknown* identity (FUnknown* o)
 	{
 		FUnknown* id = nullptr;
@@ -813,9 +812,13 @@ struct Edit
 	~Edit () { if (e) e->release (); }
 	void insert (FUnknown* ctx, FUnknown* obj)
 	{
+		// A directly constructed score event can return a new temporary adapter on
+		// each queryInterface(FUnknown). Keep its constructor reference, not the
+		// address of an adapter that identity() has already released.
+		auto owned = s.fresh.count (obj) ? obj : Session::identity (obj);
 		if (vcall<int32> (e, Slot::Insert, ctx, obj) != 0)
 			throw std::runtime_error ("Cubase refused to insert the object"); // a made object stays with the session
-		s.handedOver (obj);
+		s.fresh.erase (owned);
 		++changes;
 	}
 	void remove (FUnknown* ctx, FUnknown* obj)
@@ -9695,7 +9698,12 @@ bool readLyric (FUnknown* po, Lyric& out)
 FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l)
 {
 	using MakeEvent = void (*) (void* self, int type);
+#ifdef _WIN32
+	// The MSVC constructor copies all three trailing arguments as 32-bit values.
+	using MakeAttribute = void* (*) (void* self, const std::string& text, int position, int, int, int);
+#else
 	using MakeAttribute = void* (*) (void* self, const std::string& text, int position, bool, int, bool);
+#endif
 	using AddAttribute = int64_t (*) (void* event, void* attribute, int index);
 	auto makeEvent = (MakeEvent)Abi::function ("MScoreEvent::MScoreEvent");
 	auto makeAttribute = (MakeAttribute)Abi::function ("ScLyricAttrib::ScLyricAttrib");
@@ -9706,7 +9714,7 @@ FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l)
 
 	void* ev = allocateHost (eventSize);
 	makeEvent (ev, kLyricEvent);
-	s.fresh.insert (Session::identity ((FUnknown*)ev));
+	s.fresh.insert ((FUnknown*)ev);
 	void* attr = allocateHost (attributeSize);
 	makeAttribute (attr, l.text, l.position, true, 0, false);
 	*(std::string*)((char*)attr + language) = l.language;
@@ -9758,7 +9766,7 @@ std::vector<Lyric> lyricsOf (const json& notes, const std::string& language)
 		}
 		catch (const std::exception& e)
 		{
-			throw std::runtime_error (std::string ("lyrics cannot be written in this Cubase (on Windows not yet); nothing was changed. "
+			throw std::runtime_error (std::string ("lyrics cannot be written in this Cubase build; nothing was changed. "
 			                                       "Write the notes without lyric. (") + e.what () + ")");
 		}
 	}
@@ -10143,7 +10151,7 @@ json setArticulations (const json& args, const TimeMap& tm)
 			auto ev = (FUnknown*)direction (deviceOf (mt), d.art->index);
 			if (!ev || !isScoreEvent (ev))
 				throw std::runtime_error ("internal: Cubase made no direction event for '" + d.art->name + "'");
-			s.fresh.insert (Session::identity (ev));
+			s.fresh.insert (ev);
 			FUnknown* po = qiNoRef (ev, kProjectObject2IID);
 			if (!po)
 				throw std::runtime_error ("internal: direction event without IProjectObject2");

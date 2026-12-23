@@ -10,14 +10,18 @@ release.
 - Lyrics on notes: `write_notes` takes a `lyric` per note (`"ne-"`, `"ver"`; English or Japanese with
   `lyric_language`), as Cubase's Key Editor stores it, `get_notes` reads it back and `edit_notes` moves it along with
   its note. Omnivocal, the singer that comes with Cubase, sings them, so a sung line needs no other software. Its
-  terms of use have to be accepted once in its window; until then it is silent. macOS only for now: on Windows a
-  `lyric` is refused before anything changes.
+  terms of use have to be accepted once in its window; until then it is silent. Available on macOS and Windows
+  (Cubase Pro 16.0.10.208 with Omnivocal 1.0.6).
 
 ### Changed
 - `sing_melody` sings with Omnivocal, the singer that comes with Cubase, and with nothing else: Synthesizer V is gone, and with
   it `voice`, `dictionary`, `direction` and the languages other than English and Japanese. The line is written on
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
-  On Windows `sing_melody` is refused until lyrics can be written there.
+
+### Fixed
+- Newly constructed score events retain their constructor reference until Cubase takes ownership.
+  This fixes Windows access violations when writing or moving lyrics and undoing the edit.
+- Windows host errors identify the module and instruction offset when available.
 
 ## [1.0.2] - 2026-12-22
 

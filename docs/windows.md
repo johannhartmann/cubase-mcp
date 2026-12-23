@@ -250,9 +250,9 @@ catalog with the Windows dispatch tables. Three macOS lookup anchors locate
 track version and preset helpers. Windows maps their targets directly. This
 check catches an absent mapping even when a test never selects the relevant
 track type. It cannot verify native calling conventions or object layouts.
-Features without Windows addresses are named in the test's `KNOWN_GAPS`. At present
-that is lyrics on notes: `sing_melody` is refused, `write_notes` refuses a `lyric` before anything changes, and
-`get_notes` returns the notes without lyrics.
+Features without Windows addresses are named in the test's `KNOWN_GAPS`.
+The current development build maps every feature, including lyrics on notes.
+Native layouts are verified for Cubase Pro 16.0.10.208.
 
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
 regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
@@ -260,7 +260,16 @@ projects and leave the test project active. Use full access for the duration of 
 The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
 discard prompts only for the test plug-ins. Factory instrument tests require the
 corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
-The `sing_melody` and `lyrics` groups warn and return: lyrics have no Windows addresses yet.
+The `sing_melody` and `lyrics` groups require Yamaha Omnivocal. Install it through
+Steinberg Download Assistant, restart Cubase so it scans the plug-in, and open
+Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
+Cubase Pro 16.0.10.208. It supports English and Japanese. The MCP loads it on an
+instrument track, writes the syllables on its notes, and waits for synthesis
+before rendering. An existing instrument is replaced only with `discard: true`.
+
+Run the focused checks in a new empty project with
+`python -u tests/live_test.py --only=sing_melody,lyrics,articulations`.
+These changes are in the development build following release 1.0.2.
 The default run excludes `record_take` and `save_project`. Run those separately as described below.
 
 ```powershell
