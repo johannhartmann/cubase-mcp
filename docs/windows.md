@@ -205,7 +205,7 @@ Object layouts and vtable slots are shared with the x64 build. The Arm addresses
 any other Arm build, features that need Cubase internals report `partial` with the missing names.
 
 The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
-the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needs FFmpeg. The other was the test
+the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needed FFmpeg. The other was the test
 itself, which compared a late selection event along with two project summaries. An earlier run found one wrong
 address, `CmAttributes::find`, which had broken Expression Maps and articulations. Limits of this run:
 
@@ -213,8 +213,10 @@ address, `CmAttributes::find`, which had broken Expression Maps and articulation
   removed, then went on. The cause is unknown. It did not happen again in ten runs of `routing,side-chain,sends` and
   100 rounds of loading and removing two inserts.
 - There is no Omnivocal for Windows on Arm. `sing_melody` is therefore not offered there and says so when a client
-  calls it anyway. Lyrics on notes do not need Omnivocal, but were not tested in this run.
-- AAC, MP3 and Opus were not tested, because FFmpeg was not installed.
+  calls it anyway. Lyrics on notes do not need it.
+
+A second run on the same day, with FFmpeg n9.1 for Arm64 installed, passed `lyrics`, `articulations`,
+`export_delivery`, `preview_audio` and `live_delivery.py` with AAC, MP3 and Opus.
 
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework

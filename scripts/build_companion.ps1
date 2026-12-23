@@ -12,7 +12,8 @@ $refs = 'mscorlib','System','System.Core','System.Net.Http','System.Web.Extensio
         'PresentationFramework','System.Xaml','System.Drawing','System.Windows.Forms','System.Xml','Microsoft.VisualBasic'
 $argsRef = $refs | ForEach-Object { "/reference:$ref\$_.dll" }
 $src = Get-ChildItem "$root\companion\Windows\*.cs" -File | ForEach-Object FullName
-$dir = [IO.Directory]::CreateDirectory($Output).FullName
+# .NET resolves a relative path against the directory of the process, not the one of PowerShell.
+$dir = [IO.Directory]::CreateDirectory($PSCmdlet.GetUnresolvedProviderPathFromPSPath($Output)).FullName
 $metadata = Join-Path (Split-Path $dir) ('CompanionVersion-' + [guid]::NewGuid().ToString('N') + '.cs')
 '[assembly:System.Reflection.AssemblyVersion("' + $Version + '.0")]' | Set-Content $metadata -Encoding ascii
 try {

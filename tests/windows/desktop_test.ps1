@@ -28,6 +28,20 @@ try {
     New-Item -ItemType Directory -Path "$dir\runtime",$env:CODEX_HOME -Force | Out-Null
     Copy-Item -LiteralPath "$Build\bin\Release\cubase-mcp-stdio.exe" -Destination $bridge
     Assert-Desktop (!(Find-DesktopClients).ContainsKey('desktop')) 'no registration from a stale profile'
+    $store = "$root\store"
+    $name = 'claude_desktop_config.json'
+    function Add-StoreProfile($Dir, [switch]$Empty) {
+        New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+        if (!$Empty) { [IO.File]::WriteAllText("$Dir\$name", '{}') }
+    }
+    Assert-Desktop ((Find-StoreClaudeConfig 'Claude_x' "$store\local" "$store\roaming") -eq '') 'no Store profile, no guess'
+    Add-StoreProfile "$store\roaming\Claude" -Empty
+    Assert-Desktop ((Find-StoreClaudeConfig 'Claude_x' "$store\local" "$store\roaming") -eq '') 'an empty roaming folder is no Store profile'
+    Add-StoreProfile "$store\roaming\Claude"
+    Assert-Desktop ((Find-StoreClaudeConfig 'Claude_x' "$store\local" "$store\roaming") -eq "$store\roaming\Claude\$name") 'Store app with the shared roaming profile'
+    $packaged = "$store\local\Packages\Claude_x\LocalCache\Roaming\Claude"
+    Add-StoreProfile $packaged -Empty
+    Assert-Desktop ((Find-StoreClaudeConfig 'Claude_x' "$store\local" "$store\roaming") -eq "$packaged\$name") 'the package profile comes before the roaming one'
     $clients = @{desktop=$path}
     $rejected = $false
     try { Update-DesktopClient desktop @{desktop=''} } catch { $rejected = $true }

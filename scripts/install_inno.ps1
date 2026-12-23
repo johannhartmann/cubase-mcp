@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([string]$Destination = 'build/inno7')
 $ErrorActionPreference = 'Stop'
-$dest = [IO.Path]::GetFullPath($Destination)
+$dest = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Destination)
 $file = Join-Path (Split-Path $dest -Parent) 'innosetup-7.1.1-x64.exe'
 New-Item -ItemType Directory -Force -Path (Split-Path $file -Parent) | Out-Null
 Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $file

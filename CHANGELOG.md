@@ -17,7 +17,7 @@ release.
   without emulation, and the stdio bridge as Arm64. `scripts/build_windows_arm.ps1` builds both, CI runs them on
   Windows on Arm. `package_windows.ps1 -Architecture arm64` packages them with the installer, not released yet. The
   method table for the Arm build of Cubase Pro 16.0.10.208 comes from static analysis. The live suite ran with it
-  in that Cubase; lyrics, `sing_melody` and the compressed audio formats are not tested there yet (docs/windows.md).
+  in that Cubase (docs/windows.md). There is no Omnivocal for Windows on Arm, so `sing_melody` is not offered there.
 - `cubase_status` and `diagnostics` tell an Arm64EC Cubase (`arm64ec`, `windows-arm64ec`) from the x64 one.
 
 ### Changed
@@ -29,6 +29,10 @@ release.
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
 
 ### Fixed
+- Windows: Claude Desktop from the Store package is also found when it uses the profile in `%APPDATA%\Claude`, as after
+  an upgrade from the classic installation. Setup and companion reported it as unavailable.
+- `package_windows.ps1` with a relative `-Build` no longer leaves the companion out of the package when the process
+  was started in another directory.
 - Newly constructed score events retain their constructor reference until Cubase takes ownership.
   This fixes Windows access violations when writing or moving lyrics and undoing the edit.
 - Windows host errors identify the module and instruction offset when available.

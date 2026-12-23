@@ -1,6 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Desktop integrations for the per-user Windows wizard (Windows PowerShell 5.1).
 # Never treat a standalone CLI or an abandoned preferences directory as an app.
+function Find-StoreClaudeConfig([string]$Family, [string]$Local, [string]$Roaming) {
+    $name = 'claude_desktop_config.json'
+    $profiles = @("$Local\Claude-Data\$Family", "$Local\Packages\$Family\LocalCache\Roaming\Claude")
+    foreach ($dir in $profiles) {
+        if (Test-Path -LiteralPath "$dir\$name" -PathType Leaf) { return "$dir\$name" }
+    }
+    foreach ($dir in $profiles) {
+        if (Test-Path -LiteralPath $dir -PathType Container) { return "$dir\$name" }
+    }
+    # A package without a profile of its own shares the roaming one with the classic installation.
+    if (Test-Path -LiteralPath "$Roaming\Claude\$name" -PathType Leaf) { return "$Roaming\Claude\$name" }
+    return ''
+}
+
 function Find-DesktopClients {
     $local = $env:LOCALAPPDATA
     $apps = @{}
@@ -17,15 +31,8 @@ function Find-DesktopClients {
                 elseif (!$apps.chatgpt) { $apps.chatgpt = '' }
             } elseif ($currentProfile) {
                 # Store data lives under the current Windows profile, not a redirected staging folder.
-                $family = $package.PackageFamilyName
-                $profiles = @("$local\Claude-Data\$family", "$local\Packages\$family\LocalCache\Roaming\Claude")
-                $profileDir = $profiles | Where-Object { Test-Path -LiteralPath "$_\claude_desktop_config.json" -PathType Leaf } |
-                    Select-Object -First 1
-                if (!$profileDir) {
-                    $profileDir = $profiles | Where-Object { Test-Path -LiteralPath $_ -PathType Container } |
-                        Select-Object -First 1
-                }
-                if ($profileDir) { $apps.desktop = "$profileDir\claude_desktop_config.json" }
+                $file = Find-StoreClaudeConfig $package.PackageFamilyName $local $env:APPDATA
+                if ($file) { $apps.desktop = $file }
                 elseif (!$apps.desktop) { $apps.desktop = '' }
             }
         }
