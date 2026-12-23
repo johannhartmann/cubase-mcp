@@ -1,0 +1,38 @@
+name: Temporary check of the signing client on Windows on Arm
+on:
+  push:
+    branches: [claude/project-thread-6odkd1]
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+          architecture: x64
+      - shell: pwsh
+        env:
+          AZURE_SIGNING_ENDPOINT: https://neu.codesigning.azure.net
+          AZURE_SIGNING_ACCOUNT: none
+          AZURE_SIGNING_CERT_PROFILE: none
+          AZURE_SIGNING_PUBLISHER: none
+        run: |
+          (Get-Command az).Source
+          "DOTNET_ROOT=$env:DOTNET_ROOT"
+          . ./scripts/azure_signing.ps1
+          $config = New-ArtifactSigningConfig
+          $tool = Get-ChildItem "$([Environment]::GetFolderPath('ProgramFilesX86'))\Windows Kits\10\bin\*\x64\signtool.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $tool
+          Copy-Item "$env:SystemRoot\System32\where.exe" file.exe
+          # no Azure login here: the client has to load and then fail at the credentials
+          $out = (& $tool sign /v /debug /fd SHA256 /dlib $config.Dlib /dmdf $config.Metadata file.exe 2>&1 | Out-String)
+          $out
+          if ($out -notmatch 'credential|az login|Azure CLI') { throw 'The signing client did not get to the credentials.' }
+          exit 0
