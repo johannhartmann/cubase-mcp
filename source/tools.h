@@ -12,7 +12,7 @@
 
 namespace CubaseMcp::Tools {
 
-/** Tool definitions for tools/list. Debug tools are only listed when debug mode is on. */
+/** Tool definitions for tools/list. Debug tools need debug mode; sing_melody needs an installed Omnivocal binary. */
 nlohmann::json list ();
 
 struct Result

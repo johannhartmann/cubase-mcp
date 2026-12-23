@@ -46,7 +46,7 @@ static constexpr int kHeaderMismatch = -32020, kUnsupportedVersion = -32022;
 // Events extension (SEP-3415)
 static constexpr const char* kEventsExt = "io.modelcontextprotocol/events";
 static constexpr int kNotFound = -32023, kForbidden = -32024;
-static constexpr long long kListTtlMs = 300000; // the tool list changes only with a new build or the debug flag
+static constexpr long long kListTtlMs = 300000; // recheck optional plug-in installations and the debug flag
 static constexpr size_t kMaxBody = 16u << 20;
 static constexpr size_t kMaxBodiesInFlight = 64u << 20; // all connections together: 64 of them cannot take gigabytes
 static std::atomic<size_t> gBodiesInFlight {0};

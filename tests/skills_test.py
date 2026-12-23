@@ -157,6 +157,8 @@ def offline_bridge():
 
 def tool_guide(tools):
     """cubase-tool-guide is the map: it names only tools that exist, every tool but the debug ones, and every skill"""
+    # The guide covers optional tools too; sing_melody is absent on machines without Omnivocal.
+    tools = set(tools) | {"sing_melody"}
     text = FILES[os.path.join("cubase-tool-guide", "SKILL.md")].decode()
     named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+|undo|transport|locators|diagnostics)`", text))
     fields = {"dry_run", "undo_steps", "before_undo", "after_undo", "since_your_last_call", "raw_request"}  # debug tools: only with CUBASE_MCP_DEBUG

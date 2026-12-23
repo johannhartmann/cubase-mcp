@@ -23,6 +23,7 @@
 #include "verified_builds.h"
 #include "window_choice.h"
 #include "edition.h"
+#include "plugin_inventory.h"
 
 #include <cmath>
 #include <cstdio>
@@ -2279,8 +2280,46 @@ static void recordingSetup ()
 	check ("recording: nothing changed, nothing to restore", restoring (before, before).empty ());
 }
 
+static void pluginInventory ()
+{
+	namespace fs = std::filesystem;
+	const fs::path root = temporaryPath ("-plugins");
+	fs::create_directories (root);
+	auto present = [&] { return PluginInventory::installed ({root / "missing", root}, "Omnivocal", true); };
+	check ("plug-in inventory: missing installation", !present ());
+	const auto bundle = root / "Vendor/Nested/Omnivocal.vst3";
+	fs::create_directories (bundle / "Contents/Resources");
+	std::ofstream (bundle / "Contents/Resources/icon.png") << "resource";
+	check ("plug-in inventory: resources alone are not an installed binary", !present ());
+#ifdef _WIN32
+	const auto module = bundle / "Contents/x86_64-win/Omnivocal.vst3";
+	const auto other = bundle / "Contents/arm64-win/Omnivocal.vst3";
+#else
+	const auto module = bundle / "Contents/MacOS/Omnivocal";
+	const auto other = bundle / "Contents/x86_64-win/Omnivocal.vst3";
+#endif
+	fs::create_directories (other.parent_path ());
+	std::ofstream (other) << "other platform";
+	check ("plug-in inventory: another platform does not qualify", !present ());
+	fs::create_directories (module.parent_path ());
+	std::ofstream (module).close ();
+	check ("plug-in inventory: empty binary does not qualify", !present ());
+	std::ofstream (module) << "fixture binary";
+	check ("plug-in inventory: nested installed bundle", present ());
+	check ("plug-in inventory: names ignore case", PluginInventory::installed ({root}, "OMNIVOCAL", true));
+	check ("plug-in inventory: no partial name match", !PluginInventory::installed ({root}, "Omni", true));
+	fs::remove (module);
+	check ("plug-in inventory: removal is seen on the next check", !present ());
+#ifdef _WIN32
+	std::ofstream (root / "Omnivocal.vst3") << "single DLL";
+	check ("plug-in inventory: Windows single-file VST3", present ());
+#endif
+	fs::remove_all (root);
+}
+
 int main ()
 {
+	pluginInventory ();
 	recordingSetup ();
 	savePlan ();
 	midiFile ();

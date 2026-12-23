@@ -14,6 +14,9 @@ release.
   (Cubase Pro 16.0.10.208 with Omnivocal 1.0.6).
 
 ### Changed
+- `sing_melody` is only offered when an Omnivocal binary is installed in a VST3 directory or Cubase's components.
+  The check needs no project or instrument track. Cached direct calls are refused before changing the project
+  if Omnivocal has been removed. After installing it, restart Cubase and reconnect the MCP client.
 - `sing_melody` sings with Omnivocal, the singer that comes with Cubase, and with nothing else: Synthesizer V is gone, and with
   it `voice`, `dictionary`, `direction` and the languages other than English and Japanese. The line is written on
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.

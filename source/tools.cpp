@@ -32,6 +32,7 @@
 #include "save_plan.h"
 #include "recording_setup.h"
 #include "vocal.h"
+#include "plugin_inventory.h"
 
 #include <fstream>
 #ifdef _WIN32
@@ -398,9 +399,14 @@ static int64_t nowMs ()
 static std::string lower (std::string s);
 
 /** a bundle of this plug-in in Cubase's components or the VST3 folders (name exact or with a version suffix) */
-static bool pluginBundleInstalled (const std::string& plugin)
+static bool pluginBundleInstalled (const std::string& plugin, bool requireBinary = false)
 {
 	namespace fs = std::filesystem;
+#ifdef CUBASE_MCP_TESTHOST
+	// An isolated fixture for transport tests and the complete generated reference. Never in the shipped plug-in.
+	if (const char* root = getenv ("CUBASE_MCP_TEST_PLUGIN_ROOT"))
+		return PluginInventory::installed ({fs::u8path (root)}, plugin, requireBinary);
+#endif
 #ifdef _WIN32
 	auto roots = windowsPluginRoots ();
 #else
@@ -412,28 +418,7 @@ static bool pluginBundleInstalled (const std::string& plugin)
 	if (_NSGetExecutablePath (exe, &size) == 0) // .../Cubase 16.app/Contents/MacOS/Cubase 16
 		roots.push_back (fs::path (exe).parent_path ().parent_path () / "Components");
 #endif
-	const std::string want = lower (plugin);
-	for (auto& root : roots)
-	{
-		std::error_code ec;
-		for (auto it = fs::recursive_directory_iterator (root, fs::directory_options::skip_permission_denied, ec);
-		     !ec && it != fs::recursive_directory_iterator (); it.increment (ec))
-		{
-			if (it.depth () > 1)
-			{
-				it.disable_recursion_pending ();
-				continue;
-			}
-			std::string ext = it->path ().extension ().string ();
-			if (ext != ".vst3" && ext != ".bundle")
-				continue;
-			it.disable_recursion_pending ();
-			std::string stem = lower (it->path ().stem ().string ());
-			if (stem == want || stem.rfind (want + " ", 0) == 0 || want.rfind (stem + " ", 0) == 0)
-				return true;
-		}
-	}
-	return false;
+	return PluginInventory::installed (roots, plugin, requireBinary);
 }
 
 static void presetPluginAvailable (const json& a)
@@ -12818,6 +12803,8 @@ json list ()
 	{
 		if (t.debug && !dbg)
 			continue;
+		if (t.name == "sing_melody" && !pluginBundleInstalled (kSinger, true))
+			continue;
 		out.push_back ({{"name", t.name},
 		                {"title", t.title},
 		                {"description", t.description},
@@ -14869,6 +14856,14 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	{
 		r.isError = true;
 		r.text = "arguments must be an object";
+		return r;
+	}
+	// Cached clients can still call an unlisted tool. Refuse before any project or recovery work.
+	if (name == "sing_melody" && !pluginBundleInstalled (kSinger, true))
+	{
+		r.isError = true;
+		r.text = "Omnivocal is not installed. Install it with Steinberg Download Assistant, restart Cubase and reconnect "
+		         "the MCP client. Nothing was changed.";
 		return r;
 	}
 	if (std::string why = editionRefusal (name); !why.empty ())

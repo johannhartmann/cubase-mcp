@@ -182,7 +182,7 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     target_include_directories(cubase-mcp-testhost PRIVATE source third_party ${CUBASE_MCP_GENERATED})
     add_dependencies(cubase-mcp-testhost cubase-mcp-source-hash)
     target_link_libraries(cubase-mcp-testhost PRIVATE pluginterfaces cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
-    target_compile_definitions(cubase-mcp-testhost PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
+    target_compile_definitions(cubase-mcp-testhost PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}" CUBASE_MCP_TESTHOST)
 
     # Code-fingerprint resolver against simulated Cubase updates (shifted vtables, changed code)
     add_executable(cubase-mcp-abi-test tests/abi_test.cpp)

@@ -3850,14 +3850,14 @@ def main():
         def sung():
             return [(n["pos"], n["pitch"]["number"] if isinstance(n["pitch"], dict) else n["pitch"], n.get("lyric"))
                     for p in tool("get_notes", {"track": V}).get("parts", []) for n in p["notes"]]
+        if not tool("list_plugins", {"kind": "instrument", "filter": "Omnivocal", "track": V})["instruments"]:
+            warn("sing_melody", "Omnivocal is not installed: not tested")
+            return
         bad = tool_error("sing_melody", {**song, "lyrics": "one two three"})[1]
         report("3 syllables for 5 notes" in bad, "sing_melody: one syllable per note", bad[:160])
         bad = tool_error("sing_melody", {"track": V, "notes": [{"start": 9, "length": 2, "pitch": 60}, {"start": "9.2.1.0", "length": 1, "pitch": 64}]})[1]
         report("one note at a time" in bad, "sing_melody: overlapping notes are refused", bad[:160])
         report(sung() == [] and tool("get_inserts", {"track": V})["instrument"] is None, "sing_melody: a refusal changes nothing", sung())
-        if not tool("list_plugins", {"kind": "instrument", "filter": "Omnivocal", "track": V})["instruments"]:
-            warn("sing_melody", "Omnivocal is not installed: not tested")
-            return
         r = tool("sing_melody", song)
         rec = r.get("recovery", {})
         report(r.get("notes") == 5 and r["line"][0] == {"pos": "9.1.1.0", "pitch": 60, "lyric": "la"} and rec.get("kind") == "restore" and rec.get("undo_steps", 0) > 0,

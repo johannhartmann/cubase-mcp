@@ -270,6 +270,11 @@ before rendering. An existing instrument is replaced only with `discard: true`.
 Run the focused checks in a new empty project with
 `python -u tests/live_test.py --only=sing_melody,lyrics,articulations`.
 These changes are in the development build following release 1.0.2.
+On both platforms, the server only lists `sing_melody` when it finds an installed
+Omnivocal binary in the system or user VST3 directories, or Cubase's components.
+Empty bundles and binaries for another platform do not qualify. This checks installation,
+not activation, Cubase's blocklist or acceptance of the terms. After installing Omnivocal,
+restart Cubase and reconnect the MCP client so it refreshes its tool list.
 The default run excludes `record_take` and `save_project`. Run those separately as described below.
 
 ```powershell

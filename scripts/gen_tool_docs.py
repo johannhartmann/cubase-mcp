@@ -54,6 +54,7 @@ out = ["# Tool reference", "",
        "- **Durations** of notes and ranges are in beats (quarter notes).",
        "- **Pitches** are MIDI numbers or names, C3 = 60 (Cubase convention).",
        "- **Results** come as `structuredContent` and as JSON text. Failures are tool results with `isError: true`.",
+       "- **Availability**: this reference includes optional tools. `sing_melody` is only listed by the server when Omnivocal is installed.",
        "- **Hints**: `read-only` tools change nothing. A `destructive` hint means a tool can overwrite or remove "
        "existing material; it does not say whether you can undo the change. Check the result's `recovery` field.",
        "",
