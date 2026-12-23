@@ -340,6 +340,67 @@
     "changed"
    ],
    "compare_with": "original"
+  },
+  {
+   "id": "director-control",
+   "skill": "cubase-creative-director",
+   "fixture": "aa_copy",
+   "prompt": "Compare these two chorus productions. Which should the team develop, if either? Give the audible changes and their times.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "preferred",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "diagnose-pattern",
+   "skill": "cubase-anti-triviality",
+   "fixture": "added_arpeggio",
+   "prompt": "The second arrangement feels more mechanical to me. Identify any added or removed musical parts and when they occur before suggesting a cause.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "melody-contour",
+   "skill": "cubase-melodic-intelligence",
+   "fixture": "melody",
+   "prompt": "Identify the lead phrase and transcribe its notes with onset times and durations in seconds so we can preserve its rhythm across variants.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "role",
+    "notes"
+   ]
+  },
+  {
+   "id": "critic-revision",
+   "skill": "cubase-production-critic",
+   "fixture": "bass_dropout",
+   "prompt": "Review the revision against the first mix. Which musical layers changed and when? Cite the time of each audible difference.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
+  },
+  {
+   "id": "reference-balance",
+   "skill": "cubase-reference-intelligence",
+   "fixture": "gain_only",
+   "prompt": "The first clip is my reference and the second is my mix. Account for playback level, then identify any musical differences and their times.",
+   "answer_fields": [
+    "condition",
+    "audio_received",
+    "changed"
+   ],
+   "compare_with": "original"
   }
  ]
 }
