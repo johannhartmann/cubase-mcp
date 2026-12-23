@@ -23,6 +23,7 @@
 #include "verified_builds.h"
 #include "window_choice.h"
 #include "edition.h"
+#include "host_image.h"
 #include "plugin_inventory.h"
 
 #include <cmath>
@@ -61,6 +62,16 @@ static std::string thrown (const std::function<void ()>& f)
 		return e.what ();
 	}
 	return {};
+}
+
+static void hostImage ()
+{
+	using namespace HostImage;
+	check ("host image: x64", archOf (0x8664, false) == Arch::X64 && archName (Arch::X64) == "x86_64" && platformName (Arch::X64) == "windows-x64");
+	check ("host image: Arm64EC has the x64 machine type and hybrid metadata",
+	       archOf (0x8664, true) == Arch::Arm64EC && archName (Arch::Arm64EC) == "arm64ec" && platformName (Arch::Arm64EC) == "windows-arm64ec");
+	check ("host image: Arm64, with or without hybrid metadata", archOf (0xAA64, false) == Arch::Arm64 && archOf (0xAA64, true) == Arch::Arm64);
+	check ("host image: anything else is unknown", archOf (0x14C, false) == Arch::Unknown && archName (Arch::Unknown) == "other");
 }
 
 static void editionFromTitles ()
@@ -2344,6 +2355,7 @@ int main ()
 	verifiedBuilds ();
 	windowChoice ();
 	editionFromTitles ();
+	hostImage ();
 	noteSelection ();
 	trackRefs ();
 	revertPlan ();

@@ -255,7 +255,7 @@ d = r.get("result", {}).get("structuredContent", {})
 check("diagnostics answers", st == 200 and d.get("cubase_mcp") and isinstance(d.get("features"), list), (st, r))
 def valid_feature(feature):
     if feature.get("status") == "partial":
-        return (d.get("platform") == "windows-x64" and feature.get("reason")
+        return (str(d.get("platform")).startswith("windows-") and feature.get("reason")
                 and isinstance(feature.get("missing"), list) and feature["missing"]
                 and all(isinstance(item, str) and item for item in feature["missing"]))
     return (feature.get("status") in ("verified", "untested", "unavailable")

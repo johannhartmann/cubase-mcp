@@ -4,7 +4,9 @@
 #include "source_hash.h" // generated: CUBASE_MCP_SOURCE_HASH (cmake/source_hash.cmake)
 
 #ifdef _WIN32
+#include "host_image.h"
 #include <windows.h>
+#include <cstddef>
 #include <filesystem>
 #else
 #include <CoreFoundation/CoreFoundation.h>
@@ -17,11 +19,28 @@ using json = nlohmann::json;
 
 namespace Compat {
 #ifdef _WIN32
+static CubaseMcp::HostImage::Arch hostArch ()
+{
+	auto exe = (const char*)GetModuleHandleW (nullptr);
+	auto nt = (const IMAGE_NT_HEADERS64*)(exe + ((const IMAGE_DOS_HEADER*)exe)->e_lfanew);
+	const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
+	bool hybrid = false;
+	if (dir.VirtualAddress && dir.Size)
+	{
+		auto config = (const IMAGE_LOAD_CONFIG_DIRECTORY64*)(exe + dir.VirtualAddress);
+		constexpr size_t end = offsetof (IMAGE_LOAD_CONFIG_DIRECTORY64, CHPEMetadataPointer) + sizeof (config->CHPEMetadataPointer);
+		hybrid = config->Size >= end && config->CHPEMetadataPointer;
+	}
+	return CubaseMcp::HostImage::archOf (nt->FileHeader.Machine, hybrid);
+}
+
 const Build& build ()
 {
 	static const Build b = [] {
 		Build r;
-		r.arch = "x86_64";
+		const auto arch = hostArch ();
+		r.arch = CubaseMcp::HostImage::archName (arch);
+		r.platform = CubaseMcp::HostImage::platformName (arch);
 		wchar_t path[32768] {};
 		GetModuleFileNameW (nullptr, path, 32768);
 		auto name = std::filesystem::path (path).filename ().wstring ();
@@ -35,7 +54,7 @@ const Build& build ()
 		{
 			r.version = std::to_string (HIWORD (v->dwFileVersionMS)) + "." + std::to_string (LOWORD (v->dwFileVersionMS)) +
 			            "." + std::to_string (HIWORD (v->dwFileVersionLS)) + "." + std::to_string (LOWORD (v->dwFileVersionLS));
-			r.uuid = "windows-x64-" + r.version;
+			r.uuid = r.platform + "-" + r.version;
 		}
 		return r;
 	}();

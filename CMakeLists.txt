@@ -27,8 +27,14 @@ if(WIN32)
     if(NOT CUBASE_MCP_BUILD_PROBE)
         return()
     endif()
-    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
-        message(FATAL_ERROR "The Cubase extension requires a Windows x64 toolchain")
+    include(cmake/windows_arch.cmake)
+    cubase_mcp_windows_arch(CUBASE_MCP_WINDOWS_ARCH)
+    if(NOT CUBASE_MCP_WINDOWS_ARCH MATCHES "^(x64|arm64|arm64ec)$")
+        message(FATAL_ERROR "The Cubase extension requires a Windows x64, ARM64 or ARM64EC toolchain")
+    endif()
+    # the VST3 SDK names the module folder after the Visual Studio platform
+    if(NOT CUBASE_MCP_WINDOWS_ARCH STREQUAL "x64" AND NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+        message(FATAL_ERROR "Build for Windows on Arm with the Visual Studio generator (scripts/build_windows_arm.ps1)")
     endif()
 endif()
 
@@ -155,6 +161,14 @@ if(WIN32)
         add_test(NAME stdio-${major} COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:cubase-mcp-stdio>
             -DMAJOR=${major} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/stdio_test.cmake)
     endforeach()
+    if(CUBASE_MCP_WINDOWS_ARCH STREQUAL "arm64")
+        cubase_mcp_record_link_inputs(CubaseMCP)
+    elseif(CUBASE_MCP_WINDOWS_ARCH STREQUAL "arm64ec" AND CUBASE_MCP_ARM64_BUILD)
+        cubase_mcp_link_arm64x(CubaseMCP)
+        # plugin-status loads the DLL into an Arm64EC process, as Cubase does; this one into an Arm64 process
+        add_test(NAME plugin-status-arm64 COMMAND "${CUBASE_MCP_ARM64_BUILD}/bin/Release/cubase-mcp-probe-test.exe"
+            "$<TARGET_FILE:CubaseMCP>" plugin)
+    endif()
     return()
 endif()
 

@@ -13,6 +13,12 @@ release.
   terms of use have to be accepted once in its window; until then it is silent. Available on macOS and Windows
   (Cubase Pro 16.0.10.208 with Omnivocal 1.0.6).
 
+- Development builds for Windows on Arm (#95): the project plug-in as Arm64X, which the native Arm64EC Cubase loads
+  without emulation, and the stdio bridge as Arm64. `scripts/build_windows_arm.ps1` builds both, CI runs them on
+  Windows on Arm. The installer does not contain them yet, and editing needs a method table for the Arm build of
+  Cubase: until then `diagnostics` names what is missing there.
+- `cubase_status` and `diagnostics` tell an Arm64EC Cubase (`arm64ec`, `windows-arm64ec`) from the x64 one.
+
 ### Changed
 - `sing_melody` is only offered when an Omnivocal binary is installed in a VST3 directory or Cubase's components.
   The check needs no project or instrument track. Cached direct calls are refused before changing the project

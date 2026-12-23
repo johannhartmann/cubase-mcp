@@ -51,7 +51,8 @@ static bool supported ()
 	static const bool match = [] {
 		auto exe = (const char*)GetModuleHandleW (nullptr);
 		auto nt = (const IMAGE_NT_HEADERS64*)(exe + ((const IMAGE_DOS_HEADER*)exe)->e_lfanew);
-		return Compat::build ().inCubase && Compat::build ().version == "16.0.10.208" &&
+		// The table holds x64 addresses. Cubase on Windows on Arm (Arm64EC) needs one of its own.
+		return Compat::build ().inCubase && Compat::build ().arch == "x86_64" && Compat::build ().version == "16.0.10.208" &&
 		       nt->FileHeader.TimeDateStamp == 0x6b12cff4 && nt->OptionalHeader.SizeOfImage == 0x6272000;
 	}();
 	return match;
@@ -362,7 +363,7 @@ json report ()
 	// while cubase_status.internals carries a record per dependency.
 	json records = json::object ();
 	for (const auto& [id, state] : resolved) records[id] = {{"state", state}};
-	return {{"resolved", records}, {"platform", "windows-x64"}};
+	return {{"resolved", records}, {"platform", Compat::build ().platform}};
 }
 json probe (const std::vector<std::string>& ids)
 {

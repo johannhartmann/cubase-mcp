@@ -174,6 +174,26 @@ cmake --build build/vs --config Release --parallel 4
 ctest --test-dir build/vs -C Release --output-on-failure
 ```
 
+### Windows on Arm
+
+Cubase on Windows on Arm is an Arm64EC process. `scripts/build_windows_arm.ps1` builds the plug-in as
+[Arm64X](https://learn.microsoft.com/windows/arm/arm64x-build), one DLL with Arm64 and Arm64EC code in
+`Contents/arm64x-win`, and the stdio bridge as Arm64. It needs Visual Studio with the MSVC ARM64 and
+ARM64EC build tools (17.11 or later) and uses the newest installed Visual Studio.
+
+```powershell
+./scripts/build_windows_arm.ps1
+```
+
+The ARM64 build comes first and records its linker inputs, the ARM64EC build links them into the same DLL.
+The script checks the machine types and runs the tests of both builds. Pass `-SkipTests` on an x64 machine,
+which can build but not run them. The result is in `dist-arm`. CI runs the same script on Windows on Arm
+and keeps the unsigned files as the `windows-arm64-development` artifact.
+
+These builds are for development. The installer still contains the x64 files only and refuses Windows on Arm.
+The method table in `source/windows_host.cpp` holds addresses of the x64 Cubase. The adapter does not use it
+in an Arm64EC Cubase, so features that need Cubase internals report `partial` with the missing names.
+
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
 4.8 targeting pack. To build just the app, run

@@ -44,20 +44,28 @@ inline bool installed (const std::vector<std::filesystem::path>& roots, const st
 #ifdef _WIN32
 			if (binary (path)) // VST3 also permits a single DLL with the .vst3 extension
 				return true;
-			const auto modules = path / "Contents/x86_64-win";
+#if defined(_M_ARM64EC) || defined(_M_ARM64)
+			// Cubase on Windows on Arm is an Arm64EC process: it loads these, but no plain Arm64 module
+			const std::vector<std::string> folders {"arm64ec-win", "arm64x-win", "x86_64-win"};
 #else
-			const auto modules = path / "Contents/MacOS";
+			const std::vector<std::string> folders {"x86_64-win"};
 #endif
-			std::error_code moduleError;
-			for (auto module = fs::directory_iterator (modules, fs::directory_options::skip_permission_denied, moduleError);
-			     !moduleError && module != fs::directory_iterator (); module.increment (moduleError))
+#else
+			const std::vector<std::string> folders {"MacOS"};
+#endif
+			for (auto& folder : folders)
 			{
+				std::error_code moduleError;
+				for (auto module = fs::directory_iterator (path / "Contents" / folder, fs::directory_options::skip_permission_denied, moduleError);
+				     !moduleError && module != fs::directory_iterator (); module.increment (moduleError))
+				{
 #ifdef _WIN32
-				if (lower (module->path ().extension ().u8string ()) != ".vst3")
-					continue;
+					if (lower (module->path ().extension ().u8string ()) != ".vst3")
+						continue;
 #endif
-				if (binary (module->path ()))
-					return true;
+					if (binary (module->path ()))
+						return true;
+				}
 			}
 		}
 	}

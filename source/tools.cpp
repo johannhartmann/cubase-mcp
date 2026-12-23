@@ -11760,7 +11760,7 @@ static json diagnostics ()
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
 	                      {"verified_with", v ? json ({{"edition", v->edition}, {"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 #ifdef _WIN32
-	        {"platform", "windows-x64"},
+	        {"platform", b.platform},
 #else
 	        {"macos", macosVersion ()},
 #endif
