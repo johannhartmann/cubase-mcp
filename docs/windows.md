@@ -212,8 +212,9 @@ address, `CmAttributes::find`, which had broken Expression Maps and articulation
 - With the build before that correction, Cubase once stopped responding for about five minutes while an insert was
   removed, then went on. The cause is unknown. It did not happen again in ten runs of `routing,side-chain,sends` and
   100 rounds of loading and removing two inserts.
-- `sing_melody` and `lyrics` were not tested, because Omnivocal was not installed. AAC, MP3 and Opus were not
-  tested, because FFmpeg was not installed.
+- There is no Omnivocal for Windows on Arm. `sing_melody` is therefore not offered there and says so when a client
+  calls it anyway. Lyrics on notes do not need Omnivocal, but were not tested in this run.
+- AAC, MP3 and Opus were not tested, because FFmpeg was not installed.
 
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
@@ -301,9 +302,9 @@ projects and leave the test project active. Use full access for the duration of 
 The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
 discard prompts only for the test plug-ins. Factory instrument tests require the
 corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
-The `sing_melody` and `lyrics` groups require Yamaha Omnivocal. Install it through
-Steinberg Download Assistant, restart Cubase so it scans the plug-in, and open
-Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
+The `sing_melody` group and the listening check of `lyrics` require Yamaha Omnivocal, which
+does not exist for Windows on Arm. On x64, install it through Steinberg Download Assistant,
+restart Cubase so it scans the plug-in, and open Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
 Cubase Pro 16.0.10.208. It supports English and Japanese. The MCP loads it on an
 instrument track, writes the syllables on its notes, and waits for synthesis
 before rendering. An existing instrument is replaced only with `discard: true`.
