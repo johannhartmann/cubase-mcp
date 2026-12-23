@@ -3,10 +3,13 @@
 """Hostile and broken input must never end the server: in Cubase that would end Cubase.
 
     python3 tests/robustness_test.py build/bin/Release/cubase-mcp-testhost 7803
+    python3 tests/robustness_test.py --attach 7720    # the extension in a running Cubase, with a disposable project
 
 Starts its own test host (which, like Cubase, does not ignore SIGPIPE) and sends malformed JSON-RPC, invalid
 headers, broken chunked bodies, deep nesting, clients that vanish mid-answer, more connections than the server
 serves and audio files that lie about their size. After each group the host must still answer. Standard library only.
+--attach sends the same input to a server that already runs: the only way to test the Windows transport, which has no
+test host. It leaves out the blocked main thread, which needs the test host.
 """
 import json
 import os
@@ -17,8 +20,12 @@ import sys
 import time
 import tmpdirs  # removes its temp folders at exit
 
-HOST_BIN = sys.argv[1] if len(sys.argv) > 1 else "build/bin/Release/cubase-mcp-testhost"
-PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 7803
+ATTACH = "--attach" in sys.argv
+args = [a for a in sys.argv[1:] if a != "--attach"]
+HOST_BIN = None if ATTACH else args.pop(0) if args else "build/bin/Release/cubase-mcp-testhost"
+PORT = int(args[0]) if args else 7720 if ATTACH else 7803
+# SO_LINGER takes two ints, on Windows two shorts
+LINGER_RESET = struct.pack("hh" if os.name == "nt" else "ii", 1, 0)
 failures = 0
 
 
@@ -71,10 +78,43 @@ def status(answer):
 
 def alive(after):
     a = post({"jsonrpc": "2.0", "id": 1, "method": "ping"})
-    check(f"still answering after {after}", status(a) == 200 and proc.poll() is None, a[:60])
+    check(f"still answering after {after}", status(a) == 200 and (ATTACH or proc.poll() is None), a[:60])
 
 
-proc = subprocess.Popen([HOST_BIN, str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def blocked_main_thread():
+    """Cubase's main thread blocked (a plug-in waiting for itself): status still answers, calls are refused at once"""
+    global PORT
+    stalled = subprocess.Popen([HOST_BIN, str(PORT + 10)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=dict(os.environ, CUBASE_MCP_TEST_MAIN_SILENT_MS="42000"))
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", PORT + 10), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        main_port, PORT = PORT, PORT + 10
+        try:
+            t0 = time.time()
+            a = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cubase_status", "arguments": {}}})
+            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
+            st = json.loads(json.loads(body)["result"]["content"][0]["text"])
+            check("blocked main thread: cubase_status answers at once and says so",
+                  status(a) == 200 and time.time() - t0 < 3 and st["main_thread"] == {"responding": False, "silent_s": 42}
+                  and "42 s" in st["note"], body[:300])
+            t0 = time.time()
+            a = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "project_overview", "arguments": {}}})
+            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
+            check("blocked main thread: a call that needs Cubase is refused at once, nothing changed",
+                  time.time() - t0 < 3 and "has not answered" in body and "nothing was changed" in body, body[:300])
+        finally:
+            PORT = main_port
+    finally:
+        stalled.terminate()
+        stalled.wait(timeout=5)
+
+
+proc = None if ATTACH else subprocess.Popen([HOST_BIN, str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 try:
     for _ in range(50):
         try:
@@ -139,7 +179,7 @@ try:
         s = socket.create_connection(("127.0.0.1", PORT))
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
         s.sendall(req)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with RST
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, LINGER_RESET)  # close with RST
         s.close()
     time.sleep(0.5)
     alive("40 clients that reset the connection mid-answer")
@@ -171,44 +211,18 @@ try:
     os.rmdir(d)
     alive("lying audio files")
 
-    # --- Cubase's main thread blocked (a plug-in waiting for itself): status still answers, calls are refused at once ---
-    stalled = subprocess.Popen([HOST_BIN, str(PORT + 10)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               env=dict(os.environ, CUBASE_MCP_TEST_MAIN_SILENT_MS="42000"))
-    try:
-        for _ in range(50):
-            try:
-                socket.create_connection(("127.0.0.1", PORT + 10), timeout=0.2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        main_port, PORT = PORT, PORT + 10
-        try:
-            t0 = time.time()
-            a = post({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cubase_status", "arguments": {}}})
-            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
-            st = json.loads(json.loads(body)["result"]["content"][0]["text"])
-            check("blocked main thread: cubase_status answers at once and says so",
-                  status(a) == 200 and time.time() - t0 < 3 and st["main_thread"] == {"responding": False, "silent_s": 42}
-                  and "42 s" in st["note"], body[:300])
-            t0 = time.time()
-            a = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "project_overview", "arguments": {}}})
-            body = a.split(b"\r\n\r\n", 1)[-1].decode(errors="replace")
-            check("blocked main thread: a call that needs Cubase is refused at once, nothing changed",
-                  time.time() - t0 < 3 and "has not answered" in body and "nothing was changed" in body, body[:300])
-        finally:
-            PORT = main_port
-    finally:
-        stalled.terminate()
-        stalled.wait(timeout=5)
+    if not ATTACH:
+        blocked_main_thread()
 finally:
-    proc.terminate()
-    try:
-        _, err = proc.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        _, err = proc.communicate()
-    if failures:
-        print(err.decode(errors="replace")[-2000:])
+    if proc:
+        proc.terminate()
+        try:
+            _, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _, err = proc.communicate()
+        if failures:
+            print(err.decode(errors="replace")[-2000:])
 
 print(f"{failures} failure(s)")
 sys.exit(1 if failures else 0)
