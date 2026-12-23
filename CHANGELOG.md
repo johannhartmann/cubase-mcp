@@ -13,11 +13,12 @@ release.
   terms of use have to be accepted once in its window; until then it is silent. Available on macOS and Windows
   (Cubase Pro 16.0.10.208 with Omnivocal 1.0.6).
 
-- Development builds for Windows on Arm (#95): the project plug-in as Arm64X, which the native Arm64EC Cubase loads
-  without emulation, and the stdio bridge as Arm64. `scripts/build_windows_arm.ps1` builds both, CI runs them on
-  Windows on Arm. `package_windows.ps1 -Architecture arm64` packages them with the installer, not released yet. The
-  method table for the Arm build of Cubase Pro 16.0.10.208 comes from static analysis. The live suite ran with it
-  in that Cubase (docs/windows.md). There is no Omnivocal for Windows on Arm, so `sing_melody` is not offered there.
+- Windows on Arm (#95): the project plug-in as Arm64X, which the native Arm64EC Cubase loads without emulation, and
+  the stdio bridge as Arm64. `scripts/build_windows_arm.ps1` builds both, CI runs them on Windows on Arm. The
+  release workflow signs and publishes them as `CubaseMCP-windows-arm64-Setup.exe` and
+  `CubaseMCP-windows-arm64.zip`, like the x64 files. The method table for the Arm build of Cubase Pro 16.0.10.208
+  comes from static analysis. The live suite ran with it in that Cubase (docs/windows.md). There is no Omnivocal for
+  Windows on Arm, so `sing_melody` is not offered there.
 - `cubase_status` and `diagnostics` tell an Arm64EC Cubase (`arm64ec`, `windows-arm64ec`) from the x64 one.
 
 ### Changed

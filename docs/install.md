@@ -42,6 +42,7 @@ On Windows, use `curl.exe` in PowerShell with the same arguments.
 ## Windows setup
 
 1. Download **CubaseMCP-windows-x64-Setup.exe** from [Releases](https://github.com/johannhartmann/cubase-mcp/releases).
+   On Windows on Arm, use **CubaseMCP-windows-arm64-Setup.exe** (releases after 1.0.2) for the native Arm version of Cubase.
    Check its [signature and checksum](#windows-check-update-uninstall) before running it.
    Starting with **v1.0.0**, expect a valid signature from **Mayflower GmbH**.
 2. Quit Cubase and run setup. It detects Cubase 16 and installs for your account without administrator

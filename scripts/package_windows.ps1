@@ -67,5 +67,5 @@ if ($Compiler) {
 $sums = foreach ($path in $files) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + (Split-Path $path -Leaf)
 }
-$sums | Set-Content -LiteralPath (Join-Path $Output $(if ($arm) { 'SHA256SUMS-windows-arm64' } else { 'SHA256SUMS-windows' })) -Encoding ascii
+$sums | Set-Content -LiteralPath (Join-Path $Output "SHA256SUMS-windows-$Architecture") -Encoding ascii
 $sums

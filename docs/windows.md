@@ -129,9 +129,10 @@ fails, the plug-in remains installed and the log lists the client error.
 
 The shared [Windows build action](../.github/actions/windows-installer/action.yml) runs for
 pull requests and pushes to main. **Actions → Windows installer → Run workflow**
-also builds the `windows-x64` artifact without publishing. It contains the EXE,
-ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
-the Windows digests and publishes both files with macOS and combined `SHA256SUMS`.
+also builds the `windows-x64` and `windows-arm64` artifacts without publishing. Each contains the EXE,
+ZIP and `SHA256SUMS-windows-<architecture>`. The Arm job runs on Windows on Arm and uses the same steps
+to package, sign and test. On a `vX.Y.Z` release tag the release job checks
+the Windows digests and publishes all four files with macOS and combined `SHA256SUMS`.
 Live Cubase tests require a licensed host and run separately.
 
 Version tags built with the current workflow use Microsoft Artifact Signing. The protected `windows-release`
@@ -187,8 +188,7 @@ ARM64EC build tools (17.11 or later) and uses the newest installed Visual Studio
 
 The ARM64 build comes first and records its linker inputs, the ARM64EC build links them into the same DLL.
 The script checks the machine types and runs the tests of both builds. Pass `-SkipTests` on an x64 machine,
-which can build but not run them. The result is in `dist-arm`. CI runs the same script on Windows on Arm
-and keeps the unsigned files as the `windows-arm64-development` artifact.
+which can build but not run them. The result is in `dist-arm`. CI runs the same script on Windows on Arm.
 
 Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `CubaseMCP-windows-arm64.zip`:
 
@@ -196,8 +196,7 @@ Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `Cub
 ./scripts/package_windows.ps1 -Architecture arm64 -Build build/arm -Compiler ./build/inno7/ISCC.exe
 ```
 
-Each package installs on its own architecture only. CI tests both, but the Arm package is unsigned and not part
-of a release yet.
+Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
 
 The adapter in `source/windows_host.cpp` selects a profile by architecture, version, time stamp and image size of
 the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro 16.0.10.208 for Windows on Arm.
