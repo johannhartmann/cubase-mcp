@@ -13,8 +13,10 @@ param(
 $ErrorActionPreference = 'Stop'
 # With powershell.exe -File, 5.1 sets PSScriptRoot after parameter binding.
 if (-not $PSBoundParameters.ContainsKey('Source')) { $Source = $PSScriptRoot }
-if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
-    throw 'Use an x64 PowerShell session on Windows.'
+# The architecture of Windows itself. An emulated x64 process on Arm sees AMD64 in its own environment.
+$machine = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+if (-not [Environment]::Is64BitProcess -or $machine -notin 'AMD64','ARM64') {
+    throw 'Use a 64-bit PowerShell session on Windows x64 or Windows on Arm.'
 }
 if (($Detect -and $Check) -or ($Uninstall -and ($Detect -or $Check))) { throw 'Choose only one action.' }
 $clients = @($Connect -split ',' | Where-Object { $_ } | Sort-Object -Unique)
@@ -75,7 +77,7 @@ $bridge = Join-Path $runtime 'cubase-mcp-stdio.exe'
 $config = Join-Path $runtime 'hosts.json'
 $vstDir = Join-Path $env:LOCALAPPDATA 'Programs\Common\VST3'
 $bundle = Join-Path $vstDir 'CubaseMCP.vst3'
-$binary = 'Contents\x86_64-win\CubaseMCP.vst3'
+$binary = if ($machine -eq 'ARM64') { 'Contents\arm64x-win\CubaseMCP.vst3' } else { 'Contents\x86_64-win\CubaseMCP.vst3' }
 $installed = Join-Path $bundle $binary
 $state = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config -Raw | ConvertFrom-Json }
 
@@ -144,12 +146,17 @@ if ($Uninstall) {
 
 $sourceBundle = Join-Path $Source 'CubaseMCP.vst3'
 $sourceBridge = Join-Path $Source 'cubase-mcp-stdio.exe'
+if (-not (Test-Path -LiteralPath "$sourceBundle\$binary" -PathType Leaf)) {
+    $wanted = if ($machine -eq 'ARM64') { 'arm64' } else { 'x64' }
+    throw "This package is for another processor. Use the CubaseMCP-windows-$wanted download."
+}
 $pluginHash = (Get-FileHash -LiteralPath "$sourceBundle\$binary").Hash
 $bridgeHash = (Get-FileHash -LiteralPath $sourceBridge).Hash
 if (Test-Path -LiteralPath "$env:CommonProgramFiles\VST3\CubaseMCP.vst3") { throw 'A system-wide Cubase MCP is already installed. Avoid duplicate VST3 classes.' }
 if ((Test-Path -LiteralPath $runtime) -and ($state.product -ne 'cubase-mcp' -or
     (Get-FileHash -LiteralPath $bridge).Hash -ne $state.bridgeHash)) { throw "Unknown or changed runtime at $runtime." }
-$oldHash = if (Test-Path -LiteralPath $bundle) { (Get-FileHash -LiteralPath $installed).Hash }
+$oldHash = if (Test-Path -LiteralPath $installed) { (Get-FileHash -LiteralPath $installed).Hash }
+           elseif (Test-Path -LiteralPath $bundle) { 'other files' }
 if ($oldHash -and $oldHash -ne $pluginHash -and ($state.product -ne 'cubase-mcp' -or $oldHash -ne $state.pluginHash)) {
     throw "Unknown or changed plug-in at $bundle. Preserving it."
 }

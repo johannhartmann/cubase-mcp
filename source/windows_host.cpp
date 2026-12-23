@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Cubase Pro 16 x64. MSVC RTTI and interface layout are independent of Apple's arm64 ABI.
+// Cubase Pro 16, x64 and Arm64EC. MSVC RTTI and interface layout are independent of Apple's arm64 ABI.
 #include "abi_resolver.h"
 #include "introspect.h"
 #include "compat.h"
+#include "host_code.h"
 #include <windows.h>
 #include <map>
 #include <cmath>
 #include <mutex>
+#include <optional>
 #include <string_view>
 
 using json = nlohmann::json;
@@ -46,17 +48,10 @@ static std::map<std::string, std::string> resolved;
 	resolved[id] = "missing";
 	throw std::runtime_error (std::string ("Unavailable on this Windows build: ") + id);
 }
-static bool supported ()
-{
-	static const bool match = [] {
-		auto exe = (const char*)GetModuleHandleW (nullptr);
-		auto nt = (const IMAGE_NT_HEADERS64*)(exe + ((const IMAGE_DOS_HEADER*)exe)->e_lfanew);
-		return Compat::build ().inCubase && Compat::build ().version == "16.0.10.208" &&
-		       nt->FileHeader.TimeDateStamp == 0x6b12cff4 && nt->OptionalHeader.SizeOfImage == 0x6272000;
-	}();
-	return match;
-}
-// RVAs in the x64 image selected by supported(). These are native entry
+// Concrete methods can move independently of their macOS slots. Only accept
+// the implementations checked on this build, including the track subclasses.
+struct CheckedSlot { int slot; std::vector<uint32_t> targets; };
+// RVAs in the x64 image, see profile(). These are native entry
 // points, not arm64 addresses or interface slots. Keep the names in sync
 // with project_api.cpp. Only this module knows the MSVC object layout.
 static const std::map<std::string, uint32_t> functions {
@@ -142,6 +137,7 @@ static const std::map<std::string, uint32_t> resources {
 	{"AddTrack undo name", 0x58cf660},
 	{"Switch to Version undo name", 0x58ebc98},
 };
+// Both builds have the same MSVC object layouts.
 static const std::map<std::string, size_t> fields {
 	// VstParamValue's constructor stores the enumeration index separately
 	// from the internal ID (ParamID + 0x1069) at +0xc0.
@@ -176,10 +172,65 @@ static const std::map<std::string, size_t> fields {
 	{"MAddData::size", 0x40}, {"MRemoveData::size", 0x40},
 };
 
-static void* address (const char* id, const std::map<std::string, uint32_t>& table, bool code)
+static const std::map<std::string, CheckedSlot> checkedSlots {
+	// MIDI input menus use a Binding::ValueProxy. Slot 72 returns the
+	// underlying value at +0x48 used by its forwarding methods.
+	{"Binding::ValueProxy::target", {72, {0x15f6210}}},
+	{"GApplication::activeDocument", {56, {0x1d3a8d0}}},
+	{"GApplication::saveDocument", {57, {0x1d58000}}},
+	{"PArrangement::setPath", {27, {0x1cff510}}},
+	{"UDesktop::isModal", {117, {0x3642200}}},
+	{"MMidiPartEvent::clone", {25, {0x2256230}}},
+	{"MTrackEvent::clone", {25, {0x226bd80, 0x174b9e0, 0x1ae7920}}},
+	{"MAudioEvent::clone", {25, {0x166fe80}}},
+	{"CmLinkedList::at", {33, {0x3a8f6f0}}},
+};
+
+} // namespace Abi
+
+#include "windows_arm64ec.h"
+
+namespace Abi {
+using CubaseMcp::HostImage::Arch;
+
+/** one executable the adapter knows, with the addresses that hold for it alone */
+struct Profile
 {
+	Arch arch;
+	const char* version;
+	uint32_t timestamp, imageSize;
+	const std::map<std::string, uint32_t>&functions, &resources;
+	const std::map<std::string, CheckedSlot>& checkedSlots;
+	uint32_t writerBranch; // in GApplication::saveDocument: where it goes on to PSequencerApplication::writeProject
+};
+static const Profile profiles[] {
+	{Arch::X64, "16.0.10.208", 0x6b12cff4, 0x6272000, functions, resources, checkedSlots, 0xaf},
+	{Arch::Arm64EC, "16.0.10.208", 0x6b12d0ea, 0x74e7000, Arm64ec::functions, Arm64ec::resources, Arm64ec::checkedSlots, 0x108},
+};
+
+/** the profile of the running Cubase, or null when it is none of them */
+static const Profile* profile ()
+{
+	static const Profile* const match = [] () -> const Profile* {
+		const auto& build = Compat::build ();
+		auto exe = (const char*)GetModuleHandleW (nullptr);
+		auto nt = (const IMAGE_NT_HEADERS64*)(exe + ((const IMAGE_DOS_HEADER*)exe)->e_lfanew);
+		for (const auto& p : profiles)
+			if (build.inCubase && build.arch == CubaseMcp::HostImage::archName (p.arch) && build.version == p.version &&
+			    nt->FileHeader.TimeDateStamp == p.timestamp && nt->OptionalHeader.SizeOfImage == p.imageSize)
+				return &p;
+		return nullptr;
+	}();
+	return match;
+}
+static bool supported () { return profile () != nullptr; }
+
+static void* address (const char* id, bool code)
+{
+	if (!supported ()) missing (id);
+	const auto& table = code ? profile ()->functions : profile ()->resources;
 	auto it = table.find (id);
-	if (!supported () || it == table.end ()) missing (id);
+	if (it == table.end ()) missing (id);
 	auto module = GetModuleHandleW (nullptr);
 	void* p = (char*)module + it->second;
 	MEMORY_BASIC_INFORMATION m {};
@@ -190,13 +241,13 @@ static void* address (const char* id, const std::map<std::string, uint32_t>& tab
 	resolved[id] = "windows_profile";
 	return p;
 }
-void* function (const char* id) { return address (id, functions, true); }
+void* function (const char* id) { return address (id, true); }
 void* dataRef (const char* id)
 {
 	// On arm64 this reference is resolved through the registration site.
-	// The x64 profile stores the executable factory itself.
+	// The Windows profiles store the executable factory itself.
 	if (std::string_view (id) == "TMetronomeController::create") return function (id);
-	return address (id, resources, false);
+	return address (id, false);
 }
 size_t field (const char* id)
 {
@@ -236,48 +287,31 @@ static bool isInterface (std::string_view id)
 	return !id.empty () && id.front () == 'I' && id.find ("::") != id.npos;
 }
 
-// These are primary C++ vtables. Check the actual x64 getters before using them.
+static bool readCode (const void* p, uint8_t (&code)[CubaseMcp::HostCode::kBytes]) { return read (p, code, sizeof code); }
+
+// These are primary C++ vtables. Check the actual getters before using them.
 // MTrackEvent and MMidiPartEvent return the content node at +58h. MDataNode
 // returns its time format at +38h and forwards assignment to the same member.
 static int nodeSlot (const void* obj, std::string_view id)
 {
+	using CubaseMcp::HostCode::Accessor;
 	int n = -1;
-	const char* pattern = nullptr;
+	uint8_t offset = 0x38;
+	auto kind = Accessor::Address;
 	if (id == "MMidiPartEvent::node" || id == "MTrackEvent::node")
-		n = 70, pattern = "\x48\x8b\x41\x58\xc3";
+		n = 70, offset = 0x58, kind = Accessor::Value;
 	if (id == "MDataNode::timeFormat")
-		n = 33, pattern = "\x48\x8d\x41\x38\xc3";
+		n = 33;
 	if (id == "MDataNode::setTimeFormat")
-		n = 34, pattern = "\x48\x83\xc1\x38\xe9";
-	if (!pattern) return -1;
+		n = 34, kind = Accessor::Forward;
+	if (n < 0) return -1;
+	const auto arch = profile ()->arch;
 	auto p = static_cast<const char*> (entry (obj, n));
-	char bytes[5];
-	if (!read (p, bytes, 5)) return -1;
-	if ((unsigned char)bytes[0] == 0xe9)
-	{
-		int32_t delta;
-		memcpy (&delta, bytes + 1, 4);
-		if (!read (p + 5 + delta, bytes, 5)) return -1;
-	}
-	return memcmp (pattern, bytes, 5) == 0 ? n : -1;
+	uint8_t code[CubaseMcp::HostCode::kBytes];
+	if (!readCode (p, code)) return -1;
+	if (auto delta = CubaseMcp::HostCode::branch (arch, code); delta && !readCode (p + *delta, code)) return -1;
+	return CubaseMcp::HostCode::isAccessor (arch, code, kind, offset) ? n : -1;
 }
-
-// Concrete methods can move independently of their macOS slots. Only accept
-// the implementations checked on this build, including the track subclasses.
-struct CheckedSlot { int slot; std::vector<uint32_t> targets; };
-static const std::map<std::string, CheckedSlot> checkedSlots {
-	// MIDI input menus use a Binding::ValueProxy. Slot 72 returns the
-	// underlying value at +0x48 used by its forwarding methods.
-	{"Binding::ValueProxy::target", {72, {0x15f6210}}},
-	{"GApplication::activeDocument", {56, {0x1d3a8d0}}},
-	{"GApplication::saveDocument", {57, {0x1d58000}}},
-	{"PArrangement::setPath", {27, {0x1cff510}}},
-	{"UDesktop::isModal", {117, {0x3642200}}},
-	{"MMidiPartEvent::clone", {25, {0x2256230}}},
-	{"MTrackEvent::clone", {25, {0x226bd80, 0x174b9e0, 0x1ae7920}}},
-	{"MAudioEvent::clone", {25, {0x166fe80}}},
-	{"CmLinkedList::at", {33, {0x3a8f6f0}}},
-};
 
 int slotOf (const void* obj, const Method& m)
 {
@@ -290,7 +324,8 @@ int slotOf (const void* obj, const Method& m)
 		    (m.id[0] == 'V' && className (obj) != "Steinberg::VSTVolumeValue")) missing (m.id);
 		slot = it->second;
 	}
-	if (auto it = checkedSlots.find (m.id); it != checkedSlots.end ())
+	const auto& checked = profile ()->checkedSlots;
+	if (auto it = checked.find (m.id); it != checked.end ())
 	{
 		const auto& method = it->second;
 		auto actual = entry (obj, method.slot);
@@ -300,13 +335,13 @@ int slotOf (const void* obj, const Method& m)
 	if (slot < 0 || !entry (obj, slot)) missing (m.id);
 	if (std::string_view (m.id) == "GApplication::saveDocument")
 	{
-		// Check the writer referenced by the project's E9 branch before
+		// Check the writer that the project's branch goes to before
 		// changing a document path or entering automatic backup mode.
-		auto jump = static_cast<const char*> (entry (obj, slot)) + 0xaf;
-		unsigned char opcode;
-		int32_t delta;
-		if (!read (jump, &opcode, 1) || opcode != 0xe9 || !read (jump + 1, &delta, sizeof delta) ||
-		    jump + 5 + delta != function ("PSequencerApplication::writeProject"))
+		auto at = static_cast<const char*> (entry (obj, slot)) + profile ()->writerBranch;
+		uint8_t code[CubaseMcp::HostCode::kBytes];
+		std::optional<int64_t> delta;
+		if (readCode (at, code)) delta = CubaseMcp::HostCode::branch (profile ()->arch, code);
+		if (!delta || at + *delta != function ("PSequencerApplication::writeProject"))
 			missing ("PSequencerApplication::writeProject");
 	}
 	std::lock_guard<std::mutex> lock (mutex);
@@ -362,7 +397,7 @@ json report ()
 	// while cubase_status.internals carries a record per dependency.
 	json records = json::object ();
 	for (const auto& [id, state] : resolved) records[id] = {{"state", state}};
-	return {{"resolved", records}, {"platform", "windows-x64"}};
+	return {{"resolved", records}, {"platform", Compat::build ().platform}};
 }
 json probe (const std::vector<std::string>& ids)
 {
@@ -384,7 +419,7 @@ namespace CubaseMcp::Introspect {
 bool readSafe (const void* p, void* out, size_t size) { return Abi::read (p, out, size); }
 
 namespace {
-// x64 image-relative CompleteObjectLocator and ClassHierarchyDescriptor.
+// Image-relative (x64 and Arm64EC) CompleteObjectLocator and ClassHierarchyDescriptor.
 struct Locator { uint32_t signature, offset, construction, type, hierarchy, self; };
 struct Hierarchy { uint32_t signature, flags, count, array; };
 struct Base { uint32_t type, count; int32_t offset, vbptr, vbase; };

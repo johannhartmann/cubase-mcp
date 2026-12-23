@@ -129,9 +129,10 @@ fails, the plug-in remains installed and the log lists the client error.
 
 The shared [Windows build action](../.github/actions/windows-installer/action.yml) runs for
 pull requests and pushes to main. **Actions → Windows installer → Run workflow**
-also builds the `windows-x64` artifact without publishing. It contains the EXE,
-ZIP and `SHA256SUMS-windows`. On a `vX.Y.Z` release tag the release job checks
-the Windows digests and publishes both files with macOS and combined `SHA256SUMS`.
+also builds the `windows-x64` and `windows-arm64` artifacts without publishing. Each contains the EXE,
+ZIP and `SHA256SUMS-windows-<architecture>`. The Arm job runs on Windows on Arm and uses the same steps
+to package, sign and test. On a `vX.Y.Z` release tag the release job checks
+the Windows digests and publishes all four files with macOS and combined `SHA256SUMS`.
 Live Cubase tests require a licensed host and run separately.
 
 Version tags built with the current workflow use Microsoft Artifact Signing. The protected `windows-release`
@@ -173,6 +174,48 @@ cmake -S . -B build/vs -G "Visual Studio 17 2022" -A x64
 cmake --build build/vs --config Release --parallel 4
 ctest --test-dir build/vs -C Release --output-on-failure
 ```
+
+### Windows on Arm
+
+Cubase on Windows on Arm is an Arm64EC process. `scripts/build_windows_arm.ps1` builds the plug-in as
+[Arm64X](https://learn.microsoft.com/windows/arm/arm64x-build), one DLL with Arm64 and Arm64EC code in
+`Contents/arm64x-win`, and the stdio bridge as Arm64. It needs Visual Studio with the MSVC ARM64 and
+ARM64EC build tools (17.11 or later) and uses the newest installed Visual Studio.
+
+```powershell
+./scripts/build_windows_arm.ps1
+```
+
+The ARM64 build comes first and records its linker inputs, the ARM64EC build links them into the same DLL.
+The script checks the machine types and runs the tests of both builds. Pass `-SkipTests` on an x64 machine,
+which can build but not run them. The result is in `dist-arm`. CI runs the same script on Windows on Arm.
+
+Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `CubaseMCP-windows-arm64.zip`:
+
+```powershell
+./scripts/package_windows.ps1 -Architecture arm64 -Build build/arm -Compiler ./build/inno7/ISCC.exe
+```
+
+Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
+
+The adapter in `source/windows_host.cpp` selects a profile by architecture, version, time stamp and image size of
+the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro 16.0.10.208 for Windows on Arm.
+Object layouts and vtable slots are shared with the x64 build. The Arm addresses come from static analysis. With
+any other Arm build, features that need Cubase internals report `partial` with the missing names.
+
+The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
+the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needed FFmpeg. The other was the test
+itself, which compared a late selection event along with two project summaries. An earlier run found one wrong
+address, `CmAttributes::find`, which had broken Expression Maps and articulations. Limits of this run:
+
+- With the build before that correction, Cubase once stopped responding for about five minutes while an insert was
+  removed, then went on. The cause is unknown. It did not happen again in ten runs of `routing,side-chain,sends` and
+  100 rounds of loading and removing two inserts.
+- There is no Omnivocal for Windows on Arm. `sing_melody` is therefore not offered there and says so when a client
+  calls it anyway. Lyrics on notes do not need it.
+
+A second run on the same day, with FFmpeg n9.1 for Arm64 installed, passed `lyrics`, `articulations`,
+`export_delivery`, `preview_audio` and `live_delivery.py` with AAC, MP3 and Opus.
 
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
@@ -260,9 +303,9 @@ projects and leave the test project active. Use full access for the duration of 
 The suite creates and deletes tracks, renders audio and exercises undo. Confirm any
 discard prompts only for the test plug-ins. Factory instrument tests require the
 corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
-The `sing_melody` and `lyrics` groups require Yamaha Omnivocal. Install it through
-Steinberg Download Assistant, restart Cubase so it scans the plug-in, and open
-Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
+The `sing_melody` group and the listening check of `lyrics` require Yamaha Omnivocal, which
+does not exist for Windows on Arm. On x64, install it through Steinberg Download Assistant,
+restart Cubase so it scans the plug-in, and open Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
 Cubase Pro 16.0.10.208. It supports English and Japanese. The MCP loads it on an
 instrument track, writes the syllables on its notes, and waits for synthesis
 before rendering. An existing instrument is replaced only with `discard: true`.

@@ -47,6 +47,19 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/windows-installer
 
+  windows-arm:
+    # Arm64X plug-in and Arm64 bridge, built and tested on Windows on Arm (issue #95)
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/windows-installer
+        with:
+          architecture: arm64
+
   build-and-test:
     runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml
     timeout-minutes: 60

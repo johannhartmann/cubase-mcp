@@ -162,8 +162,11 @@ def factory_presets(kind, prefer, need, **filters):
 if os.name == "nt":
     SUPPORT = os.path.join(os.environ["LOCALAPPDATA"], "cubase-mcp")
     CACHE = os.path.join(SUPPORT, "cache")
-    BINARY = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3",
-                          "CubaseMCP.vst3", "Contents", "x86_64-win", "CubaseMCP.vst3")
+    CONTENTS = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3", "CubaseMCP.vst3", "Contents")
+    # Windows on Arm installs the Arm64X build. Python itself may run emulated there, so look at the files.
+    BINARY = os.path.join(CONTENTS, "arm64x-win", "CubaseMCP.vst3")
+    if not os.path.exists(BINARY):
+        BINARY = os.path.join(CONTENTS, "x86_64-win", "CubaseMCP.vst3")
     PLUGIN_DIRS = [os.path.join(os.environ["CommonProgramFiles"], "VST3"),
                    os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3")]
 else:
@@ -862,7 +865,10 @@ def main():
         report(bad and "not both" in why, "a section with from/to is refused, not silently overridden", why)
         report(len(s["tracks"]["list"]["items"]) == 5 and s["tracks"]["list"]["count"] >= 12 and "more" in s["tracks"]["list"],
                "summary: the track list is bounded and says where the rest is", json.dumps(s["tracks"]["list"])[:120])
-        report(s["sections"]["list"]["items"][0]["pos"].endswith(".1.1.0") and s == tool("project_summary", {"max_tracks": 5}),
+        # a late event, as the end of the selection test's selection, is no part of the summary
+        again = tool("project_summary", {"max_tracks": 5})
+        same = [{k: v for k, v in x.items() if k != "since_your_last_call"} for x in (s, again)]
+        report(s["sections"]["list"]["items"][0]["pos"].endswith(".1.1.0") and same[0] == same[1],
                "summary: deterministic, positions on bar lines", s["sections"]["list"]["items"][0]["pos"])
         ov = len(json.dumps(tool("project_overview")))
         sm = len(json.dumps(tool("project_summary")))

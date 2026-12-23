@@ -27,7 +27,7 @@ Each change can be heard before and after and taken back. More examples: [First 
 
 - **Cubase 16** — Pro, Artist or Elements (Expression Maps need Pro). Cubase 15 is
   [experimental](docs/compatibility.md#cubase-15-and-16).
-- **A Mac with Apple silicon** and macOS 15 or later, **or a Windows 11 PC** (x64).
+- **A Mac with Apple silicon** and macOS 15 or later, **or a Windows 11 PC** (x64 or Arm).
 - **An AI assistant app on the same computer**, for example Claude Desktop, ChatGPT, Gemini, Antigravity, Claude Code,
   Codex or Gemini CLI. Assistants in a web browser or on a phone cannot reach Cubase.
 
@@ -52,6 +52,8 @@ Quit Cubase first.
 
 1. Download **[CubaseMCP-windows-x64-Setup.exe](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-windows-x64-Setup.exe)**
    and run it. It installs for your account, without administrator rights, and is signed by Mayflower GmbH.
+   On a PC with Windows on Arm use `CubaseMCP-windows-arm64-Setup.exe` from the
+   [releases](https://github.com/johannhartmann/cubase-mcp/releases) after 1.0.2 instead.
 2. Keep the checkboxes for the assistants it found (ChatGPT, Claude Desktop, Antigravity) and for the
    **Cubase MCP companion**, which appears in the notification area.
 3. **Switch Cubase MCP on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon

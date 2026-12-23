@@ -14,7 +14,8 @@ struct Build
 	bool inCubase = false; // false in the test host
 	std::string version;   // CFBundleVersion, e.g. 16.0.5.174
 	std::string uuid;      // LC_UUID of the Cubase executable (per architecture)
-	std::string arch;      // arm64 / x86_64
+	std::string arch;      // arm64 / x86_64 / arm64ec (Cubase on Windows on Arm)
+	std::string platform;  // Windows only: windows-x64 / windows-arm64ec (host_image.h)
 };
 
 const Build& build ();

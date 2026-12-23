@@ -59,7 +59,7 @@ The [tool reference](tools.md) also lists five development tools that are disabl
 | `get_recording_setup`, `set_recording_setup` | Prepare a recording: arm tracks, choose inputs, monitoring, metronome and count-in; says what is still missing |
 | `list_plugins`, `get_inserts`, `set_insert`, `set_instrument` | Insert effects and instruments: load, bypass, remove |
 | `list_presets`, `load_preset`, `audition_sounds`, `find_similar_sounds` | Browse the MediaBay's presets, load one, hear a phrase with other sounds, find sounds like a reference |
-| `sing_melody` | Offered only when Omnivocal is installed: sings a melody with lyrics (English or Japanese) |
+| `sing_melody` | Offered only when Omnivocal is installed (there is none for Windows on Arm): sings a melody with lyrics (English or Japanese) |
 | `get_plugin_params`, `set_plugin_params` | Read and set plug-in and instrument parameters (values or text such as `-12` dB or `On`) |
 | `capture_mix_setup`, `apply_mix_setup` | Save channel chains and sends as a mix setup, compare or apply it elsewhere |
 | `get_sends`, `set_send` | Sends to group/FX channels: destination, level, pre/post, on/off |

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding()]
 param([string]$Build = 'build/win', [string]$Output = 'dist',
+      [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
       [string]$Compiler, [switch]$TestBuild, [string]$SigningThumbprint, [switch]$AzureSigning)
 $ErrorActionPreference = 'Stop'
 if ($AzureSigning -and $SigningThumbprint) { throw 'Select only one signing provider.' }
@@ -8,8 +9,11 @@ $root = Split-Path $PSScriptRoot -Parent
 if ($TestBuild -and -not $Compiler) { throw 'TestBuild needs an Inno compiler.' }
 if ((Get-Content "$root\CMakeLists.txt" -Raw) -notmatch 'project\(CubaseMCP VERSION (\d+\.\d+\.\d+) ') { throw 'Missing CMake version.' }
 $version = $Matches[1]
-$bundle = Join-Path $Build 'VST3\Release\CubaseMCP.vst3'
-$bridge = Join-Path $Build 'bin\Release\cubase-mcp-stdio.exe'
+# scripts/build_windows_arm.ps1 keeps the two passes of the Arm build in separate directories.
+$arm = $Architecture -eq 'arm64'
+$bundle = Join-Path $Build $(if ($arm) { 'arm64ec\VST3\Release\CubaseMCP.vst3' } else { 'VST3\Release\CubaseMCP.vst3' })
+$bridge = Join-Path $Build $(if ($arm) { 'arm64\bin\Release\cubase-mcp-stdio.exe' } else { 'bin\Release\cubase-mcp-stdio.exe' })
+$binary = if ($arm) { 'Contents\arm64x-win\CubaseMCP.vst3' } else { 'Contents\x86_64-win\CubaseMCP.vst3' }
 if (-not (Test-Path -LiteralPath $bridge)) { $bridge = Join-Path $Build 'bin\cubase-mcp-stdio.exe' }
 $stage = Join-Path $Build ('package-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\licenses",$Output -Force | Out-Null
@@ -35,7 +39,7 @@ if ($SigningThumbprint -or $AzureSigning) {
     }
     $options = ($flags | ForEach-Object { if ($_ -match '\s') { '$q' + $_ + '$q' } else { $_ } }) -join ' '
     $signArgs = @('--define=Sign=1', ('--signtool=authenticode=$q' + $tool + '$q ' + $options + ' $f'))
-    foreach ($file in "$stage\cubase-mcp-stdio.exe", "$stage\CubaseMCP.vst3\Contents\x86_64-win\CubaseMCP.vst3", "$stage\companion\Cubase MCP.exe") {
+    foreach ($file in "$stage\cubase-mcp-stdio.exe", "$stage\CubaseMCP.vst3\$binary", "$stage\companion\Cubase MCP.exe") {
         & $tool @flags $file
         if ($LASTEXITCODE) { throw "Signing failed for $file" }
         & $tool verify /pa $file
@@ -43,15 +47,15 @@ if ($SigningThumbprint -or $AzureSigning) {
         if ($AzureSigning) { Assert-ReleaseSignature $file }
     }
 }
-$zip = Join-Path $Output 'CubaseMCP-windows-x64.zip'
+$zip = Join-Path $Output "CubaseMCP-windows-$Architecture.zip"
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 $files = @($zip)
 if ($Compiler) {
     $payload = (Resolve-Path -LiteralPath $stage).Path
     $dir = (Resolve-Path -LiteralPath $Output).Path
-    $setup = Join-Path $dir 'CubaseMCP-windows-x64-Setup.exe'
+    $setup = Join-Path $dir "CubaseMCP-windows-$Architecture-Setup.exe"
     if ($TestBuild) { $signArgs += '--define=TestBuild=1' }
-    & $Compiler --quiet --no-ide-signtools "--output-dir=$dir" "--define=Payload=$payload" "--define=Version=$version" @signArgs "$root\packaging\windows.iss"
+    & $Compiler --quiet --no-ide-signtools "--output-dir=$dir" "--define=Payload=$payload" "--define=Version=$version" "--define=Architecture=$Architecture" @signArgs "$root\packaging\windows.iss"
     if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $setup)) { throw 'Inno Setup compilation failed.' }
     if ($SigningThumbprint -or $AzureSigning) {
         & $tool verify /pa $setup
@@ -63,5 +67,5 @@ if ($Compiler) {
 $sums = foreach ($path in $files) {
     (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + (Split-Path $path -Leaf)
 }
-$sums | Set-Content -LiteralPath (Join-Path $Output 'SHA256SUMS-windows') -Encoding ascii
+$sums | Set-Content -LiteralPath (Join-Path $Output "SHA256SUMS-windows-$Architecture") -Encoding ascii
 $sums

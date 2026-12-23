@@ -1,11 +1,11 @@
 
 ## Install
 
-### Windows x64
+### Windows
 
 Check the installer signature for **Mayflower GmbH** and compare the SHA-256 hash with `SHA256SUMS`.
-Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe** and select any clients to
-configure. The installer targets Cubase 16 and skips experimental Cubase 15.
+Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe**, or **CubaseMCP-windows-arm64-Setup.exe** on Windows on Arm,
+and select any clients to configure. The installer targets Cubase 16 and skips experimental Cubase 15.
 Open a project and add **Cubase MCP** under Project Plug-ins in the right zone.
 Local applications have edit access by default. Setup offers a read-only option.
 See the [Windows instructions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/windows.md).
@@ -45,6 +45,8 @@ Connecting each assistant: docs/clients.md; troubleshooting: the README, "If som
 |---|---|
 | `CubaseMCP-windows-x64-Setup.exe` | Windows x64 installer for the current user |
 | `CubaseMCP-windows-x64.zip` | Windows x64 plug-in, bridge and PowerShell installer |
+| `CubaseMCP-windows-arm64-Setup.exe` | Windows on Arm installer for the current user, for the native Arm version of Cubase |
+| `CubaseMCP-windows-arm64.zip` | Windows on Arm plug-in, bridge and PowerShell installer |
 | `CubaseMCP-macos-arm64.pkg` | Installer for all users, signed and notarized (only in releases built with the Developer ID certificates) |
 | `install.sh` | Installer for the current user (checks `SHA256SUMS`; keeps the replaced version for `--rollback`; `--uninstall` removes it again) |
 | `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the menu bar companion (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |

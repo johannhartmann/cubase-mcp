@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+# Windows target architectures: x64, arm64 and arm64ec.
+#
+# Cubase for Windows on Arm is an Arm64EC process. Its plug-in is built as Arm64X, one DLL with Arm64 and Arm64EC code,
+# in two passes (https://learn.microsoft.com/windows/arm/arm64x-build): the arm64 build records its linker inputs, the
+# arm64ec build links them together with its own. scripts/build_windows_arm.ps1 runs both.
+set(CUBASE_MCP_ARM64_BUILD "" CACHE PATH "Finished ARM64 build directory: an ARM64EC build then links Arm64X plug-ins")
+
+# x64, arm64, arm64ec or whatever else the compiler targets
+function(cubase_mcp_windows_arch result)
+    if(CMAKE_VS_PLATFORM_NAME)
+        set(arch "${CMAKE_VS_PLATFORM_NAME}")
+    else()
+        set(arch "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+    endif()
+    string(TOLOWER "${arch}" arch)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(arch "32-bit")
+    elseif(NOT arch AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
+        set(arch x64)
+    endif()
+    set(${result} "${arch}" PARENT_SCOPE)
+endfunction()
+
+# ARM64 pass: the linker writes the absolute paths of its inputs (MSVC 17.11 or later)
+function(cubase_mcp_record_link_inputs target)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/arm64x")
+    target_link_options(${target} PRIVATE "/LINKREPROFULLPATHRSP:${CMAKE_BINARY_DIR}/arm64x/${target}.rsp")
+endfunction()
+
+# ARM64EC pass: add the recorded Arm64 inputs and put the result where VST3 hosts look for an Arm64X module
+function(cubase_mcp_link_arm64x target)
+    set(record "${CUBASE_MCP_ARM64_BUILD}/arm64x/${target}.rsp")
+    if(NOT EXISTS "${record}")
+        message(FATAL_ERROR "Build ${target} for ARM64 first: ${record} is missing")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${record}")
+    file(STRINGS "${record}" lines)
+    set(objects "")
+    set(libraries "")
+    foreach(line IN LISTS lines)
+        string(STRIP "${line}" line)
+        string(REPLACE "\"" "" line "${line}")
+        string(TOLOWER "${line}" lower)
+        if(lower MATCHES "^/")
+            continue()
+        elseif(lower MATCHES "\\.obj$")
+            file(TO_CMAKE_PATH "${line}" line)
+            list(APPEND objects "${line}")
+        elseif(lower MATCHES "\\.lib$")
+            file(TO_CMAKE_PATH "${line}" line)
+            list(APPEND libraries "${line}")
+        endif()
+    endforeach()
+    if(NOT objects OR NOT libraries)
+        message(FATAL_ERROR "No Arm64 linker inputs in ${record}")
+    endif()
+    target_sources(${target} PRIVATE ${objects})
+    target_link_libraries(${target} PRIVATE ${libraries})
+    target_link_options(${target} PRIVATE /machine:arm64x)
+    # the SDK names the folder after the compiler platform and knows no Arm64X build
+    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        string(TOUPPER "${config}" config)
+        get_target_property(folder ${target} LIBRARY_OUTPUT_DIRECTORY_${config})
+        string(REPLACE "/arm64ec-win" "/arm64x-win" folder "${folder}")
+        set_target_properties(${target} PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} "${folder}")
+    endforeach()
+endfunction()

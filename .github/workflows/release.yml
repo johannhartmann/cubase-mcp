@@ -121,18 +121,21 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: windows-x64
+          pattern: windows-*
+          merge-multiple: true
           path: dist
 
       - name: Verify and merge Windows checksums
         working-directory: dist
         run: |
-          test -s CubaseMCP-windows-x64-Setup.exe
-          test -s CubaseMCP-windows-x64.zip
-          tr -d '\r' < SHA256SUMS-windows > windows.sha256
-          shasum -a 256 -c windows.sha256
-          cat windows.sha256 >> SHA256SUMS
-          rm windows.sha256 SHA256SUMS-windows
+          for arch in x64 arm64; do
+            test -s "CubaseMCP-windows-$arch-Setup.exe"
+            test -s "CubaseMCP-windows-$arch.zip"
+            tr -d '\r' < "SHA256SUMS-windows-$arch" > windows.sha256
+            shasum -a 256 -c windows.sha256
+            cat windows.sha256 >> SHA256SUMS
+            rm windows.sha256 "SHA256SUMS-windows-$arch"
+          done
 
       - name: Keep the trial's files
         if: github.event_name == 'workflow_dispatch'
@@ -170,6 +173,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --title "Cubase MCP ${{ steps.version.outputs.version }}" \
             --notes-file notes.md --verify-tag $prerelease \
             dist/CubaseMCP-windows-x64-Setup.exe dist/CubaseMCP-windows-x64.zip \
+            dist/CubaseMCP-windows-arm64-Setup.exe dist/CubaseMCP-windows-arm64.zip \
             dist/CubaseMCP-macos-arm64.zip dist/cubase-mcp.mcpb dist/cubase-mcp-plugin.zip dist/install.sh dist/server.json dist/SHA256SUMS \
             $(ls dist/CubaseMCP-macos-arm64.pkg 2>/dev/null)
 

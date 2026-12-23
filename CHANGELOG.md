@@ -13,6 +13,14 @@ release.
   terms of use have to be accepted once in its window; until then it is silent. Available on macOS and Windows
   (Cubase Pro 16.0.10.208 with Omnivocal 1.0.6).
 
+- Windows on Arm (#95): the project plug-in as Arm64X, which the native Arm64EC Cubase loads without emulation, and
+  the stdio bridge as Arm64. `scripts/build_windows_arm.ps1` builds both, CI runs them on Windows on Arm. The
+  release workflow signs and publishes them as `CubaseMCP-windows-arm64-Setup.exe` and
+  `CubaseMCP-windows-arm64.zip`, like the x64 files. The method table for the Arm build of Cubase Pro 16.0.10.208
+  comes from static analysis. The live suite ran with it in that Cubase (docs/windows.md). There is no Omnivocal for
+  Windows on Arm, so `sing_melody` is not offered there.
+- `cubase_status` and `diagnostics` tell an Arm64EC Cubase (`arm64ec`, `windows-arm64ec`) from the x64 one.
+
 ### Changed
 - `sing_melody` is only offered when an Omnivocal binary is installed in a VST3 directory or Cubase's components.
   The check needs no project or instrument track. Cached direct calls are refused before changing the project
@@ -22,6 +30,10 @@ release.
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
 
 ### Fixed
+- Windows: Claude Desktop from the Store package is also found when it uses the profile in `%APPDATA%\Claude`, as after
+  an upgrade from the classic installation. Setup and companion reported it as unavailable.
+- `package_windows.ps1` with a relative `-Build` no longer leaves the companion out of the package when the process
+  was started in another directory.
 - Newly constructed score events retain their constructor reference until Cubase takes ownership.
   This fixes Windows access violations when writing or moving lyrics and undoing the edit.
 - Windows host errors identify the module and instruction offset when available.

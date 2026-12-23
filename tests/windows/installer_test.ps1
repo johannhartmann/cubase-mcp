@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-param([string]$Archive = 'dist/CubaseMCP-windows-x64.zip')
+param([ValidateSet('x64','arm64')][string]$Architecture = 'x64',
+      [string]$Archive = "dist/CubaseMCP-windows-$Architecture.zip")
 $ErrorActionPreference = 'Stop'
+$folder, $otherFolder = if ($Architecture -eq 'arm64') { 'arm64x-win','x86_64-win' } else { 'x86_64-win','arm64x-win' }
 $root = Join-Path (Resolve-Path .).Path ('build\installer test ' + [guid]::NewGuid().ToString('N'))
 $oldLocal = $env:LOCALAPPDATA
 $oldCommon = $env:CommonProgramFiles
@@ -52,10 +54,18 @@ try {
     if ((Get-Item "$runtime\hosts.json").LastWriteTimeUtc -ne $stamp) { throw 'Unnecessary reinstallation.' }
     & $setup -CubaseRoot $app -Uninstall
     if ((Test-Path $runtime) -or (Test-Path $plugin)) { throw 'Uninstall failed.' }
-    New-Item -ItemType File -Path "$plugin\Contents\x86_64-win\CubaseMCP.vst3" -Force | Out-Null
+    foreach ($existing in $folder,$otherFolder) {
+        New-Item -ItemType File -Path "$plugin\Contents\$existing\CubaseMCP.vst3" -Force | Out-Null
+        $failed = $false
+        try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like 'Unknown or changed plug-in*' }
+        if (-not $failed) { throw "Unmanaged plug-in in $existing was not protected." }
+        Remove-Item -LiteralPath $plugin -Recurse
+    }
+    # The package of the other architecture is refused before anything is written.
+    Rename-Item -LiteralPath "$root\package\CubaseMCP.vst3\Contents\$folder" -NewName $otherFolder
     $failed = $false
-    try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like 'Unknown or changed plug-in*' }
-    if (-not $failed) { throw 'Unmanaged plug-in was not protected.' }
+    try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like "*CubaseMCP-windows-$Architecture download*" }
+    if (-not $failed -or (Test-Path $runtime) -or (Test-Path $plugin)) { throw 'A package for another processor was not refused.' }
     Write-Host 'Windows installer tests passed.'
 } finally {
     $env:LOCALAPPDATA = $oldLocal

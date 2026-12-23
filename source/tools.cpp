@@ -509,6 +509,16 @@ static void hintIfLoading (json& out)
 //------------------------------------------------------------------------
 static constexpr const char* kSinger = "Omnivocal";
 
+/** why sing_melody cannot sing here, and what to do: there is nothing to install for a Cubase on Windows on Arm */
+static std::string singerMissing ()
+{
+	if (Compat::build ().arch == "arm64ec")
+		return "Omnivocal is not installed, and there is no version of it for Windows on Arm. write_notes can still write "
+		       "the lyrics onto the notes.";
+	return "Omnivocal is not installed. It comes with Cubase: install it with Steinberg Download Assistant, restart "
+	       "Cubase and reconnect the MCP client.";
+}
+
 /** Omnivocal loads its voice and sings new notes in the background: a render waits (cancellable) until it had time to */
 static std::atomic<int64_t> gSungReadyMs {0};
 static constexpr int64_t kSingerLoadMs = 20000, kSingerNotesMs = 3000;
@@ -625,7 +635,7 @@ static json singMelody (const json& a)
 	const bool wasEmpty = !P::getInserts ({{"track", track}}).value ("instrument", json ()).is_string ();
 	json inst = P::setInstrument (si);
 	if (inst.contains ("error") && inst["error"].is_string () && inst["error"].get<std::string> ().rfind ("no instrument", 0) == 0)
-		throw std::runtime_error ("Omnivocal is not installed: it comes with Cubase, install it with the Steinberg Download Assistant");
+		throw std::runtime_error (singerMissing ());
 	checked (inst);
 	const bool loaded = !inst.value ("unchanged", false);
 	if (loaded)
@@ -11760,7 +11770,7 @@ static json diagnostics ()
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
 	                      {"verified_with", v ? json ({{"edition", v->edition}, {"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
 #ifdef _WIN32
-	        {"platform", "windows-x64"},
+	        {"platform", b.platform},
 #else
 	        {"macos", macosVersion ()},
 #endif
@@ -14862,8 +14872,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	if (name == "sing_melody" && !pluginBundleInstalled (kSinger, true))
 	{
 		r.isError = true;
-		r.text = "Omnivocal is not installed. Install it with Steinberg Download Assistant, restart Cubase and reconnect "
-		         "the MCP client. Nothing was changed.";
+		r.text = singerMissing () + " Nothing was changed.";
 		return r;
 	}
 	if (std::string why = editionRefusal (name); !why.empty ())
