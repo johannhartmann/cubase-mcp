@@ -46,7 +46,7 @@ def raw(data, timeout=5.0):
                 chunk = s.recv(65536)
             except socket.timeout:
                 break
-            except ConnectionResetError:
+            except (ConnectionResetError, ConnectionAbortedError):  # Windows reports the refused connection as aborted
                 return out or b"RESET"
             if not chunk:
                 break

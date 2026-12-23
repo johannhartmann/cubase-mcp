@@ -3988,7 +3988,7 @@ def main():
                    "review_passage ready: harmony with close and open voicing alternatives, nothing written", json.dumps(r3.get("analyses"))[:400])
             tool("review_passage", {"action": "disarm"})
         else:
-            report(True, "review_passage ready path: needs debug tools (CUBASE_MCP_DEBUG=1), skipped")
+            warn("review_passage", "ready path not tested: it needs the debug tools (CUBASE_MCP_DEBUG=1, not on Windows)")
     step("review_passage", review)
 
     # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
