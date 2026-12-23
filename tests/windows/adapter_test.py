@@ -26,6 +26,15 @@ def keys(source, *names):
     return {key for name in names for key in re.findall(r'^\s*\{"([^"]+)",', table(source, name), re.M)}
 
 
+def check_profiles(x64, arm64ec):
+    """Every address of the x64 Cubase has its counterpart in the Arm64EC one, so no feature is missing on one only."""
+    for name in ("functions", "resources", "checkedSlots"):
+        entries = re.compile(r'\{"([^"]+)",\s*(?:0x[0-9a-fA-F]+\}|\{(\d+),)')
+        here, there = (dict(entries.findall(table(source, name))) for source in (x64, arm64ec))
+        if not here or here != there:
+            raise ValueError(f"Windows profiles differ in {name}: {sorted(set(here.items()) ^ set(there.items()))}")
+
+
 def check(catalog, shared, windows, project, tools):
     methods = keys(catalog, "kMethodDefs")
     patterns = keys(catalog, "kPatterns")
@@ -84,5 +93,6 @@ def check(catalog, shared, windows, project, tools):
 
 
 if __name__ == "__main__":
+    check_profiles(*((SOURCE / name).read_text(encoding="utf-8") for name in ("windows_host.cpp", "windows_arm64ec.h")))
     check(*((SOURCE / name).read_text(encoding="utf-8") for name in (
         "abi_fingerprints.inc", "cubase_abi.h", "windows_host.cpp", "project_api.cpp", "tools.cpp")))

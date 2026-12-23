@@ -23,6 +23,7 @@
 #include "verified_builds.h"
 #include "window_choice.h"
 #include "edition.h"
+#include "host_code.h"
 #include "host_image.h"
 #include "plugin_inventory.h"
 
@@ -72,6 +73,31 @@ static void hostImage ()
 	       archOf (0x8664, true) == Arch::Arm64EC && archName (Arch::Arm64EC) == "arm64ec" && platformName (Arch::Arm64EC) == "windows-arm64ec");
 	check ("host image: Arm64, with or without hybrid metadata", archOf (0xAA64, false) == Arch::Arm64 && archOf (0xAA64, true) == Arch::Arm64);
 	check ("host image: anything else is unknown", archOf (0x14C, false) == Arch::Unknown && archName (Arch::Unknown) == "other");
+}
+
+static void hostCode ()
+{
+	using namespace HostCode;
+	const auto arm = Arch::Arm64EC, x64 = Arch::X64;
+	// the bytes are those of Cubase Pro 16.0.10.208
+	const uint8_t x64Value[8] {0x48, 0x8B, 0x41, 0x58, 0xC3}, x64Address[8] {0x48, 0x8D, 0x41, 0x38, 0xC3};
+	const uint8_t x64Forward[8] {0x48, 0x83, 0xC1, 0x38, 0xE9}, x64Jump[8] {0xE9, 0xFB, 0xFF, 0xFF, 0xFF};
+	const uint8_t armValue[8] {0x00, 0x2C, 0x40, 0xF9, 0xC0, 0x03, 0x5F, 0xD6}, armAddress[8] {0x00, 0xE0, 0x00, 0x91, 0xC0, 0x03, 0x5F, 0xD6};
+	const uint8_t armForward[8] {0x00, 0xE0, 0x00, 0x91, 0xB9, 0x51, 0x12, 0x14}, armJump[8] {0x86, 0x7A, 0x1B, 0x14};
+	const uint8_t armCall[8] {0x0C, 0x00, 0x00, 0x94}, armBack[8] {0xFF, 0xFF, 0xFF, 0x17};
+	check ("host code: x64 accessors", isAccessor (x64, x64Value, Accessor::Value, 0x58) && isAccessor (x64, x64Address, Accessor::Address, 0x38) &&
+	                                       isAccessor (x64, x64Forward, Accessor::Forward, 0x38));
+	check ("host code: Arm64EC accessors", isAccessor (arm, armValue, Accessor::Value, 0x58) && isAccessor (arm, armAddress, Accessor::Address, 0x38) &&
+	                                           isAccessor (arm, armForward, Accessor::Forward, 0x38));
+	check ("host code: another offset or another kind is refused", !isAccessor (arm, armValue, Accessor::Value, 0x50) &&
+	                                                                  !isAccessor (arm, armAddress, Accessor::Forward, 0x38) &&
+	                                                                  !isAccessor (x64, x64Value, Accessor::Address, 0x58));
+	check ("host code: code of the other architecture is refused", !isAccessor (arm, x64Value, Accessor::Value, 0x58) &&
+	                                                                  !isAccessor (x64, armValue, Accessor::Value, 0x58) && !branch (arm, x64Jump) &&
+	                                                                  !branch (x64, armJump) && !branch (Arch::Unknown, x64Jump));
+	check ("host code: branch targets, forwards and backwards", branch (x64, x64Jump) == 0 && branch (arm, armJump) == 0xF98790 - 0x8B9D78 &&
+	                                                               branch (arm, armCall) == 0x30 && branch (arm, armBack) == -4);
+	check ("host code: a getter is no branch", !branch (arm, armValue) && !branch (x64, x64Value));
 }
 
 static void editionFromTitles ()
@@ -2356,6 +2382,7 @@ int main ()
 	windowChoice ();
 	editionFromTitles ();
 	hostImage ();
+	hostCode ();
 	noteSelection ();
 	trackRefs ();
 	revertPlan ();

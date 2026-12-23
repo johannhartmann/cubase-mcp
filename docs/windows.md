@@ -191,8 +191,12 @@ which can build but not run them. The result is in `dist-arm`. CI runs the same 
 and keeps the unsigned files as the `windows-arm64-development` artifact.
 
 These builds are for development. The installer still contains the x64 files only and refuses Windows on Arm.
-The method table in `source/windows_host.cpp` holds addresses of the x64 Cubase. The adapter does not use it
-in an Arm64EC Cubase, so features that need Cubase internals report `partial` with the missing names.
+
+The adapter in `source/windows_host.cpp` selects a profile by architecture, version, time stamp and image size of
+the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro 16.0.10.208 for Windows on Arm.
+Object layouts and vtable slots are shared with the x64 build. The Arm addresses come from static analysis and
+have not been checked in a running Cubase yet: try them in a disposable project only. With any other Arm build,
+features that need Cubase internals report `partial` with the missing names.
 
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
