@@ -865,7 +865,10 @@ def main():
         report(bad and "not both" in why, "a section with from/to is refused, not silently overridden", why)
         report(len(s["tracks"]["list"]["items"]) == 5 and s["tracks"]["list"]["count"] >= 12 and "more" in s["tracks"]["list"],
                "summary: the track list is bounded and says where the rest is", json.dumps(s["tracks"]["list"])[:120])
-        report(s["sections"]["list"]["items"][0]["pos"].endswith(".1.1.0") and s == tool("project_summary", {"max_tracks": 5}),
+        # a late event, as the end of the selection test's selection, is no part of the summary
+        again = tool("project_summary", {"max_tracks": 5})
+        same = [{k: v for k, v in x.items() if k != "since_your_last_call"} for x in (s, again)]
+        report(s["sections"]["list"]["items"][0]["pos"].endswith(".1.1.0") and same[0] == same[1],
                "summary: deterministic, positions on bar lines", s["sections"]["list"]["items"][0]["pos"])
         ov = len(json.dumps(tool("project_overview")))
         sm = len(json.dumps(tool("project_summary")))

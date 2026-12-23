@@ -204,14 +204,14 @@ the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro
 Object layouts and vtable slots are shared with the x64 build. The Arm addresses come from static analysis. With
 any other Arm build, features that need Cubase internals report `partial` with the missing names.
 
-The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23, group by group in a disposable
-project, without a crash. It found one wrong address, `CmAttributes::find`, which broke Expression Maps and
-articulations. With the corrected build `articulations`, `record_take`, `save_project`, `commands`, ten runs of
-`routing,side-chain,sends` and 100 rounds of loading and removing two inserts passed. The other groups ran only with
-the build before that correction. Limits of this run:
+The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
+the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needs FFmpeg. The other was the test
+itself, which compared a late selection event along with two project summaries. An earlier run found one wrong
+address, `CmAttributes::find`, which had broken Expression Maps and articulations. Limits of this run:
 
-- Cubase once stopped responding for about five minutes while an insert was removed, then went on. The cause is
-  unknown, and it did not happen again in the repeated runs.
+- With the build before that correction, Cubase once stopped responding for about five minutes while an insert was
+  removed, then went on. The cause is unknown. It did not happen again in ten runs of `routing,side-chain,sends` and
+  100 rounds of loading and removing two inserts.
 - `sing_melody` and `lyrics` were not tested, because Omnivocal was not installed. AAC, MP3 and Opus were not
   tested, because FFmpeg was not installed.
 
