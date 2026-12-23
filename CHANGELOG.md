@@ -4,9 +4,13 @@ All notable changes to Cubase MCP. Versions follow [Semantic Versioning](https:/
 describes the MCP tool interface (tool names, parameters, results); support for new Cubase builds can come in any
 release.
 
-## [Unreleased]
+## [1.0.3] - 2026-12-23
 
 ### Added
+- `export_midi` writes UTF-8 lyric events. `import_midi` places syllables on matching notes and preserves
+  hyphen joins. Set `lyrics: false` to skip them. The preview reports unsupported or unmatched syllables.
+- `export_delivery` returns a temporary `preview_audio` file and revision for each cached WAV, including gain changes.
+- Local macOS builds can select an installed LAME encoder for MP3 previews. LAME is not bundled.
 - Lyrics on notes: `write_notes` takes a `lyric` per note (`"ne-"`, `"ver"`; English or Japanese with
   `lyric_language`), as Cubase's Key Editor stores it, `get_notes` reads it back and `edit_notes` moves it along with
   its note. Omnivocal, the singer that comes with Cubase, sings them, so a sung line needs no other software. Its
@@ -30,6 +34,8 @@ release.
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
 
 ### Fixed
+- Concurrent exports on macOS now wait for solo settings to be restored before rendering the next mix.
+- Replacing notes at bar boundaries accounts for Cubase time rounding, preventing duplicate notes and syllables.
 - Events: a playback that a client started or stopped with `transport` was sometimes reported as the user's
   ("The user stopped playback"), when the watcher saw the change before the call had returned.
 - Windows: Claude Desktop from the Store package is also found when it uses the profile in `%APPDATA%\Claude`, as after

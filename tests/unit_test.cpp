@@ -2181,6 +2181,29 @@ static void midiFile ()
 		check ("midi file: overlapping notes of one pitch", f.tracks[0].notes.size () == 3 && near (f.tracks[0].notes[0].length, 1) && near (f.tracks[0].notes[1].length, 1));
 		check ("midi file: no note of length 0", near (f.tracks[0].notes[2].length, 1.0 / 96));
 	}
+	{
+		// Musical positions converted to seconds may fall just before a boundary.
+		const double edge = 192 * 60.0 / 116;
+		check ("replace: rounded boundary belongs to exactly one window",
+		       MidiFile::inRange (edge - 0.000002, edge, edge + 1) &&
+		       !MidiFile::inRange (edge - 0.000002, 0, edge) &&
+		       !MidiFile::inRange (edge - 0.001, edge, edge + 1));
+		MidiFile::File f;
+		MidiFile::Track t;
+		t.notes = {{0, 1, 60, 90, 0}, {1, 1, 61, 91, 0}};
+		t.lyrics = {{0, "go-"}, {1, "\xe3\x81\x82"}};
+		f.tracks.push_back (t);
+		const auto bytes = MidiFile::write (f, "Lyrics");
+		check ("midi import: UTF-8 and hyphens survive", readSmf (bytes).tracks.at (0).lyrics == t.lyrics);
+		f.tracks[0].lyrics.emplace_back (1, "duplicate");
+		f.tracks[0].lyrics.emplace_back (1.5, "orphan");
+		auto filtered = readSmf (MidiFile::write (f, "Lyrics"));
+		check ("midi import: skip duplicate and orphan", filtered.lyricsSkipped == 2 && filtered.tracks.at (0).lyrics == t.lyrics);
+		check ("midi write: UTF-8 lyric meta events precede note-ons at the same tick",
+		       bytes.find (std::string ("\xff\x05\x03go-\0\x90\x3c", 9)) != std::string::npos &&
+		       bytes.find (std::string ("\xff\x05\x03\xe3\x81\x82\0\x90\x3d", 9)) != std::string::npos &&
+		       readSmf (bytes).tracks.at (0).notes.size () == 2);
+	}
 	{ // what export_midi writes reads back as it was
 		MidiFile::File f;
 		f.tempi = {{0, 100}, {4, 133.7}};

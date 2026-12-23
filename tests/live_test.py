@@ -3913,6 +3913,37 @@ def main():
         r = write(["morn-", "ing", None, "sun"])
         four = [("9.1.1.0", "morn-"), ("9.2.1.0", "ing"), ("9.3.1.0", None), ("9.4.1.0", "sun")]
         report(r.get("lyrics") == 3 and on_notes() == four, "write_notes: lyrics are on their notes", on_notes())
+        folder = tmpdirs.mkdtemp(prefix="cubase-mcp-lyrics-")
+        path = os.path.join(folder, "syllables.mid")
+        midi = tool("export_midi", {"tracks": [L], "path": path, "from": 9, "to": 10})
+        with open(path, "rb") as stream:
+            data = stream.read()
+        report(midi["tracks"][0].get("lyrics") == 3 and b"\xff\x05\x05morn-" in data and
+               b"\xff\x05\x03ing" in data and b"\xff\x05\x03sun" in data, "export_midi: syllables and hyphen", midi)
+        check = tool("import_midi", {"path": path, "dry_run": True})
+        report(check["file"]["tracks"][0].get("lyrics") == 3, "import_midi: preview counts lyrics", check)
+        for enabled in (True, False):
+            result = tool("import_midi", {"path": path, "pos": 9, "lyrics": enabled, "type": "midi"})
+            try:
+                dest = result["tracks"][0]
+                back = [(n["pos"], n.get("lyric")) for p in tool("get_notes", {"track": dest["track_id"]})["parts"] for n in p["notes"]]
+                expected = four if enabled else [(pos, None) for pos, _ in four]
+                report(back == expected, f"import_midi: lyric roundtrip with lyrics={enabled}", back)
+            finally:
+                tool("undo", {"steps": result["recovery"]["undo_steps"]})
+        original_bpm = tool("project_overview")["tempo"][0]["bpm"]
+        tool("set_tempo", {"bpm": 116})
+        try:
+            for bar in (49, 69):
+                section = {"track": L, "start": bar, "mode": "replace", "length": 4,
+                           "notes": [{"pitch": 64, "lyric": "one"}]}
+                tool("write_notes", section)
+                tool("write_notes", section)
+                matches = [w for pos, w in on_notes() if pos == f"{bar}.1.1.0"]
+                report(matches == ["one"], "replace at a late downbeat leaves one onset", matches)
+                tool("write_notes", dict(section, notes=[]))
+        finally:
+            tool("set_tempo", {"bpm": original_bpm})
         ids = [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
         tool("edit_notes", {"changes": [{"id": i, "move": 1} for i in ids]})
         moved = [("9.2.1.0", "morn-"), ("9.3.1.0", "ing"), ("9.4.1.0", None), ("10.1.1.0", "sun")]
@@ -4008,6 +4039,15 @@ def main():
         loc = lambda: {k: v for k, v in tool("locators").items() if k in ("left", "right", "cycle")}
         tool("locators", {"left": 6, "right": 7})
         loc_before = loc()
+        # A is sounding and O is silent. Simultaneous exports must never share solo state.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            full = pool.submit(tool, "export_mix", {"from": 1, "to": 3})
+            solo = pool.submit(tool, "export_mix", {"from": 1, "to": 3, "tracks": [O]})
+            full_result, solo_result = full.result(), solo.result()
+        report(not tool("analyze_audio", {"file": full_result["file"]})["silent"] and
+               tool("analyze_audio", {"file": solo_result["file"]})["silent"],
+               "export_mix: concurrent full and silent solo stay isolated")
         sets = tool("list_changes", {"limit": 1})["total"]
         ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
                             {"name": "Full -6", "gain_db": -6}],
@@ -4028,6 +4068,11 @@ def main():
                    f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
             frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
             report(len(frames) == 1 and r["alignment"]["aligned"], "export_delivery: every written version has the same length (aligns on import)", str(frames))
+            for name in ("Full", "Full -6"):
+                take = v[name]["preview_audio"]
+                tool("preview_audio", dict(take, kind="audio", length_s=0.25))
+                with open(take["file"], "rb") as cached, open(v[name]["file"], "rb") as delivered:
+                    report(cached.read() == delivered.read(), "export_delivery: preview matches " + name)
             aac = [p for p in v["Full"].get("previews", []) if p["codec"] == "aac"]
             report(aac and aac[0]["available"] and abs(aac[0]["delay_samples"]) <= 1 and aac[0]["length_difference_samples"] == 0,
                    "export_delivery: AAC preview decoded and aligned with its WAV", json.dumps(aac)[:300])

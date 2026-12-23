@@ -73,8 +73,8 @@ The [tool reference](tools.md) also lists five development tools that are disabl
 | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` | Channel EQ, gate, compressor, saturation, limiter |
 | `import_audio` | New audio track with WAV/AIFF files at given positions |
 | `save_project` | Check the destination with `dry_run: true`. Supply a name on first save. Later saves update the active file. A copy keeps the original open |
-| `import_midi` | A MIDI file (.mid) onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
-| `export_midi` | Notes and controllers of the project or a passage as a MIDI file (.mid) with tempo and time signatures, for other programs or notation |
+| `import_midi` | A MIDI file (.mid) with note-aligned lyrics onto new tracks or an existing one, on request with its tempo and time signatures; a preview says what is in it |
+| `export_midi` | Notes, lyrics and controllers of the project or a passage as a MIDI file (.mid) with tempo and time signatures, for other programs or notation |
 | `export_mix` | Render a range of the mix (or of some tracks: a stem, or an arranger chain) to a file to listen to |
 | `render_contexts` | The same passage as full mix, solo and mix-minus views, sample-aligned, ready to preview |
 | `preview_audio` | Part of a render (or an approved reference) as an audio excerpt, waveform or spectrogram, on request (`media: true`) |

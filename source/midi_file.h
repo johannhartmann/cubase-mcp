@@ -36,6 +36,14 @@ struct Ctl
 struct Tempo { double beat = 0, bpm = 120; };
 struct Signature { double beat = 0; int num = 4, den = 4; };
 
+// Compare both ends of a half-open range at the same precision. Cubase
+// round-trips musical positions through floating-point seconds.
+constexpr double kPositionSlackS = 1e-4;
+inline bool inRange (double at, double first, double end)
+{
+	return at >= first - kPositionSlackS && at < end - kPositionSlackS;
+}
+
 struct Track
 {
 	int index = 0; // as the preview and 'file_tracks' count them, from 1
@@ -45,6 +53,7 @@ struct Track
 	double end = 0;          // end of the last note or controller, beats
 	int unended = 0;         // notes without a note-off, closed at the end of their track
 	std::set<int> channels;  // 0..15
+	std::vector<std::pair<double, std::string>> lyrics; // beat, UTF-8 syllable (once per onset)
 };
 
 struct File
@@ -53,12 +62,13 @@ struct File
 	std::vector<Track> tracks; // only those with notes or controllers
 	std::vector<Tempo> tempi;
 	std::vector<Signature> signatures;
+	int lyricsSkipped = 0;
 	int sysex = 0;             // SysEx messages left out
 	double end = 0;
 };
 
 /** Text of a meta event as valid UTF-8 without control characters: files carry UTF-8 or Latin-1. */
-inline std::string cleanText (const std::string& in)
+inline std::string cleanText (const std::string& in, size_t limit = 120)
 {
 	auto valid = [&] {
 		for (size_t i = 0; i < in.size ();)
@@ -97,9 +107,9 @@ inline std::string cleanText (const std::string& in)
 	}
 	size_t a = out.find_first_not_of (' '), b = out.find_last_not_of (' ');
 	out = a == std::string::npos ? "" : out.substr (a, b - a + 1);
-	if (out.size () > 120)
+	if (out.size () > limit)
 	{
-		size_t n = 120;
+		size_t n = limit;
 		while (n && ((unsigned char)out[n] & 0xC0) == 0x80)
 			--n;
 		out.resize (n);
@@ -238,6 +248,17 @@ inline File parse (const uint8_t* data, size_t size)
 					ended = true;
 				else if (type == 0x03 && tr.name.empty ())
 					tr.name = cleanText (std::string ((const char*)m, len));
+				else if (type == 0x05)
+				{
+					if (++events > kMaxFileEvents)
+						throw std::runtime_error ("too many MIDI events including lyrics");
+					auto word = cleanText (std::string ((const char*)m, len), 202);
+					if (word.find_first_not_of ('-') == std::string::npos || word.find (' ') != std::string::npos ||
+					    word.size () > 200 + size_t (word.back () == '-'))
+						++f.lyricsSkipped;
+					else
+						tr.lyrics.emplace_back (beat, std::move (word));
+				}
 				else if (type == 0x51 && len >= 3)
 				{
 					const uint32_t us = ((uint32_t)m[0] << 16) | (m[1] << 8) | m[2];
@@ -338,11 +359,38 @@ inline File parse (const uint8_t* data, size_t size)
 			chans.insert (n.channel);
 		for (auto& c : t.ctls)
 			chans.insert (c.channel);
-		if (f.format == 0 && chans.size () > 1)
+		// Lyric events have no channel. Resolve by tick after reading all note-ons,
+		// before splitting format 0. Never duplicate a syllable across channels.
+		const bool split = f.format == 0 && chans.size () > 1;
+		std::map<int, decltype (t.lyrics)> byChannel;
+		if (!t.lyrics.empty ())
+		{
+			std::map<double, int> onsets;
+			for (auto& n : t.notes)
+			{
+				auto entry = onsets.emplace (n.beat, n.channel);
+				if (split && entry.first->second != n.channel)
+					entry.first->second = -1;
+			}
+			for (auto& l : t.lyrics)
+			{
+				auto it = onsets.find (l.first);
+				if (it == onsets.end () || it->second < 0)
+					++f.lyricsSkipped;
+				else
+				{
+					byChannel[split ? it->second : 0].push_back (std::move (l));
+					onsets.erase (it);
+				}
+			}
+			t.lyrics = split ? decltype (t.lyrics) {} : std::move (byChannel[0]);
+		}
+		if (split)
 		{ // format 0 keeps every instrument in one track, told apart by channel
 			for (int ch : chans)
 			{
 				Track x;
+				x.lyrics = std::move (byChannel[ch]);
 				x.name = (t.name.empty () ? "" : t.name + " ") + std::string ("Ch ") + std::to_string (ch + 1);
 				for (auto& n : t.notes)
 					if (n.channel == ch)
@@ -462,8 +510,10 @@ inline std::string write (const File& f, const std::string& name)
 			}
 			ev.push_back ({{tickOf (c.beat), 1}, b});
 		}
+		for (const auto& lyric : t.lyrics)
+			ev.push_back ({{tickOf (lyric.first), 1}, meta (0x05, lyric.second)});
 		for (auto& n : t.notes)
-		{ // within a tick: ends, then controllers, then starts
+		{ // within a tick: ends, controllers and lyrics, then starts
 			const uint64_t a = tickOf (n.beat), b = std::max (a + 1, tickOf (n.beat + n.length));
 			ev.push_back ({{a, 2}, {(char)(0x90 | n.channel), (char)(n.pitch & 0x7F), (char)std::clamp (n.velocity, 1, 127)}});
 			ev.push_back ({{b, 0}, {(char)(0x80 | n.channel), (char)(n.pitch & 0x7F), 64}});

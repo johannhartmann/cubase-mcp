@@ -421,7 +421,7 @@ namespace {
 
 /** how far a position may be off in seconds and still count as the same: a tenth of a millisecond, well under a tick
  *  at any tempo and well over the rounding between Cubase's musical time and seconds */
-constexpr double kPositionSlackS = 1e-4;
+using MidiFile::kPositionSlackS;
 
 const TUID kHostClassesIID = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
 const TUID kProjectInfoCID = INLINE_UID (0x3D7C2813, 0x8ABF4AAE, 0xA23A11BF, 0x37214C36); // MProject singleton
@@ -1212,10 +1212,10 @@ FUnknown* targetPart (Session& s, Node& t, double startS, double rangeEndB, cons
 	auto tctx = s.context (t.po);
 	created = false;
 	for (auto p : midiParts (t))
-		if (Session::start (p->po, tctx) <= startS + 1e-9 && startS < Session::end (p->po, tctx) - 1e-9)
+		if (MidiFile::inRange (startS, Session::start (p->po, tctx), Session::end (p->po, tctx)))
 			return p->po;
 	for (auto p : midiParts (t))
-		if (std::fabs (Session::end (p->po, tctx) - startS) < 1e-6)
+		if (std::fabs (Session::end (p->po, tctx) - startS) <= kPositionSlackS)
 			return p->po;
 	double startB = tm.secondsToBeats (startS);
 	double ps = tm.barStartBeats (startB);
@@ -1457,7 +1457,7 @@ json getNotes (const json& args, const TimeMap& tm)
 		for (auto p : midiParts (t))
 		{
 			double ps = Session::start (p->po, tctx), pe = Session::end (p->po, tctx);
-			if (pe <= from || ps >= to)
+			if (pe <= from + kPositionSlackS || ps >= to - kPositionSlackS)
 				continue;
 			auto pctx = partCtx (s, p->po);
 			json notes = json::array ();
@@ -1468,7 +1468,7 @@ json getNotes (const json& args, const TimeMap& tm)
 			for (auto n : notesOf (p->po))
 			{
 				auto d = readNote (n, pctx);
-				if (d.start < from || d.start >= to)
+				if (!MidiFile::inRange (d.start, from, to))
 					continue;
 				notes.push_back (noteJson (s, n, d, tm, anchor));
 				for (auto& [at, l] : lyrics)
@@ -1580,15 +1580,15 @@ json writeNotes (const json& args, const TimeMap& tm)
 		{ // checked before a part is made (its own undo step): every note must start in a part that will hold it
 			double capAfter = 1e18;
 			for (auto p : midiParts (t))
-				if (Session::start (p->po, tctx) > startS + 1e-9)
+				if (Session::start (p->po, tctx) > startS + kPositionSlackS)
 					capAfter = std::min (capAfter, Session::start (p->po, tctx));
 			for (auto& d : notes)
 			{
-				if (d.start >= startS - 1e-9 && d.start < capAfter - 1e-9)
+				if (d.start >= startS - kPositionSlackS && d.start < capAfter - kPositionSlackS)
 					continue;
 				bool inPart = false;
 				for (auto p : midiParts (t))
-					inPart = inPart || (Session::start (p->po, tctx) <= d.start + kPositionSlackS && d.start < Session::end (p->po, tctx) - 1e-9);
+					inPart = inPart || (Session::start (p->po, tctx) <= d.start + kPositionSlackS && d.start < Session::end (p->po, tctx) - kPositionSlackS);
 				if (!inPart)
 					throw std::runtime_error ("a note at " + tm.format (d.start) + " starts " + (d.start < startS ? "before 'start' (" + tm.format (startS) + ")" : "after the next part (" + tm.format (capAfter) + ")") +
 					                          " and in no part, so it would not play. Nothing was changed; write it with its own 'start'.");
@@ -1614,11 +1614,11 @@ json writeNotes (const json& args, const TimeMap& tm)
 		// part its start is in, and one that starts in no part at all is refused (it would not play)
 		double cap = 1e18;
 		for (auto p : midiParts (t))
-			if (p->po != part && Session::start (p->po, tctx) >= partStart + 1e-9)
+			if (p->po != part && Session::start (p->po, tctx) >= partStart + kPositionSlackS)
 				cap = std::min (cap, Session::start (p->po, tctx));
 		auto containing = [&] (double sec) -> FUnknown* {
 			for (auto p : midiParts (t))
-				if (p->po != part && Session::start (p->po, tctx) <= sec + kPositionSlackS && sec < Session::end (p->po, tctx) - 1e-9)
+				if (p->po != part && Session::start (p->po, tctx) <= sec + kPositionSlackS && sec < Session::end (p->po, tctx) - kPositionSlackS)
 					return p->po;
 			return nullptr;
 		};
@@ -1627,7 +1627,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 		// Cubase keeps part positions in its own musical time; seconds from a tempo such as 99.999992 BPM differ from
 		// ours in the last digits, so a note written right at the part's start can come out a hair before it
 		for (auto& d : notes)
-			if (d.start < partStart && d.start > partStart - kPositionSlackS)
+			if (d.start < partStart && d.start >= partStart - kPositionSlackS)
 			{
 				d.end += partStart - d.start;
 				d.start = partStart;
@@ -1635,7 +1635,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 		for (size_t i = 0; i < notes.size (); ++i)
 		{
 			const auto& d = notes[i];
-			if (d.start >= partStart - 1e-9 && d.start < cap - 1e-9)
+			if (d.start >= partStart - kPositionSlackS && d.start < cap - kPositionSlackS)
 			{
 				needEndB = std::max (needEndB, tm.secondsToBeats (d.end));
 				continue;
@@ -1664,7 +1664,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 				for (auto n : notesOf (p->po))
 				{
 					auto d = readNote (n, c);
-					if (d.start >= (only.empty () ? startS : std::min (startS, partStart)) - 1e-9 && d.start < rangeEndS - 1e-9)
+					if (MidiFile::inRange (d.start, only.empty () ? startS : std::min (startS, partStart), rangeEndS))
 					{
 						e.remove (c.ctx, n);
 						++removed;
@@ -1684,7 +1684,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 				if (!readLyric (ev, old))
 					continue;
 				const double at = Session::start (ev, c.ctx);
-				bool gone = mode == "replace" && at >= (only.empty () ? startS : std::min (startS, partStart)) - 1e-9 && at < rangeEndS - 1e-9;
+				bool gone = mode == "replace" && MidiFile::inRange (at, only.empty () ? startS : std::min (startS, partStart), rangeEndS);
 				for (size_t i = 0; i < notes.size () && !gone; ++i)
 					gone = home[i] == p->po && !lyrics[i].text.empty () && std::fabs (notes[i].start - at) < kPositionSlackS;
 				if (gone)
@@ -2975,6 +2975,8 @@ MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& 
 			{
 				// a part plays what starts within its borders
 				const double a = std::max (from, Session::start (p->po, tctx)), b = std::min (to, Session::end (p->po, tctx));
+				std::map<double, double> onsets;
+				std::vector<std::pair<double, std::string>> syllables;
 				if (b <= a)
 					continue;
 				if (vcall<int32> (p->po, Slot::IsMuted) & 1)
@@ -2989,9 +2991,9 @@ MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& 
 					if (type == Ev::Note)
 					{
 						auto d = readNote (ev, pctx);
-						if (d.start >= b - 1e-6)
+						if (d.start >= b - kPositionSlackS)
 							continue;
-						if (d.start < a - 1e-6)
+						if (d.start < a - kPositionSlackS)
 						{
 							cutIn += d.end > a + 1e-6 && a == from && from > Session::start (p->po, tctx);
 							continue;
@@ -3009,9 +3011,20 @@ MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& 
 						out.channels.insert (n.channel);
 						f.end = std::max (f.end, n.beat + n.length);
 						out.notes.push_back (n);
+						onsets.emplace (d.start, n.beat);
 					}
 					else if (!isController (type))
-						++other;
+					{
+						Lyric l;
+						if (readLyric (ev, l))
+						{
+							const double at = Session::start (ev, pctx.ctx);
+							if (MidiFile::inRange (at, a, b))
+								syllables.emplace_back (at, l.text + (l.position == 1 || l.position == 2 ? "-" : ""));
+						}
+						else
+							++other;
+					}
 					else if (controllers)
 					{
 						auto d = readCtl (ev, pctx);
@@ -3028,6 +3041,17 @@ MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& 
 						out.ctls.push_back (c);
 					}
 				}
+				// Score events can precede their notes. Skip orphaned syllables
+				// and muted notes, and emit only one event for a chord.
+				for (const auto& [at, text] : syllables)
+				{
+					auto it = onsets.lower_bound (at - kPositionSlackS);
+					if (it != onsets.end () && it->first < at + kPositionSlackS)
+					{
+						out.lyrics.emplace_back (it->second, text);
+						onsets.erase (it);
+					}
+				}
 			}
 			if (out.notes.empty () && out.ctls.empty () && tracks.is_null ())
 				continue;
@@ -3037,6 +3061,7 @@ MidiFile::File exportMidi (const json& tracks, const json& fromPos, const json& 
 			for (int c : out.channels)
 				ch.push_back (c + 1);
 			json row = {{"track", out.name}, {"track_id", idOf ("trk_", t->po)}, {"notes", out.notes.size ()}, {"controllers", out.ctls.size ()}, {"channels", ch}};
+			if (!out.lyrics.empty ()) row["lyrics"] = out.lyrics.size ();
 			if (hi >= 0)
 				row["range"] = {noteName (lo), noteName (hi)};
 			rows.push_back (row);
@@ -3073,7 +3098,7 @@ json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target,
 {
 	return run ([&] {
 		// the parts to make: one per file track, or one for all of them on an existing track
-		struct Part { std::string name; PartContent c; double a, b; FUnknown* track = nullptr; FUnknown* made = nullptr; };
+		struct Part { std::string name; PartContent c; double a, b; FUnknown* track = nullptr; FUnknown* made = nullptr; std::map<double, Lyric> words; };
 		std::vector<Part> parts;
 		const bool existing = !target.is_null ();
 		auto at = [&] (double beat) { return tm.beatsToSeconds (startBeat + beat); };
@@ -3093,6 +3118,16 @@ json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target,
 				d.start = at (n.beat), d.end = at (n.beat + n.length);
 				end = std::max (end, n.beat + n.length);
 				p.c.notes.push_back (d);
+			}
+			if (!f.lyrics.empty ())
+			{
+				json words = json::array ();
+				for (const auto& l : f.lyrics)
+					words.push_back ({{"lyric", l.second}});
+				auto parsed = lyricsOf (words, "en");
+				for (size_t i = 0; i < parsed.size (); ++i)
+					if (!p.words.emplace (at (f.lyrics[i].first), parsed[i]).second)
+						throw std::runtime_error ("overlapping lyrics: import onto separate tracks or use lyrics: false");
 			}
 			for (auto& k : f.ctls)
 			{
@@ -3177,17 +3212,26 @@ json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target,
 		{
 			Edit e (s2);
 			for (auto& p : parts)
-				fillPart (s2, e, p.made, p.a, p.c, [] (double x) { return x; }, [] (double) { return true; });
+			{
+					fillPart (s2, e, p.made, p.a, p.c, [] (double x) { return x; }, [] (double) { return true; });
+				if (!p.words.empty ())
+				{
+					auto ctx = partCtx (s2, p.made, &nodeOf (p.track));
+					for (const auto& word : p.words)
+						e.insert (ctx.ctx, makeLyric (s2, ctx, word.first, word.second));
+				}
+			}
 			e.commit ("MCP: MIDI importieren (Inhalt)");
 		}
 		json out = json::array ();
 		for (auto& p : parts)
 		{
-			const size_t want = p.c.notes.size () + p.c.ctls.size (), have = Session::children (p.made).size ();
+			const size_t want = p.c.notes.size () + p.c.ctls.size () + p.words.size (), have = Session::children (p.made).size ();
 			if (have != want)
 				throw std::runtime_error ("the part '" + p.name + "' holds " + std::to_string (have) + " events instead of " + std::to_string (want));
 			out.push_back ({{"track_id", idOf ("trk_", p.track)}, {"track", Session::name (p.track)}, {"part_id", idOf ("prt_", p.made)},
 			                {"start", tm.format (p.a)}, {"end", tm.format (p.b)}, {"notes", p.c.notes.size ()}, {"controllers", p.c.ctls.size ()}});
+			if (!p.words.empty ()) out.back ()["lyrics"] = p.words.size ();
 		}
 		return json {{"tracks", out}};
 	});

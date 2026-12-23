@@ -220,6 +220,11 @@ closed):
 scripts/package_release.sh build && bash dist/install.sh --from dist/CubaseMCP-macos-arm64.zip
 ```
 
+Local macOS builds can select an installed LAME executable for MP3 previews with
+`-DCUBASE_MCP_LAME_EXECUTABLE=/opt/homebrew/bin/lame` at CMake configure time. Use a trusted absolute
+path on the Mac that runs Cubase. LAME is not bundled. Without this option the system encoder is used,
+which may only support MP3 decoding. The server verifies previews by decoding them with afconvert.
+
 For a quick extension-only test while developing, `cp -R build/VST3/Release/CubaseMCP.vst3 ~/Library/Audio/Plug-Ins/VST3/`
 is enough (stdio clients then need the bridge from `build/bin/Release/cubase-mcp-stdio`).
 

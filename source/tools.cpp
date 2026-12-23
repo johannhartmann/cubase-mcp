@@ -795,12 +795,9 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 }
 
 static std::atomic<int> gRendering {0};
-#ifdef _WIN32
-// The Windows export progress dialog pumps messages. Nested host calls
-// can otherwise observe temporary solo states or start a second export
-// before the first has unwound after cancellation.
+// Every platform shares Cubase's mixer. Hold across solo, export and
+// restore, including full mixes which would otherwise inherit a solo.
 static std::timed_mutex gExportMutex;
-#endif
 static std::atomic<long long> gRenderEndMs {0};
 static TransportClaims gTransportClaims;
 
@@ -1048,10 +1045,8 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
 	std::this_thread::sleep_for (std::chrono::milliseconds (150));
 	std::string fmt = format == "aiff" ? "AIFF" : "WAV";
-#ifdef _WIN32
 	std::unique_lock<std::timed_mutex> exportLock (gExportMutex, std::defer_lock);
 	while (!exportLock.try_lock_for (std::chrono::milliseconds (100))) throwIfCancelled ();
-#endif
 	throwIfCancelled ();
 	RenderingScope rendering; // the event watcher leaves the mixer and the transport alone meanwhile
 	json solo; // with 'tracks': only those are audible during the render, the solo state is restored after
@@ -7086,7 +7081,18 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 #ifdef _WIN32
 			enc = WindowsCodec::convert (source, tmp, want, rate, cancelled);
 #else
-			enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.string ()}, 600);
+#ifdef CUBASE_MCP_LAME_EXECUTABLE
+			// Local builds can select an MP3 encoder at configure time. Core Audio
+			// on macOS commonly supports decoding MP3 but not encoding it.
+			if (want == "mp3")
+			{
+				one["encoder"] = "lame";
+				enc = runProcess ({CUBASE_MCP_LAME_EXECUTABLE, "--silent", "--cbr", "-b", std::to_string (rate / 1000),
+				                   source.string (), tmp.string ()}, 600);
+			}
+			else
+#endif
+				enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.string ()}, 600);
 #endif
 			throwIfCancelled ();
 			kbps = rate;
@@ -7446,10 +7452,20 @@ static json exportDelivery (const json& a)
 			auto rendered = renderMix (ra, tm, "wav");
 			if (!overwrite && fs::exists (file, ec))
 				throw std::runtime_error ("'" + file.u8string () + "' appeared meanwhile; not replaced");
-			if (v.gainDb != 0)
+			// Keep the exact delivery in the bounded render cache, including gain.
+			// Never allow preview_audio to read arbitrary delivery paths.
+			bool cached = false;
+			try { cachedRender (rendered.file, "file"); cached = true; }
+			catch (const std::runtime_error&) {} // cache unavailable, still deliver the WAV
+			if (v.gainDb != 0 && !cached)
 				Audio::writeFloatWav (tmp.u8string (), Audio::withGain (Audio::read (rendered.file), v.gainDb));
 			else
 			{
+				if (v.gainDb != 0)
+				{
+					Audio::writeFloatWav (rendered.file, Audio::withGain (Audio::read (rendered.file), v.gainDb));
+					writeRenderMeta (rendered, tm);
+				}
 				fs::copy_file (rendered.file, tmp, fs::copy_options::overwrite_existing, ec);
 				if (ec)
 					throw std::runtime_error ("cannot write " + tmp.u8string () + ": " + ec.message ());
@@ -7462,6 +7478,8 @@ static json exportDelivery (const json& a)
 			json res;
 			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 			r["status"] = r.value ("verified", false) ? "written and verified" : "written, with problems";
+			if (cached && !rendered.revision.empty ())
+				r["preview_audio"] = {{"file", rendered.file}, {"revision", rendered.revision}};
 			if (r.value ("verified", false) && !codecs.empty ())
 				r["previews"] = codecPreviews (file.u8string (), buf, res, codecs, (folder / "previews").u8string (), overwrite);
 		}
@@ -8625,6 +8643,7 @@ static json importMidi (const json& a)
 			throw std::runtime_error ("file_tracks is empty: leave it out for all tracks");
 	}
 	const bool controllers = !a.contains ("controllers") || flagArg (a, "controllers"), dryRun = flagArg (a, "dry_run"), withTempo = flagArg (a, "tempo");
+	const bool lyrics = !a.contains ("lyrics") || flagArg (a, "lyrics");
 	json rows = json::array ();
 	std::vector<MidiFile::Track> chosen;
 	size_t events = 0;
@@ -8638,6 +8657,7 @@ static json importMidi (const json& a)
 			if (c.type == MidiFile::CtlType::Program && programs.size () < 16 && std::find (programs.begin (), programs.end (), json (c.value)) == programs.end ())
 				programs.push_back (c.value);
 		json row = {{"file_track", t.index}, {"name", t.name}, {"notes", t.notes.size ()}, {"controllers", t.ctls.size ()}, {"channels", chans}, {"length_beats", r3 (t.end)}};
+		if (!t.lyrics.empty ()) row["lyrics"] = t.lyrics.size ();
 		if (!t.notes.empty ())
 		{
 			auto mm = std::minmax_element (t.notes.begin (), t.notes.end (), [] (auto& x, auto& y) { return x.pitch < y.pitch; });
@@ -8651,6 +8671,7 @@ static json importMidi (const json& a)
 		if (!want.empty () && !want.count (t.index))
 			continue;
 		auto x = t;
+		if (!lyrics) x.lyrics.clear ();
 		if (!controllers)
 		{
 			x.ctls.clear ();
@@ -8662,7 +8683,7 @@ static json importMidi (const json& a)
 			continue;
 		if (x.name.empty ())
 			x.name = file.tracks.size () == 1 ? stem : stem + " " + std::to_string (t.index);
-		events += x.notes.size () + x.ctls.size ();
+		events += x.notes.size () + x.ctls.size () + x.lyrics.size ();
 		end = std::max (end, x.end);
 		chosen.push_back (std::move (x));
 	}
@@ -8677,10 +8698,11 @@ static json importMidi (const json& a)
 	json info = {{"format", file.format}, {"length_beats", r3 (file.end)}, {"tracks", rows}, {"tempo", tempoRows}, {"time_signature", sigRows}};
 	if (tempi.size () > 50)
 		info["tempo_changes"] = tempi.size ();
+	if (file.lyricsSkipped) info["lyrics_left_out"] = file.lyricsSkipped;
 	if (file.sysex)
 		info["sysex_left_out"] = file.sysex;
 
-	const std::string tooMany = events > kMaxImportEvents ? "the import has " + std::to_string (events) + " notes and controllers; one call takes " + std::to_string (kMaxImportEvents) +
+	const std::string tooMany = events > kMaxImportEvents ? "the import has " + std::to_string (events) + " notes, controllers and lyrics; one call takes " + std::to_string (kMaxImportEvents) +
 	                                                            ": choose fewer file_tracks, or controllers: false" : "";
 	if (dryRun)
 	{
@@ -10193,7 +10215,7 @@ t.push_back ({"list_presets",
 	              "with its name (a format 0 file: one per channel), or everything goes into one new part on the existing "
 	              "'track'. The music is placed by beats, so it follows the project's tempo; tempo: true also writes the file's "
 	              "tempo and time signatures into the project from 'pos' on (its last values stay in effect up to the project's "
-	              "next change). New instrument tracks have no sound yet: load_preset gives them one. SysEx, lyrics and markers "
+	              "next change). New instrument tracks have no sound yet: load_preset gives them one. Lyric events (FF 05) at note starts become English syllables with hyphen joins. Unmatched, ambiguous or unsupported events are counted in lyrics_left_out. SysEx and markers "
 	              "are left out. dry_run: what the file holds (tracks, channels, ranges, tempo), nothing is changed. A few undo "
 	              "steps, whatever the size of the file; the result's recovery says how many.",
 	              obj ({{"path", str ("Absolute path of the .mid file")},
@@ -10202,6 +10224,7 @@ t.push_back ({"list_presets",
 	                    {"track", kTrack},
 	                    {"type", oneOf ({"instrument", "midi"}, "Kind of the new tracks (default instrument); not together with 'track'")},
 	                    {"controllers", boolean ("false: only the notes (default true)")},
+	                    {"lyrics", boolean ("Import lyric meta events (default true)")},
 	                    {"tempo", boolean ("Also write the file's tempo and time signatures (default false)")},
 	                    {"dry_run", boolean ("Only read the file and say what is in it")}},
 	                   {"path"}),
@@ -10210,7 +10233,7 @@ t.push_back ({"list_presets",
 
 	t.push_back ({"export_midi",
 	              "Export a MIDI file",
-	              "Write the notes, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a "
+	              "Write notes, UTF-8 lyric meta events, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a "
 	              "Standard MIDI File (.mid, format 1): one track each with its name, plus the project's tempo and time "
 	              "signatures. For another program, a notation editor or a musician. Muted parts and notes are left out; track "
 	              "mutes, sounds and the mixer do not matter. from / to: only this passage, which then starts the file. Never "
@@ -10587,7 +10610,7 @@ t.push_back ({"list_presets",
 	              "one render per version (solo buttons restored after each, mutes, routing and locators untouched); per "
 	              "version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence "
 	              "and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written "
-	              "and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by a local encoder in its own "
+	              "and a manifest (delivery.json) lists them. Each preview_audio object supplies the temporary cache file and revision for listening. encode: AAC, MP3 or Opus previews made by a local encoder in its own "
 	              "process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, "
 	              "clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether "
 	              "the project's content, mutes and solos are as before) end the result.",

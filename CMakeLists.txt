@@ -6,7 +6,7 @@ if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum macOS" FORCE)
 endif()
 
-project(CubaseMCP VERSION 1.0.2 LANGUAGES C CXX)
+project(CubaseMCP VERSION 1.0.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -116,6 +116,15 @@ else()
     target_compile_definitions(CubaseMCP PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
 endif()
 target_compile_definitions(CubaseMCP PRIVATE CUBASE_MCP_VERSION_STR="${PROJECT_VERSION}")
+if(APPLE)
+    set(CUBASE_MCP_LAME_EXECUTABLE "" CACHE FILEPATH "Optional absolute path to the macOS LAME MP3 encoder")
+    if(CUBASE_MCP_LAME_EXECUTABLE)
+        if(NOT IS_ABSOLUTE "${CUBASE_MCP_LAME_EXECUTABLE}" OR NOT EXISTS "${CUBASE_MCP_LAME_EXECUTABLE}" OR IS_DIRECTORY "${CUBASE_MCP_LAME_EXECUTABLE}")
+            message(FATAL_ERROR "CUBASE_MCP_LAME_EXECUTABLE must name an installed executable")
+        endif()
+        set_property(SOURCE source/tools.cpp APPEND PROPERTY COMPILE_DEFINITIONS CUBASE_MCP_LAME_EXECUTABLE="${CUBASE_MCP_LAME_EXECUTABLE}")
+    endif()
+endif()
 # the source identity the verified status is checked against (issue #43); rewritten only when the sources change
 add_custom_target(cubase-mcp-source-hash ALL
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/source -DOUT=${CUBASE_MCP_GENERATED}/source_hash.h

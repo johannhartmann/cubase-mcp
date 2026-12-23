@@ -1,6 +1,6 @@
 # Tool reference
 
-Generated from `tools/list` of cubase-mcp 1.0.2 by `scripts/gen_tool_docs.py`. Do not edit by hand.
+Generated from `tools/list` of cubase-mcp 1.0.3 by `scripts/gen_tool_docs.py`. Do not edit by hand.
 
 ## Server instructions
 
@@ -1219,13 +1219,14 @@ Create a new audio track with audio files (WAV/AIFF) placed at project positions
 
 **Import a MIDI file**
 
-Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers, pitch bend, aftertouch and program changes into the project, with the file's start at 'pos'. Each track of the file becomes a new track with its name (a format 0 file: one per channel), or everything goes into one new part on the existing 'track'. The music is placed by beats, so it follows the project's tempo; tempo: true also writes the file's tempo and time signatures into the project from 'pos' on (its last values stay in effect up to the project's next change). New instrument tracks have no sound yet: load_preset gives them one. SysEx, lyrics and markers are left out. dry_run: what the file holds (tracks, channels, ranges, tempo), nothing is changed. A few undo steps, whatever the size of the file; the result's recovery says how many.
+Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers, pitch bend, aftertouch and program changes into the project, with the file's start at 'pos'. Each track of the file becomes a new track with its name (a format 0 file: one per channel), or everything goes into one new part on the existing 'track'. The music is placed by beats, so it follows the project's tempo; tempo: true also writes the file's tempo and time signatures into the project from 'pos' on (its last values stay in effect up to the project's next change). New instrument tracks have no sound yet: load_preset gives them one. Lyric events (FF 05) at note starts become English syllables with hyphen joins. Unmatched, ambiguous or unsupported events are counted in lyrics_left_out. SysEx and markers are left out. dry_run: what the file holds (tracks, channels, ranges, tempo), nothing is changed. A few undo steps, whatever the size of the file; the result's recovery says how many.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `controllers` | boolean |  | false: only the notes (default true) |
 | `dry_run` | boolean |  | Only read the file and say what is in it |
 | `file_tracks` | array of integer |  | Only these tracks of the file, numbered as dry_run lists them (default: all) |
+| `lyrics` | boolean |  | Import lyric meta events (default true) |
 | `path` | string | yes | Absolute path of the .mid file |
 | `pos` | number or string |  | Position (format: see instructions) |
 | `tempo` | boolean |  | Also write the file's tempo and time signatures (default false) |
@@ -1236,7 +1237,7 @@ Read a Standard MIDI File (.mid, format 0 or 1) and write its notes, controllers
 
 **Export a MIDI file**
 
-Write the notes, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a Standard MIDI File (.mid, format 1): one track each with its name, plus the project's tempo and time signatures. For another program, a notation editor or a musician. Muted parts and notes are left out; track mutes, sounds and the mixer do not matter. from / to: only this passage, which then starts the file. Never replaces a file. dry_run: what would be written. The project is not changed.
+Write notes, UTF-8 lyric meta events, controllers, pitch bend, aftertouch and program changes of MIDI and instrument tracks into a Standard MIDI File (.mid, format 1): one track each with its name, plus the project's tempo and time signatures. For another program, a notation editor or a musician. Muted parts and notes are left out; track mutes, sounds and the mixer do not matter. from / to: only this passage, which then starts the file. Never replaces a file. dry_run: what would be written. The project is not changed.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1432,7 +1433,7 @@ Map the form of a reference recording and of the project, align their sections a
 
 **Export a delivery set of named versions**
 
-Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. encode: AAC, MP3 or Opus previews made by a local encoder in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
+Render named versions of the same range (e.g. full mix, instrumental, backing track) with the same start, end and tail, write them outside the render cache and check each written file. Each version is the whole mix, 'tracks' (only these: solo) or 'without' (every audio and instrument track but these), optionally with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: one render per version (solo buttons restored after each, mutes, routing and locators untouched); per version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written and a manifest (delivery.json) lists them. Each preview_audio object supplies the temporary cache file and revision for listening. encode: AAC, MP3 or Opus previews made by a local encoder in its own process into previews/, decoded again and compared with the WAV (codec delay, padding, peak, true peak, clipping, loudness change); a codec this Mac cannot encode is reported. alignment and session (whether the project's content, mutes and solos are as before) end the result.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

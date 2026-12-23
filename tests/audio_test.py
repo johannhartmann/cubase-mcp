@@ -578,6 +578,10 @@ check_true("delivery: a hot master clips after AAC decoding", pv["Hot"]["aac"]["
            json.dumps(pv["Hot"]["aac"])[:300])
 check_true("delivery: the quieter master does not clip after decoding", not aac["clips"], json.dumps(aac["decoded"]))
 mp3 = pv["Full"]["mp3"]
+if mp3.get("encoder") == "lame":
+    check_true("delivery: configured LAME actually encodes and decodes MP3",
+               mp3["available"] and mp3.get("match", 0) > 0.9 and abs(mp3["loudness_change_lu"]) < 1,
+               json.dumps(mp3)[:400])
 check_true("delivery: a codec this Mac cannot encode is reported (or measured if it can)",
            (mp3["available"] is False and mp3.get("why")) or (mp3["available"] and "loudness_change_lu" in mp3), json.dumps(mp3)[:200])
 check_true("delivery: Opus preview reported (made or unavailable with a reason)", pv["Full"]["opus"]["available"] or pv["Full"]["opus"].get("why"), json.dumps(pv["Full"]["opus"])[:200])
