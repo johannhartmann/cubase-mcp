@@ -53,7 +53,7 @@ static const std::map<std::string, uint32_t> functions {
 	{"MEvent::controllerCreate", 0x1a50058},
 	{"MProject::undoManager", 0x1a71510},
 	{"PChordTrackAtrributesController::setFollow", 0xb672d0},
-	{"CmAttributes::find", 0x7c4ed0},
+	{"CmAttributes::find", 0x7c5bc0},
 	{"MScoreEvent::MScoreEvent", 0x114b6d0},
 	{"MScoreEvent::addAttribute", 0x1120aa0},
 	{"ScLyricAttrib::ScLyricAttrib", 0x111e768},
