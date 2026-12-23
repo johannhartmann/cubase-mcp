@@ -30,6 +30,8 @@ release.
   the voice track as ordinary notes with lyrics, so it can be edited and undone; `set_plugin_params` shapes the voice.
 
 ### Fixed
+- Events: a playback that a client started or stopped with `transport` was sometimes reported as the user's
+  ("The user stopped playback"), when the watcher saw the change before the call had returned.
 - Windows: Claude Desktop from the Store package is also found when it uses the profile in `%APPDATA%\Claude`, as after
   an upgrade from the classic installation. Setup and companion reported it as unavailable.
 - `package_windows.ps1` with a relative `-Build` no longer leaves the companion out of the package when the process

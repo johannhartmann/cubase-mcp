@@ -14,6 +14,7 @@
 #include "note_selection.h"
 #include "revoice.h"
 #include "takes.h"
+#include "transport_claims.h"
 #include "variations.h"
 #include "tune_search.h"
 #include "mix_setup.h"
@@ -801,10 +802,7 @@ static std::atomic<int> gRendering {0};
 static std::timed_mutex gExportMutex;
 #endif
 static std::atomic<long long> gRenderEndMs {0};
-static std::atomic<long long> gTransportCallMs {0};
-static std::atomic<int> gTransportLeadMs {0};
-static std::mutex gTransportClientMutex;
-static std::string gTransportClient, gTransportKey;
+static TransportClaims gTransportClaims;
 
 static long long steadyNowMs ()
 {
@@ -14764,24 +14762,36 @@ bool rendering (int graceMs) { return gRendering > 0 || steadyNowMs () - gRender
 
 long long steadyMs () { return steadyNowMs (); }
 
-int transportLeadMs () { return gTransportLeadMs; }
-
-void transportAttributed ()
-{ // one call, one transport event: a later one (the user stopping, then playing) is the user's
-	gTransportCallMs = 0;
-	gTransportLeadMs = 0;
-}
-
-std::string transportClient (int withinMs, std::string* key, long long sinceMs)
+TransportClaims::Owner takeTransportClaim (bool running, const TransportClaims::Window& window)
 {
-	const long long call = gTransportCallMs;
-	if (call == 0 || (steadyNowMs () - call > withinMs && !(sinceMs >= 0 && call >= sinceMs)))
-		return "";
-	std::lock_guard<std::mutex> l (gTransportClientMutex);
-	if (key)
-		*key = gTransportKey;
-	return gTransportClient;
+	return gTransportClaims.take (running, steadyNowMs (), window);
 }
+
+namespace {
+/** Claims the start or stop a transport call is about to cause, before the watcher can see it. A call that fails, or
+ *  leaves by an exception, gives the claim back. */
+class TransportCall
+{
+public:
+	TransportCall (const std::string& tool, const json& args)
+	{
+		const std::string action = tool == "transport" ? stringArg (args, "action") : "";
+		if (action == "play" || action == "stop" || action == "record")
+			id = gTransportClaims.begin (action != "stop", {tClient, clientKey ()});
+	}
+	~TransportCall () { finish (false, 0); }
+	explicit operator bool () const { return id != 0; }
+	void finish (bool succeeded, int leadMs)
+	{
+		if (id)
+			gTransportClaims.end (id, succeeded, steadyNowMs (), leadMs);
+		id = 0;
+	}
+
+private:
+	unsigned long long id = 0;
+};
+} // namespace
 
 json digestNow () { return P::digest (timeMap ()); }
 
@@ -14924,6 +14934,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			rec = &f->second;
 	json before, afterSnap, called = args;
 	bool haveBefore = false, haveAfter = false;
+	TransportCall transport (name, args);
 	try
 	{
 		json a = it->debug ? args : withMarkers (*it, checkArgs (*it, args));
@@ -15011,9 +15022,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	}
 	if (changes)
 		Events::afterClientChange (); // what Cubase reports about this change is the client's, not the user's
-	if (name == "transport" && !r.isError &&
-	    (stringArg (called, "action") == "play" || stringArg (called, "action") == "stop" || stringArg (called, "action") == "record"))
-	{ // play, stop, record: the transport event that follows is this client's (reading the cursor is no reason)
+	if (transport && !r.isError)
+	{ // play, stop, record: a transport event that is still to come is this client's (reading the cursor is no reason)
 		int lead = 0;
 		if (stringArg (called, "action") == "record")
 		{
@@ -15026,11 +15036,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 				lead = (int)std::clamp (m.value ("count_in_bars", 0) * bar * 1000.0 + 1000.0, 0.0, 120000.0);
 			}
 		}
-		gTransportLeadMs = lead;
-		std::lock_guard<std::mutex> l (gTransportClientMutex);
-		gTransportClient = tClient;
-		gTransportKey = clientKey ();
-		gTransportCallMs = steadyNowMs ();
+		transport.finish (true, lead);
 	}
 	if (!r.isError && !tRendered.empty ())
 	{ // only a call that rendered (renderMix records it), never one that only read files (compare_reference with 'file');

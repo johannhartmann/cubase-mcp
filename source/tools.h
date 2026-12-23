@@ -4,6 +4,7 @@
 #pragma once
 
 #include "nlohmann/json.hpp"
+#include "transport_claims.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -62,14 +63,9 @@ nlohmann::json mayConflict (const std::vector<std::string>& trackIds, const std:
 nlohmann::json selectionNow (int maxNotes);
 /** A render runs, or ended less than graceMs ago (it may switch solo buttons and run the engine). */
 bool rendering (int graceMs);
-/** The client whose transport call ended less than withinMs ago, or "" (key: its connection). */
-/** The client whose transport call came within withinMs, or after sinceMs (steadyMs: the watcher's previous read of
- *  the state, so a change it notices late is still that call's), or "" (the user's). */
-/** How much later than the client's call the transport may start: the count-in of a recording it started, else 0. */
-int transportLeadMs ();
-/** the transport event that followed a client's call was reported as that client's: the call is used up */
-void transportAttributed ();
-std::string transportClient (int withinMs, std::string* key = nullptr, long long sinceMs = -1);
+/** The client whose transport call started or stopped the playback, or nobody: the user did (transport_claims.h).
+ *  window.sinceMs is a time of steadyMs, the watcher's previous read: a change it notices late is still that call's. */
+TransportClaims::Owner takeTransportClaim (bool running, const TransportClaims::Window& window);
 long long steadyMs ();
 /** Whether the user paused Cubase MCP (access.json). */
 bool paused ();

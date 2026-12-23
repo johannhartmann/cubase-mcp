@@ -523,15 +523,11 @@ static void checkTransport ()
 		return;
 	}
 	gTransport = r;
-	std::string clientConnection;
-	std::string client = Tools::transportClient (2000 + (r ? Tools::transportLeadMs () : 0), &clientConnection, previousRead);
+	const auto [client, clientConnection] = Tools::takeTransportClaim (r != 0, {2000, previousRead});
 	std::string who = client.empty () ? "The user" : client;
 	json ev = {{"by", client.empty () ? "user" : "client"}, {"summary", who + (r ? " started playback" : " stopped playback")}};
 	if (!client.empty ())
-	{
 		ev["client"] = client;
-		Tools::transportAttributed ();
-	}
 	Events::emit (r ? "transport.started" : "transport.stopped", ev, client.empty () ? "user" : client, clientConnection);
 }
 

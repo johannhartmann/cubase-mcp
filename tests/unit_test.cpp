@@ -25,6 +25,7 @@
 #include "edition.h"
 #include "host_code.h"
 #include "host_image.h"
+#include "transport_claims.h"
 #include "plugin_inventory.h"
 
 #include <cmath>
@@ -73,6 +74,58 @@ static void hostImage ()
 	       archOf (0x8664, true) == Arch::Arm64EC && archName (Arch::Arm64EC) == "arm64ec" && platformName (Arch::Arm64EC) == "windows-arm64ec");
 	check ("host image: Arm64, with or without hybrid metadata", archOf (0xAA64, false) == Arch::Arm64 && archOf (0xAA64, true) == Arch::Arm64);
 	check ("host image: anything else is unknown", archOf (0x14C, false) == Arch::Unknown && archName (Arch::Unknown) == "other");
+}
+
+static void transportClaims ()
+{
+	const TransportClaims::Owner a {"A", "a1"}, b {"B", "b1"};
+	const TransportClaims::Window window {2000, -1};
+	{
+		TransportClaims c;
+		check ("transport claims: without a call it was the user", c.take (true, 100, window).client.empty ());
+		auto id = c.begin (true, a);
+		auto owner = c.take (true, 100, window);
+		check ("transport claims: a change seen while the call runs is the client's", owner.client == "A" && owner.connection == "a1");
+		c.end (id, true, 200, 0);
+		check ("transport claims: one call answers for one change", c.take (true, 300, window).client.empty ());
+	}
+	{
+		TransportClaims c;
+		c.end (c.begin (false, a), true, 1000, 0);
+		check ("transport claims: a stop never answers for a start", c.take (true, 1100, window).client.empty ());
+		check ("transport claims: a change right after the call", c.take (false, 3000, window).client == "A");
+	}
+	{
+		TransportClaims c;
+		c.end (c.begin (true, a), true, 1000, 0);
+		check ("transport claims: a late change is the user's", c.take (true, 3001, window).client.empty ());
+		check ("transport claims: unless the watcher had not looked since", c.take (true, 9000, {2000, 900}).client == "A");
+	}
+	{
+		TransportClaims c;
+		c.end (c.begin (true, a), true, 1000, 4000);
+		check ("transport claims: a recording starts after its count-in", c.take (true, 6900, window).client == "A");
+	}
+	{
+		TransportClaims c;
+		c.end (c.begin (true, a), false, 1000, 0);
+		check ("transport claims: a failed call claims nothing", c.take (true, 1100, window).client.empty ());
+	}
+	{ // play and stop in a row, the watcher sees the start while the stop runs
+		TransportClaims c;
+		c.end (c.begin (true, a), true, 1000, 0);
+		auto stop = c.begin (false, b);
+		check ("transport claims: play then stop, the start", c.take (true, 1010, window).client == "A");
+		c.end (stop, true, 1050, 0);
+		check ("transport claims: play then stop, the stop", c.take (false, 1100, window).client == "B");
+	}
+	{ // an older call that ends late does not end a newer one's claim
+		TransportClaims c;
+		auto old = c.begin (true, a);
+		c.begin (true, b);
+		c.end (old, false, 1000, 0);
+		check ("transport claims: the newer call keeps its claim", c.take (true, 1100, window).client == "B");
+	}
 }
 
 static void hostCode ()
@@ -2383,6 +2436,7 @@ int main ()
 	editionFromTitles ();
 	hostImage ();
 	hostCode ();
+	transportClaims ();
 	noteSelection ();
 	trackRefs ();
 	revertPlan ();

@@ -217,6 +217,12 @@ address, `CmAttributes::find`, which had broken Expression Maps and articulation
 A second run on the same day, with FFmpeg n9.1 for Arm64 installed, passed `lyrics`, `articulations`,
 `export_delivery`, `preview_audio` and `live_delivery.py` with AAC, MP3 and Opus.
 
+A third run took all default groups in one go. It reported a stop by a client as the user's, as 14 of 60 start and
+stop pairs did afterwards. With that corrected, all 60 pairs belonged to the client, stops and starts made by hand to
+the user, and the whole run passed 654 checks without a failure or crash. The opt-in groups `record_take` (after the
+correction) and `save_project` (before it) passed 14 and 26 checks. Singing was not tested, nor the ready path of
+`review_passage`, which needs the debug tools.
+
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
 4.8 targeting pack. To build just the app, run
@@ -444,7 +450,9 @@ Cubase asked for confirmation when removing some edited effects. The installed b
 The two opt-in groups passed separately, with 14 checks for recording and 26 for saving.
 In an earlier combined run, both groups passed their functional checks but the final event check
 reported one stop after a count-in as a user action. The transport call succeeded in the same second.
-The separate recording run attributed both stops to the client. The cause remains open.
+The separate recording run attributed both stops to the client. The run on Windows on Arm showed the same
+symptom and its cause: the watcher could see the change before the call had returned. Since then the call
+claims the change before it acts. The x64 build has not been run in Cubase with that correction yet.
 These results do not update the [verification table](compatibility.md#what-the-extension-reports)
 embedded in the installed binary, which can still report `untested`.
 
