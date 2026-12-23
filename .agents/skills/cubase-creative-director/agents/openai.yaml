@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cubase · Produktionsleitung"
+  short_description: "Songproduktion mit Hörvergleichen und Auswahl steuern"
+  default_prompt: "Nutze $cubase-creative-director. Entwickle drei Songkonzepte, wähle selbst und arbeite die stärkste Hook bis zum geprüften Übergang aus."

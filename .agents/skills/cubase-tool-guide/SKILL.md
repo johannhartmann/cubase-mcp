@@ -206,6 +206,11 @@ The `debug_*` tools and `raw_request` are for developing cubase-mcp, not for mus
 | The musician wants | Skill |
 | --- | --- |
 | Anything judged by sound | `cubase-listening` (always, together with the skills below) |
+| Direct a production through several stages | `cubase-creative-director` |
+| Identify why one passage sounds generic | `cubase-anti-triviality` |
+| Critique a production with listening evidence | `cubase-production-critic` |
+| Compare melodic variants under fixed constraints | `cubase-melodic-intelligence` |
+| Compare matched sections of a reference and the mix | `cubase-reference-intelligence` |
 | A song from a brief, several versions to choose from | `cubase-song-session`, `cubase-song-audition` |
 | A melody over chords; words on a melody | `cubase-topline`, `cubase-lyrics-to-melody` |
 | A sung demo | `cubase-vocal-direction` |

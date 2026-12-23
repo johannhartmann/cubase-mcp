@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cubase · Referenzanalyse"
+  short_description: "Referenzsongs in hörbare Produktionsziele übersetzen"
+  default_prompt: "Nutze $cubase-reference-intelligence. Vergleiche meine Referenz mit dem Cubase-Refrain und trenne den Eintritt vom stabilen Abschnitt."

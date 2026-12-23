@@ -7,6 +7,9 @@ release.
 ## [1.0.3] - 2026-12-23
 
 ### Added
+- Five production skills bring the total to 32. They guide multi-stage production, diagnose generic passages,
+  compare melody variants, evaluate reference recordings and critique mixes using listening evidence.
+  The German guides include a comparison procedure, a scoring matrix and an optional Python calculator.
 - `export_midi` writes UTF-8 lyric events. `import_midi` places syllables on matching notes and preserves
   hyphen joins. Set `lyrics: false` to skip them. The preview reports unsupported or unmatched syllables.
 - `export_delivery` returns a temporary `preview_audio` file and revision for each cached WAV, including gain changes.

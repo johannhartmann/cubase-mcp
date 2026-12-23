@@ -59,6 +59,7 @@ run edition_test python3 tests/edition_test.py "$BIN/cubase-mcp-testhost" "$((PO
 run skills_test python3 tests/skills_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 8))"
 run listen_helper_test python3 tests/listen_helper_test.py
 run listening_eval_test python3 tests/listening_eval_test.py
+run production_skills_test python3 tests/production_skills_test.py
 run routing_eval python3 tests/routing_eval.py check
 run song_tool_test python3 tests/song_tool_test.py
 run song_pilot_test python3 tests/song_pilot_test.py

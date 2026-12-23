@@ -136,7 +136,7 @@ Only apps on your own computer can reach Cubase MCP; web pages cannot. Details a
 
 ## Skills: the assistant's know-how
 
-Cubase MCP comes with 27 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
+Cubase MCP comes with 32 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
 writing a bass line that locks to the kick, comparing versions blind, preparing release files. You do not call them;
 ask for what you want and the assistant picks the skill that fits. They come with the installer and the
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin). The list: [docs/skills.md](docs/skills.md).

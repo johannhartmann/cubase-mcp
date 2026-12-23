@@ -63,7 +63,7 @@ option(CUBASE_MCP_BUILD_TESTHOST "Build cubase-mcp-testhost (MCP server without 
 # The Agent Skills (.agents/skills), compiled in: extension and bridge serve them over MCP (source/skills.cpp)
 set(CUBASE_MCP_GENERATED ${CMAKE_BINARY_DIR}/generated)
 file(GLOB_RECURSE CUBASE_MCP_SKILL_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*.md
-     ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*.py)
+     ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*.py ${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills/*/agents/openai.yaml)
 add_custom_command(OUTPUT ${CUBASE_MCP_GENERATED}/skills_data.h
     COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/.agents/skills -DOUT=${CUBASE_MCP_GENERATED}/skills_data.h
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/skills.cmake

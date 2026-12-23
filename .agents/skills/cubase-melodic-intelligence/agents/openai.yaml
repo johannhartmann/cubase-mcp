@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cubase · Melodieentwicklung"
+  short_description: "Hooks nach Phrasierung, Spannung und Wortakzent prüfen"
+  default_prompt: "Nutze $cubase-melodic-intelligence. Entwickle drei eigenständige Hooks und teste die stärkste mit derselben Klangquelle gegen das Original."

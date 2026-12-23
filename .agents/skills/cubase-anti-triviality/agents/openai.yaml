@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cubase · Musikalische Schwachstellen"
+  short_description: "Naive Muster erkennen und gezielt gegenhören"
+  default_prompt: "Nutze $cubase-anti-triviality. Prüfe, ob das Arpeggio der Titelzeile hilft oder sie stört. Lass das Projekt unverändert."

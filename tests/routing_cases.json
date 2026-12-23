@@ -47,6 +47,11 @@
   {"id": "song-audition", "request": "I have three versions of the chorus. Which one should the song keep?", "skill": "cubase-song-audition", "first_tools": ["project_summary", "get_markers", "audition_takes"], "confusable": "cubase-hook-clarity"},
   {"id": "delivery-release", "request": "The song is done. Export the master, an instrumental and stems for the label.", "skill": "cubase-delivery", "first_tools": ["project_summary", "get_markers", "analyze_audio", "export_delivery"]},
   {"id": "delivery-loud-enough", "request": "Is my mix loud enough for Spotify, and will it clip after encoding?", "skill": "cubase-delivery", "first_tools": ["project_summary", "analyze_audio", "export_mix"], "confusable": "cubase-mix-by-ear"},
+  {"id": "creative-director", "request": "Leite die Produktion in Etappen und wähle aus drei Fassungen selbst die stärkste aus.", "skill": "cubase-creative-director", "first_tools": ["project_summary"], "confusable": "cubase-song-session"},
+  {"id": "anti-triviality", "request": "Warum klingt dieses Arpeggio so mechanisch? Nur untersuchen.", "skill": "cubase-anti-triviality", "first_tools": ["project_summary"], "confusable": "cubase-production-critic"},
+  {"id": "production-critic", "request": "Bewerte meinen ganzen Mix mit konkreten Hörbelegen, ohne ihn zu ändern.", "skill": "cubase-production-critic", "first_tools": ["project_summary"], "confusable": "cubase-mix-by-ear"},
+  {"id": "melodic-intelligence", "request": "Schreibe drei Varianten der Hook-Melodie mit identischem Text und Akkorden.", "skill": "cubase-melodic-intelligence", "first_tools": ["project_summary"], "confusable": "cubase-topline"},
+  {"id": "reference-intelligence", "request": "Vergleiche den Refrain mit der Referenz bei gleichem Pegel und benenne Grenzen des Vergleichs.", "skill": "cubase-reference-intelligence", "first_tools": ["project_summary"], "confusable": "cubase-rebuild-reference"},
   {"id": "delivery-check-files", "request": "Check these WAVs I exported before I send them to the mastering engineer.", "skill": "cubase-delivery", "first_tools": ["check_delivery"]}
  ]
 }

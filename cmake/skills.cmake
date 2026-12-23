@@ -2,7 +2,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 # The files of .agents/skills as C++ data, with their SHA-256 (source/skills.cpp serves them over MCP).
 #   cmake -DSRC=<.agents/skills> -DOUT=<header> -P skills.cmake
-file(GLOB_RECURSE files RELATIVE "${SRC}" "${SRC}/*.md" "${SRC}/*.py")
+file(GLOB_RECURSE files RELATIVE "${SRC}" "${SRC}/*.md" "${SRC}/*.py" "${SRC}/*/agents/openai.yaml")
 list(SORT files)
 set(data "")
 set(table "")

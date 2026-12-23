@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cubase · Produktionskritik"
+  short_description: "Hörurteile, Referenzen und technische Messungen trennen"
+  default_prompt: "Nutze $cubase-production-critic. Beurteile den Mix und nenne höchstens drei belegte Schwächen. Wenn keine nachweisbar ist, sage das ausdrücklich."

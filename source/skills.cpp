@@ -53,6 +53,7 @@ static json frontMatter (const SkillFile& f)
 static const char* mimeOf (const SkillFile& f)
 {
 	const std::string p = f.path;
+	if (p.size () >= 5 && p.compare (p.size () - 5, 5, ".yaml") == 0) return "application/yaml";
 	return p.size () > 3 && p.compare (p.size () - 3, 3, ".py") == 0 ? "text/x-python" : "text/markdown";
 }
 
