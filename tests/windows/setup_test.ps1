@@ -2,14 +2,15 @@
 # Production setup runs only on an ephemeral GitHub-hosted Windows runner.
 # For a local test build use -TestBuild on package_windows.ps1 and here.
 [CmdletBinding()]
-param([string]$Output = 'dist', [switch]$TestBuild, [switch]$CheckSignature)
+param([string]$Output = 'dist', [ValidateSet('x64','arm64')][string]$Architecture = 'x64', [switch]$TestBuild, [switch]$CheckSignature)
 $ErrorActionPreference = 'Stop'
+$folder = if ($Architecture -eq 'arm64') { 'arm64x-win' } else { 'x86_64-win' }
 if (-not $TestBuild -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted')) {
     throw 'Use an isolated -TestBuild outside GitHub-hosted runners.'
 }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JohannHartmann.CubaseMCP_is1'
 $dir = (Resolve-Path -LiteralPath $Output).Path
-$setup = Join-Path $dir 'CubaseMCP-windows-x64-Setup.exe'
+$setup = Join-Path $dir "CubaseMCP-windows-$Architecture-Setup.exe"
 $registered = Test-Path -LiteralPath $key
 if ($TestBuild -and (Get-Item -LiteralPath $setup).VersionInfo.FileDescription.Trim() -ne 'Cubase MCP isolated setup test') {
     throw 'Expected an isolated setup test build.'
@@ -102,7 +103,7 @@ if not "%2"=="add" exit /b 2
     }
     $state = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($state.hosts.Count -ne 1 -or $state.hosts[0].major -ne 16 -or
-        $state.pluginHash -ne (Get-FileHash "$plugin\Contents\x86_64-win\CubaseMCP.vst3").Hash -or
+        $state.pluginHash -ne (Get-FileHash "$plugin\Contents\$folder\CubaseMCP.vst3").Hash -or
         $state.bridgeHash -ne (Get-FileHash "$runtime\cubase-mcp-stdio.exe").Hash -or
         -not (Test-Path -LiteralPath $uninstall)) { throw 'Incomplete setup.' }
     if (-not $TestBuild -and -not (Test-Path -LiteralPath $key)) { throw 'Missing uninstall registration.' }
@@ -111,7 +112,7 @@ if not "%2"=="add" exit /b 2
     if ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'observe') { throw 'Observe task failed.' }
     Set-Content -LiteralPath $policy -Value '{"default":"observe","marker":"keep"}'
     # A changed managed plug-in cannot be silently replaced or uninstalled.
-    $module = Join-Path $plugin 'Contents\x86_64-win\CubaseMCP.vst3'
+    $module = Join-Path $plugin "Contents\$folder\CubaseMCP.vst3"
     $original = [IO.File]::ReadAllBytes($module)
     [IO.File]::WriteAllText($module, 'local change')
     Invoke-SetupTest 'changed' $setup $options -ExpectFailure

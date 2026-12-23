@@ -190,7 +190,14 @@ The script checks the machine types and runs the tests of both builds. Pass `-Sk
 which can build but not run them. The result is in `dist-arm`. CI runs the same script on Windows on Arm
 and keeps the unsigned files as the `windows-arm64-development` artifact.
 
-These builds are for development. The installer still contains the x64 files only and refuses Windows on Arm.
+Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `CubaseMCP-windows-arm64.zip`:
+
+```powershell
+./scripts/package_windows.ps1 -Architecture arm64 -Build build/arm -Compiler ./build/inno7/ISCC.exe
+```
+
+Each package installs on its own architecture only. CI tests both, but the Arm package is unsigned and not part
+of a release yet.
 
 The adapter in `source/windows_host.cpp` selects a profile by architecture, version, time stamp and image size of
 the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro 16.0.10.208 for Windows on Arm.

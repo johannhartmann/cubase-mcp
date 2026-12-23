@@ -12,8 +12,13 @@ AppPublisher=Johann-Peter Hartmann
 AppPublisherURL=https://github.com/johannhartmann/cubase-mcp
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
+; The wizard itself is x64 in both packages: Windows on Arm runs it emulated.
 SetupArchitecture=x64
+#if Architecture == "arm64"
+ArchitecturesAllowed=arm64
+#else
 ArchitecturesAllowed=x64os
+#endif
 PrivilegesRequired=lowest
 DefaultDirName={%LOCALAPPDATA}\cubase-mcp\setup
 DisableDirPage=yes
@@ -26,7 +31,7 @@ RestartApplications=no
 WizardStyle=modern
 SetupIconFile=icons\Cubase-MCP.ico
 UninstallDisplayIcon={uninstallexe}
-OutputBaseFilename=CubaseMCP-windows-x64-Setup
+OutputBaseFilename=CubaseMCP-windows-{#Architecture}-Setup
 SetupLogging=yes
 Compression=lzma2
 #ifdef TestBuild

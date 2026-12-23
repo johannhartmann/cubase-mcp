@@ -162,8 +162,11 @@ def factory_presets(kind, prefer, need, **filters):
 if os.name == "nt":
     SUPPORT = os.path.join(os.environ["LOCALAPPDATA"], "cubase-mcp")
     CACHE = os.path.join(SUPPORT, "cache")
-    BINARY = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3",
-                          "CubaseMCP.vst3", "Contents", "x86_64-win", "CubaseMCP.vst3")
+    CONTENTS = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3", "CubaseMCP.vst3", "Contents")
+    # Windows on Arm installs the Arm64X build. Python itself may run emulated there, so look at the files.
+    BINARY = os.path.join(CONTENTS, "arm64x-win", "CubaseMCP.vst3")
+    if not os.path.exists(BINARY):
+        BINARY = os.path.join(CONTENTS, "x86_64-win", "CubaseMCP.vst3")
     PLUGIN_DIRS = [os.path.join(os.environ["CommonProgramFiles"], "VST3"),
                    os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Common", "VST3")]
 else:

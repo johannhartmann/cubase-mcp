@@ -59,10 +59,23 @@ jobs:
       - name: Build and test for Windows on Arm
         shell: pwsh
         run: ./scripts/build_windows_arm.ps1
+      - name: Package for Windows on Arm
+        shell: pwsh
+        run: |
+          ./scripts/install_inno.ps1
+          ./scripts/package_windows.ps1 -Architecture arm64 -Build build/arm -Compiler ./build/inno7/ISCC.exe
+      - name: Test ZIP installation, update and removal
+        shell: pwsh
+        run: ./tests/windows/installer_test.ps1 -Architecture arm64
+      - name: Test setup and uninstaller with simulated hosts
+        shell: pwsh
+        run: ./tests/windows/setup_test.ps1 -Architecture arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-arm64-development
-          path: dist-arm/
+          path: |
+            dist-arm/
+            dist/
           if-no-files-found: error
 
   build-and-test:
