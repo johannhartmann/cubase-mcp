@@ -354,6 +354,18 @@ def main():
         before = maps()
         tid, name = create()
         tool("set_expression_map", {"track": tid, "map": None})
+        cs = tool("begin_changes", {"name": "map reassignment"})["change_set"]
+        try:
+            tool("set_expression_map", {"track": tid, "map": name})
+        finally:
+            tool("end_changes")
+        other = tool("set_expression_map", {"track": tid, "map": PREFIX + "Later", "from_instrument": True})["created"]
+        plan = tool("revert_changes", {"change_set": cs})
+        report(plan["plan"][0]["status"] == "conflict" and tool("get_expression_maps", {"track": tid})["map"] == other,
+               "later map assignment is protected")
+        tool("set_expression_map", {"track": tid, "map": None})
+        tool("delete_expression_map", {"map": other})
+        tool("set_expression_map", {"track": tid, "map": None})
         tool("update_track", {"track": tid, "delete": True})
         created.remove(tid)
         report(maps() == sorted(before + [name]), "map remains visible without its owner track")
@@ -393,6 +405,46 @@ def main():
             created.remove(tid)
         report(result["complete"] and tid not in remaining, "import and mixer edits revert together", str(result)[:350])
     step("imported_mixer_revert", imported_mixer_revert)
+
+    def rollback_scope():
+        def change(*calls):
+            cs = tool("begin_changes", {"name": "restore scope"})["change_set"]
+            try:
+                for method, args in calls:
+                    result = tool(method, args)
+            finally:
+                tool("end_changes")
+            return cs, result
+
+        def preview(cs):
+            return tool("revert_changes", {"change_set": cs})
+
+        cs, result = change(("add_track", {"type": "audio", "name": PREFIX + "Restore"}))
+        tid = result["id"]
+        created.append(tid)
+        old = preview(cs)
+        tool("set_mixer", {"track": tid, "volume_db": -10})
+        report(preview(cs)["plan_id"] != old["plan_id"] and preview(cs)["plan"][0]["status"] == "conflict",
+               "owned audio track protects subsequent fader edits")
+        cs, _ = change(("set_mixer", {"track": tid, "volume_db": -8}), ("set_mixer", {"track": tid, "pan": 22}))
+        old = preview(cs)
+        tool("set_mixer", {"track": tid, "volume_db": -12})
+        plan = preview(cs)
+        report(plan["plan_id"] != old["plan_id"] and sorted(i["status"] for i in plan["plan"]) == ["conflict", "will do"],
+               "pan and volume have independent conflicts")
+        before = tool("get_channel_strip", {"track": tid})
+        cs, _ = change(("set_channel_strip", {"track": tid, "module": "compressor", "load": "Standard Compressor", "bypass": True}))
+        rev = tool("revert_changes", {"change_set": cs, "confirm": True})
+        after = tool("get_channel_strip", {"track": tid})
+        report(rev["complete"] and before["modules_bypass"] == after["modules_bypass"] and before["modules"] == after["modules"],
+               "strip unload restores global bypass")
+        tool("set_insert", {"track": tid, "slot": 1, "plugin": "Compressor"})
+        knobs = {"track": tid, "slot": 1, "params": [{"index": 0, "normalized": .41}, {"index": 1, "normalized": .36}]}
+        cs, _ = change(("set_plugin_params", knobs))
+        old = preview(cs)
+        tool("set_plugin_params", {**knobs, "params": [{"index": 0, "normalized": .66}]})
+        report(preview(cs)["plan_id"] != old["plan_id"], "partial parameter restore invalidates the plan id")
+    step("rollback_scope", rollback_scope)
 
     def rollback_identity():
         def add(label):
@@ -4087,6 +4139,31 @@ def main():
         def ids_now():
             return [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
 
+        params = {"track": L, "from": 9, "to": 11,
+                  "variations": [{"kind": "original"}, {"kind": "dynamics", "amount": 0.2}]}
+        first = tool("create_variations", params)
+        apply = {**params, "revision": first["revision"], "apply": first["candidates"][1]["id"]}
+        write(["even-", "ing", None, "sun"])
+        stale, _ = tool_error("create_variations", apply)
+        report(stale and first["revision"] != tool("create_variations", params)["revision"]
+               and on_notes()[0][1] == "even-", "lyric-only changes invalidate a variation")
+        tool("undo")
+        before = ids_now()
+        result = tool("create_variations", apply)
+        report(result["verified"] and ids_now() == before and on_notes() == four,
+               "a dynamics variation preserves every syllable, join and note id")
+        tool("undo")
+        refused, _ = tool_error("edit_notes", {"changes": [{"id": ids_now()[0], "pos": four[1][0]}]})
+        report(refused and on_notes() == four, "a sung collision is rejected atomically")
+        tool("edit_notes", {"changes": [{"id": ids_now()[1], "move": -0.9}]})
+        groove = {"track": L, "source": L, "from": 9, "to": 11, "grid": "1/4", "strength": 1}
+        preview = tool("transfer_groove", {**groove, "dry_run": True})
+        done = tool("transfer_groove", groove)
+        report(done.get("starts_kept_for_lyrics") and preview["changed"] == done["changed"]
+               and [w for _, w in on_notes()] == [w for _, w in four], "groove protects sung onsets")
+        if done["changed"]:
+            tool("undo")
+        tool("undo")
         ids_before = ids_now()
         vel = tool("humanize_notes", {"track": L, "timing_ms": 0, "velocity": 5, "seed": 155})
         report(vel["changed"] and not vel["note_ids_changed"] and ids_before == ids_now(),
@@ -4121,6 +4198,16 @@ def main():
                 report(back == expected, f"import_midi: lyric roundtrip with lyrics={enabled}", back)
             finally:
                 tool("undo", {"steps": result["recovery"]["undo_steps"]})
+        cs = tool("begin_changes", {"name": "instrument import"})["change_set"]
+        try:
+            tid = tool("import_midi", {"path": path, "type": "instrument"})["tracks"][0]["track_id"]
+            created.append(tid)
+            tool("set_mixer", {"track": tid, "volume_db": -4})
+        finally:
+            tool("end_changes")
+        tool("set_mixer", {"track": tid, "volume_db": -10})
+        plan = tool("revert_changes", {"change_set": cs})
+        report(all(i["status"] == "conflict" for i in plan["plan"]), "protected mixer value blocks import undo")
         original_bpm = tool("project_overview")["tempo"][0]["bpm"]
         tool("set_tempo", {"bpm": 116})
         try:

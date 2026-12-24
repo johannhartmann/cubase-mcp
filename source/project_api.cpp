@@ -1749,6 +1749,96 @@ json editNotes (const json& args, const TimeMap& tm)
 				throw std::runtime_error ("unknown note id " + id.dump () + " (ids change when a note is replaced; re-read with get_notes)");
 			return it->second;
 		};
+		// Text is stored at an onset, not on a particular note. Validate all
+		// destinations together (including stationary notes) before scheduling edits.
+		json changes = args.value ("changes", json::array ());
+		const bool groove = args.value ("_groove", false);
+		std::map<FUnknown*, std::map<FUnknown*, size_t>> moving;
+		for (size_t i = 0; i < changes.size (); ++i)
+		{
+			const auto& c = changes[i];
+			if (c.contains ("pos") || c.contains ("move"))
+			{
+				auto& ref = get (c.at ("id"));
+				moving[ref.part][ref.note] = i;
+			}
+		}
+		std::set<std::string> deleting;
+		for (auto& id : args.value ("delete", json::array ()))
+			deleting.insert (id.get<std::string> ());
+		json kept = json::array ();
+		for (const auto& [part, indices] : moving)
+		{
+			auto ctx = partCtx (s, part);
+			auto tick = [&] (double sec) { return std::llround (tm.secondsToBeats (sec) * MidiFile::kWritePpq); };
+			std::set<long long> words;
+			for (auto* ev : Session::children (part))
+				if (Lyric lyric; readLyric (ev, lyric))
+					words.insert (tick (Session::start (ev, ctx.ctx)));
+			if (words.empty ())
+				continue;
+			struct Start { long long from, to; size_t index; };
+			std::vector<Start> starts;
+			for (auto* n : notesOf (part))
+			{
+				if (deleting.count (idOf ("note_", n)))
+					continue;
+				double at = readNote (n, ctx).start;
+				auto it = indices.find (n);
+				if (it == indices.end ())
+					starts.push_back ({tick (at), tick (at), changes.size ()});
+				else
+				{
+					const auto& c = changes[it->second];
+					double beat = tm.secondsToBeats (c.contains ("pos") ? tm.parsePosition (c["pos"]) : at);
+					starts.push_back ({tick (at), std::llround ((beat + num (c.value ("move", json ()), 0)) * MidiFile::kWritePpq), it->second});
+				}
+			}
+			// Restoring one onset can expose another collision. Each pass
+			// either fixes at least one moving event or terminates.
+			for (;;)
+			{
+				std::map<long long, std::vector<size_t>> at;
+				for (size_t i = 0; i < starts.size (); ++i)
+					at[starts[i].to].push_back (i);
+				bool reset = false;
+				for (auto& [pos, group] : at)
+				{
+					if (group.size () < 2)
+						continue;
+					bool sung = false;
+					for (auto i : group)
+						sung |= words.count (starts[i].from) != 0;
+					if (!sung)
+						continue;
+					for (auto i : group)
+					{
+						auto& x = starts[i];
+						if (x.to == x.from)
+							continue;
+						if (!groove)
+							throw std::runtime_error ("move would merge a sung onset with another note at the same MIDI tick; nothing was changed");
+						auto& c = changes.at (x.index);
+						kept.push_back (c.at ("id"));
+						c.erase ("move");
+						x.to = x.from;
+						reset = true;
+					}
+				}
+				if (!reset)
+					break;
+			}
+		}
+		if (groove)
+		{
+			json safe = json::array ();
+			for (auto& c : changes)
+				if (c.size () > 1)
+					safe.push_back (c);
+			changes = std::move (safe);
+			if (args.value ("_dry_run", false) || changes.empty ())
+				return json {{"changed", changes.size ()}, {"protected", kept}, {"replaced_ids", json::object ()}};
+		}
 		Edit e (s);
 		int changed = 0, deleted = 0;
 		json newIds = json::object ();
@@ -1765,7 +1855,7 @@ json editNotes (const json& args, const TimeMap& tm)
 			e.remove (s.context (r.part), r.note);
 			++deleted;
 		}
-		for (auto& c : args.value ("changes", json::array ()))
+		for (auto& c : changes)
 		{
 			once (c.value ("id", json ()), "note");
 			auto& r = get (c.value ("id", json ()));
@@ -1836,7 +1926,10 @@ json editNotes (const json& args, const TimeMap& tm)
 			}
 		}
 		e.commit ("MCP: Noten bearbeiten");
-		return json {{"changed", changed}, {"deleted", deleted}, {"replaced_ids", newIds}};
+		json result = {{"changed", changed}, {"deleted", deleted}, {"replaced_ids", newIds}};
+		if (groove)
+			result["protected"] = kept;
+		return result;
 	});
 }
 

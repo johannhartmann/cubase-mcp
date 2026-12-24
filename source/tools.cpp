@@ -3895,15 +3895,27 @@ static json transferGroove (const json& a)
 			out["hint"] = "some notes sit on grid steps the source never plays: a swung or triplet source often needs a coarser grid "
 			              "(grid: \"1/8\")";
 	}
-	out["preview"] = preview;
-	if (a.value ("dry_run", false) || changes.empty ())
+	const bool dry = a.value ("dry_run", false);
+	json r = checked (P::editNotes ({{"changes", changes}, {"_groove", true}, {"_dry_run", dry}}, tm));
+	out["changed"] = r.at ("changed");
+	auto kept = r.value ("protected", json::array ());
+	if (!kept.empty ())
 	{
-		out["dry_run"] = a.value ("dry_run", false);
-		return out;
+		out["starts_kept_for_lyrics"] = kept.size ();
+		json safe = json::array ();
+		for (auto& row : preview)
+			if (std::find (kept.begin (), kept.end (), row["id"]) == kept.end ())
+				safe.push_back (row);
+		preview = std::move (safe);
 	}
-	json r = checked (P::editNotes ({{"changes", changes}}, tm));
-	out["undo_steps"] = r.value ("undo_steps", 1);
-	out["note_ids_changed"] = true;
+	out["preview"] = preview;
+	if (dry || r.at ("changed") == 0)
+		out["dry_run"] = dry;
+	else
+	{
+		out["undo_steps"] = r.value ("undo_steps", 1);
+		out["note_ids_changed"] = !r.at ("replaced_ids").empty ();
+	}
 	return out;
 }
 
@@ -4901,6 +4913,18 @@ static json createVariations (const json& a)
 	std::string revSrc = P::projectId () + "|" + t.value ("id", "") + "|" + part.value ("id", "") + "|" + std::to_string (std::lround (ps * 1000)) + "|" +
 	                     std::to_string (std::lround (pe * 1000)) + "|" + V::canonical (src) + "|" + ctlEvents.dump () + "|" + meter.dump () + "|" +
 	                     tm.format (ps) + "|" + std::to_string (std::lround (tm.secondsToBeats (pe) * 480));
+	auto lyrics = [&] (const json& data) {
+		json words = json::array ();
+		for (auto& gp : data.at ("parts"))
+			if (gp.at ("id") == part["id"])
+				for (auto& n : gp.at ("notes"))
+					if (n.contains ("lyric"))
+						words.push_back ({n.at ("beat_exact"), n.at ("pitch"), n.at ("channel"), n.at ("lyric")});
+		return words;
+	};
+	const auto words = lyrics (got);
+	revSrc += words.dump ();
+	bool lyricsMatch = true;
 	const std::string revision = "rev_" + V::hex (V::fnv (revSrc));
 
 	// constraints
@@ -5113,10 +5137,35 @@ static json createVariations (const json& a)
 				for (auto& n : gp.value ("notes", json::array ()))
 					now.push_back ({n.value ("id", ""), n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0), n.value ("velocity", 100),
 					                n.value ("channel", 1)});
+		lyricsMatch = lyrics (g) == words;
 		return now;
 	};
 	// one undo step: the candidate replaces the part's notes, written into this part by its id (never found by position)
 	auto writeInto = [&] (const std::vector<V::Note>& ns) {
+		// Velocity edits leave Cubase's separate lyric events and note attributes intact.
+		if (!words.empty ())
+		{
+			std::map<std::string, V::Note> originals;
+			for (auto& n : src)
+				originals.emplace (n.id, n);
+			json changes = json::array (), ids = json::array ();
+			for (auto& n : ns)
+			{
+				auto i = originals.find (n.id);
+				if (i == originals.end () || i->second.pitch != n.pitch || i->second.channel != n.channel ||
+				    n.start != i->second.start || n.length != i->second.length)
+					throw std::runtime_error ("this variation needs lyric remapping; no notes were changed");
+				if (i->second.velocity != n.velocity)
+					changes.push_back ({{"id", n.id}, {"velocity", n.velocity}});
+				ids.push_back (n.id);
+				originals.erase (i);
+			}
+			if (!originals.empty ())
+				throw std::runtime_error ("this variation would remove sung notes; no notes were changed");
+			auto result = checked (P::editNotes ({{"changes", changes}}, tm));
+			result["note_ids"] = ids;
+			return result;
+		}
 		json notes = json::array ();
 		for (auto& n : ns)
 			notes.push_back ({{"pitch", n.pitch}, {"start", n.start}, {"length", n.length}, {"velocity", n.velocity}, {"channel", n.channel}});
@@ -5133,9 +5182,9 @@ static json createVariations (const json& a)
 		if (V::canonical (pick.cand.notes) == V::canonical (src))
 			return {{"applied", want}, {"changed", false}, {"why", "this candidate is the part as it is"}, {"recovery", {{"kind", "unchanged"}}}};
 		json r = writeInto (pick.cand.notes);
-		bool verified = V::canonical (readPart ()) == V::canonical (pick.cand.notes);
+		bool verified = V::canonical (readPart ()) == V::canonical (pick.cand.notes) && lyricsMatch;
 		json out = {{"applied", want}, {"label", pick.label}, {"part", part["id"]}, {"notes", pick.cand.notes.size ()},
-		            {"verified", verified}, {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", true}};
+		            {"verified", verified}, {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", words.empty ()}};
 		if (!verified)
 			out["warning"] = "the part does not hold exactly the candidate after writing: check it (get_notes) or undo";
 		if (r.contains ("note_ids"))
@@ -5193,7 +5242,7 @@ static json createVariations (const json& a)
 				{
 					writeInto (m->cand.notes);
 					written = P::undoStepsRecorded () - steps0;
-					pv["sounding_as_proposed"] = V::canonical (readPart ()) == V::canonical (m->cand.notes);
+					pv["sounding_as_proposed"] = V::canonical (readPart ()) == V::canonical (m->cand.notes) && lyricsMatch;
 				}
 				else
 					pv["sounding_as_proposed"] = true, pv["written"] = false;
@@ -5231,7 +5280,7 @@ static json createVariations (const json& a)
 				undoneTotal += undone;
 				if (undone == written)
 				{
-					bool back = V::canonical (readPart ()) == V::canonical (src);
+					bool back = V::canonical (readPart ()) == V::canonical (src) && lyricsMatch;
 					pv["restored"] = back ? "undo" : "failed";
 					if (!back)
 					{
@@ -5246,7 +5295,7 @@ static json createVariations (const json& a)
 						int before = P::undoStepsRecorded ();
 						writeInto (src);
 						left += (written - undone) + (P::undoStepsRecorded () - before);
-						bool back = V::canonical (readPart ()) == V::canonical (src);
+						bool back = V::canonical (readPart ()) == V::canonical (src) && lyricsMatch;
 						pv["restored"] = back ? "rewritten" : "failed";
 						allRestored = allRestored && back;
 						pv["restore_note"] = "the project changed during the render (not by this call): the part's notes were written back instead of undone; "
@@ -12399,7 +12448,11 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      if (was != now)
 		      {
 			      if (was.is_null ())
+			      {
 				      addRestore (rec, restoreCall ("set_channel_strip", {{"track", a["track"]}, {"module", kind}, {"load", nullptr}, {"discard", true}}));
+				      if (b.contains ("modules_bypass"))
+					      addRestore (rec, restoreCall ("set_channel_strip", {{"track", a["track"]}, {"bypass", b.at ("modules_bypass")}}));
+			      }
 			      else
 				      addLost (rec, "the settings of the " + was.get<std::string> () + " module (" + kind + ")");
 			      return;
@@ -12537,7 +12590,7 @@ static const std::map<std::string, Recovery>& recoveries ()
 		                                                 {"right", std::to_string (b.value ("right_locator_time", 0.0)) + "s"}}));
 	      }}},
 	    {"set_expression_map", // the Inspector's map choice is not an undo step
-	     {nullptr,
+	     {[] (const json& a) { return checked (P::trackExpressionMap (a.at ("track"))); },
 	      [] (const json&, const json&, const json& out, json& rec) {
 		      if (!out.value ("changed", false))
 		      {
@@ -12984,7 +13037,7 @@ static json setJson (const ChangeSet& c, bool details)
 
 // A track undo would discard non-undoable mixer edits. Compare the whole
 // imported channel, including writable insert parameters and automation switches.
-static json importedChannelState (const json& track)
+static json ownedChannelState (const json& track)
 {
 	try
 	{
@@ -13037,10 +13090,23 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		for (const char* k : {"note_ids", "part_id", "part_created", "id", "mode", "removed"})
 			if (res.structured.contains (k))
 				r.result[k] = res.structured[k];
+		auto own = [&] (const std::string& id) {
+			if (!id.empty ())
+				r.result["owned_channels"][id] = ownedChannelState (id);
+		};
 		if (t.name == "import_audio" && res.structured.contains ("track"))
-			{
+		{
 			r.result["id"] = res.structured.at ("track").value ("id", "");
-			r.result["imported_channel"] = importedChannelState (r.result["id"]);
+			own (r.result["id"]);
+		}
+		if (t.name == "import_midi" && !a.contains ("track") && a.value ("type", "instrument") == "instrument")
+			for (auto& tr : res.structured.value ("tracks", json::array ()))
+				own (tr.value ("track_id", ""));
+		if (t.name == "add_track" || t.name == "duplicate_track")
+		{
+			auto type = res.structured.value ("type", a.value ("type", ""));
+			if (type == "audio" || type == "instrument" || type == "group" || type == "fx")
+				own (res.structured.value ("id", ""));
 		}
 		if (t.name == "set_expression_map" && res.structured.contains ("created"))
 			r.result["created"] = res.structured.at ("created");
@@ -13174,11 +13240,12 @@ static json endChanges (const json&)
 		if (auto o = gOpenSet.find (clientKey ()); o != gOpenSet.end ())
 			if (auto* set = findSet (o->second))
 				for (int seq : set->records)
-					if (auto* r = findRecord (seq); r && r->result.contains ("imported_channel"))
-						imports.emplace_back (seq, r->result.at ("id"));
+					if (auto* r = findRecord (seq); r && r->result.contains ("owned_channels"))
+						imports.emplace_back (seq, r->result.at ("owned_channels"));
 	}
 	for (auto& entry : imports)
-		entry.second = importedChannelState (entry.second);
+		for (auto& ch : entry.second.items ())
+			ch.value () = ownedChannelState (ch.key ());
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	auto o = gOpenSet.find (clientKey ());
 	if (o == gOpenSet.end ())
@@ -13189,7 +13256,7 @@ static json endChanges (const json&)
 		throw std::runtime_error ("the change set was dropped from the history (too old)");
 	for (auto& entry : imports)
 		if (auto* r = findRecord (entry.first); r && r->set == c->id)
-			r->result["imported_channel"] = std::move (entry.second);
+			r->result["owned_channels"] = std::move (entry.second);
 	c->status = "finished";
 	c->finished = nowIso ();
 	return setJson (*c, false);
@@ -13672,7 +13739,7 @@ static json mixSetupPiece (const json& snap, const json& part)
 static bool stillAsLeft (const ChangeRecord& r)
 {
 	if (!r.hasAfter)
-		return r.tool != "set_insert" && r.tool != "locators";
+		return r.tool != "set_insert" && r.tool != "locators" && r.tool != "set_expression_map";
 	auto f = recoveries ().find (r.tool);
 	if (f == recoveries ().end () || !f->second.before)
 		return true;
@@ -13681,6 +13748,8 @@ static bool stillAsLeft (const ChangeRecord& r)
 		auto scope = [&] (const json& state) -> json {
 			// Compare only controls that the restore will write. Other mixer fields
 			// (insert count, automation state, sidechains) can change independently.
+			if (r.tool == "set_expression_map")
+				return json::array ({state.at ("track_id"), state.at ("map")});
 			if (r.tool == "locators")
 				return json::array ({state.at ("left"), state.at ("right")});
 			if (r.tool == "set_mixer")
@@ -13784,6 +13853,7 @@ static json revertChanges (const json& a)
 		bool covered = false;    // nothing of its own to do: an older change's revert brings it back (follow settings)
 	};
 	std::vector<Item> plan;
+	std::map<std::string, json> projectedMixer;
 	std::map<std::string, std::string> targetStatus; // tool + target -> status of the newest restore of this set
 	std::set<std::string> createdParts;
 	for (auto& r : recs)
@@ -13874,7 +13944,32 @@ static json revertChanges (const json& a)
 			item.action = "restore the values before the change";
 			std::string key = r.tool + "|" + r.fullArgs.value ("track", json ()).dump () + "|" + r.fullArgs.value ("slot", json ()).dump ();
 			bool same = true;
-			if (auto t = targetStatus.find (key); t != targetStatus.end ())
+			if (r.tool == "set_mixer")
+			{
+				// Simulate earlier values field by field. A pan restore cannot hide
+				// a later external fader edit, even if both target the same channel.
+				try
+				{
+					const auto& prior = r.recovery.at ("restore").at (0).at ("arguments");
+					auto& state = projectedMixer[prior.at ("track").get<std::string> ()];
+					if (state.is_null ())
+						state = recoveries ().at ("set_mixer").before (r.fullArgs);
+					same = state.at ("id") == r.afterSnap.at ("id");
+					for (auto& field : prior.items ())
+						if (field.key () != "track" &&
+						    comparable (state.at (field.key ())) != comparable (r.afterSnap.at (field.key ())))
+							same = false;
+					if (same)
+					{
+						item.recheck = true;
+						for (auto& field : prior.items ())
+							if (field.key () != "track")
+								state[field.key ()] = field.value ();
+					}
+				}
+				catch (const std::exception&) { same = false; }
+			}
+			else if (auto t = targetStatus.find (key); t != targetStatus.end ())
 			{ // the newer change of this set brings the target back to what this one left: compared when it ran
 				same = t->second == "will do";
 				item.recheck = same;
@@ -14029,16 +14124,20 @@ static json revertChanges (const json& a)
 	// Cubase undo is a stack. Skipping a protected import while executing
 	// older steps would undo that import anyway. Block the entire plan.
 	for (const auto& r : recs)
-		if (!r.reverted && r.result.contains ("imported_channel") && historyClean)
+		if (!r.reverted && r.result.contains ("owned_channels"))
 		{
-			const auto& expected = r.result.at ("imported_channel");
-			if (!expected.is_null () && expected == importedChannelState (r.result.at ("id")))
+			const auto& expected = r.result.at ("owned_channels");
+			bool safe = true;
+			for (auto& ch : expected.items ())
+				if (ch.value ().is_null () || ch.value () != ownedChannelState (ch.key ()))
+					safe = false;
+			if (safe)
 				continue;
 			for (auto& i : plan)
 				if (i.status == "will do")
 				{
 					i.status = "conflict";
-					i.why = "the imported channel changed or cannot be verified; undo would discard its current mixer settings";
+					i.why = "the newly created channel changed or cannot be verified; undo would discard its current mixer settings";
 				}
 			break;
 		}
@@ -14059,7 +14158,7 @@ static json revertChanges (const json& a)
 	// a change joined the open set, another client or a hand edit turned an undo into a conflict
 	std::string planKey;
 	for (auto& i : plan)
-		planKey += std::to_string (i.seq) + "|" + i.action + "|" + i.status + ";";
+		planKey += json::array ({i.seq, i.action, i.status, i.why, i.calls, i.covered, i.recheck}).dump ();
 	planKey = std::to_string (std::hash<std::string> {}(planKey));
 	out["plan_id"] = planKey;
 	{
