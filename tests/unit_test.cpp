@@ -2004,6 +2004,16 @@ static void revertPlan ()
 			return x;
 		};
 		std::vector<O> older = {o (1, "add_track", 1, {"Bass", "trk_b"}), o (2, "follow_chord_track", 1, {"trk_b"})};
+		check ("revert plan: project map survives removing its track, so run its restore",
+		       !RevertPlan::coveredByOlder ("set_expression_map", 3, {"trk_b"}, older, true));
+		check ("revert plan: assignment alone goes with a new track",
+		       RevertPlan::coveredByOlder ("set_expression_map", 3, {"trk_b"}, older));
+		std::vector<O> imported = {o (1, "import_audio", 1, {"trk_audio"})};
+		for (auto tool : {"set_insert", "set_mixer", "set_channel_strip"})
+			check (tool, RevertPlan::coveredByOlder (tool, 2, {"trk_audio"}, imported) &&
+			             !RevertPlan::coveredByOlder (tool, 2, {"trk_else"}, imported));
+		check ("revert plan: imports cannot cover chord following",
+		       !RevertPlan::coveredByOlder ("follow_chord_track", 2, {"trk_audio"}, imported));
 		check ("revert plan: switching off a track the set started following is covered",
 		       RevertPlan::coveredByOlder ("follow_chord_track", 3, {"trk_b"}, older));
 		check ("revert plan: a track that followed before the set is not covered",

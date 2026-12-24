@@ -102,16 +102,17 @@ struct Older
  *  - follow_chord_track switching tracks to another mode after an older call of the set started them following (the old
  *    mode set back makes Cubase recompute the notes): every one of its tracks is switched by the older one's revert;
  *  - any other restore on a track an older change of the set added (a sound loaded on it): the track goes with its undo. */
-inline bool coveredByOlder (const std::string& tool, int seq, const std::vector<std::string>& targets, const std::vector<Older>& older)
+inline bool coveredByOlder (const std::string& tool, int seq, const std::vector<std::string>& targets, const std::vector<Older>& older, bool createsMap = false)
 {
-	if (targets.empty ())
+	// Removing the track cannot remove a project-wide map created by the same call.
+	if (createsMap || targets.empty ())
 		return false;
 	const std::string by = tool == "follow_chord_track" ? "follow_chord_track" : "add_track";
 	for (auto& t : targets)
 	{
 		bool found = false;
 		for (auto& o : older)
-			if (o.seq < seq && !o.reverted && o.undo > 0 && o.tool == by)
+			if (o.seq < seq && !o.reverted && o.undo > 0 && (o.tool == by || (by == "add_track" && o.tool == "import_audio")))
 				for (auto& k : o.keys)
 					found |= !k.empty () && k == t;
 		if (!found)

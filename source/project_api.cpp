@@ -9624,11 +9624,11 @@ void* mapOf (void* mt)
 }
 std::string mapName (void* map) { return sdkString ((char*)map + Abi::field ("ExpressionMap::name")); }
 
-/** the project's expression maps (the pool), read through any MIDI track; empty when there is no pool yet */
-std::vector<void*> poolMaps (void* mt)
+/** the project's expression maps (the pool), owned by MRoot even without MIDI tracks; empty when there is no pool yet */
+std::vector<void*> poolMaps (Session& s)
 {
 	std::vector<void*> v;
-	void* pool = findAttribute (fieldOf<void*> (mt, "MTrack::root"), kPoolAttribute);
+	void* pool = findAttribute (objectTop (s.rootPO), kPoolAttribute);
 	if (!pool)
 		return v;
 	if (Introspect::className (pool).find ("ExpressionMapPool") == std::string::npos)
@@ -9870,24 +9870,21 @@ json expressionMaps ()
 	return run ([&] {
 		Session s;
 		json tracks = json::array (), maps = json::array ();
-		void* anyTrack = nullptr;
 		for (auto t : s.tracks ())
 		{
 			if (t->type != "midi" && t->type != "instrument")
 				continue;
 			void* mt = midiTrackOf (*t);
-			anyTrack = anyTrack ? anyTrack : mt;
 			void* map = mapOf (mt);
 			tracks.push_back ({{"track", Session::name (t->po)}, {"track_id", idOf ("trk_", t->po)}, {"map", map ? json (mapName (map)) : json ()}});
 		}
-		if (anyTrack)
-			for (void* m : poolMaps (anyTrack))
-			{
-				json arts = json::array ();
-				for (auto& a : articulationsOf (m))
-					arts.push_back (articJson (a));
-				maps.push_back ({{"name", mapName (m)}, {"articulations", arts}});
-			}
+		for (void* m : poolMaps (s))
+		{
+			json arts = json::array ();
+			for (auto& a : articulationsOf (m))
+				arts.push_back (articJson (a));
+			maps.push_back ({{"name", mapName (m)}, {"articulations", arts}});
+		}
 		return json {{"maps", maps}, {"tracks", tracks}};
 	});
 }
@@ -9908,6 +9905,9 @@ json setExpressionMap (const json& args)
 		Node& t = s.track (args.value ("track", json ()));
 		void* mt = midiTrackOf (t);
 		void* before = mapOf (mt);
+		if (args.contains ("_project") && (args["_project"] != idOf ("prj_", s.project) ||
+		    args["_previous"] != idOf ("map_", before)))
+			throw std::runtime_error ("project or expression map changed while waiting for the program");
 		void* want = nullptr;
 		json m = args.value ("map", json ());
 		std::string created;
@@ -9923,9 +9923,8 @@ json setExpressionMap (const json& args)
 				throw std::runtime_error ("internal: the expression map pool is not where it was expected");
 			want = ((Create)Abi::function ("ExpressionMapPool::createFromTrack")) (pool, mt, &name);
 			if (!want)
-				throw std::runtime_error ("the instrument of track '" + Session::name (t.po) +
-				                          "' offers no articulations for its program (a map can be made from instruments such as "
-				                          "HALion Sonic with a preset that has them); nothing was changed");
+				return json {{"waiting_for_articulations", true}, {"previous_id", idOf ("map_", before)}, {"track_id", idOf ("trk_", t.po)},
+				             {"project_id", idOf ("prj_", s.project)}, {"name", Session::name (t.po)}};
 			created = mapName (want); // the pool makes the name unique ("Strings 2")
 		}
 		else if (!m.is_null ())
@@ -9934,7 +9933,7 @@ json setExpressionMap (const json& args)
 				throw std::runtime_error ("map: the name of an expression map of the project, or null for none");
 			auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
 			std::string names;
-			for (void* p : poolMaps (mt))
+			for (void* p : poolMaps (s))
 			{
 				std::string n = mapName (p);
 				names += (names.empty () ? "" : ", ") + n;
@@ -9984,19 +9983,17 @@ json deleteExpressionMap (const json& args)
 		if (!m.is_string () || m.get<std::string> ().empty ())
 			throw std::runtime_error ("map: the name of an expression map of the project");
 		auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
-		void* anyTrack = nullptr;
 		std::map<void*, std::vector<std::string>> users;
 		for (auto t : s.tracks ())
 			if (t->type == "midi" || t->type == "instrument")
 			{
 				void* mt = midiTrackOf (*t);
-				anyTrack = anyTrack ? anyTrack : mt;
 				if (void* used = mapOf (mt))
 					users[used].push_back (Session::name (t->po));
 			}
 		void* hit = nullptr;
 		std::string names;
-		for (void* p : anyTrack ? poolMaps (anyTrack) : std::vector<void*> {})
+		for (void* p : poolMaps (s))
 		{
 			std::string n = mapName (p);
 			names += (names.empty () ? "" : ", ") + n;
@@ -10021,12 +10018,14 @@ json deleteExpressionMap (const json& args)
 		json out = {{"deleted", mapName (hit)}, {"articulations", (int)articulationsOf (hit).size ()}};
 		using Get = void* (*) (void* root);
 		using Remove = void (*) (void* pool, void* map);
-		void* pool = ((Get)Abi::function ("ExpressionMapPool::get")) (fieldOf<void*> (anyTrack, "MTrack::root"));
+		void* pool = ((Get)Abi::function ("ExpressionMapPool::get")) (objectTop (s.rootPO));
 		((Remove)Abi::function ("ExpressionMapPool::remove")) (pool, hit); // drops the pool's reference: hit is gone
 		bool still = false;
-		for (void* p : poolMaps (anyTrack))
+		for (void* p : poolMaps (s))
 			still = still || p == hit;
-		out["verified"] = !still;
+		if (still)
+			throw std::runtime_error ("Cubase did not remove the expression map from the project");
+		out["verified"] = true;
 		return out;
 	});
 }

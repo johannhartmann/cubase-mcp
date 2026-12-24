@@ -328,6 +328,72 @@ def main():
     # every edit of this suite is made by a tool: none of them may come out as the user's (checked at the end)
     events_start = tool("get_events", {"limit": 1})["cursor"]
 
+    def map_pool_revert():
+        if tool("cubase_status")["cubase"]["edition"] != "pro":
+            return
+        if TEST_INSTRUMENT:
+            preset = instrument_presets(1)[0]["preset"]
+        else:
+            presets = tool("list_presets", {"kind": "instrument", "query": "Large Strings VX", "limit": 5})["presets"]
+            preset = next((p["preset"] for p in presets if p["name"] == "Large Strings VX"), None)
+            if not preset:
+                warn("map_pool_revert", "Large Strings VX unavailable")
+                return
+
+        def maps():
+            return sorted(m["name"] for m in tool("get_expression_maps")["maps"])
+
+        def create():
+            tid = tool("add_track", {"type": "instrument", "name": PREFIX + "MapOwner"})["id"]
+            created.append(tid)
+            tool("load_preset", {"track": tid, "preset": preset})
+            # No waiting in the client. A sampler may still be loading.
+            result = tool("set_expression_map", {"track": tid, "from_instrument": True, "map": PREFIX + "Pool"})
+            return tid, result["created"]
+
+        before = maps()
+        tid, name = create()
+        tool("set_expression_map", {"track": tid, "map": None})
+        tool("update_track", {"track": tid, "delete": True})
+        created.remove(tid)
+        report(maps() == sorted(before + [name]), "map remains visible without its owner track")
+        report(tool("delete_expression_map", {"map": name})["verified"] and maps() == before,
+               "delete a project map after its last track is gone")
+        cs = tool("begin_changes", {"name": "map pool rollback"})["change_set"]
+        try:
+            tid, name = create()
+        finally:
+            tool("end_changes")
+        result = tool("revert_changes", {"change_set": cs, "confirm": True})
+        remaining = {t["id"] for t in tool("project_overview")["tracks"]}
+        if tid not in remaining:
+            created.remove(tid)
+        report(result["complete"] and tid not in remaining and maps() == before,
+               "revert removes both the instrument and its project map", str(result)[:350])
+    step("map_pool_revert", map_pool_revert)
+
+    def imported_mixer_revert():
+        cs = tool("begin_changes", {"name": "import and mix"})["change_set"]
+        try:
+            tid = tool("import_audio", {"track_name": PREFIX + "MixImport", "files": [{"path": wav}]})["track"]["id"]
+            created.append(tid)
+            tool("set_mixer", {"track": tid, "volume_db": -5})
+            tool("set_channel_strip", {"track": tid, "bypass": True})
+            tool("set_channel_eq", {"track": tid, "bands": [{"band": 2, "on": True, "gain_db": -1}]})
+            tool("set_insert", {"track": tid, "slot": 1, "plugin": "Compressor"})
+            tool("set_insert", {"track": tid, "slot": 1, "bypass": True})
+            tool("write_automation", {"track": tid, "param": "pan", "read": False,
+                                      "points": [{"pos": 1, "value": 0}, {"pos": 2, "value": -5}]})
+            tool("try_mix_experiment", {"track": tid, "from": 1, "to": 3, "kind": "dip", "amount": -1})
+        finally:
+            tool("end_changes")
+        result = tool("revert_changes", {"change_set": cs, "confirm": True})
+        remaining = {t["id"] for t in tool("project_overview")["tracks"]}
+        if tid not in remaining:
+            created.remove(tid)
+        report(result["complete"] and tid not in remaining, "import and mixer edits revert together", str(result)[:350])
+    step("imported_mixer_revert", imported_mixer_revert)
+
     # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
     # Run the 1,002 mixer edits before other fixtures grow the project. Each edit fingerprints every track.
     def history_gap():

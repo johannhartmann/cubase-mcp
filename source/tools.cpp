@@ -8937,7 +8937,25 @@ static std::vector<Tool> makeTools ()
 	                    {"from_instrument", {{"type", "boolean"}, {"description", "Make a new map from the instrument's articulations and assign it"}}}},
 	                   {"track"}),
 	              {false, false, false},
-	              [] (const json& a) { return checked (P::setExpressionMap (a)); }});
+	              [] (const json& a) {
+		              // A freshly loaded sampler can report no articulations until its program is ready.
+		              // Wait on the request thread, outside runGuarded. Never retry a successful creation.
+		              json args = a;
+		              auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (6);
+		              for (;;)
+		              {
+			              json r = checked (P::setExpressionMap (args));
+			              if (!r.value ("waiting_for_articulations", false))
+				              return r;
+			              if (std::chrono::steady_clock::now () >= deadline)
+				              throw std::runtime_error ("the instrument of track '" + r.value ("name", "") +
+				                                        "' offers no articulations after 6 seconds; check the loaded program");
+			              args["track"] = r.at ("track_id");
+			              args["_project"] = r.at ("project_id");
+			              args["_previous"] = r.at ("previous_id");
+			              std::this_thread::sleep_for (std::chrono::milliseconds (250));
+		              }
+	              }});
 
 	t.push_back ({"delete_expression_map",
 	              "Delete an expression map",
@@ -12979,6 +12997,10 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		for (const char* k : {"note_ids", "part_id", "part_created", "id", "mode", "removed"})
 			if (res.structured.contains (k))
 				r.result[k] = res.structured[k];
+		if (t.name == "import_audio" && res.structured.contains ("track"))
+			r.result["id"] = res.structured.at ("track").value ("id", "");
+		if (t.name == "set_expression_map" && res.structured.contains ("created"))
+			r.result["created"] = res.structured.at ("created");
 	}
 	try
 	{
@@ -13598,7 +13620,29 @@ static bool stillAsLeft (const ChangeRecord& r)
 		return true;
 	try
 	{
-		return comparable (f->second.before (r.fullArgs)) == comparable (r.afterSnap);
+		auto scope = [&] (const json& state) -> json {
+			// Compare only controls that the restore will write. Other mixer fields
+			// (insert count, automation state, sidechains) can change independently.
+			if (r.tool == "set_mixer")
+			{
+				json fields = {{"id", state.at ("id")}};
+				for (auto key : {"volume_db", "pan", "mute", "solo", "output", "automation_read", "automation_write"})
+					if (r.fullArgs.contains (key))
+						fields[key] = state.at (key);
+				return fields;
+			}
+			if (r.tool == "set_channel_strip" && !r.fullArgs.contains ("module"))
+				return state.at ("modules_bypass");
+			if (r.tool == "set_insert")
+			{
+				for (auto& slot : state.at ("inserts"))
+					if (slot.at ("slot") == r.fullArgs.at ("slot"))
+						return slot;
+				return nullptr;
+			}
+			return state;
+		};
+		return comparable (scope (f->second.before (r.fullArgs))) == comparable (scope (r.afterSnap));
 	}
 	catch (const std::exception&)
 	{
@@ -13746,13 +13790,15 @@ static json revertChanges (const json& a)
 				x.seq = o.seq, x.tool = o.tool, x.undo = o.undo, x.reverted = o.reverted;
 				if (o.tool == "add_track")
 					x.keys = {str (o.fullArgs.value ("name", json ())), str (o.result.value ("id", json ()))};
+				else if (o.tool == "import_audio")
+					x.keys = {str (o.result.value ("id", json ()))};
 				else if (o.tool == "follow_chord_track")
 					for (auto& b : o.recovery.value ("before_undo", json::array ()))
 						for (auto& t : b.value ("arguments", json::object ()).value ("tracks", json::array ()))
 							x.keys.push_back (str (t.value ("track", json ())));
 				older.push_back (x);
 			}
-			if (RevertPlan::coveredByOlder (r.tool, r.seq, targets, older))
+			if (RevertPlan::coveredByOlder (r.tool, r.seq, targets, older, r.result.contains ("created")))
 			{
 				item.action = r.tool == "follow_chord_track"
 				                  ? "nothing of its own: taking back the older change that started these tracks following switches them back"
@@ -13773,6 +13819,12 @@ static json revertChanges (const json& a)
 				same = t->second == "will do";
 				item.recheck = same;
 			}
+			else if (r.tool == "set_insert" && std::any_of (plan.begin (), plan.end (), [&] (const Item& newer) {
+				         return newer.rec && newer.rec->tool == "set_sidechain" && newer.status == "will do" &&
+				                newer.rec->fullArgs.value ("track", json ()) == r.fullArgs.value ("track", json ()) &&
+				                newer.rec->fullArgs.value ("slot", json ()) == r.fullArgs.value ("slot", json ());
+			         }))
+				item.recheck = true; // the sidechain state is part of get_inserts; verify after restoring it
 			else if (r.tool == "set_plugin_params" && r.hasAfter)
 			{ // parameter by parameter: one changed since keeps its value, the others are taken back
 				json now;
@@ -13982,6 +14034,13 @@ static json revertChanges (const json& a)
 	std::vector<std::pair<size_t, json>> afterRevert; // plan index, call: once every undo batch has run
 	const int stepsAtStart = P::undoStepsRecorded ();
 	// runs an item's calls; returns what it deliberately left in place (changed since, ambiguous, not empty)
+	// Only skip per-track cleanup when this undo removed the exact track
+	// that this set created. An unrelated missing track is still an error.
+	std::set<std::string> removedByUndo;
+	auto removedTarget = [&] (const json& args) {
+		const auto id = args.value ("track", json ());
+		return id.is_string () && removedByUndo.count (id.get<std::string> ()) != 0;
+	};
 	auto runCalls = [&] (Item& i) {
 		std::vector<std::string> kept;
 		for (auto& c : i.calls)
@@ -14198,6 +14257,13 @@ static json revertChanges (const json& a)
 			std::map<size_t, std::string> afterUndoFailed;
 			if (why.empty ())
 			{
+				for (size_t m = k; m < e; ++m)
+					if (isUndo (plan[m]))
+					{
+						const auto& rec = *plan[m].rec;
+						if ((rec.tool == "import_audio" || rec.tool == "add_track") && rec.result.contains ("id"))
+							removedByUndo.insert (rec.result.at ("id").get<std::string> ());
+					}
 				std::vector<std::pair<size_t, json>> calls;
 				std::map<std::string, size_t> merged; // tool -> index in calls
 				for (size_t m = k; m < e; ++m)
@@ -14230,6 +14296,8 @@ static json revertChanges (const json& a)
 					try
 					{
 						json args = c["arguments"];
+						if (removedTarget (args))
+							continue;
 						if (args.contains ("tracks") && args["tracks"].is_array ())
 						{ // a setting of a track that the same undo removed (the set added it) has nothing left to restore
 							std::set<std::string> ids;
@@ -14332,7 +14400,10 @@ static json revertChanges (const json& a)
 	{ // internal calls (arguments like "_if_empty" are not part of the tool's schema)
 		try
 		{
-			auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == c["tool"]; });
+			if (removedTarget (c["arguments"]))
+				continue;
+			const auto& name = c["tool"];
+			auto it = std::find_if (tools ().begin (), tools ().end (), [&] (const Tool& t) { return t.name == name; });
 			if (it == tools ().end ())
 				throw std::runtime_error ("internal: no tool " + c["tool"].get<std::string> ());
 			json r = it->run (c["arguments"]);
