@@ -381,7 +381,36 @@ def main():
                (ev[0]["name"] == "LT clip" or "name_note" in r),
                "import_audio: the result names the track and its events as they are in the project", json.dumps(r)[:300])
         expect_lufs("import_audio: -20 LUFS sine audible", -20)
+        report(r.get("format", {}).get("channels") == 2 and r["format"]["verified"],
+               "import_audio: stereo channel confirmed", str(r.get("format")))
     step("import_audio", imp)
+    def stereo_import():
+        # Equal samples on L and R hide a mono fold-down. Keep one side of the fixture at a time.
+        with open(wav, "rb") as f:
+            original = f.read()
+        files = []
+        for side in (0, 1):
+            data = bytearray(original)
+            for offset in (44 + 2 * (1 - side), 45 + 2 * (1 - side)):
+                data[offset::4] = bytes(len(data[offset::4]))
+            path = wav[:-4] + f"-side{side}.wav"
+            with open(path, "wb") as f:
+                f.write(data)
+            files.append({"path": path, "pos": 1 + side * 64})
+        name = A + " Stereo"
+        r = tool("import_audio", {"track_name": name, "files": files})
+        created.append(name)
+        try:
+            for file, active, muted in zip(files, ("left", "right"), ("right", "left")):
+                pos = file["pos"]
+                x = tool("analyze_audio", {"from": pos, "to": pos + 1, "tracks": [r["track"]["id"]], "timeline": "none"})
+                st = x["stereo"]
+                report(st["rms_dbfs_" + active] is not None and st["rms_dbfs_" + muted] is None,
+                       "import_audio: only " + active + " audible", str(st))
+        finally:
+            tool("update_track", {"track": name, "delete": True})
+            created.remove(name)
+    step("stereo_import", stereo_import)
     if A not in created:
         return
 

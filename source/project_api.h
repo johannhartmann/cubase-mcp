@@ -117,6 +117,7 @@ nlohmann::json audioSpan (const nlohmann::json& args, const TimeMap& tm);
 /** slice the audio events of a track just before the given attacks (project seconds, rise dB) and move the slices to
  *  the grid; one undo step (dry_run: only the plan) */
 nlohmann::json quantizeAudio (const nlohmann::json& args, const TimeMap& tm, const std::vector<std::pair<double, double>>& onsets);
+nlohmann::json configureImportedAudio (const nlohmann::json& track, int channels);
 nlohmann::json getMixer (const nlohmann::json& args);
 nlohmann::json setMixer (const nlohmann::json& args);
 /** Record enable, monitoring and input of the tracks, metronome and count-in: read and set (recording_setup.h). */

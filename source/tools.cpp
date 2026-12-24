@@ -7,6 +7,7 @@
 #include "compat.h"
 #include "abi_resolver.h"
 #include "audio_analysis.h"
+#include "audio_import.h"
 #include "delivery.h"
 #include "time_batch.h"
 #include "review.h"
@@ -87,71 +88,6 @@ namespace P = CubaseMcp::ProjectApi;
 static const char* kPayloadVersion = "2026.10.01"; // format ^\d{4}\.\d{2}\.\d{2}$ (projectplugin.bundle)
 
 //------------------------------------------------------------------------
-// Audio file length (seconds) from WAV/RF64/AIFF headers; < 0 if unknown.
-//------------------------------------------------------------------------
-static uint32_t le32 (const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
-static uint16_t le16 (const unsigned char* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
-static uint32_t be32 (const unsigned char* p) { return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
-
-static double audioFileSeconds (const std::string& path)
-{
-	FILE* f = fopen (path.c_str (), "rb");
-	if (!f)
-		return -1;
-	unsigned char hdr[12];
-	double result = -1;
-	if (fread (hdr, 1, 12, f) == 12)
-	{
-		bool riff = !memcmp (hdr, "RIFF", 4) || !memcmp (hdr, "RF64", 4);
-		bool aiff = !memcmp (hdr, "FORM", 4) && (!memcmp (hdr + 8, "AIFF", 4) || !memcmp (hdr + 8, "AIFC", 4));
-		uint64_t ds64Data = 0;
-		uint32_t byteRate = 0;
-		unsigned char ch[8];
-		while (result < 0 && fread (ch, 1, 8, f) == 8)
-		{
-			uint32_t size = riff ? le32 (ch + 4) : be32 (ch + 4);
-			long next = ftell (f) + (long)size + (size & 1);
-			if (riff && !memcmp (ch, "ds64", 4))
-			{
-				unsigned char b[16];
-				if (fread (b, 1, 16, f) == 16)
-					ds64Data = (uint64_t)le32 (b + 8) | ((uint64_t)le32 (b + 12) << 32);
-			}
-			else if (riff && !memcmp (ch, "fmt ", 4))
-			{
-				unsigned char b[16];
-				if (fread (b, 1, 16, f) == 16)
-					byteRate = le32 (b + 8);
-			}
-			else if (riff && !memcmp (ch, "data", 4) && byteRate)
-			{
-				uint64_t dataSize = (size == 0xFFFFFFFF && ds64Data) ? ds64Data : size;
-				result = (double)dataSize / byteRate;
-			}
-			else if (aiff && !memcmp (ch, "COMM", 4))
-			{
-				unsigned char b[18];
-				if (fread (b, 1, 18, f) == 18)
-				{
-					uint32_t frames = be32 (b + 2);
-					// 80-bit IEEE extended sample rate
-					int exp = ((b[8] & 0x7F) << 8) | b[9];
-					uint64_t mant = 0;
-					for (int i = 0; i < 8; ++i)
-						mant = (mant << 8) | b[10 + i];
-					double rate = ldexp ((double)mant, exp - 16383 - 63);
-					if (rate > 0)
-						result = frames / rate;
-				}
-			}
-			if (fseek (f, next, SEEK_SET) != 0)
-				break;
-		}
-	}
-	fclose (f);
-	return result;
-}
-
 //------------------------------------------------------------------------
 // Cubase project plug-in service (projectplugin.bundle)
 //------------------------------------------------------------------------
@@ -10162,12 +10098,20 @@ t.push_back ({"list_presets",
 	              {false, false, false},
 	              [] (const json& a) {
 		              auto tm = timeMap ();
+		              int channels = 1;
 		              json clips = json::array ();
 		              for (auto& f : a.value ("files", json::array ()))
 		              {
 			              std::string path = f.value ("path", "");
-			              double len = audioFileSeconds (path);
-			              if (len <= 0)
+			              int count = 0;
+			              FILE* file = fopen (path.c_str (), "rb");
+			              double len = AudioImport::seconds (file, count);
+			              if (file)
+				              fclose (file);
+			              if (count > 2)
+				              throw std::runtime_error ("import_audio supports mono and stereo only: " + path);
+			              channels = std::max (channels, count);
+			              if (len <= 0 || count < 1)
 				              throw std::runtime_error ("not a readable WAV/AIFF file: " + path);
 			              json c = {{"type", "Audio"},
 			                        {"file_path", path},
@@ -10177,21 +10121,34 @@ t.push_back ({"list_presets",
 				              c["name"] = f["name"];
 			              clips.push_back (c);
 		              }
+		              if (clips.empty ())
+			              throw std::runtime_error ("import_audio requires at least one file");
+		              std::set<std::string> existing;
+		              auto before = runDirect ("project_overview", json::object ());
+		              for (const auto& tr : before.at ("tracks"))
+			              existing.insert (tr.at ("id").get<std::string> ());
 		              json track = {{"type", "Audio"}, {"clips", clips}};
 		              if (a.contains ("track_name"))
 			              track["name"] = a["track_name"];
 		              auto r = cubase ({{"command", "CreateTracks"}, {"tracks", json::array ({track})}});
 		              json out = {{"created", r.value ("tracks", json::array ())}};
-		              // what is in the project now: the new track is the last one. Cubase names an imported event after
-		              // its file, whatever name was asked for, so the result says the names it really has
-		              try
-		              {
-			              json ov = runDirect ("project_overview", json::object ());
-			              if (ov.contains ("tracks") && !ov["tracks"].empty ())
+		              // Identify by ID difference. An insertion can be in the middle of the project.
+		              json ov = runDirect ("project_overview", json::object ());
+		              const json* added = nullptr;
+		              for (const auto& tr : ov.at ("tracks"))
+			              if (tr.value ("type", "") == "audio" && !existing.count (tr.at ("id").get<std::string> ()))
 			              {
-				              const json& nt = ov["tracks"].back ();
-				              json evs = json::array ();
-				              for (auto& pt : nt.value ("parts", json::array ()))
+				              if (added)
+					              throw std::runtime_error ("multiple new audio tracks after import; check the project");
+				              added = &tr;
+			              }
+		              if (!added)
+			              throw std::runtime_error ("could not identify the imported audio track; check the project");
+		              out["format"] = checked (P::configureImportedAudio (added->at ("id"), channels));
+		              {
+			              const json& nt = *added;
+			              json evs = json::array ();
+			              for (auto& pt : nt.value ("parts", json::array ()))
 					              evs.push_back ({{"id", pt.value ("id", "")}, {"name", pt.value ("name", "")}, {"start", pt.value ("start", json ())}});
 				              out["track"] = {{"id", nt.value ("id", "")}, {"name", nt.value ("name", "")}, {"events", evs}};
 				              bool renamedByFile = false;
@@ -10200,10 +10157,6 @@ t.push_back ({"list_presets",
 						              renamedByFile = true;
 				              if (renamedByFile)
 					              out["name_note"] = "Cubase named the events after their files; rename one with update_events (id, name)";
-			              }
-		              }
-		              catch (const std::exception&)
-		              {
 		              }
 		              return out;
 	              }});

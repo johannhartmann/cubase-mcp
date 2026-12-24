@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "audio_analysis.h"
+#include "audio_import.h"
 #include "automation_shapes.h"
 #include "delivery.h"
 #include "listening.h"
@@ -2430,8 +2431,41 @@ static void pluginInventory ()
 	fs::remove_all (root);
 }
 
+static void audioImport ()
+{
+	auto probe = [] (const char* name, const std::string& header, int expected, double duration) {
+		FILE* f = std::tmpfile ();
+		if (!f)
+		{
+			check (name, false, "tmpfile failed");
+			return;
+		}
+		std::fwrite (header.data (), 1, header.size (), f);
+		std::rewind (f);
+		int channels = -1;
+		double seconds = AudioImport::seconds (f, channels);
+		std::fclose (f);
+		check (name, channels == expected && seconds == duration);
+	};
+	using namespace std::string_literals;
+	auto wave = "RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x80\xbb\0\0\0\xee\2\0\4\0\x10\0data\0\xee\2\0"s;
+	probe ("stereo WAV", wave, 2, 1);
+	probe ("truncated fmt", wave.substr (0, 25), 0, -1);
+	probe ("RF64 stereo", "RF64"s + wave.substr (4), 2, 1);
+	wave[22] = 1;
+	wave[29] = 0x77;
+	wave[30] = 1;
+	wave[32] = 2;
+	probe ("mono WAV", wave, 1, 2);
+	auto aiff = "FORM\0\0\0\x1e""AIFFCOMM\0\0\0\x12\0\2\0\0\xbb\x80\0\x10\x40\x0e\xbb\x80\0\0\0\0\0\0"s;
+	probe ("stereo AIFF", aiff, 2, 1);
+	aiff[21] = 1;
+	probe ("mono AIFF", aiff, 1, 1);
+}
+
 int main ()
 {
+	audioImport ();
 	pluginInventory ();
 	recordingSetup ();
 	savePlan ();

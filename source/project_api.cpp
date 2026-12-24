@@ -4144,6 +4144,38 @@ json getMixer (const json& args)
 	});
 }
 
+// CreateTracks defaults to mono even for a stereo event. Use the channel's
+// explicit format command, never a blind toggle on an existing user track.
+json configureImportedAudio (const json& track, int channels)
+{
+	return run ([&] {
+		Session s;
+		Node& t = s.track (track);
+		void* ctl = t.type == "audio" ? channelController (t) : nullptr;
+		if (!ctl)
+			throw std::runtime_error ("imported track has no audio channel");
+		auto state = [&] () {
+			auto* v = lookupValue (ctl, "toggleChannelArrangementValue", nullptr);
+			return v ? vcall<int32> (v, MixSlot::GetValue) : -1;
+		};
+		int before = state ();
+		if (before != channels - 1)
+		{
+			auto* cmd = lookupValue (ctl, channels == 2 ? "stereoChannelArrangementValue" : "monoChannelArrangementValue", nullptr);
+			if (!cmd)
+				throw std::runtime_error ("imported track has no channel format control");
+			editValue (cmd, MixSlot::SetValue, (int32)1);
+		}
+		int after = state ();
+		json result = {{"requested_channels", channels}, {"verified", after == channels - 1}};
+		if (after == 0 || after == 1)
+			result["channels"] = after + 1;
+		if (after != channels - 1)
+			result["warning"] = "Could not verify the imported channel format. Check the track before mixing.";
+		return result;
+	});
+}
+
 json setMixer (const json& args)
 {
 	return run ([&] {
