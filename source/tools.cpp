@@ -12413,7 +12413,23 @@ static const std::map<std::string, Recovery>& recoveries ()
 			      addRestore (rec, restoreCall ("set_channel_strip", r));
 	      }}},
 	    {"set_insert",
-	     {[] (const json& a) { return P::getInserts ({{"track", a["track"]}}); },
+	     {[] (const json& a) {
+		      json state = checked (P::getInserts ({{"track", a["track"]}}));
+		      // Removing a newly added processor also discards its settings.
+		      // Do not compare display strings, meters or read-only parameters.
+		      if (a.contains ("plugin") && !a["plugin"].is_null ())
+			      for (auto& slot : state.at ("inserts"))
+				      if (slot.at ("slot") == a.at ("slot"))
+				      {
+					      json params = P::getPluginParams ({{"track", a["track"]}, {"slot", a["slot"]}, {"_exact", true}});
+					      if (!params.contains ("params"))
+						      throw std::runtime_error ("cannot verify insert parameters");
+					      for (auto& p : params.at ("params"))
+						      if (!p.value ("read_only", false))
+							      slot["settings"].push_back ({p.at ("index"), p.at ("normalized")});
+				      }
+		      return state;
+	      },
 	      [] (const json& a, const json& b, const json& out, json& rec) {
 		      auto old = findIn (b.value ("inserts", json ()), "slot", a["slot"]);
 		      auto now = findIn (out.value ("inserts", json ()), "slot", a["slot"]);
@@ -12505,7 +12521,11 @@ static const std::map<std::string, Recovery>& recoveries ()
 	     {[] (const json& a) {
 		      if (!a.contains ("left"))
 			      return json ();
-		      return cubase ({{"command", "Locators"}, {"action", "Get"}});
+		      json state = cubase ({{"command", "Locators"}, {"action", "Get"}});
+		      auto tm = timeMap ();
+		      for (auto k : {"left", "right"})
+			      state[k] = std::llround (tm.secondsToBeats (state.at (std::string (k) + "_locator_time").get<double> ()) * MidiFile::kWritePpq);
+		      return state;
 	      },
 	      [] (const json& a, const json& b, const json&, json& rec) {
 		      if (!a.contains ("left"))
@@ -12962,6 +12982,26 @@ static json setJson (const ChangeSet& c, bool details)
 	return j;
 }
 
+// A track undo would discard non-undoable mixer edits. Compare the whole
+// imported channel, including writable insert parameters and automation switches.
+static json importedChannelState (const json& track)
+{
+	try
+	{
+		auto ch = captureChannel (track);
+		auto mixer = checked (P::getMixer ({{"track", track}, {"_exact", true}})).at ("channels").at (0);
+		for (auto key : {"mute", "solo", "automation_read", "automation_write"})
+			if (mixer.contains (key))
+				ch["mixer"][key] = mixer[key];
+		ch["modules_bypass"] = checked (P::getChannelStrip ({{"track", track}, {"params", false}})).value ("modules_bypass", false);
+		return ch;
+	}
+	catch (const std::exception&)
+	{
+		return nullptr; // never approve destructive undo from an unreadable snapshot
+	}
+}
+
 /** Called for every call that can change the project, after it ran. */
 static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter,
                                  const std::string& setAtStart = "")
@@ -12998,7 +13038,10 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 			if (res.structured.contains (k))
 				r.result[k] = res.structured[k];
 		if (t.name == "import_audio" && res.structured.contains ("track"))
+			{
 			r.result["id"] = res.structured.at ("track").value ("id", "");
+			r.result["imported_channel"] = importedChannelState (r.result["id"]);
+		}
 		if (t.name == "set_expression_map" && res.structured.contains ("created"))
 			r.result["created"] = res.structured.at ("created");
 	}
@@ -13124,6 +13167,18 @@ static json beginChanges (const json& a)
 
 static json endChanges (const json&)
 {
+	// Never call the host with the history mutex held.
+	std::vector<std::pair<int, json>> imports;
+	{
+		std::lock_guard<std::mutex> lock (gHistMutex);
+		if (auto o = gOpenSet.find (clientKey ()); o != gOpenSet.end ())
+			if (auto* set = findSet (o->second))
+				for (int seq : set->records)
+					if (auto* r = findRecord (seq); r && r->result.contains ("imported_channel"))
+						imports.emplace_back (seq, r->result.at ("id"));
+	}
+	for (auto& entry : imports)
+		entry.second = importedChannelState (entry.second);
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	auto o = gOpenSet.find (clientKey ());
 	if (o == gOpenSet.end ())
@@ -13132,6 +13187,9 @@ static json endChanges (const json&)
 	gOpenSet.erase (o);
 	if (!c)
 		throw std::runtime_error ("the change set was dropped from the history (too old)");
+	for (auto& entry : imports)
+		if (auto* r = findRecord (entry.first); r && r->set == c->id)
+			r->result["imported_channel"] = std::move (entry.second);
 	c->status = "finished";
 	c->finished = nowIso ();
 	return setJson (*c, false);
@@ -13614,7 +13672,7 @@ static json mixSetupPiece (const json& snap, const json& part)
 static bool stillAsLeft (const ChangeRecord& r)
 {
 	if (!r.hasAfter)
-		return true;
+		return r.tool != "set_insert" && r.tool != "locators";
 	auto f = recoveries ().find (r.tool);
 	if (f == recoveries ().end () || !f->second.before)
 		return true;
@@ -13623,6 +13681,8 @@ static bool stillAsLeft (const ChangeRecord& r)
 		auto scope = [&] (const json& state) -> json {
 			// Compare only controls that the restore will write. Other mixer fields
 			// (insert count, automation state, sidechains) can change independently.
+			if (r.tool == "locators")
+				return json::array ({state.at ("left"), state.at ("right")});
 			if (r.tool == "set_mixer")
 			{
 				json fields = {{"id", state.at ("id")}};
@@ -13820,11 +13880,11 @@ static json revertChanges (const json& a)
 				item.recheck = same;
 			}
 			else if (r.tool == "set_insert" && std::any_of (plan.begin (), plan.end (), [&] (const Item& newer) {
-				         return newer.rec && newer.rec->tool == "set_sidechain" && newer.status == "will do" &&
+				         return newer.rec && (newer.rec->tool == "set_sidechain" || newer.rec->tool == "set_plugin_params") && newer.status == "will do" &&
 				                newer.rec->fullArgs.value ("track", json ()) == r.fullArgs.value ("track", json ()) &&
 				                newer.rec->fullArgs.value ("slot", json ()) == r.fullArgs.value ("slot", json ());
 			         }))
-				item.recheck = true; // the sidechain state is part of get_inserts; verify after restoring it
+				item.recheck = true; // compare after the same set restores routing and parameters
 			else if (r.tool == "set_plugin_params" && r.hasAfter)
 			{ // parameter by parameter: one changed since keeps its value, the others are taken back
 				json now;
@@ -13966,6 +14026,22 @@ static json revertChanges (const json& a)
 		                 "no longer in cubase-mcp's history (it keeps the last 500 changes): they cannot be taken back here and the set "
 		                 "cannot be reverted completely; Cubase's Edit > History still lists them",
 		                 {}});
+	// Cubase undo is a stack. Skipping a protected import while executing
+	// older steps would undo that import anyway. Block the entire plan.
+	for (const auto& r : recs)
+		if (!r.reverted && r.result.contains ("imported_channel") && historyClean)
+		{
+			const auto& expected = r.result.at ("imported_channel");
+			if (!expected.is_null () && expected == importedChannelState (r.result.at ("id")))
+				continue;
+			for (auto& i : plan)
+				if (i.status == "will do")
+				{
+					i.status = "conflict";
+					i.why = "the imported channel changed or cannot be verified; undo would discard its current mixer settings";
+				}
+			break;
+		}
 	json items = json::array ();
 	int doable = 0;
 	for (auto& i : plan)
@@ -14985,6 +15061,14 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	try
 	{
 		json a = it->debug ? args : withMarkers (*it, checkArgs (*it, args));
+		// Record and execute against one identity. Names and indices can point to
+		// different channels by the time a restore is previewed or confirmed.
+		if (changes && rec && a.contains ("track") &&
+		    (name == "set_mixer" || name == "set_channel_strip" || name == "set_insert" ||
+		     name == "set_send" || name == "set_channel_eq" || name == "set_sidechain" ||
+		     name == "set_plugin_params" || name == "set_instrument" || name == "load_preset" ||
+		     name == "set_expression_map" || name == "write_automation"))
+			a["track"] = P::trackId (a.at ("track"));
 		called = a;
 		if (rec && rec->before)
 		{

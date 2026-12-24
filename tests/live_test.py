@@ -394,6 +394,76 @@ def main():
         report(result["complete"] and tid not in remaining, "import and mixer edits revert together", str(result)[:350])
     step("imported_mixer_revert", imported_mixer_revert)
 
+    def rollback_identity():
+        def add(label):
+            tid = tool("add_track", {"type": "audio", "name": label})["id"]
+            created.append(tid)
+            return tid
+
+        def insert(ref):
+            tool("set_insert", {"track": ref, "slot": 1, "plugin": "Compressor"})
+
+        def state(tid):
+            return (tool("get_channel_strip", {"track": tid})["modules_bypass"],
+                    [p["plugin"] for p in tool("get_inserts", {"track": tid})["inserts"]])
+
+        def conflict(cs, plan):
+            current = tool("revert_changes", {"change_set": cs})
+            return current["plan_id"] != plan["plan_id"] and any(i["status"] == "conflict" for i in current["plan"])
+
+        name = PREFIX + "Identity"
+        tid = add(name)
+        volume = lambda: tool("get_mixer", {"track": tid})["channels"][0]["volume_db"]
+        original = volume()
+        cs = tool("begin_changes", {"name": "rename after fader"})["change_set"]
+        tool("set_mixer", {"track": name, "volume_db": -8})
+        tool("update_track", {"track": tid, "name": name + " renamed"})
+        tool("end_changes")
+        report(tool("revert_changes", {"change_set": cs, "confirm": True})["complete"] and volume() == original,
+               "rename does not invalidate a fader restore by name")
+        cs = tool("begin_changes", {"name": "reuse a name"})["change_set"]
+        tool("set_channel_strip", {"track": name, "bypass": True})
+        insert(name)
+        tool("end_changes")
+        tool("update_track", {"track": tid, "name": name + " original"})
+        other = add(name)
+        tool("set_channel_strip", {"track": other, "bypass": True})
+        insert(other)
+        expected = state(other)
+        rv = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(rv["complete"] and state(tid) == (False, []) and state(other) == expected,
+               "name reuse cannot redirect channel strip or insert restoration")
+        cs = tool("begin_changes", {"name": "later threshold"})["change_set"]
+        insert(tid)
+        tool("end_changes")
+        preview = tool("revert_changes", {"change_set": cs})
+        tool("set_plugin_params", {"track": tid, "slot": 1, "params": [{"index": 0, "normalized": 0.42}]})
+        report(conflict(cs, preview), "a later compressor edit invalidates the slot removal plan")
+        cs = tool("begin_changes", {"name": "later volume"})["change_set"]
+        imported = tool("import_audio", {"files": [{"path": wav}], "track_name": PREFIX + "Late"})["track"]["id"]
+        created.append(imported)
+        tool("set_mixer", {"track": imported, "volume_db": -4})
+        tool("end_changes")
+        preview = tool("revert_changes", {"change_set": cs})
+        tool("set_mixer", {"track": imported, "volume_db": -10})
+        report(conflict(cs, preview), "a later fader edit invalidates the imported track undo")
+        for t in (other, tid, imported):
+            tool("update_track", {"track": t, "delete": True})
+            created.remove(t)
+    step("rollback_identity", rollback_identity)
+
+    def locator_ramp():
+        before = tool("locators")
+        cs = tool("begin_changes", {"name": "tempo after locators"})["change_set"]
+        tool("locators", {"left": 3, "right": 8})
+        tool("set_tempo", {"at": 9, "bpm": 90, "ramp": True})
+        tool("end_changes")
+        result = tool("revert_changes", {"change_set": cs, "confirm": True})
+        after = tool("locators")
+        report(result["complete"] and all(after[k] == before[k] for k in ("left", "right")),
+               "tempo ramp alone is not a locator conflict", str(result)[:320])
+    step("locator_ramp", locator_ramp)
+
     # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
     # Run the 1,002 mixer edits before other fixtures grow the project. Each edit fingerprints every track.
     def history_gap():
@@ -2755,6 +2825,12 @@ def main():
         trem = flutter_db(tool("analyze_audio", {"from": 60, "to": 62, "timeline": "none"})["file"])
         report(trem > 1.5 * plain, "a Tremolo note plays as tremolo (Cubase sends it through the map)",
                f"level change per 10 ms {plain:.2f} dB -> {trem:.2f} dB")
+        changed = tool("humanize_notes", {"track": XS, "from": 60, "to": 62, "length_pct": 12,
+                                          "timing_ms": 0, "velocity": 0, "seed": 42})
+        arts = tool("get_articulations", {"track": XS, "from": 60, "to": 62})
+        report(changed["changed"] == 1 and [n["articulations"] for n in arts["notes"]] == [["Tremolo"]],
+               "length-only humanization keeps Tremolo")
+        tool("undo")
         tool("undo", {"steps": 1 + long_.get("undo_steps", 1)})
         rec = m["recovery"]["restore"]
         for c in rec:
@@ -4008,6 +4084,25 @@ def main():
         r = write(["morn-", "ing", None, "sun"])
         four = [("9.1.1.0", "morn-"), ("9.2.1.0", "ing"), ("9.3.1.0", None), ("9.4.1.0", "sun")]
         report(r.get("lyrics") == 3 and on_notes() == four, "write_notes: lyrics are on their notes", on_notes())
+        def ids_now():
+            return [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
+
+        ids_before = ids_now()
+        vel = tool("humanize_notes", {"track": L, "timing_ms": 0, "velocity": 5, "seed": 155})
+        report(vel["changed"] and not vel["note_ids_changed"] and ids_before == ids_now(),
+               "velocity-only edits report stable note ids")
+        tool("undo")
+        timed = tool("humanize_notes", {"track": L, "timing_ms": 6, "velocity": 0, "seed": 155})
+        report(timed["changed"] and [w for _, w in on_notes()] == [w for _, w in four],
+               "timing edits preserve syllables and joins")
+        tool("undo")
+        tool("edit_notes", {"changes": [{"id": ids_now()[1], "move": -0.9}]})
+        snap = tool("quantize_notes", {"track": L, "grid": "1/8"})
+        report(snap.get("starts_kept_for_lyrics", 0) and [w for _, w in on_notes()] == [w for _, w in four],
+               "quantization does not merge syllables at a shared tick")
+        if snap["changed"]:
+            tool("undo")
+        tool("undo")
         folder = tmpdirs.mkdtemp(prefix="cubase-mcp-lyrics-")
         path = os.path.join(folder, "syllables.mid")
         midi = tool("export_midi", {"tracks": [L], "path": path, "from": 9, "to": 10})

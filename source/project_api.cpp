@@ -1438,6 +1438,7 @@ struct Lyric
 	std::string language; // "en", "ja"
 };
 bool readLyric (FUnknown* po, Lyric& out);
+void copyNoteAttributes (Edit& e, FUnknown* part, FUnknown* oldNote, FUnknown* replacement);
 FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l);
 std::vector<Lyric> lyricsOf (const json& notes, const std::string& language);
 }
@@ -1805,6 +1806,7 @@ json editNotes (const json& args, const TimeMap& tm)
 					moves.push_back ({r.part, d.start, nd.start});
 					gone.insert (r.note);
 				}
+				copyNoteAttributes (e, r.part, r.note, me);
 				newIds[c["id"].get<std::string> ()] = idOf ("note_", qiNoRef (me, kProjectObject2IID));
 			}
 			++changed;
@@ -3565,11 +3567,79 @@ std::vector<NoteRef> notesInRange (Session& s, Node& t, const json& args, const 
 	return v;
 }
 
-/** replaces notes whose data changed; one undo step */
-json applyNoteChanges (Session& s, std::vector<NoteRef>& notes, const std::vector<NoteData>& changed, const char* label)
+/** A lyric is a separate score event keyed by onset. Protect against collisions
+ *  with both selected and unselected notes, including at the MIDI export grid. */
+json applyNoteChanges (Session& s, std::vector<NoteRef>& notes, std::vector<NoteData>& changed,
+                       const char* label, const TimeMap& tm)
 {
 	Edit e (s);
-	int moved = 0;
+	int moved = 0, protectedStarts = 0;
+	bool replaced = false;
+	std::map<FUnknown*, std::map<FUnknown*, size_t>> selected;
+	for (size_t i = 0; i < notes.size (); ++i)
+		selected[notes[i].part][notes[i].note] = i;
+	for (auto& [part, indices] : selected)
+	{
+		auto ctx = partCtx (s, part);
+		struct Word { FUnknown* event; Lyric lyric; double at; };
+		std::vector<Word> words;
+		for (auto* ev : Session::children (part))
+			if (Lyric lyric; readLyric (ev, lyric))
+				words.push_back ({ev, lyric, Session::start (ev, ctx.ctx)});
+		if (words.empty ())
+			continue;
+		struct Onset { double at, target; size_t index; Word* word; };
+		std::vector<Onset> starts;
+		for (auto* n : notesOf (part))
+		{
+			double at = readNote (n, ctx).start;
+			auto it = indices.find (n);
+			size_t i = it == indices.end () ? notes.size () : it->second;
+			starts.push_back ({at, i == notes.size () ? at : changed[i].start, i, nullptr});
+		}
+		std::sort (starts.begin (), starts.end (), [] (const Onset& a, const Onset& b) { return a.at < b.at; });
+		for (auto& w : words)
+		{
+			auto it = std::lower_bound (starts.begin (), starts.end (), w.at - kPositionSlackS,
+			                            [] (const Onset& a, double t) { return a.at < t; });
+			if (it != starts.end () && std::fabs (it->at - w.at) < kPositionSlackS)
+				it->word = &w;
+		}
+		// Restore the original onset of a colliding pair. Walk back if this
+		// creates a new collision. Each moving onset can be restored only once.
+		auto keep = [&] (Onset& x) {
+			if (x.index == notes.size () || x.target == x.at)
+				return false;
+			auto& d = changed[x.index];
+			d.end += x.at - x.target;
+			d.start = x.target = x.at;
+			++protectedStarts;
+			return true;
+		};
+		auto tick = [&] (double sec) { return std::llround (tm.secondsToBeats (sec) * MidiFile::kWritePpq); };
+		for (size_t i = 1; i < starts.size (); )
+		{
+			auto& a = starts[i - 1];
+			auto& b = starts[i];
+			if ((a.word || b.word) && (tick (a.target) >= tick (b.target) || b.at - a.at < kPositionSlackS))
+			{
+				bool reset = keep (a);
+				reset |= keep (b);
+				if (reset && i > 1)
+				{
+					--i;
+					continue;
+				}
+			}
+			++i;
+		}
+		for (auto& x : starts)
+			if (x.word && std::fabs (x.at - x.target) >= 1e-7)
+			{
+				e.remove (ctx.ctx, x.word->event);
+				e.insert (ctx.ctx, makeLyric (s, ctx, x.target, x.word->lyric));
+			}
+	}
 	for (size_t i = 0; i < notes.size (); ++i)
 	{
 		auto& a = notes[i].d;
@@ -3582,12 +3652,18 @@ json applyNoteChanges (Session& s, std::vector<NoteRef>& notes, const std::vecto
 		else
 		{
 			e.remove (pctx.ctx, notes[i].note);
-			e.insert (pctx.ctx, makeNote (s, pctx, b));
+			auto* replacement = makeNote (s, pctx, b);
+			e.insert (pctx.ctx, replacement);
+			copyNoteAttributes (e, notes[i].part, notes[i].note, replacement);
+			replaced = true;
 		}
 		++moved;
 	}
 	e.commit (label);
-	return json {{"notes", notes.size ()}, {"changed", moved}, {"note_ids_changed", moved > 0}};
+	json result = {{"notes", notes.size ()}, {"changed", moved}, {"note_ids_changed", replaced}};
+	if (protectedStarts)
+		result["starts_kept_for_lyrics"] = protectedStarts;
+	return result;
 }
 
 } // namespace
@@ -3641,7 +3717,7 @@ json quantizeNotes (const json& args, const TimeMap& tm)
 			d.end = tm.beatsToSeconds (ne);
 			out.push_back (d);
 		}
-		json r = applyNoteChanges (s, notes, out, "MCP: Quantisieren");
+		json r = applyNoteChanges (s, notes, out, "MCP: Quantisieren", tm);
 		r["grid_beats"] = grid;
 		return r;
 	});
@@ -3933,7 +4009,7 @@ json humanizeNotes (const json& args, const TimeMap& tm)
 			out.push_back (d);
 		}
 		(void)tm;
-		return applyNoteChanges (s, notes, out, "MCP: Humanisieren");
+		return applyNoteChanges (s, notes, out, "MCP: Humanisieren", tm);
 	});
 }
 
@@ -8681,6 +8757,14 @@ static std::string runString (const std::function<json ()>& fn)
 	return r.get<std::string> ();
 }
 
+std::string trackId (const json& selector)
+{
+	return runString ([&] {
+		Session s;
+		return idOf ("trk_", s.track (selector).po);
+	});
+}
+
 json trackIds ()
 {
 	return run ([&] {
@@ -9694,6 +9778,29 @@ std::vector<void*> attributesOf (void* eventTop)
 {
 	void* coll = findAttribute (eventTop, kArticulationAttribute);
 	return coll ? cmArray (coll) : std::vector<void*> {};
+}
+
+// A replacement is a fresh MMidiNote. Keep the original score symbols
+// in the same edit, using the same reference-owning command as setArticulations.
+void copyNoteAttributes (Edit& e, FUnknown* part, FUnknown* oldNote, FUnknown* replacement)
+{
+	auto attrs = attributesOf (objectTop (oldNote));
+	if (attrs.empty ())
+		return;
+	void* node = vcall<void*> (topOf (part), NodeSlot::PartNode);
+	if (!node)
+		throw std::runtime_error ("cannot preserve note attributes without a MIDI part node");
+	using Cmd = void* (*) (void*, void*, void*, void*);
+	using Add = void (*) (void*, void*);
+	auto data = (Cmd)Abi::function ("MAddData::MAddData");
+	auto add = (Add)Abi::function ("ProjectEdit::addCommand");
+	for (auto* attr : attrs)
+	{
+		auto* cmd = allocateHost (Abi::field ("MAddData::size"));
+		data (cmd, objectTop (replacement), node, attr);
+		add (objectTop (e.e), cmd);
+		++e.changes;
+	}
 }
 
 /** which of the map's articulations a stored attribute is (as playback decides it), or -1 */
