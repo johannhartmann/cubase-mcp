@@ -351,6 +351,20 @@ def main():
             result = tool("set_expression_map", {"track": tid, "from_instrument": True, "map": PREFIX + "Pool"})
             return tid, result["created"]
 
+        owned = tool("begin_changes", {"name": "map assigned after close"})["change_set"]
+        try:
+            inst = tool("add_track", {"type": "instrument", "name": PREFIX + "LaterMap"})["id"]
+            created.append(inst)
+            tool("load_preset", {"track": inst, "preset": preset})
+        finally:
+            tool("end_changes")
+        old = tool("revert_changes", {"change_set": owned})
+        late = tool("set_expression_map", {"track": inst, "from_instrument": True, "map": PREFIX + "Outside"})["created"]
+        changed = tool("revert_changes", {"change_set": owned})
+        report(old["plan_id"] != changed["plan_id"] and all(i["status"] == "conflict" for i in changed["plan"]),
+               "later map assignment prevents removal of its owner")
+        tool("set_expression_map", {"track": inst, "map": None})
+        tool("delete_expression_map", {"map": late})
         before = maps()
         tid, name = create()
         tool("set_expression_map", {"track": tid, "map": None})
@@ -405,6 +419,108 @@ def main():
             created.remove(tid)
         report(result["complete"] and tid not in remaining, "import and mixer edits revert together", str(result)[:350])
     step("imported_mixer_revert", imported_mixer_revert)
+
+    def rollback_sources_and_lanes():
+        def add(kind, label):
+            tid = tool("add_track", {"type": kind, "name": PREFIX + label})["id"]
+            created.append(tid)
+            return tid
+
+        def change(name, method, args):
+            cs = tool("begin_changes", {"name": name})["change_set"]
+            try:
+                result = tool(method, args)
+            finally:
+                tool("end_changes")
+            return cs, result
+
+        def preview(cs):
+            return tool("revert_changes", {"change_set": cs})
+
+        def revert(cs):
+            return tool("revert_changes", {"change_set": cs, "plan_id": preview(cs)["plan_id"], "confirm": True})
+
+        def sends(tid):
+            return tool("get_sends", {"track": tid})["sends"]
+
+        src = add("audio", "OldSource")
+        dst = add("audio", "Detector")
+        add("fx", "LaterFX")
+        tool("set_insert", {"track": dst, "slot": 1, "plugin": "Compressor"})
+        fx = {"track": src, "slot": 1, "destination": PREFIX + "LaterFX", "on": True, "volume_db": -23}
+        tool("set_send", fx)
+        sc = {"track": dst, "slot": 1}
+        tool("set_sidechain", {**sc, "sources": [src], "level_db": -17, "pre_fader": True})
+        tool("set_send", {"track": src, "slot": 2, "on": False})
+        tool("set_send", {"track": src, "slot": 1, "destination": None})
+        old = sends(src)
+        cs, _ = change("gap", "set_sidechain", {**sc, "active": False})
+        report(revert(cs)["complete"] and sends(src) == old and old[0]["slot"] == 2,
+               "sidechain restore keeps exact slot, switch, gain and pre-fader")
+        cs, _ = change("later destination", "set_sidechain", {**sc, "active": False})
+        plan = preview(cs)
+        tool("set_send", {**fx, "slot": 2})
+        later = sends(src)
+        stale = tool("revert_changes", {"change_set": cs, "plan_id": plan["plan_id"], "confirm": True})
+        report(stale.get("plan_changed") and not revert(cs)["complete"] and sends(src) == later,
+               "later FX send blocks the entire sidechain restore")
+        tool("set_send", {"track": src, "slot": 2, "destination": None})
+        tool("update_track", {"track": src, "name": PREFIX + "RealSource"})
+        other = add("audio", "OldSource")
+        report(revert(cs)["complete"] and sends(src) == old and not sends(other),
+               "original identity wins over reused sidechain source name")
+
+        cs, added = change("owner", "add_track", {"type": "audio", "name": PREFIX + "Owner"})
+        tid = added["id"]
+        created.append(tid)
+        tool("set_recording_setup", {"tracks": [{"track": tid, "armed": True}]})
+        report(preview(cs)["plan"][0]["status"] == "conflict", "later arming protects the new track")
+        tool("set_recording_setup", {"tracks": [{"track": tid, "armed": False}]})
+        def mixer():
+            return tool("get_mixer", {"track": tid})["channels"][0]
+        before = mixer()["volume_db"]
+        auto, _ = change("read on", "write_automation", {"track": tid, "read": True, "param": "volume",
+                          "points": [{"pos": 1, "value": -9}, {"pos": 4, "value": -6}]})
+        for _ in range(20):
+            if mixer()["volume_db"] != before:
+                break
+            time.sleep(.05)
+        report(revert(auto)["complete"] and mixer()["volume_db"] == before and not mixer()["automation_read"],
+               "default volume lane restores static fader")
+        pan, _ = change("pan lane", "write_automation", {"track": tid, "read": False, "param": "pan",
+                         "points": [{"pos": 1, "value": 35}, {"pos": 4, "value": -35}]})
+        report(revert(pan)["complete"] and revert(cs)["complete"] and
+               tid not in [t["id"] for t in tool("project_overview")["tracks"]], "nested pan rollback removes empty audio owner")
+        if tid not in [t["id"] for t in tool("project_overview")["tracks"]]:
+            created.remove(tid)
+    step("rollback_sources_and_lanes", rollback_sources_and_lanes)
+
+    def nested_group_revert():
+        initial = [t["id"] for t in tool("project_overview")["tracks"]]
+        group = PREFIX + "NestedBus"
+        cs = tool("begin_changes", {"name": "nested bus"})["change_set"]
+        try:
+            gid = tool("add_track", {"type": "group", "name": group})["id"]
+            tid = tool("add_track", {"type": "audio", "name": PREFIX + "NestedChild"})["id"]
+            created.extend([gid, tid])
+            tool("set_mixer", {"track": tid, "output": group})
+        finally:
+            tool("end_changes")
+        inner = tool("begin_changes", {"name": "nested pan"})["change_set"]
+        try:
+            tool("write_automation", {"track": tid, "param": "pan", "read": False,
+                                      "points": [{"pos": 1, "value": -80}, {"pos": 9, "value": 80}]})
+        finally:
+            tool("end_changes")
+        for change in (inner, cs):
+            rev = tool("revert_changes", {"change_set": change, "confirm": True})
+            report(rev["complete"], "nested rollback completes", str(rev))
+        remaining = [t["id"] for t in tool("project_overview")["tracks"]]
+        for tid in (gid, tid):
+            if tid not in remaining:
+                created.remove(tid)
+        report(initial == remaining, "nested automation undo leaves no group or new folder")
+    step("nested_group_revert", nested_group_revert)
 
     def rollback_scope():
         def change(*calls):
@@ -1959,6 +2075,36 @@ def main():
         live_ids = [i.get("class_id", "") for i in tool("get_inserts", {"track": V})["inserts"]]
         report(len(ids) == 2 and all(re.fullmatch(r"[0-9A-F]{32}", x) for x in ids) and ids[0] != ids[1] and ids == live_ids,
                "plug-ins carry their VST3 class ID, in get_inserts and in the setup (#61)", json.dumps([ids, live_ids]))
+        # Exercise a mixer-only restore and a two-step retry on a separate channel.
+        probe = tool("add_track", {"type": "audio", "name": PREFIX + "Partial"})["id"]
+        created.append(probe)
+        def apply_probe():
+            cs = tool("begin_changes", {"name": "retry individual mixer steps"})["change_set"]
+            try:
+                tool("apply_mix_setup", {"recipe": rec, "mapping": [{"from": V, "to": probe}],
+                                         "include": ["mixer", "sends"], "apply": True})
+            finally:
+                tool("end_changes")
+            return cs
+        def mixer():
+            return tool("get_mixer", {"track": probe})["channels"][0]
+        tool("set_mixer", {"track": probe, "pan": -20})
+        base = mixer()
+        cs = apply_probe()
+        tool("set_mixer", {"track": probe, "pan": 33})
+        first = tool("revert_changes", {"change_set": cs, "confirm": True})
+        report(first["complete"] and mixer()["pan"] == 33 and mixer()["volume_db"] == base["volume_db"],
+               "setup rollback ignores untouched pan")
+        cs = apply_probe()
+        tool("set_mixer", {"track": probe, "volume_db": -10})
+        partial = tool("revert_changes", {"change_set": cs, "confirm": True})
+        tool("set_mixer", {"track": probe, "volume_db": -3})
+        retry = tool("revert_changes", {"change_set": cs})
+        report(not partial["complete"] and partial["done"] == 1 and len(retry["plan"]) == 1,
+               "partial setup rollback retains exactly the pending step")
+        done = tool("revert_changes", {"change_set": cs, "plan_id": retry["plan_id"], "confirm": True})
+        report(done["complete"] and done["done"] == 1 and mixer()["pan"] == 33
+               and mixer()["volume_db"] == base["volume_db"], "retry restores remaining mixer fields")
         plan = tool("apply_mix_setup", {"recipe": "LiveTest vocal chain", "mapping": [{"from": V, "to": V2}]})
         steps = plan["channels"][0]["steps"]
         report(plan["channels"][0]["summary"]["apply"] >= 4 and tool("get_inserts", {"track": V2})["inserts"] == [],
@@ -3185,6 +3331,9 @@ def main():
         tool("undo")
         expect_lufs("undo of event volume", -20, 1, 2)
         tool("update_events", {"changes": [{"id": e, "fade_in": "2s"}]})
+        intact = ev()
+        refused, _ = tool_error("edit_arrangement", {"op": "split", "ids": [e], "at": "1s"})
+        report(refused and ev() == intact, "a split inside the fade cannot truncate it")
         got, _ = lufs("0s", "0.5s")
         report(got is not None and got < -30, "update_events fade_in audible (first 0.5 s quiet)", f"{got} LUFS")
         tool("undo")
@@ -3277,6 +3426,20 @@ def main():
     T = PREFIX + "Tempo"
 
     def tempo():
+        tool("set_time_signature", {"at": 5, "numerator": 7, "denominator": 8})
+        tool("set_time_signature", {"at": 9, "numerator": 3, "denominator": 4})
+        tool("set_tempo", {"at": 9, "bpm": 165, "ramp": True})
+        tool("set_tempo", {"at": 5, "until": 7, "bpm": 100})
+        try:
+            def convert(unit, items):
+                return tool("map_project_time", {"unit": unit, "items": items, "sample_rate": 48000})["items"]
+            bars7 = convert("position", [6, 7, 8])
+            for unit in ("beats", "seconds", "samples", "position"):
+                items = [round(x["seconds"] * 48000) if unit == "samples" else x["pos" if unit == "position" else unit] for x in bars7]
+                report([v.get("pos") for v in convert(unit, items)] == ["6.1.1.0", "7.1.1.0", "8.1.1.0"],
+                       "7/8 bar boundaries on a broken tempo ramp round-trip via " + unit)
+        finally:
+            tool("undo", {"steps": 4})
         tempo_track = tool("add_track", {"type": "midi", "name": T})["id"]
         created.append(tempo_track)
         tool("write_notes", {"track": T, "start": 5, "notes": [{"pitch": 60, "start": 0}, {"pitch": 62, "start": 4}]})
@@ -3287,6 +3450,17 @@ def main():
 
         before = bars()
         bpm = tool("project_overview")["tempo"][0]["bpm"]
+        tool("set_tempo", {"at": 9, "bpm": 180, "ramp": True})
+        def times():
+            return [x["seconds"] for x in tool("map_project_time", {"unit": "position", "items": [3, 5, 7, 9]})["items"]]
+        old = times()
+        section = tool("set_tempo", {"at": 5, "until": 7, "bpm": 100})
+        now = times()
+        resume = next(x["bpm"] for x in section["tempo"] if x["at"] == "7.1.1.0")
+        report(abs(resume - (bpm + .75 * (180 - bpm))) < .01 and abs(old[0] - now[0]) < .0001
+               and abs(old[1] - now[1]) < .001 and abs((old[3]-old[2]) - (now[3]-now[2])) < .001,
+               "tempo step preserves incoming and outgoing ramp segments", str(section))
+        tool("undo", {"steps": 2})
         r = tool("set_tempo", {"bpm": bpm / 2, "at": 5, "until": 9})
         report([x["at"] for x in r.get("tempo", [])] == ["1.1.1.0", "5.1.1.0", "9.1.1.0"]
                and [x["bpm"] for x in r["tempo"]] == [bpm, bpm / 2, bpm], "set_tempo section: tempo list", str(r.get("tempo")))
@@ -4139,6 +4313,14 @@ def main():
         def ids_now():
             return [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
 
+        part = next(t for t in tool("project_overview")["tracks"] if t["name"] == L)["parts"][0]
+        report(part.get("controller_events", 0) == 0 and not tool("get_controllers", {"track": L})["events"],
+               "lyrics do not count as controllers")
+        refused, _ = tool_error("write_notes", {"track": L, "mode": "add", "start": 9,
+                                                 "notes": [{"start": 0, "pitch": 60, "lyric": "sun"}]})
+        report(refused and on_notes() == four, "add cannot overwrite another onset's lyric")
+        refused, _ = tool_error("edit_notes", {"changes": [{"id": ids_now()[0], "pos": part["end"]}]})
+        report(refused and on_notes() == four, "note at the exclusive part end rejected before editing")
         params = {"track": L, "from": 9, "to": 11,
                   "variations": [{"kind": "original"}, {"kind": "dynamics", "amount": 0.2}]}
         first = tool("create_variations", params)

@@ -160,7 +160,10 @@ TimeMap TimeMap::fromCubase (const json& tempoResp, const json& sigResp)
 		int d = (int)num (e.value ("denominator", json (4)), 4);
 		if (n <= 0 || d <= 0)
 			continue;
-		m.sigs.push_back ({m.secondsToBeats (num (e.value ("start_time", json (0.0)), 0)), n, d, 0});
+		// Signature anchors and formatted positions must use the same tick
+		// grid. A tempo ramp can put the anchor a fraction of a tick late.
+		double beat = m.secondsToBeats (num (e.value ("start_time", json (0.0)), 0));
+		m.sigs.push_back ({std::round (beat * 480.0) / 480.0, n, d, 0});
 	}
 	if (m.sigs.empty () || m.sigs.front ().beat > 1e-9)
 		m.sigs.insert (m.sigs.begin (), {0, m.sigs.empty () ? 4 : m.sigs.front ().num, m.sigs.empty () ? 4 : m.sigs.front ().den, 0});
@@ -1060,12 +1063,16 @@ json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm)
 	          {"end_s", std::round (b * 1000) / 1000}};
 	if (p.kind == Kind::MidiPart)
 	{
-		int notes = 0, other = 0;
+		int notes = 0, controllers = 0;
 		for (auto c : Session::children (p.po))
-			(evType (c) == Ev::Note ? notes : other)++;
+			{
+			auto kind = evType (c);
+			notes += kind == Ev::Note;
+			controllers += kind != Ev::Note && kind != Ev::Other;
+		}
 		j["notes"] = notes;
-		if (other)
-			j["controller_events"] = other;
+		if (controllers)
+			j["controller_events"] = controllers;
 	}
 	j["muted"] = (vcall<int32> (p.po, Slot::IsMuted) & 1) != 0;
 	j["name"] = Session::name (p.po);
@@ -1577,6 +1584,29 @@ json writeNotes (const json& args, const TimeMap& tm)
 		double rangeEndS = tm.beatsToSeconds (rangeEndB);
 		const std::vector<Lyric> lyrics = lyricsOf (notesIn, args.value ("lyric_language", "en")); // checks them too
 
+		// A second lyric at the same tick replaces the first in Cubase.
+		// Validate the full batch before targetPart can create an undo step.
+		auto tick = [&] (double sec) { return std::llround (tm.secondsToBeats (sec) * MidiFile::kWritePpq); };
+		std::set<long long> lyricTicks;
+		for (size_t i = 0; i < notes.size (); ++i)
+			if (!lyrics[i].text.empty () && !lyricTicks.insert (tick (notes[i].start)).second)
+				throw std::runtime_error ("two lyrics share a MIDI tick; nothing was changed");
+		if (!lyricTicks.empty ())
+			for (auto p : midiParts (t))
+			{
+				if (args.contains ("_part") && args.at ("_part") != idOf ("prt_", p->po))
+					continue;
+				auto ctx = partCtx (s, p->po);
+				for (auto ev : Session::children (p->po))
+				{
+					Lyric old;
+					if (!readLyric (ev, old))
+						continue;
+					double at = Session::start (ev, ctx.ctx);
+					if (lyricTicks.count (tick (at)) && !(mode == "replace" && MidiFile::inRange (at, startS, rangeEndS)))
+						throw std::runtime_error ("a lyric already occupies this MIDI tick; use replace for an intentional rewrite. Nothing was changed");
+				}
+			}
 		auto tctx = s.context (t.po);
 		{ // checked before a part is made (its own undo step): every note must start in a part that will hold it
 			double capAfter = 1e18;
@@ -1737,12 +1767,12 @@ json editNotes (const json& args, const TimeMap& tm)
 	return run ([&] {
 		Session s;
 		// index all notes of all MIDI parts: id -> (note, part)
-		struct Ref { FUnknown* note; FUnknown* part; };
+		struct Ref { FUnknown* note; FUnknown* part; FUnknown* track; };
 		std::map<std::string, Ref> notes;
 		for (auto t : s.tracks ())
 			for (auto p : midiParts (*t))
 				for (auto n : notesOf (p->po))
-					notes[idOf ("note_", n)] = {n, p->po};
+					notes[idOf ("note_", n)] = {n, p->po, t->po};
 		auto get = [&] (const json& id) -> Ref& {
 			auto it = notes.find (id.is_string () ? id.get<std::string> () : "");
 			if (it == notes.end ())
@@ -1760,6 +1790,11 @@ json editNotes (const json& args, const TimeMap& tm)
 			if (c.contains ("pos") || c.contains ("move"))
 			{
 				auto& ref = get (c.at ("id"));
+				auto ctx = s.context (ref.track);
+				double start = c.contains ("pos") ? tm.parsePosition (c["pos"]) : readNote (ref.note, partCtx (s, ref.part)).start;
+				double to = tm.beatsToSeconds (tm.secondsToBeats (start) + num (c.value ("move", json ()), 0));
+				if (!MidiFile::inRange (to, Session::start (ref.part, ctx), Session::end (ref.part, ctx)))
+					throw std::runtime_error ("move would put a note outside its part, where it cannot play or export; nothing was changed");
 				moving[ref.part][ref.note] = i;
 			}
 		}
@@ -2116,6 +2151,8 @@ json addTrack (const json& args)
 				throw std::runtime_error ("Cubase did not create the group channel");
 			json out = {{"id", idOf ("trk_", po)}, {"type", type}, {"name", Session::name (po)},
 			            {"folder", Session::name (folderPo)}, {"undo_steps", steps}};
+			if (!folder)
+				out["created_folder_id"] = idOf ("trk_", folderPo);
 			return out;
 		}
 		static const std::map<std::string, const char*> cls = {
@@ -2223,6 +2260,8 @@ json updateTrack (const json& args)
 		Edit e (s);
 		if (args.value ("delete", false))
 		{
+			if (args.value ("_empty_folder", false) && (t.kind != Kind::Folder || !t.kids.empty ()))
+				throw std::runtime_error ("the created folder is no longer empty");
 			FUnknown* pctx = (t.parent && t.parent != &s.root) ? s.context (t.parent->po) : s.context (nullptr);
 			e.remove (pctx, t.po);
 			e.commit ("MCP: Spur löschen");
@@ -3353,6 +3392,13 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 				throw std::runtime_error ("the split point " + tm.format (at) + " is not inside '" + id.get<std::string> () +
 				                          "' (" + tm.format (a) + " .. " + tm.format (b) + ")");
 			bool midi = p.kind == Kind::MidiPart;
+			if (!midi)
+			{
+				auto ae = qiNoRef (p.po, kAudioEvent2IID);
+				if (!ae || at - a < vcall<double> (ae, AudioSlot::FadeIn, tctx) - 1e-6 ||
+				    b - at < vcall<double> (ae, AudioSlot::FadeOut, tctx) - 1e-6)
+					throw std::runtime_error ("split inside an audio fade would change its level; choose a point outside the fade. Nothing was changed");
+			}
 			anyMidi |= midi;
 			ss.push_back ({&p, t, midi, midi ? readContent (s, p, *t) : PartContent {}, a, b});
 		}
@@ -6542,7 +6588,7 @@ json sideChainJson (Session& s, const SideChain& sc)
 	json src = json::array ();
 	for (auto& f : sideChainFeeds (s, sc, input))
 	{
-		json one = {{"track", Session::name (f.t->po)}};
+		json one = {{"track", Session::name (f.t->po)}, {"track_id", idOf ("trk_", f.t->po)}};
 		one.update (sendJson (channelController (*f.t), f.send, lookupValue (channelController (*f.t), sendName (f.send, "outputBus"), "VSTBusValue")));
 		one.erase ("destination");
 		src.push_back (one);
@@ -8706,12 +8752,26 @@ json setTempo (const json& a, const TimeMap& tm)
 			             {"note", "fixed tempo (tempo track off): Cubase cannot undo this change; set the old value again"}};
 		}
 		auto ev = tempoEvents (mt);
+		// Cubase stores the interpolation mode on the right endpoint.
+		auto isRamp = [] (const TempoEv& x) { return (vcall<int32> (x.to, MusicSlot::Type) & 0xff) == 1; };
 		auto tempoAt = [&] (double t) {
-			double b = ev.empty () ? 120.0 : ev.front ().bpm;
-			for (auto& e : ev)
-				if (e.t <= t + 1e-6)
-					b = e.bpm;
-			return b;
+			const TempoEv* prev = nullptr;
+			for (auto& x : ev)
+			{
+				if (x.t <= t + 1e-6)
+					prev = &x;
+				else
+				{
+					if (prev && isRamp (x))
+					{
+						double left = tm.secondsToBeats (prev->t);
+						double fraction = (tm.secondsToBeats (t) - left) / (tm.secondsToBeats (x.t) - left);
+						return prev->bpm + fraction * (x.bpm - prev->bpm);
+					}
+					break;
+				}
+			}
+			return prev ? prev->bpm : (ev.empty () ? 120.0 : ev.front ().bpm);
 		};
 		auto eventAt = [&] (double t) -> TempoEv* {
 			for (auto& e : ev)
@@ -8729,8 +8789,31 @@ json setTempo (const json& a, const TimeMap& tm)
 				e.remove (mt.ctx, x.po);
 				++removed;
 			}
-		if (hasUntil && !eventAt (until))
-			e.insert (mt.ctx, newTempoEvent (s, mt, until, restore));
+		// Keep the incoming slope to within one Cubase tick of a step.
+		if (!ramp && at > 0)
+			for (auto& x : ev)
+				if (x.t >= at - 1e-6)
+				{
+					double beat = tm.secondsToBeats (at) - 1.0 / MidiFile::kWritePpq;
+					double guard = tm.beatsToSeconds (beat);
+					if (isRamp (x) && beat > 0 && !eventAt (guard))
+					{
+						auto po = newTempoEvent (s, mt, guard, tempoAt (guard));
+						vcall<int32> (qiNoRef (po, kTempoEventCID), MusicSlot::SetType, mt.ctx, 1, (FUnknown*)nullptr);
+						e.insert (mt.ctx, po);
+					}
+					break;
+				}
+		if (hasUntil)
+		{
+			if (auto end = eventAt (until))
+			{
+				if (isRamp (*end))
+					e.setTempoType (end->to, mt.ctx, 0);
+			}
+			else
+				e.insert (mt.ctx, newTempoEvent (s, mt, until, restore));
+		}
 		// type 1: a ramp from the event before to this one (Cubase checks the later event's type, 0x1008e6254)
 		const int32 type = ramp ? 1 : 0;
 		if (auto x = eventAt (at))

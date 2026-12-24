@@ -11959,6 +11959,13 @@ static json autoLaneBefore (const json& a)
 			out["static"] = {{"tool", "set_mixer"},
 			                 {"arguments", {{"track", q["track"]}, {q["param"] == "volume" ? "volume_db" : "pan", r["static_value"]}}}};
 	}
+	// Cubase can provide an empty default volume lane. Reading the
+	// first automation point moves the fader even without playback.
+	if (q.value ("param", "") == "volume" && pts.empty () && !r.value ("read", false))
+	{
+		auto m = checked (P::getMixer ({{"track", q.at ("track")}, {"_exact", true}})).at ("channels").at (0);
+		out["static"] = {{"tool", "set_mixer"}, {"arguments", {{"track", m.at ("id")}, {"volume_db", m.at ("volume_db")}}}};
+	}
 	return out;
 }
 
@@ -11989,6 +11996,13 @@ static void autoLaneAfter (const json& args, const json& b, const json& out, jso
 			rec["after_undo"] = json::array ({restoreCall ("write_automation", r)});
 		else
 			addRestore (rec, restoreCall ("write_automation", r));
+	}
+	if (!out.value ("lane_created", false) && out.value ("read", false) && b.contains ("static") &&
+	    b.at ("static").at ("arguments").contains ("volume_db") && rec.contains ("after_undo"))
+	{
+		rec["after_undo"].push_back (b.at ("static"));
+		if (rec.contains ("selective"))
+			rec["selective"].push_back (b.at ("static"));
 	}
 	if (out.value ("lane_created", false))
 	{ // not in the undo history: removed after the whole revert (the removal is an undo step of its own,
@@ -12560,15 +12574,15 @@ static const std::map<std::string, Recovery>& recoveries ()
 		      }
 		      json r = {{"track", a["track"]}, {"active", b.value ("active", false)}};
 		      r[a.contains ("slot") ? "slot" : "module"] = a.contains ("slot") ? a["slot"] : a["module"];
-		      json names = json::array ();
-		      for (auto& src : b.value ("sources", json::array ()))
-			      names.push_back (src["track"]);
-		      if (b.value ("active", false))
-			      r["sources"] = names;
+		      // Reopen the input without auto-allocating a source in the
+		      // first free slot. Restore each feed in its original slot by ID.
+		      if (b.value ("active", false) && b.value ("input", json ()).is_string ())
+			      r["sources"] = json::array ();
 		      addRestore (rec, restoreCall ("set_sidechain", r));
-		      for (auto& src : b.value ("sources", json::array ())) // the exact send levels of the old sources
-			      addRestore (rec, restoreCall ("set_send", {{"track", src["track"]}, {"slot", src["slot"]}, {"volume_db", src.value ("volume_db", json ())},
-			                                                 {"on", src.value ("on", true)}, {"pre_fader", src.value ("pre_fader", false)}}));
+		      for (auto& src : b.value ("sources", json::array ()))
+			      addRestore (rec, restoreCall ("set_send", {{"track", src.at ("track_id")}, {"slot", src.at ("slot")},
+			                                                 {"destination", b.at ("input")}, {"volume_db", src.at ("volume_db")},
+			                                                 {"on", src.at ("on")}, {"pre_fader", src.at ("pre_fader")}}));
 	      }}},
 	    {"locators",
 	     {[] (const json& a) {
@@ -12905,6 +12919,7 @@ struct ChangeRecord
 	json recovery = json::object (), result = json::object (); // result: ids the call created (note_ids, part_id, id)
 	json afterSnap;               // the values the call left (for restore-kind records), to spot later hand edits
 	bool hasAfter = false, ok = true, reverted = false;
+	std::set<int> restoredParts; // completed apply_mix_setup steps survive a partial revert
 	bool revertedByUndo = false;  // reverted by undoing its steps (else they are still in Cubase's history)
 	std::string error;
 	int undo = 0;
@@ -13037,16 +13052,23 @@ static json setJson (const ChangeSet& c, bool details)
 
 // A track undo would discard non-undoable mixer edits. Compare the whole
 // imported channel, including writable insert parameters and automation switches.
-static json ownedChannelState (const json& track)
+static json ownedChannelState (const json& track, bool instrument = false)
 {
 	try
 	{
 		auto ch = captureChannel (track);
+		auto recording = checked (P::getRecordingSetup (json::object ()));
+		if (auto rec = findIn (recording.at ("tracks"), "id", track))
+			for (auto key : {"armed", "monitor", "input"})
+				if (rec->contains (key))
+					ch["recording"][key] = rec->at (key);
 		auto mixer = checked (P::getMixer ({{"track", track}, {"_exact", true}})).at ("channels").at (0);
 		for (auto key : {"mute", "solo", "automation_read", "automation_write"})
 			if (mixer.contains (key))
 				ch["mixer"][key] = mixer[key];
 		ch["modules_bypass"] = checked (P::getChannelStrip ({{"track", track}, {"params", false}})).value ("modules_bypass", false);
+		if (instrument)
+			ch["expression_map"] = checked (P::trackExpressionMap (track)).at ("map");
 		return ch;
 	}
 	catch (const std::exception&)
@@ -13090,9 +13112,9 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		for (const char* k : {"note_ids", "part_id", "part_created", "id", "mode", "removed"})
 			if (res.structured.contains (k))
 				r.result[k] = res.structured[k];
-		auto own = [&] (const std::string& id) {
+		auto own = [&] (const std::string& id, bool instrument = false) {
 			if (!id.empty ())
-				r.result["owned_channels"][id] = ownedChannelState (id);
+				r.result["owned_channels"][id] = ownedChannelState (id, instrument);
 		};
 		if (t.name == "import_audio" && res.structured.contains ("track"))
 		{
@@ -13101,12 +13123,14 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		}
 		if (t.name == "import_midi" && !a.contains ("track") && a.value ("type", "instrument") == "instrument")
 			for (auto& tr : res.structured.value ("tracks", json::array ()))
-				own (tr.value ("track_id", ""));
+				own (tr.value ("track_id", ""), true);
 		if (t.name == "add_track" || t.name == "duplicate_track")
 		{
 			auto type = res.structured.value ("type", a.value ("type", ""));
 			if (type == "audio" || type == "instrument" || type == "group" || type == "fx")
-				own (res.structured.value ("id", ""));
+				own (res.structured.value ("id", ""), type == "instrument");
+			if (res.structured.contains ("created_folder_id"))
+				r.result["created_folder_id"] = res.structured.at ("created_folder_id");
 		}
 		if (t.name == "set_expression_map" && res.structured.contains ("created"))
 			r.result["created"] = res.structured.at ("created");
@@ -13245,7 +13269,7 @@ static json endChanges (const json&)
 	}
 	for (auto& entry : imports)
 		for (auto& ch : entry.second.items ())
-			ch.value () = ownedChannelState (ch.key ());
+			ch.value () = ownedChannelState (ch.key (), ch.value ().contains ("expression_map"));
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	auto o = gOpenSet.find (clientKey ());
 	if (o == gOpenSet.end ())
@@ -13724,7 +13748,14 @@ static json mixSetupPiece (const json& snap, const json& part)
 		return nullptr;
 	};
 	if (area == "mixer")
-		return ch.value ("mixer", json ());
+	{
+		json fields = {{"id", ch.at ("id")}};
+		for (auto& call : part.at ("restore"))
+			for (auto& arg : call.at ("arguments").items ())
+				if (arg.key () != "track")
+					fields[arg.key ()] = ch.at ("mixer").at (arg.key ());
+		return fields;
+	}
 	if (area == "insert")
 		return bySlot ("inserts");
 	if (area == "send")
@@ -13739,12 +13770,24 @@ static json mixSetupPiece (const json& snap, const json& part)
 static bool stillAsLeft (const ChangeRecord& r)
 {
 	if (!r.hasAfter)
-		return r.tool != "set_insert" && r.tool != "locators" && r.tool != "set_expression_map";
+		return r.tool != "set_insert" && r.tool != "locators" && r.tool != "set_expression_map" && r.tool != "set_sidechain";
 	auto f = recoveries ().find (r.tool);
 	if (f == recoveries ().end () || !f->second.before)
 		return true;
 	try
 	{
+		// Deactivation clears the destination's source list. A newly
+		// occupied send on an old source is invisible in that list.
+		if (r.tool == "set_sidechain")
+			for (auto& call : r.recovery.at ("restore"))
+				if (call.at ("tool") == "set_send")
+				{
+					const auto& args = call.at ("arguments");
+					auto sends = checked (P::getSends ({{"track", args.at ("track")}}));
+					auto occupied = findIn (sends.at ("sends"), "slot", args.at ("slot"));
+					if (occupied && occupied->at ("destination") != args.at ("destination"))
+						return false;
+				}
 		auto scope = [&] (const json& state) -> json {
 			// Compare only controls that the restore will write. Other mixer fields
 			// (insert count, automation state, sidechains) can change independently.
@@ -13851,6 +13894,7 @@ static json revertChanges (const json& a)
 		const ChangeRecord* rec = nullptr;
 		bool recheck = false;    // a newer change of this set to the same target is restored first: compare then
 		bool covered = false;    // nothing of its own to do: an older change's revert brings it back (follow settings)
+		int setupPart = -1;
 	};
 	std::vector<Item> plan;
 	std::map<std::string, json> projectedMixer;
@@ -13879,10 +13923,14 @@ static json revertChanges (const json& a)
 				catch (const std::exception&)
 				{
 				}
+			int index = -1;
 			for (auto& p : r.recovery["parts"])
 			{
+				if (r.restoredParts.count (++index))
+					continue;
 				Item part {r.seq, item.summary + ": " + p.value ("what", std::string ()), "restore the values before the change", "", "", {}, &r, false};
-				bool same = !r.hasAfter || (haveNow && comparable (mixSetupPiece (now, p)) == comparable (mixSetupPiece (r.afterSnap, p)));
+				part.setupPart = index;
+				bool same = r.hasAfter && (haveNow && comparable (mixSetupPiece (now, p)) == comparable (mixSetupPiece (r.afterSnap, p)));
 				if (!same)
 				{
 					part.status = "conflict";
@@ -14129,7 +14177,7 @@ static json revertChanges (const json& a)
 			const auto& expected = r.result.at ("owned_channels");
 			bool safe = true;
 			for (auto& ch : expected.items ())
-				if (ch.value ().is_null () || ch.value () != ownedChannelState (ch.key ()))
+				if (ch.value ().is_null () || ch.value () != ownedChannelState (ch.key (), ch.value ().contains ("expression_map")))
 					safe = false;
 			if (safe)
 				continue;
@@ -14137,7 +14185,7 @@ static json revertChanges (const json& a)
 				if (i.status == "will do")
 				{
 					i.status = "conflict";
-					i.why = "the newly created channel changed or cannot be verified; undo would discard its current mixer settings";
+					i.why = "the newly created channel changed or cannot be verified; undo would discard its current mixer or recording settings";
 				}
 			break;
 		}
@@ -14158,7 +14206,7 @@ static json revertChanges (const json& a)
 	// a change joined the open set, another client or a hand edit turned an undo into a conflict
 	std::string planKey;
 	for (auto& i : plan)
-		planKey += json::array ({i.seq, i.action, i.status, i.why, i.calls, i.covered, i.recheck}).dump ();
+		planKey += json::array ({i.seq, i.action, i.status, i.why, i.calls, i.covered, i.recheck, i.setupPart}).dump ();
 	planKey = std::to_string (std::hash<std::string> {}(planKey));
 	out["plan_id"] = planKey;
 	{
@@ -14357,7 +14405,11 @@ static json revertChanges (const json& a)
 					kept.push_back ("the automation lane it created stays: " + r["lane_kept"].get<std::string> ());
 				continue;
 			}
-			runDirect (tool, args);
+			auto restored = runDirect (tool, args);
+			if (i.rec && i.rec->tool == "set_sidechain" && tool == "set_send")
+				for (auto key : {"destination", "slot", "on", "volume_db", "pre_fader"})
+					if (restored.at ("send").at (key) != args.at (key))
+						throw std::runtime_error ("side-chain feed did not restore its original send settings");
 		}
 		return kept;
 	};
@@ -14591,6 +14643,59 @@ static json revertChanges (const json& a)
 			plan[m].why += (plan[m].why.empty () ? "" : "; ") + std::string ("the automation lane it created stays: ") + ex.what ();
 		}
 	}
+	// Undoing a nested automation set can add lane cleanup steps to Cubase's
+	// history. Never pop extra unknown steps. Verify identity and remove only
+	// this set's unchanged group, empty audio track or empty folder.
+	for (auto& i : plan)
+	{
+		if (i.status != "done" || !i.rec || i.rec->tool != "add_track" || !i.rec->result.contains ("id"))
+			continue;
+		const auto& result = i.rec->result;
+		try
+		{
+			auto present = [] (const json& id) {
+				auto ids = checked (P::trackIds ());
+				return std::find (ids.begin (), ids.end (), id) != ids.end ();
+			};
+			const auto& track = result.at ("id");
+			if (present (track))
+			{
+				const auto type = i.rec->fullArgs.value ("type", "");
+				if ((type != "group" && type != "audio") || !historyClean ||
+				    !result.contains ("owned_channels") || ownedChannelState (track) != result.at ("owned_channels").at (track.get<std::string> ()))
+					throw std::runtime_error ("created track still present after undo");
+				if (type == "audio")
+				{
+					// Nested lane removal has its own undo step. Only delete the
+					// original empty track after checking parts, inserts and lanes.
+					Item cleanup = i;
+					cleanup.calls = {json {{"tool", "#delete_track_if_ours"}, {"arguments", {{"track", track}}}}};
+					auto kept = runCalls (cleanup);
+					if (!kept.empty ())
+						throw std::runtime_error (kept.front ());
+				}
+				else
+					checked (P::updateTrack ({{"track", track}, {"delete", true}}));
+				if (present (track))
+					throw std::runtime_error ("track still present after removal");
+			}
+			if (result.contains ("created_folder_id") && present (result.at ("created_folder_id")))
+			{
+				const auto& folder = result.at ("created_folder_id");
+				checked (P::updateTrack ({{"track", folder}, {"delete", true}, {"_empty_folder", true}}));
+				if (present (folder))
+					throw std::runtime_error ("created folder still present after removal");
+			}
+		}
+		catch (const std::exception& ex)
+		{
+			i.status = "failed";
+			i.why = ex.what ();
+			--done;
+			++failed;
+			revertedSeqs.erase (std::remove (revertedSeqs.begin (), revertedSeqs.end (), i.seq), revertedSeqs.end ());
+		}
+	}
 	items = json::array ();
 	for (auto& i : plan)
 	{
@@ -14606,9 +14711,14 @@ static json revertChanges (const json& a)
 		complete &= i.status == "done";
 	{
 		std::lock_guard<std::mutex> lock (gHistMutex);
+		for (auto& i : plan)
+			if (i.setupPart >= 0 && i.status == "done")
+				if (auto r = findRecord (i.seq))
+					r->restoredParts.insert (i.setupPart);
 		for (int seq : revertedSeqs)
 			if (auto r = findRecord (seq))
-				r->reverted = true;
+				r->reverted = r->tool != "apply_mix_setup" || !r->recovery.contains ("parts") ||
+				              r->restoredParts.size () == r->recovery.at ("parts").size ();
 		for (int seq : undoneSeqs)
 			if (auto r = findRecord (seq))
 				r->revertedByUndo = true;
