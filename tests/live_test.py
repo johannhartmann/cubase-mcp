@@ -2215,6 +2215,22 @@ def main():
         rb = tool("revert_changes", {"change_set": ex["change_set"], "confirm": True})
         report(rb.get("complete") and tool("get_channel_strip", {"track": Y, "params": False})["eq"] == eq0,
                "try_mix_experiment eq_cut reverted: the channel EQ is as before", json.dumps(rb["plan"])[:200])
+        for op in ("set_channel_eq", "try_mix_experiment"):
+            cs = tool("begin_changes", {"name": "Independent EQ bands"})["change_set"]
+            if op == "set_channel_eq":
+                tool(op, {"track": Y, "bands": [{"band": 2, "on": True, "gain_db": -4}]})
+            else:
+                tool(op, {"track": Y, "kind": "eq_cut", "from": 2, "to": 3, "amount": -4, "eq_band": 2,
+                          "band": "low_mid", "confirm_whole_track": True})
+            tool("end_changes")
+            later = tool("set_channel_eq", {"track": Y, "bands": [{"band": 3, "on": True, "gain_db": 2}]})
+            plan = tool("revert_changes", {"change_set": cs})
+            rb = tool("revert_changes", {"change_set": cs, "confirm": True, "plan_id": plan["plan_id"]})
+            eq = tool("get_channel_strip", {"track": Y, "params": False})["eq"]
+            report(rb["complete"] and eq["bands"][1] == eq0["bands"][1] and abs(eq["bands"][2]["gain_db"] - 2) < .1,
+                   op + " restores band 2 without disturbing band 3")
+            for call in later["recovery"]["restore"]:
+                tool(call["tool"], call["arguments"])
         # a manual edit after the experiment survives the revert, and the conflict is reported
         ex = tool("try_mix_experiment", {"track": Y, "from": 2, "to": 3, "kind": "eq_cut", "freq_hz": 1000, "amount": -6,
                                          "confirm_whole_track": True})
@@ -2908,6 +2924,18 @@ def main():
         report(rv.get("complete") and notes(bass) == b0 and not followers(),
                "revert_changes takes back following and switching off: the notes as written, no track follows",
                json.dumps(rv.get("plan"))[:300] + " " + str(followers()))
+        scale_results = []
+        for modes in (["scales"], ["chords", "scales"]):
+            cs = tool("begin_changes", {"name": "Scale path"})["change_set"]
+            for mode in modes:
+                change = tool("follow_chord_track", {"tracks": [{"track": keys, "mode": mode}]})
+                report(change["tracks"][0]["notes_changed"] <= len(k0), "count a replaced note only once")
+            scale_results.append(notes(keys))
+            tool("end_changes")
+            plan = tool("revert_changes", {"change_set": cs})
+            restored = tool("revert_changes", {"change_set": cs, "plan_id": plan["plan_id"], "confirm": True})
+            report(restored["complete"] and notes(keys) == k0 and not followers(), "restore original pitches after scale switch")
+        report(scale_results[0] == scale_results[1], "scales must be independent of preceding chords mode")
         tool("undo", {"steps": steps})
     step("chord_follow", chord_follow)
 
@@ -3607,7 +3635,9 @@ def main():
                 forward = missing["preset"].replace("\\", "/")
                 bad, why = tool_error("load_preset", {"track": S, "preset": forward})
                 report(bad and "does not offer" in why, "load_preset also refuses the forward-slash path", why[:150])
-        tool("write_notes", {"track": S, "start": 41, "notes": [{"pitch": p, "start": i, "length": 1, "velocity": 90}
+        has_lyrics = any(x["id"] == "lyrics" and x["status"] != "unavailable" for x in tool("diagnostics")["features"])
+        tool("write_notes", {"track": S, "start": 41, "notes": [{"pitch": p, "start": i, "length": 1, "velocity": 90,
+                                                                **({"lyric": "test"} if has_lyrics else {})}
                                                                for i, p in enumerate([60, 64, 67, 72])] +
                                                               [{"pitch": 48, "start": 4, "length": 1}]})  # on 'to': not the phrase
         tool("write_controllers", {"track": S, "start": 41, "events": [{"type": "cc", "controller": 64, "start": 0, "value": 127},
@@ -3645,6 +3675,16 @@ def main():
         for tid in (ready[0]["track_id"], edited):
             tool("update_track", {"track": tid, "delete": True})
         report({t["id"] for t in tool("project_overview")["tracks"]} == before_tracks, "audition_sounds: no preview left over")
+        auto = tool("audition_sounds", {"track": S, "from": 41, "to": 42, "presets": picks[:1], "context": False}, timeout=600)
+        tid = auto["candidates"][0]["track_id"]
+        if has_lyrics:
+            words = [n.get("lyric") for p in tool("get_notes", {"track": tid})["parts"] for n in p["notes"]]
+            report(words == ["test"] * 4, "preview copies lyrics", str(words))
+        tool("write_automation", {"track": tid, "param": "pan", "read": False, "points": [{"pos": 41, "value": -35}]})
+        end = tool("audition_sounds", {"audition": auto["audition"]})
+        report([x["track_id"] for x in end.get("kept_because_edited", [])] == [tid], "automation alone protects a preview")
+        if tid in {t["id"] for t in tool("project_overview")["tracks"]}:
+            tool("update_track", {"track": tid, "delete": True})
         # a phrase the piano cannot play (far below its keys): it loads and sounds on a probe note, so "silent", not
         # "loading"; finishing without keeping removes the unedited preview (#55)
         tool("write_notes", {"track": S, "start": 43, "notes": [{"pitch": 2, "start": 0, "length": 1, "velocity": 90}]})
@@ -3735,6 +3775,23 @@ def main():
             f.write(b"data" + struct.pack("<I", len(data)) + data)
         tool("import_audio", {"track_name": Q, "files": [{"path": path, "pos": 21}]})
         created.append(Q)
+        def events():
+            return next(t["parts"] for t in tool("project_overview")["tracks"] if t["name"] == Q)
+
+        original = events()
+        for gaps in ("silent", "stretch"):
+            bounded = tool("quantize_audio", {"track": Q, "from": 21, "to": 22, "grid": "1/8", "gaps": gaps})
+            report(bounded["changed"] and events()[-1]["end_s"] == original[-1]["end_s"], "quantize preserves tail " + gaps)
+            if bounded["changed"]:
+                tool("undo", {"steps": bounded["undo_steps"]})
+        fade = tool("update_events", {"changes": [{"id": events()[0]["id"], "fade_in": 2}]})
+        faded = events()
+        zero = tool("quantize_audio", {"track": Q, "strength": 0})
+        report(not zero["changed"] and events() == faded, "zero strength preserves the event and fades")
+        tool("undo", {"steps": fade["recovery"]["undo_steps"]})
+        for tracks in ([], [Q]):
+            result = tool("export_mix", {"from": 21, "to": 22, "format": "aiff", **({"tracks": tracks} if tracks else {})})
+            report(result["format"] == "AIFF" and not tool("analyze_audio", {"file": result["file"]})["silent"], "readable AIFF export")
         before = tool("quantize_audio", {"track": Q, "grid": "1/8", "dry_run": True})
         shifts = [h["shift_ms"] for h in before["hits"]]
         report(before["onsets"] == 16 and before.get("changed") is False and min(abs(v) for v in shifts) >= 5,

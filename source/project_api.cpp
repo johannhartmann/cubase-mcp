@@ -3943,8 +3943,9 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		int merged = 0;
 		for (auto ev : events)
 		{
-			double a = Session::start (ev->po, ctx), b = Session::end (ev->po, ctx);
-			if (b <= from || a >= to)
+			const double left = Session::start (ev->po, ctx), right = Session::end (ev->po, ctx);
+			const double a = std::max (left, from), b = std::min (right, to);
+			if (b - a < minSlice)
 				continue;
 			// the event's attacks in the range, in order; two that land on the same grid point stay one slice
 			std::vector<Hit> hs;
@@ -3952,7 +3953,7 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 			{
 				if (o.first < std::max (a, from) - 1e-9 || o.first >= std::min (b, to) || o.first > b - minSlice)
 					continue;
-				Hit h {o.first, o.second, target (o.first)};
+				Hit h {o.first, o.second, std::clamp (target (o.first), from, to - 0.005)};
 				if (!hs.empty () && h.to < hs.back ().to + minSlice)
 				{
 					++merged;
@@ -3960,8 +3961,16 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 				}
 				hs.push_back (h);
 			}
-			if (hs.empty ())
+			if (!strength || std::none_of (hs.begin (), hs.end (), [] (const Hit& h) { return std::fabs (h.to - h.at) > 1e-9; }))
+			{
+				for (const auto& h : hs)
+					hits.push_back ({{"at", tm.format (h.at)}, {"to", tm.format (h.at)}, {"shift_ms", 0}, {"rise_db", std::round (h.rise * 10) / 10}});
 				continue;
+			}
+			auto ae = qiNoRef (ev->po, kAudioEvent2IID);
+			if (left + vcall<double> (ae, AudioSlot::FadeIn, ctx) > a + 1e-9 ||
+			    right - vcall<double> (ae, AudioSlot::FadeOut, ctx) < b - 1e-9)
+				throw std::runtime_error ("quantize_audio: range intersects an event fade; narrow the range to preserve it");
 			// slice borders just before each attack; an attack at the event start moves the first slice
 			std::vector<std::pair<double, double>> cuts; // (border, shift)
 			double shift0 = 0, att0 = 0;
@@ -3981,7 +3990,8 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 			for (size_t i = 0; i <= cuts.size (); ++i)
 			{
 				double segB = i < cuts.size () ? cuts[i].first : b;
-				slices.push_back ({ev, segA, segB, segA + sh, segB + sh, i == 0 ? att0 : preroll});
+				const double start = std::max (from, segA + sh);
+				slices.push_back ({ev, segA, segB, start, std::min (to, segB + sh), i == 0 ? att0 : preroll});
 				if (i < cuts.size ())
 					segA = cuts[i].first, sh = cuts[i].second;
 			}
@@ -4032,8 +4042,8 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 						shift = c.second;
 				x.r = r;
 				x.plannedA = target - x.att * r;
-				x.newA = x.plannedA + shift;
-				x.newB = std::min (x.newA + len * r, y.newA); // never into the next slice
+				x.newA = std::max (from, x.plannedA + shift);
+				x.newB = std::min ({x.newA + len * r, y.newA, to}); // never into the next slice
 				++stretched, maxR = std::max (maxR, r), minR = std::min (minR, r);
 				targets.push_back (target);
 			}
@@ -4046,6 +4056,28 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 			if (std::fabs ((y.newA - y.srcA) - (x.newA - x.srcA)) > 1e-9 || x.r != 1 || y.r != 1)
 				x.fadeOut = fadeLen, y.fadeIn = fadeLen;
 		}
+		// Keep the exterior fragments out of overlap removal, stretching and crossfades.
+		std::vector<Slice> bounded;
+		for (size_t i = 0; i < slices.size (); ++i)
+		{
+			const auto& x = slices[i];
+			if (x.newB <= x.newA)
+				throw std::runtime_error ("quantize_audio: correction exceeds the selected range");
+			if (!i || !sameEventNext (i - 1))
+			{
+				double left = Session::start (x.ev->po, ctx);
+				if (left < from)
+					bounded.push_back ({x.ev, left, from, left, from, 0});
+			}
+			bounded.push_back (x);
+			if (!sameEventNext (i))
+			{
+				double right = Session::end (x.ev->po, ctx);
+				if (right > to)
+					bounded.push_back ({x.ev, to, right, to, right, 0});
+			}
+		}
+		slices.swap (bounded);
 		json res = {{"onsets", hits.size ()}, {"slices", slices.size ()}, {"grid_beats", grid}, {"gaps", gaps}};
 		if (stretched)
 		{

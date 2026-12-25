@@ -253,6 +253,7 @@ void matchRepeats (Form& a, Form& b);
 void measureKeysAndTempo (Form& f, const Buffer& b);
 
 /** Delivery checks (issue #66). writeFloatWav writes a 32-bit float WAV (RF64 above 4 GB); throws. */
+void writeAiff24 (const std::string& path, const Buffer& b);
 void writeFloatWav (const std::string& path, const Buffer& b);
 /** Every sample times the gain (dB). */
 Buffer withGain (const Buffer& b, double db);

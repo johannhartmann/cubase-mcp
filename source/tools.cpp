@@ -980,7 +980,8 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	// Cubase hands some edits to the engine on its next idle pass (audio event fades, undo of event volume):
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
 	std::this_thread::sleep_for (std::chrono::milliseconds (150));
-	std::string fmt = format == "aiff" ? "AIFF" : "WAV";
+	// The project service accepts WAV. The MCP encoder owns the requested file format.
+	const std::string fmt = "WAV";
 	std::unique_lock<std::timed_mutex> exportLock (gExportMutex, std::defer_lock);
 	while (!exportLock.try_lock_for (std::chrono::milliseconds (100))) throwIfCancelled ();
 	throwIfCancelled ();
@@ -1033,6 +1034,25 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	if (!std::filesystem::exists (r.file, ec))
 		throw std::runtime_error ("the render was cancelled in Cubase (no file)");
 	r.file = moveToRenderCache (r.file);
+	if (format == "aiff")
+	{
+		auto dst = std::filesystem::path (r.file).replace_extension (".aiff");
+		if (std::filesystem::exists (dst))
+			throw std::runtime_error ("AIFF destination already exists");
+		try
+		{
+			Audio::writeAiff24 (dst.u8string (), Audio::read (r.file));
+		}
+		catch (...)
+		{
+			std::filesystem::remove (dst, ec);
+			removeRender (r.file);
+			throw;
+		}
+		removeRender (r.file);
+		r.file = dst.string ();
+		r.format = "AIFF";
+	}
 	tRendered.push_back (r.file);
 	try
 	{
@@ -4249,6 +4269,14 @@ static json followJson (const json& r)
 
 static json followChordTrackTool (const json& a)
 {
+	// Cubase can leave a track locked to its chord pitches on a scale switch.
+	// Use a checked baseline only for the same project, track and note identities.
+	using Pitches = std::map<std::string, int>;
+	struct Reference { Pitches original, last; int mode; };
+	static std::map<std::pair<std::string, std::string>, Reference> references;
+	static std::mutex followMutex;
+	std::lock_guard<std::mutex> guard (followMutex);
+	const auto project = P::projectId ();
 	json items = a.value ("tracks", json::array ());
 	if (!items.is_array () || items.empty ())
 		throw std::runtime_error ("tracks: give at least one {track, mode}");
@@ -4303,6 +4331,8 @@ static json followChordTrackTool (const json& a)
 		if (from >= 5 || to >= 5)
 			return "Cubase stops following and starts again from the current notes (an undo step: undo gives these notes "
 			       "back; voicings keep state of their own)";
+		if (from == 2 || to == 2)
+			return "Restore the original pitches before switching scale mode (undoable; requires an unchanged follow reference)";
 		return "Cubase recomputes the notes from the ones the track had when it started following (no undo step; switching "
 		       "back gives the same notes again)";
 	};
@@ -4341,6 +4371,37 @@ static json followChordTrackTool (const json& a)
 			return m;
 		};
 		auto before = pitches ();
+		const int prevMode = w.now.value ("mode", 0);
+		const auto key = std::make_pair (project, w.id);
+		auto ref = references.find (key);
+		const bool regular = prevMode > 0 && prevMode < 5 && w.mode > 0 && w.mode < 5;
+		const bool valid = regular && ref != references.end () && ref->second.mode == prevMode && ref->second.last == before;
+		Pitches original = valid ? ref->second.original : before;
+		int resetSteps = 0;
+		if (regular && (w.mode == 2 || prevMode == 2))
+		{
+			if (!valid)
+				throw std::runtime_error ("no unchanged follow reference for this scale switch; revert the previous follow change first");
+			json edits = json::array ();
+			for (auto& [id, pitch] : original)
+				if (before.at (id) != pitch)
+					edits.push_back ({{"id", id}, {"pitch", pitch}});
+			checked (P::setChordFollow ({{"track", w.id}, {"mode", 0}}));
+			if (!edits.empty ())
+			{
+				auto ids = checked (P::editNotes ({{"changes", edits}}, timeMap ())).at ("replaced_ids");
+				for (auto& entry : ids.items ())
+				{
+					// A pitch edit replaces its note. Compare the same musical note across IDs.
+					auto id = entry.value ().get<std::string> ();
+					before[id] = before.at (entry.key ());
+					original[id] = original.at (entry.key ());
+					before.erase (entry.key ());
+					original.erase (entry.key ());
+				}
+				resetSteps = 1;
+			}
+		}
 		json r = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.mode}, {"voice", w.voice}}));
 		// Cubase may transpose a moment later (the first use of the voicings): wait until its history and the notes settle
 		int n = -1, stable = 0;
@@ -4355,6 +4416,15 @@ static json followChordTrackTool (const json& a)
 			n = n2, now = std::move (now2);
 		}
 		P::countUndoSteps (n);
+		n += resetSteps;
+		if (w.mode > 0 && w.mode < 5 && (!regular || valid))
+		{
+			if (references.size () >= 128 && !references.count (key))
+				references.erase (references.begin ());
+			references[key] = {original, now, w.mode};
+		}
+		else
+			references.erase (key);
 		int changed = 0;
 		for (auto& [id, p] : before)
 			changed += !now.count (id) || now[id] != p;
@@ -5454,7 +5524,7 @@ static std::string previewNotes (const std::string& track, const json& from, con
 	for (auto& p : got.value ("parts", json::array ()))
 		for (auto& n : p.value ("notes", json::array ()))
 			out += n.value ("pos", "") + ":" + std::to_string (n.value ("pitch", 0)) + ":" + std::to_string (n.value ("velocity", 0)) + ":" +
-			       std::to_string (n.value ("length", 0.0)) + ";";
+			       std::to_string (n.value ("length", 0.0)) + ":" + n.value ("lyric", "") + ";";
 	return out;
 }
 
@@ -5519,10 +5589,18 @@ static json auditionFinish (const json& a)
 			userKept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track}, {"why", "its notes were changed after the audition"}});
 			continue;
 		}
-		if (!pv.state.empty () && previewState (pv.track) != pv.state)
+		// A fresh preview has no automation. Never delete on an unreadable lane.
+		bool automated = false;
+		try
+		{
+			for (auto param : {"pan", "volume", "mute"})
+				automated |= !checked (P::getAutomation ({{"track", pv.track}, {"param", param}}, tm)).at ("points").empty ();
+		}
+		catch (...) { automated = true; }
+		if (automated || (!pv.state.empty () && previewState (pv.track) != pv.state))
 		{
 			userKept.push_back ({{"track", t.value ("name", "")}, {"track_id", pv.track},
-			                     {"why", "it was renamed or its channel (fader, pan, mute, output) changed after the audition"}});
+			                     {"why", "automation or channel settings changed, or the preview could not be verified"}});
 			continue;
 		}
 		checked (P::updateTrack ({{"track", pv.track}, {"delete", true}}));
@@ -5563,7 +5641,11 @@ static json auditionSounds (const json& a)
 	for (auto& p : notes.value ("parts", json::array ()))
 		for (auto& n : p.value ("notes", json::array ()))
 			if (tm.parsePosition (n["pos"]) < phraseEnd - 1e-3)
+			{
 				noteList.push_back ({{"pitch", n["pitch"]}, {"pos", n["pos"]}, {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
+				if (n.contains ("lyric"))
+					noteList.back ()["lyric"] = n["lyric"];
+			}
 	if (noteList.empty ())
 		throw std::runtime_error ("no notes of '" + src.value ("name", "") + "' start in that range: nothing to audition");
 	json ctl = P::getControllers ({{"track", srcId}, {"from", a["from"]}, {"to", a["to"]}}, tm);
@@ -5841,7 +5923,7 @@ static json auditionSounds (const json& a)
 	            {"next", "Listen to the files (solo: the preview alone at its own level, before the fader match: apply its gain_db "
 	                     "to compare levels; in_context: the mix with only that preview playing, at the matched level). Then "
 	                     "audition_sounds with audition: " + auId + " and keep: <track id or preset> keeps that preview track "
-	                     "and removes the others the user did not edit (notes, name or channel); without keep all unedited ones "
+	                     "and removes the others the user did not edit (notes, lyrics, automation, name or channel); without keep all unedited ones "
 	                     "go."}};
 	if (!differences.empty ())
 		out["not_reproduced"] = differences;
@@ -7221,6 +7303,8 @@ static json alignmentOf (const json& versions)
 	for (auto& v : versions)
 		if (v.value ("verified", false))
 			shapes.insert (std::to_string (v.value ("sample_rate", 0.0)) + "/" + std::to_string (v.value ("channels", 0)) + "/" + std::to_string (v.value ("frames", 0)));
+	if (std::any_of (versions.begin (), versions.end (), [] (const json& v) { return !v.value ("verified", false); }))
+		return {{"aligned", false}, {"why", "not all versions passed verification"}};
 	if (shapes.empty ())
 		return {{"aligned", false}, {"why", "no verified version"}};
 	if (shapes.size () == 1)
@@ -8945,7 +9029,7 @@ static std::vector<Tool> makeTools ()
 	              "Cubase whenever the chords change (the stored MIDI changes, not only playback). Switching between modes "
 	              "recomputes the notes from the ones the track had when it started following (to or from voicings and "
 	              "single_voice the track starts again from its current notes, an undo step); off keeps the notes as they "
-	              "are. Refused when the chord track has no chords. dry_run: each track's setting now and what would happen. "
+	              "are. Switching into or out of scales uses the unchanged starting pitches tracked by MCP in this session and may add undo steps. Refused when the chord track has no chords. dry_run: each track's setting now and what would happen. "
 	              "Every setting is read back (verified); notes_changed counts the notes Cubase moved. get_chords_and_keys "
 	              "lists the tracks that follow. The setting is not in Cubase's undo history: undo_steps covers the "
 	              "transposition when a track starts following, and the recovery switches the setting back.",
@@ -9653,13 +9737,13 @@ t.push_back ({"list_presets",
 	              "Hear a phrase with other sounds",
 	              "Play a MIDI phrase ([from, to) of a MIDI or instrument track) with up to four instrument presets from "
 	              "list_presets, without touching the source's instrument: each preset gets a preview instrument track with a "
-	              "copy of the phrase's notes and controllers and the source's output. Each is rendered alone (until it sounds, "
+	              "copy of the phrase's notes, lyrics and controllers and the source's output. Each is rendered alone (until it sounds, "
 	              "at most wait_s, for samplers that load in the background; the solo file is at its own level, gain_db says the "
 	              "match), its fader set to match the source's loudness, then "
 	              "in the mix with the source muted and only that preview playing (context: false skips it); mute states are "
 	              "put back. Results: per preset ready, loading (nothing sounds yet, not even a probe note), silent (it sounds, not with these notes) or unavailable (also a preset of a plug-in Cubase does not offer), the files and levels, and what a preview does "
 	              "not copy (the source's inserts and sends). Then audition: <id> with keep: <track id or preset> keeps that "
-	              "preview and removes the other previews the user did not edit: notes, name or channel (without keep, all "
+	              "preview and removes the other previews the user did not edit: notes, lyrics, volume/pan/mute automation, name or channel (without keep, all "
 	              "unedited previews go). "
 	              "Cancelling removes the previews made so far.",
 	              obj ({{"track", kTrack},
@@ -13801,6 +13885,22 @@ static bool stillAsLeft (const ChangeRecord& r)
 				for (auto key : {"volume_db", "pan", "mute", "solo", "output", "automation_read", "automation_write"})
 					if (r.fullArgs.contains (key))
 						fields[key] = state.at (key);
+				return fields;
+			}
+			if (r.tool == "set_channel_eq" || (r.tool == "try_mix_experiment" && r.fullArgs.value ("kind", "") == "eq_cut"))
+			{
+				const auto& eq = r.tool == "set_channel_eq" ? state : state.at ("eq");
+				const auto& restore = r.recovery.at ("restore").at (0).at ("arguments");
+				json fields = json::object ();
+				if (restore.contains ("bypass"))
+					fields["bypass"] = eq.at ("bypass");
+				for (const auto& band : restore.value ("bands", json::array ()))
+				{
+					auto current = findIn (eq.at ("bands"), "band", band.at ("band"));
+					if (!current)
+						throw std::runtime_error ("missing EQ band");
+					fields["bands"].push_back (*current);
+				}
 				return fields;
 			}
 			if (r.tool == "set_channel_strip" && !r.fullArgs.contains ("module"))

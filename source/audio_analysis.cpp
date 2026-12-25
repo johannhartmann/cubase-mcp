@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -2850,6 +2851,50 @@ json compareForms (const Form& ref, const Form& mix)
 // Delivery checks (issue #66)
 //------------------------------------------------------------------------
 namespace CubaseMcp::Audio {
+
+// AIFF stores signed PCM in network order and the sample rate as an 80-bit extended number.
+void writeAiff24 (const std::string& path, const Buffer& b)
+{
+	const uint64_t channels = b.channels.size (), frames = b.frames ();
+	if (!channels || channels > 32767 || !frames || frames > (0xffffffffULL - 47) / (3 * channels) ||
+	    !(b.sampleRate >= 1 && b.sampleRate <= 1000000))
+		throw std::runtime_error ("audio exceeds AIFF size or format limits");
+	for (const auto& ch : b.channels)
+		if (ch.size () != frames)
+			throw std::runtime_error ("AIFF channels have unequal lengths");
+	const uint64_t bytes = frames * channels * 3, pad = bytes & 1;
+	std::ofstream out;
+	out.exceptions (std::ios::failbit | std::ios::badbit);
+	out.open (std::filesystem::u8path (path), std::ios::binary);
+	auto put = [&] (uint64_t value, int width) {
+		while (width)
+			out.put (static_cast<char> (value >> (8 * --width)));
+	};
+	out.write ("FORM", 4);
+	put (46 + bytes + pad, 4);
+	out.write ("AIFFCOMM", 8);
+	put (18, 4);
+	put (channels, 2);
+	put (frames, 4);
+	put (24, 2);
+	int exp = 0;
+	double mantissa = std::frexp (b.sampleRate, &exp);
+	put (exp + 16382, 2);
+	put (static_cast<uint64_t> (std::ldexp (mantissa, 64)), 8);
+	out.write ("SSND", 4);
+	put (8 + bytes, 4);
+	put (0, 8);
+	for (size_t i = 0; i < frames; ++i)
+		for (const auto& ch : b.channels)
+		{
+			if (!std::isfinite (ch[i]) || std::fabs (ch[i]) > 1)
+				throw std::runtime_error ("AIFF PCM cannot represent this peak; reduce the level before exporting");
+			put (std::min (8388607L, std::lround (ch[i] * 8388608.0)), 3);
+		}
+	if (pad)
+		put (0, 1);
+	out.close ();
+}
 
 void writeFloatWav (const std::string& path, const Buffer& b)
 {

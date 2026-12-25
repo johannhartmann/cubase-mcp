@@ -564,7 +564,8 @@ check_true("delivery: full mix and instrumental verified, the same length", v["F
 check("delivery: gain-only version is 6 dB quieter", v["dl-full-6db"]["integrated_lufs"] - v["Full"]["integrated_lufs"], -6.0, 0.1)
 check_true("delivery: the silent file fails with the reason", not v["dl-silent"]["verified"] and any("silent" in p for p in v["dl-silent"]["problems"]),
            json.dumps(v["dl-silent"]["problems"]))
-check_true("delivery: the verified versions line up", r["alignment"]["aligned"], json.dumps(r["alignment"]))
+check_true("delivery: a failed version invalidates alignment", not r["alignment"]["aligned"], json.dumps(r["alignment"]))
+check_true("delivery: aligned verified pair", delivery(files=[full_d, inst_d], expected_seconds=6)["alignment"]["aligned"], "")
 r = delivery(files=[full_d], expected_seconds=7)
 check_true("delivery: a wrong length is a problem", not r["versions"][0]["verified"] and "expected" in r["versions"][0]["problems"][0], json.dumps(r["versions"][0]["problems"]))
 r = delivery(files=[{"name": "Full", "file": full_d}, {"name": "Hot", "file": hot_d}], encode=["aac", "mp3", "opus"], preview_folder=prev)
