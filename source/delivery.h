@@ -233,6 +233,29 @@ inline std::vector<Version> plan (const std::vector<Track>& tracks, const nlohma
 	return out;
 }
 
+// Only independent paths can be printed separately. Keep the band together
+// and cache each shared singer by track ID, regardless of version order.
+using Parts = std::vector<std::vector<std::string>>;
+inline Parts partition (const Version& version, const std::vector<Track>& tracks, const std::set<std::string>& singers)
+{
+	std::vector<std::string> band;
+	Parts parts;
+	for (const auto& t : tracks)
+	{
+		if (!source (t.type) || t.muted)
+			continue;
+		if (!version.fullMix && std::find (version.ids.begin (), version.ids.end (), t.id) == version.ids.end ())
+			continue;
+		if (singers.count (t.id))
+			parts.push_back ({t.id});
+		else
+			band.push_back (t.id);
+	}
+	if (!band.empty ())
+		parts.insert (parts.begin (), band);
+	return parts;
+}
+
 /** The views of render_contexts (issue #75): the same {name, tracks | without} as a delivery version, at most six,
  *  for listening only (no gain, no file name). Every problem comes back in errors, before anything renders. */
 inline std::vector<Version> contextViews (const std::vector<Track>& tracks, const nlohmann::json& views, std::vector<std::string>& errors)

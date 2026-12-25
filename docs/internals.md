@@ -106,7 +106,8 @@ maps them to interface names.
 |---|---|---|
 | 16 | `getEditContext(event or null)` → the `IProjectContext` of an `MEditContext`. `null` = root (track list); a track = its event list; a part = its content | verified |
 | 17 | `createTrack(const char* type)` → new track, not yet inserted. Types: `"midi"`, `"audio"`, `"instrument"`, `"folder"`, `"group"`, `"sampler"`, `"marker"`, `"folderGroup"` | verified for midi |
-| 3/4, 7, 9, 11–15 | length, sample rate, path, pool, marker/tempo/signature tracks | static |
+| 7 | project sample rate in Hz (float) | checked at runtime |
+| 3/4, 9, 11–15 | length, path, pool, marker/tempo/signature tracks | static |
 | 19/20 | add/remove listener | static |
 
 ### IProjectObject / IProjectObject2 (at +40 on tracks, parts, notes) — verified

@@ -847,6 +847,7 @@ struct Render
 	double from = 0, to = 0; // project seconds
 	nlohmann::json tracks;   // the tracks heard, when not the whole mix
 	std::string revision;    // fileRevision of the file in the cache (issue #62)
+	int projectRate = 0, hostRate = 0, exportRate = 0;
 	int64_t waitedForVoiceMs = 0; // waited for a sung line to be synthesized first
 };
 
@@ -976,6 +977,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 		throw std::runtime_error ("'to' must be after 'from'");
 	if (r.to - r.from > 4 * 3600)
 		throw std::runtime_error ("a render is at most four hours long; give a shorter range");
+	r.projectRate = P::projectBrief ().value ("sample_rate", 0);
 	r.waitedForVoiceMs = waitForSungLine ();
 	// Cubase hands some edits to the engine on its next idle pass (audio event fades, undo of event volume):
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
@@ -998,10 +1000,11 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	try
 	{
 		RenderWatch watch (r.to - r.from);
-		resp = cubase ({{"command", "ExportMix"},
-		                {"file_type", fmt},
-		                {"range", {{"mode", "Seconds"}, {"start_time", r.from}, {"duration", r.to - r.from}}}},
-		               600.0);
+		json request = {{"command", "ExportMix"}, {"file_type", fmt},
+		                {"range", {{"mode", "Seconds"}, {"start_time", r.from}, {"duration", r.to - r.from}}}};
+		if (r.projectRate)
+			request["sample_rate"] = r.projectRate;
+		resp = cubase (request, 600.0);
 		cancelled = tCall && tCall->cancelled;
 	}
 	catch (...)
@@ -1034,6 +1037,19 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	if (!std::filesystem::exists (r.file, ec))
 		throw std::runtime_error ("the render was cancelled in Cubase (no file)");
 	r.file = moveToRenderCache (r.file);
+	r.hostRate = r.exportRate = (int)Audio::fileRate (r.file);
+	if (a.value ("_match_project_rate", false) && r.projectRate && r.hostRate != r.projectRate)
+	{
+		try
+		{
+			auto converted = Audio::atRate (Audio::read (r.file), r.projectRate, [] { throwIfCancelled (); });
+			Audio::writeFloatWav (r.file, converted);
+			r.exportRate = (int)Audio::fileRate (r.file);
+			if (r.exportRate != r.projectRate)
+				throw std::runtime_error ("render sample rate verification failed");
+		}
+		catch (...) { removeRender (r.file); throw; }
+	}
 	if (format == "aiff")
 	{
 		auto dst = std::filesystem::path (r.file).replace_extension (".aiff");
@@ -4170,7 +4186,7 @@ static json renderArrangerChain (const json& a)
 		throw std::runtime_error ("chain '" + (*chain)["name"].get<std::string> () + "' has no entries");
 	if (total > 4 * 3600)
 		throw std::runtime_error ("the chain plays longer than four hours");
-	json ra = {{"from", seconds (lo)}, {"to", seconds (hi)}};
+	json ra = {{"from", seconds (lo)}, {"to", seconds (hi)}, {"_match_project_rate", true}};
 	if (a.contains ("tracks"))
 		ra["tracks"] = a["tracks"];
 	auto r = renderMix (ra, tm, "wav");
@@ -4244,7 +4260,8 @@ static json renderArrangerChain (const json& a)
 	             {"sample_rate", sr}, {"length_s", round3 (out.seconds ())}, {"segments", timeline}, {"chain_bars", chainBars}};
 	std::ofstream (file + ".json") << meta.dump ();
 	json res = {{"file", file}, {"revision", revision}, {"format", "WAV"}, {"length_s", round3 (out.seconds ())}, {"sample_rate", sr},
-	            {"arranger_chain", (*chain)["name"]}, {"timeline", timeline},
+	            {"project_sample_rate", r.projectRate ? json (r.projectRate) : json (nullptr)}, {"host_sample_rate", r.hostRate},
+	            {"resampled", r.hostRate != r.exportRate}, {"arranger_chain", (*chain)["name"]}, {"timeline", timeline},
 	            {"note", "assembled from one render of the sections in play order with the repeats; jumps are hard cuts, so "
 	                     "tails that would ring over a jump (reverb, delay) end there: a preview of the form, not of the real-time "
 	                     "transition. preview_audio takes 'segment' (a timeline number) to hear one piece, e.g. the second A."}};
@@ -7357,7 +7374,7 @@ static void writeManifest (const std::filesystem::path& path, const std::string&
 	for (auto& r : results)
 	{
 		json v = {{"name", r.value ("name", "")}, {"file", r.value ("file", "")}, {"verified", r.value ("verified", false)}, {"status", r.value ("status", "")}};
-		for (const char* k : {"seconds", "sample_rate", "channels", "integrated_lufs", "true_peak_dbtp", "clipped_samples", "silent", "problems"})
+		for (const char* k : {"seconds", "frames", "sample_rate", "project_sample_rate", "host_sample_rate", "resampled", "channels", "integrated_lufs", "true_peak_dbtp", "clipped_samples", "silent", "problems"})
 			if (r.contains (k))
 				v[k] = r[k];
 		m["versions"].push_back (v);
@@ -7410,9 +7427,53 @@ static json exportDelivery (const json& a)
 			d.muted = mixer[d.id].value ("mute", false);
 		tracks.push_back (d);
 	}
-	std::string project = P::projectBrief ().value ("name", "");
+	const json brief = P::projectBrief ();
+	const std::string project = brief.value ("name", "");
+	const json projectRate = brief.value ("sample_rate", json ());
 	std::vector<std::string> setErrors;
 	auto plan = Delivery::plan (tracks, a.value ("versions", json ()), Delivery::safeFileName (project), setErrors);
+	std::set<std::string> singers;
+	if (plan.size () > 1)
+		for (const auto& t : tracks)
+			if (t.type == "instrument" && !t.muted)
+			{
+				json ins = checked (P::getInserts ({{"track", t.id}}));
+				const auto label = ins.value ("instrument", json ());
+				if (label.is_string () && Delivery::lowerCase (label.get<std::string> ()).find ("omnivocal") != std::string::npos &&
+				    std::any_of (plan.begin (), plan.end (), [&] (const auto& v) {
+					    return v.fullMix || std::find (v.ids.begin (), v.ids.end (), t.id) != v.ids.end ();
+				    }))
+					singers.insert (t.id);
+			}
+	if (!singers.empty ())
+	{
+		auto channels = checked (P::getMixer (json::object ())).at ("channels");
+		for (const auto& ch : channels)
+			if (ch.value ("solo", false))
+				setErrors.push_back ("Clear solo before exporting shared Omnivocal stems");
+		for (const auto& t : tracks)
+		{
+			if (t.type == "midi" && !t.muted)
+				for (const auto& tr : ov.at ("tracks"))
+					if (tr.at ("id") == t.id && !tr.value ("parts", json::array ()).empty ())
+						setErrors.push_back ("Cannot isolate external MIDI in a shared vocal mix: " + t.name);
+			if (!Delivery::source (t.type) || t.muted)
+				continue;
+			for (const auto& ch : channels)
+				if (ch.value ("id", "") == t.id)
+					for (const auto& target : tracks)
+						if ((target.type == "group" || target.type == "fx") && ch.value ("output", json ()) == target.name)
+							setErrors.push_back ("Shared Omnivocal delivery needs direct outputs: " + t.name);
+			for (auto& send : checked (P::getSends ({{"track", t.id}})).value ("sends", json::array ()))
+				if (send.value ("on", false) && send.value ("destination", json ()).is_string ())
+					setErrors.push_back ("Cannot sum shared effect paths separately: " + t.name);
+		}
+		for (const auto& v : plan)
+			for (const auto& id : v.ids)
+				for (const auto& t : tracks)
+					if (t.id == id && !Delivery::source (t.type))
+						setErrors.push_back ("Choose source tracks instead of a group or return for shared Omnivocal delivery");
+	}
 	// --- the common range: read once, so every version has the same start and end -------------------------
 	double from = 0, to = 0;
 	if (a.contains ("from") || a.contains ("to"))
@@ -7477,12 +7538,16 @@ static json exportDelivery (const json& a)
 	}
 	json range = {{"from", tm.format (from)}, {"to", tm.format (to)}, {"tail_s", tail}, {"render_to", tm.format (to + tail)},
 	              {"seconds", std::round ((to + tail - from) * 1000) / 1000}};
+	range["project_sample_rate"] = projectRate;
+	range["shared_omnivocal_tracks"] = singers;
 	json out = {{"project", project}, {"range", range}, {"folder", folder.u8string ()}, {"versions", versions}};
 	if (!setErrors.empty ())
 		out["errors"] = setErrors;
 	out["routing"] = "Each version solos its tracks for the render (groups and FX channels follow them, so a shared reverb "
 	                 "carries only what they send); solo buttons are restored after each render, mutes, routing and locators "
 	                 "are not touched.";
+	if (!singers.empty ())
+		out["routing"] = "One isolated print per Omnivocal track, summed with the selected backing in float. Use a linear output bus without master processing.";
 	if (!a.value ("confirm", false) || blocked)
 	{
 		out["preview"] = true;
@@ -7498,6 +7563,51 @@ static json exportDelivery (const json& a)
 	json results = json::array ();
 	json codecs = a.value ("encode", json::array ());
 	bool cancelled = false;
+	// This cache belongs to one export. Never apply a version gain to an original print.
+	std::map<std::vector<std::string>, Render> prints;
+	std::set<std::vector<std::string>> attempted;
+	auto deliveryRender = [&] (const Delivery::Version& v) {
+		json ra = {{"from", seconds (from)}, {"to", seconds (to + tail)}, {"_match_project_rate", true}};
+		if (!v.fullMix)
+			ra["tracks"] = v.ids;
+		auto parts = Delivery::partition (v, tracks, singers);
+		if (P::projectId () != brief.at ("id") || P::projectBrief ().value ("sample_rate", json ()) != projectRate)
+			throw std::runtime_error ("project or project rate changed during delivery");
+		if (singers.empty () || parts.empty ())
+			return renderMix (ra, tm, "wav");
+		Render result;
+		Audio::Buffer sum;
+		for (const auto& ids : parts)
+		{
+			throwIfCancelled ();
+			if (!prints.count (ids))
+			{
+				if (!attempted.insert (ids).second)
+					throw std::runtime_error ("shared print failed earlier in this delivery");
+				ra["tracks"] = ids;
+				prints.emplace (ids, renderMix (ra, tm, "wav"));
+			}
+			const Render& part = prints.at (ids);
+			if (sum.channels.empty ())
+			{
+				result = part;
+				sum = Audio::read (part.file);
+			}
+			else
+				Audio::sumAligned (sum, Audio::read (part.file));
+		}
+		result.tracks = v.fullMix ? json (nullptr) : json (v.ids);
+		const auto stage = fs::path (result.file + ".sum.wav");
+		try
+		{
+			Audio::writeFloatWav (stage.u8string (), sum);
+			result.file = moveToRenderCache (stage.string ());
+			writeRenderMeta (result, tm);
+			tRendered.push_back (result.file);
+		}
+		catch (...) { fs::remove (stage, ec); throw; }
+		return result;
+	};
 	tStages = (int)plan.size ();
 	for (size_t i = 0; i < plan.size (); ++i)
 	{
@@ -7515,10 +7625,7 @@ static json exportDelivery (const json& a)
 		fs::path tmp = folder / fs::u8path (".writing-" + v.file);
 		try
 		{
-			json ra = {{"from", seconds (from)}, {"to", seconds (to + tail)}};
-			if (!v.fullMix)
-				ra["tracks"] = v.ids;
-			auto rendered = renderMix (ra, tm, "wav");
+			auto rendered = deliveryRender (v);
 			if (!overwrite && fs::exists (file, ec))
 				throw std::runtime_error ("'" + file.u8string () + "' appeared meanwhile; not replaced");
 			// Keep the exact delivery in the bounded render cache, including gain.
@@ -7546,6 +7653,14 @@ static json exportDelivery (const json& a)
 			Audio::Buffer buf;
 			json res;
 			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
+			r["host_sample_rate"] = rendered.hostRate;
+			r["project_sample_rate"] = projectRate;
+			r["resampled"] = rendered.hostRate != rendered.exportRate;
+			if (projectRate.is_number () && r["sample_rate"] != projectRate)
+			{
+				r["verified"] = false;
+				r["problems"].push_back ("file does not match project sample rate");
+			}
 			r["status"] = r.value ("verified", false) ? "written and verified" : "written, with problems";
 			if (cached && !rendered.revision.empty ())
 				r["preview_audio"] = {{"file", rendered.file}, {"revision", rendered.revision}};
@@ -7595,6 +7710,9 @@ static json exportDelivery (const json& a)
 	json done = {{"project", project}, {"range", range}, {"folder", folder.u8string ()}, {"versions", results},
 	             {"manifest", (folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"))).u8string ()},
 	             {"alignment", alignmentOf (results)}, {"session", after}};
+	done["shared_prints"] = json::array ();
+	for (const auto& entry : prints)
+		done["shared_prints"].push_back ({{"tracks", entry.first}, {"revision", entry.second.revision}});
 	int ok = 0;
 	for (auto& r : results)
 		ok += r.value ("verified", false);
@@ -10250,7 +10368,8 @@ t.push_back ({"list_presets",
 	              [] (const json& a) {
 		              auto tm = timeMap ();
 		              int channels = 1;
-		              json clips = json::array ();
+		              json clips = json::array (), rates = json::array ();
+		              auto rate = P::projectBrief ().value ("sample_rate", json ());
 		              for (auto& f : a.value ("files", json::array ()))
 		              {
 			              std::string path = f.value ("path", "");
@@ -10264,6 +10383,8 @@ t.push_back ({"list_presets",
 			              channels = std::max (channels, count);
 			              if (len <= 0 || count < 1)
 				              throw std::runtime_error ("not a readable WAV/AIFF file: " + path);
+			              const auto sourceRate = Audio::fileRate (path);
+			              rates.push_back ({{"sample_rate", sourceRate}, {"matches_project", rate.is_number () ? json (sourceRate == rate) : json (nullptr)}});
 			              json c = {{"type", "Audio"},
 			                        {"file_path", path},
 			                        {"start_time", f.contains ("pos") ? tm.parsePosition (f["pos"]) : 0.0},
@@ -10282,7 +10403,7 @@ t.push_back ({"list_presets",
 		              if (a.contains ("track_name"))
 			              track["name"] = a["track_name"];
 		              auto r = cubase ({{"command", "CreateTracks"}, {"tracks", json::array ({track})}});
-		              json out = {{"created", r.value ("tracks", json::array ())}};
+		              json out = {{"created", r.value ("tracks", json::array ())}, {"project_sample_rate", rate}, {"source_rates", rates}};
 		              // Identify by ID difference. An insertion can be in the middle of the project.
 		              json ov = runDirect ("project_overview", json::object ());
 		              const json* added = nullptr;
@@ -10390,7 +10511,7 @@ t.push_back ({"list_presets",
 	t.push_back ({"export_mix",
 	              "Render audio to listen",
 	              "Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, "
-	              "so the result can be listened to. The file is kept in the local render cache (the newest 50 "
+	              "so the result can be listened to. Reports project, host and file rates and converts to the known project rate if the host differs. The file is kept in the local render cache (the newest 50 "
 	              "renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With "
 	              "arranger_chain (a chain name, or \"\" for the active one) it renders the chain as it plays: its sections "
 	              "in order with their repeats (from and to are left out; a timeline says which section is where).",
@@ -10400,8 +10521,12 @@ t.push_back ({"list_presets",
 	              [] (const json& a) {
 		              if (a.contains ("arranger_chain"))
 			              return renderArrangerChain (a);
-		              auto r = renderMix (a, timeMap (), a.value ("format", "wav"));
-		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0}};
+		              json args = a;
+		              args["_match_project_rate"] = true;
+		              auto r = renderMix (args, timeMap (), a.value ("format", "wav"));
+		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0},
+		                          {"project_sample_rate", r.projectRate ? json (r.projectRate) : json (nullptr)}, {"host_sample_rate", r.hostRate},
+		                          {"sample_rate", r.exportRate}, {"resampled", r.hostRate != r.exportRate}};
 		              if (!r.tracks.is_null ())
 			              out["tracks"] = r.tracks;
 		              if (r.waitedForVoiceMs > 0)
@@ -10711,7 +10836,7 @@ t.push_back ({"list_presets",
 	              "with gain_db applied to the written file. Without confirm: a preview that changes and writes nothing: the "
 	              "range, tail, the tracks each version plays by id, output names, and errors (ambiguous or unknown tracks, "
 	              "existing files, duplicate names) or warnings (muted tracks, solo already on, MIDI tracks). With confirm: "
-	              "one render per version (solo buttons restored after each, mutes, routing and locators untouched); per "
+	              "one print per active Omnivocal track reused across versions with direct routing and a linear master, otherwise per-version renders (solo buttons restored after each, mutes, routing and locators untouched); per "
 	              "version the expected and actual length, sample rate, channels, integrated loudness, true peak, silence "
 	              "and clipping, verified or the problems; failures do not stop the set; a cancel keeps the files written "
 	              "and a manifest (delivery.json) lists them. Each preview_audio object supplies the temporary cache file and revision for listening. encode: AAC, MP3 or Opus previews made by a local encoder in its own "
@@ -14553,7 +14678,9 @@ static json revertChanges (const json& a)
 			}
 			else if (P::undoStepsRecorded () != stepsAtStart)
 				why = "reverting put steps of its own into Cubase's undo history; undoing now would take those back";
-			else if (!i.rec->fpAfter.empty () && P::fingerprint (tm) != i.rec->fpAfter)
+			// A preceding undo block can have restored the old tempo or meter.
+			// Compare against the live map, never the one from preview/start.
+			else if (!i.rec->fpAfter.empty () && P::fingerprint (timeMap ()) != i.rec->fpAfter)
 				why = "the project is not as this change left it (" + whyNotUndo + ")";
 			int undone = 0;
 			if (why.empty ())

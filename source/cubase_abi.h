@@ -23,6 +23,7 @@ constexpr Abi::Method ProjectCount {"IProjectInformation::projectCount", 3};
 constexpr Abi::Method ProjectAt {"IProjectInformation::projectAt", 4}; // (int index)
 constexpr Abi::Method ActiveProject {"IProjectInformation::activeProject", 5};
 // IProject4
+constexpr Abi::Method ProjectRate {"IProject4::sampleRate", 7};
 constexpr Abi::Method EditContext {"IProject4::editContext", 16};
 constexpr Abi::Method CreateTrack {"IProject4::createTrack", 17};
 // IProjectObject2

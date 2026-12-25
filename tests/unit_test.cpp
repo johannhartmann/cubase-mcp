@@ -1089,6 +1089,24 @@ static void listening ()
 static void delivery ()
 {
 	using namespace Delivery;
+	Audio::Buffer signal;
+	signal.sampleRate = 44100;
+	signal.channels.assign (2, std::vector<float> (4410, .125f));
+	auto converted = Audio::atRate (signal, 48000);
+	check ("delivery: 44.1 -> 48 kHz preserves channels, duration and DC", converted.frames () == 4800 &&
+	       converted.sampleRate == 48000 && converted.channels.size () == 2 && std::abs (converted.channels[1][120] - .125f) < 1e-6);
+	auto copy = Audio::atRate (converted, 48000);
+	check ("delivery: native rate is bit transparent", copy.channels == converted.channels);
+	Audio::sumAligned (copy, converted);
+	check ("delivery: float stem sum does not mutate the print", copy.channels[1][120] == .25f && converted.channels[1][120] == .125f);
+	bool mismatch = false;
+	try { Audio::sumAligned (copy, signal); } catch (const std::runtime_error&) { mismatch = true; }
+	check ("delivery: no summing different clocks", mismatch);
+	for (int i = 0; i < 4800; ++i)
+		converted.channels[0][i] = i % 2 ? 1.f : -1.f;
+	auto down = Audio::atRate (converted, 44100);
+	check ("delivery: downsample filters frequencies above Nyquist", down.frames () == 4410 &&
+	       std::all_of (down.channels[0].begin () + 100, down.channels[0].end () - 100, [] (float x) { return std::abs (x) < .001; }));
 	check ("delivery: an encoder message that is not UTF-8 becomes valid text (bytes as ?), UTF-8 kept",
 	       validUtf8 ("fail (\xff\xfe\x01x) \xc3\xa4\xe2\x82\xac \xc3 \xed\xa0\x80") == "fail (???x) \xc3\xa4\xe2\x82\xac ? ???" &&
 	           json (validUtf8 ("\xc0\xaf\xf8")).dump ().size () > 0,
@@ -1097,6 +1115,15 @@ static void delivery ()
 	std::vector<Track> t = {{"trk_1", "Drums", "instrument", 1}, {"trk_2", "Bass", "audio", 2}, {"trk_3", "Lead Vocal", "audio", 3},
 	                        {"trk_4", "Keys", "midi", 4},       {"trk_5", "Reverb", "fx", 5},    {"trk_6", "Vox", "audio", 6},
 	                        {"trk_7", "Vox", "audio", 7, true}, {"trk_8", "Band", "folder", 8}};
+	Version full, voice, minus;
+	voice.fullMix = minus.fullMix = false;
+	voice.ids = {"trk_1"};
+	minus.ids = {"trk_2", "trk_3", "trk_6"};
+	const auto whole = partition (full, t, {"trk_1"});
+	check ("delivery: mix, solo and minus reuse the same print keys without muted channels",
+	       whole == Parts {{"trk_2", "trk_3", "trk_6"}, {"trk_1"}} &&
+	       partition (voice, t, {"trk_1"}) == Parts {whole.back ()} &&
+	       partition (minus, t, {"trk_1"}) == Parts {whole.front ()});
 	std::vector<std::string> setErr;
 	auto p = plan (t, json::parse (R"([{"name": "Full mix"}, {"name": "Instrumental", "without": ["Lead Vocal", "trk_6", 7]},
 	                                   {"name": "Backing", "without": ["lead vocal"], "gain_db": -3}])"), "My: Song", setErr);

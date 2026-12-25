@@ -9039,6 +9039,7 @@ static const MethodDef kMethodDefs[] = {
     {"IProjectInformation::projectCount", "N9Steinberg19IProjectInformationE", 3},
     {"IProjectInformation::projectAt", "N9Steinberg19IProjectInformationE", 4},
     {"IProjectInformation::activeProject", "N9Steinberg19IProjectInformationE", 5},
+    {"IProject4::sampleRate", "N9Steinberg9IProject4E", 7},
     {"IProject4::editContext", "N9Steinberg9IProject4E", 16},
     {"IProject4::createTrack", "N9Steinberg9IProject4E", 17},
     {"MMidiPartEvent::node", "N9Steinberg14MMidiPartEventE", 75},

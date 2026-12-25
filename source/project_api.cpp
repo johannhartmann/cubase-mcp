@@ -8953,7 +8953,15 @@ json projectBrief ()
 	json r = run ([&] {
 		Session s;
 		std::string name = Session::name (s.rootPO);
-		return json {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}, {"tracks", s.tracks ().size ()}};
+		json brief = {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}, {"tracks", s.tracks ().size ()}};
+		try
+		{
+			double rate = vcall<float> (s.project, Slot::ProjectRate);
+			if (rate >= 8000 && rate <= 384000 && std::abs (rate - std::round (rate)) < 0.01)
+				brief["sample_rate"] = (int)std::round (rate);
+		}
+		catch (const std::exception&) {} // unavailable on an unrecognized host, never infer it from a render
+		return brief;
 	});
 	if (r.contains ("error"))
 	{

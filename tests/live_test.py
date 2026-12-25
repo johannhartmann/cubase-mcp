@@ -4437,6 +4437,19 @@ def main():
                 report(back == expected, f"import_midi: lyric roundtrip with lyrics={enabled}", back)
             finally:
                 tool("undo", {"steps": result["recovery"]["undo_steps"]})
+        # A restore-only mixer change separates two undo blocks. The second must read
+        # the tempo map restored by the first, while still rejecting unrelated edits.
+        snapshot = tool("project_overview")
+        cs = tool("begin_changes", {"name": "tempo between undo blocks"})["change_set"]
+        try:
+            track = tool("import_midi", {"path": path, "type": "instrument"})["tracks"][0]["track_id"]
+            tool("set_mixer", {"track": track, "volume_db": -3})
+            tool("set_tempo", {"bpm": 116})
+        finally:
+            tool("end_changes")
+        plan = tool("revert_changes", {"change_set": cs})
+        undo = tool("revert_changes", {"change_set": cs, "plan_id": plan["plan_id"], "confirm": True})
+        report(undo["complete"] and tool("project_overview") == snapshot, "fresh tempo map between undo blocks")
         cs = tool("begin_changes", {"name": "instrument import"})["change_set"]
         try:
             tid = tool("import_midi", {"path": path, "type": "instrument"})["tracks"][0]["track_id"]
@@ -4481,6 +4494,12 @@ def main():
         tool("set_instrument", {"track": L, "plugin": "Omnivocal"})
         time.sleep(20)
 
+        export = {"from": 9, "to": 10, "folder": tmpdirs.mkdtemp(prefix="cubase-mcp-shared-"),
+                  "versions": [{"name": "Singer", "tracks": [L]}, {"name": "Same", "tracks": [L]}]}
+        result = tool("export_delivery", dict(export, confirm=True), timeout=600)
+        copies = [v["file"] for v in result["versions"]]
+        report(len(result["shared_prints"]) == 1 and tool("measure_render_variation", {"files": copies})["variation"]["null_test"]["identical"],
+               "Omnivocal printed exactly once across two deliveries")
         def vowel(word):  # energy at 700-1100 Hz against 2000-3200 Hz: far apart for "ah" and "ee"
             write([word] * 4)
             time.sleep(3)
@@ -4564,6 +4583,9 @@ def main():
         report(not tool("analyze_audio", {"file": full_result["file"]})["silent"] and
                tool("analyze_audio", {"file": solo_result["file"]})["silent"],
                "export_mix: concurrent full and silent solo stay isolated")
+        rate = tool("cubase_status")["project"]["sample_rate"]
+        report(rate == full_result["sample_rate"] == full_result["project_sample_rate"] and
+               full_result["resampled"] == (rate != full_result["host_sample_rate"]), "export_mix reports actual output rate")
         sets = tool("list_changes", {"limit": 1})["total"]
         ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
                             {"name": "Full -6", "gain_db": -6}],
@@ -4583,7 +4605,9 @@ def main():
             report(abs(v["Full -6"]["integrated_lufs"] - v["Full"]["integrated_lufs"] + 6) < 0.2, "export_delivery: gain-only version 6 dB quieter",
                    f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
             frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
-            report(len(frames) == 1 and r["alignment"]["aligned"], "export_delivery: every written version has the same length (aligns on import)", str(frames))
+            report(len(frames) == 1 and all(x["sample_rate"] == rate for x in v.values()) and
+                   r["alignment"]["aligned"] == all(x["verified"] for x in v.values()),
+                   "export_delivery: equal frames and project rate, alignment requires all versions verified", str(frames))
             for name in ("Full", "Full -6"):
                 take = v[name]["preview_audio"]
                 tool("preview_audio", dict(take, kind="audio", length_s=0.25))
