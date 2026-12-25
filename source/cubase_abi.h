@@ -22,6 +22,7 @@ namespace Slot {
 constexpr Abi::Method ConfigureExport {"IAudioExport::configure", 3};
 constexpr Abi::Method RenderExport {"IAudioExport::render", 4};
 constexpr Abi::Method SetPathType {"IPath::setType", 12};
+constexpr int32_t kFloat32 = 5; // sample format ID, not the menu index (4 = int32, 2 = int16)
 struct WaveType
 {
 	uint32_t flags = 0;

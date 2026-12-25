@@ -893,6 +893,8 @@ static void previews ()
 	fwrite (wav.data (), 1, wav.size (), f);
 	fclose (f);
 	auto back = Audio::read (path);
+	check ("native export: PCM16 cannot pass as float32", !Audio::fileFormat (path).floatWave32 () &&
+	       Audio::fileFormat (path).sampleFormat == "int16");
 	remove (path.c_str ());
 	double maxErr = 0;
 	for (size_t c = 0; c < 2; ++c)
@@ -1187,10 +1189,20 @@ static void delivery ()
 	}
 	std::string path = temporaryPath ("-gain.wav");
 	Audio::writeFloatWav (path, Audio::withGain (b, -6));
+	check ("native export: IEEE float32 at 48 kHz", Audio::fileFormat (path).floatWave32 () && Audio::fileRate (path) == 48000);
 	auto back = Audio::read (path);
 	auto r0 = Audio::analyze (b), r1 = Audio::analyze (back);
 	check ("delivery: gain_db -6 written as float reads back 6 dB quieter, same length",
 	       back.frames () == b.frames () && std::fabs (r1["loudness"]["integrated_lufs"].get<double> () - r0["loudness"]["integrated_lufs"].get<double> () + 6) < 0.05);
+	check ("native export: preserve sub-16-bit detail", back.channels == Audio::withGain (b, -6).channels);
+	if (auto* f = fopen (path.c_str (), "r+b"))
+	{
+		fseek (f, 20, SEEK_SET);
+		fputc (1, f); // same width and block alignment but integer encoding
+		fclose (f);
+	}
+	check ("native export: PCM32 cannot pass as float32", Audio::fileFormat (path).sampleFormat == "int32" &&
+	       !Audio::fileFormat (path).floatWave32 ());
 	std::remove (path.c_str ());
 	Audio::Buffer late = b;
 	for (auto& ch : late.channels)

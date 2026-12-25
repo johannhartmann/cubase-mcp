@@ -4583,7 +4583,12 @@ def main():
         report(not tool("analyze_audio", {"file": full_result["file"]})["silent"] and
                tool("analyze_audio", {"file": solo_result["file"]})["silent"],
                "export_mix: concurrent full and silent solo stay isolated")
-        rate = tool("cubase_status")["project"]["sample_rate"]
+        status = tool("cubase_status")
+        rate = status["project"]["sample_rate"]
+        native_float = sys.platform == "darwin" and status["cubase"]["arch"] == "arm64"
+        if native_float:
+            report(all(x["host_sample_format"] == x["sample_format"] == "float32"
+                       for x in (full_result, solo_result)), "export_mix: native IEEE float32 before any processing")
         report(rate == full_result["sample_rate"] == full_result["project_sample_rate"] and
                rate == full_result["host_sample_rate"] and full_result["resampled"] is False and
                solo_result["host_sample_rate"] == rate and solo_result["resampled"] is False,
@@ -4606,6 +4611,9 @@ def main():
                    "export_delivery: a version without the only sounding track is verified or reported silent", json.dumps(v["Without A"])[:200])
             report(abs(v["Full -6"]["integrated_lufs"] - v["Full"]["integrated_lufs"] + 6) < 0.2, "export_delivery: gain-only version 6 dB quieter",
                    f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
+            if native_float:
+                report(all(x["host_sample_format"] == x["sample_format"] == "float32" for x in v.values()),
+                       "export_delivery: native and delivered files are float32")
             frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
             report(len(frames) == 1 and all(x["sample_rate"] == rate == x["host_sample_rate"] and
                                             x["resampled"] is False for x in v.values()) and

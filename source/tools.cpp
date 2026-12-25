@@ -848,6 +848,7 @@ struct Render
 	nlohmann::json tracks;   // the tracks heard, when not the whole mix
 	std::string revision;    // fileRevision of the file in the cache (issue #62)
 	int projectRate = 0, hostRate = 0, exportRate = 0;
+	std::string hostSampleFormat;
 	int64_t waitedForVoiceMs = 0; // waited for a sung line to be synthesized first
 };
 
@@ -1073,7 +1074,11 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 		r.file = moveToRenderCache (r.file);
 	try
 	{
-		r.hostRate = r.exportRate = (int)Audio::fileRate (r.file);
+		const auto header = Audio::fileFormat (r.file);
+		r.hostRate = r.exportRate = (int)header.rate;
+		r.hostSampleFormat = header.sampleFormat;
+		if (direct && !header.floatWave32 ())
+			throw std::runtime_error ("Cubase returned " + header.sampleFormat + ", expected native float32 WAV. No conversion was performed.");
 		if ((direct || (a.value ("_match_project_rate", false) && r.projectRate)) &&
 		    !Delivery::nativeRate (r.projectRate, r.hostRate))
 			throw std::runtime_error ("Cubase rendered at " + std::to_string (r.hostRate) + " Hz, expected " +
@@ -7306,6 +7311,7 @@ static json measureDelivery (const std::string& name, const std::string& file, d
 	json problems = json::array ();
 	try
 	{
+		v["sample_format"] = Audio::fileFormat (file).sampleFormat;
 		buf = Audio::read (file);
 		analysis = Audio::analyze (buf);
 	}
@@ -7404,7 +7410,7 @@ static void writeManifest (const std::filesystem::path& path, const std::string&
 	for (auto& r : results)
 	{
 		json v = {{"name", r.value ("name", "")}, {"file", r.value ("file", "")}, {"verified", r.value ("verified", false)}, {"status", r.value ("status", "")}};
-		for (const char* k : {"seconds", "frames", "sample_rate", "project_sample_rate", "host_sample_rate", "resampled", "channels", "integrated_lufs", "true_peak_dbtp", "clipped_samples", "silent", "problems"})
+		for (const char* k : {"seconds", "frames", "sample_rate", "sample_format", "project_sample_rate", "host_sample_rate", "host_sample_format", "resampled", "channels", "integrated_lufs", "true_peak_dbtp", "clipped_samples", "silent", "problems"})
 			if (r.contains (k))
 				v[k] = r[k];
 		m["versions"].push_back (v);
@@ -7684,6 +7690,7 @@ static json exportDelivery (const json& a)
 			json res;
 			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 			r["host_sample_rate"] = rendered.hostRate;
+			r["host_sample_format"] = rendered.hostSampleFormat;
 			r["project_sample_rate"] = projectRate;
 			r["resampled"] = rendered.hostRate != rendered.exportRate;
 			if (projectRate.is_number () && r["sample_rate"] != projectRate)
@@ -10556,7 +10563,8 @@ t.push_back ({"list_presets",
 		              auto r = renderMix (args, timeMap (), a.value ("format", "wav"));
 		              json out = {{"file", r.file}, {"revision", r.revision}, {"format", r.format}, {"length_s", std::round ((r.to - r.from) * 1000.0) / 1000.0},
 		                          {"project_sample_rate", r.projectRate ? json (r.projectRate) : json (nullptr)}, {"host_sample_rate", r.hostRate},
-		                          {"sample_rate", r.exportRate}, {"resampled", r.hostRate != r.exportRate}};
+		                          {"sample_rate", r.exportRate}, {"resampled", r.hostRate != r.exportRate},
+		                          {"host_sample_format", r.hostSampleFormat}, {"sample_format", Audio::fileFormat (r.file).sampleFormat}};
 		              if (!r.tracks.is_null ())
 			              out["tracks"] = r.tracks;
 		              if (r.waitedForVoiceMs > 0)

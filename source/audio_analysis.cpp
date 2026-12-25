@@ -37,6 +37,7 @@ enum class Enc { Int, UInt8, Float };
 struct Format
 {
 	int channels = 0, bytes = 0; // bytes per sample
+	bool wave = false;
 	double rate = 0;
 	Enc enc = Enc::Int;
 	bool bigEndian = false;
@@ -83,6 +84,7 @@ Format parseHeader (FILE* f, const std::string& path)
 		throw std::runtime_error ("unsupported file type (WAV or AIFF expected): " + path);
 
 	Format fm;
+	fm.wave = riff;
 	fm.bigEndian = aiff;
 	uint64_t ds64Data = 0;
 	int bits = 0;
@@ -100,21 +102,27 @@ Format parseHeader (FILE* f, const std::string& path)
 		else if (riff && !memcmp (ch, "fmt ", 4))
 		{
 			unsigned char b[40] = {};
-			if (fread (b, 1, std::min<uint32_t> (size, 40), f) < 16)
+			const auto need = std::min<uint32_t> (size, 40);
+			if (need < 16 || fread (b, 1, need, f) != need)
 				break;
 			int tag = le16 (b);
 			fm.channels = le16 (b + 2);
 			fm.rate = le32 (b + 4);
 			int blockAlign = le16 (b + 12);
 			bits = le16 (b + 14);
-			if (tag == 0xFFFE && size >= 26)
+			if (tag == 0xFFFE)
 			{
+				static const unsigned char suffix[] = {0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+				if (size < 40 || le16 (b + 16) < 22 || memcmp (b + 26, suffix, sizeof (suffix)))
+					throw std::runtime_error ("invalid extensible WAV subformat");
 				fm.mask = le32 (b + 20); // dwChannelMask after cbSize and wValidBitsPerSample
 				tag = le16 (b + 24);     // WAVE_FORMAT_EXTENSIBLE: sub format GUID starts with the format tag
 			}
 			if (fm.channels <= 0)
 				break;
 			fm.bytes = blockAlign / fm.channels;
+			if (blockAlign % fm.channels || (tag == 3 && bits != fm.bytes * 8))
+				throw std::runtime_error ("inconsistent WAV sample size");
 			if (tag == 1)
 				fm.enc = (fm.bytes == 1) ? Enc::UInt8 : Enc::Int;
 			else if (tag == 3)
@@ -180,12 +188,14 @@ Format parseHeader (FILE* f, const std::string& path)
 
 } // namespace
 
-double fileRate (const std::string& path)
+FileFormat fileFormat (const std::string& path)
 {
 	File file (path);
 	if (!file.f)
 		throw std::runtime_error ("cannot open " + path);
-	return parseHeader (file.f, path).rate;
+	const auto fm = parseHeader (file.f, path);
+	const char* type = fm.enc == Enc::Float ? "float" : fm.enc == Enc::UInt8 ? "uint" : "int";
+	return {fm.rate, type + std::to_string (fm.bytes * 8), fm.wave};
 }
 
 void sumAligned (Buffer& mix, const Buffer& stem)

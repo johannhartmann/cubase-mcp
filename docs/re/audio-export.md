@@ -8,7 +8,10 @@ select another clock on this build.
 
 The service creates SKIAudioExport via IHostClasses. Its IAudioExport interface
 has two methods after FUnknown. Slot 3 copies a 76-byte file type, a double
-sample rate and a 32-bit mode. Slot 4 renders an IPath and an output channel
+sample rate and a 32-bit sample format ID. The selector at 0x100962898
+matches the ID at offset 24 in the sample format table built at 0x1001e61a8.
+The service uses 2 (int16). We request 5 (float32), distinct from 4 (int32),
+and reject any direct WAV that does not contain 32-bit IEEE float samples. Slot 4 renders an IPath and an output channel
 with start and duration in seconds (call at 0x2e28). The callee reads the
 file type back from IPath, so both calls need the same WAV descriptor.
 The mixdown engine exposes IMixdown3 on PAudioMixdownHost alongside IMixdown2,

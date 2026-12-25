@@ -25,7 +25,15 @@ struct Buffer
 
 /** Reads WAV (PCM 8-32 bit, float 32/64, extensible, RF64) and AIFF/AIFC (PCM, sowt, fl32/fl64). Throws. */
 Buffer read (const std::string& path);
-double fileRate (const std::string& path);
+struct FileFormat
+{
+	double rate;
+	std::string sampleFormat;
+	bool wave;
+	bool floatWave32 () const { return wave && sampleFormat == "float32"; }
+};
+FileFormat fileFormat (const std::string& path);
+inline double fileRate (const std::string& path) { return fileFormat (path).rate; }
 void sumAligned (Buffer& mix, const Buffer& stem);
 
 /** A stretch of the file for the loudness timeline (seconds from the file start). */

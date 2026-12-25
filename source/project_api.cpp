@@ -9574,8 +9574,8 @@ json nativeExport (const std::string& project, int rate, double start, double du
 		if (!iface || vcall<tresult> (iface, Slot::SetPathType, &wav) != kResultOk ||
 		    pathText (path) != target || std::filesystem::exists (target))
 			throw std::runtime_error ("cannot prepare a fresh native WAV path");
-		if (vcall<tresult> (audio, Slot::ConfigureExport, &wav, (double)rate, (int32)2) != kResultOk)
-			throw std::runtime_error ("IAudioExport rejected the project rate");
+		if (vcall<tresult> (audio, Slot::ConfigureExport, &wav, (double)rate, Slot::kFloat32) != kResultOk)
+			throw std::runtime_error ("IAudioExport rejected float32 at the project rate");
 		if (vcall<tresult> (audio, Slot::RenderExport, iface, output, start, duration) != kResultOk)
 			throw std::runtime_error ("IAudioExport did not finish the mixdown");
 		return {{"file_path", target}, {"file_type", "WAV"}};
