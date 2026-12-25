@@ -17,17 +17,17 @@ class RegistryTest(unittest.TestCase):
         rows = load()
         merged = inventory(rows)
         for key, file in [('observed_interface', 'iid_names'), ('host_class', 'hostclasses_named')]:
-            source = (ROOT / f'docs/re/{file}.txt').read_text().splitlines()
+            source = (ROOT / f'docs/re/{file}.txt').read_text(encoding="utf-8").splitlines()
             self.assertEqual({line.split()[0] for line in source}, {r['uid'] for r in merged if key in r})
         for path, data in outputs(rows).items():
-            self.assertEqual((ROOT / path).read_text(), data, path)
+            self.assertEqual((ROOT / path).read_text(encoding="utf-8"), data, path)
 
     def test_no_private_id_copies(self):
         for path in (ROOT / 'source').iterdir():
             if path.name in ('interface_ids.h', 'projectplugin_ids.inc') or path.suffix not in ('.h', '.cpp'):
                 continue
             # The plug-in's own factory class IDs belong to the plug-in.
-            text = re.sub(r'DEF_CLASS2\s*\(\s*INLINE_UID\s*\(', '', path.read_text())
+            text = re.sub(r'DEF_CLASS2\s*\(\s*INLINE_UID\s*\(', '', path.read_text(encoding="utf-8"))
             self.assertNotRegex(text, r'\b(?:DECLARE_CLASS_IID|INLINE_UID)\s*\(', path.name)
 
     def test_slot_mismatch(self):
@@ -38,8 +38,8 @@ class RegistryTest(unittest.TestCase):
             index(rows)
 
     def test_tool_coverage(self):
-        names = re.findall(r'^\| \[\x60(\w+)\x60\]', (ROOT / 'docs/tools.md').read_text(), re.M)
-        review = (ROOT / 'docs/sdk-integration.md').read_text().split('## Public alternatives by tool')[1]
+        names = re.findall(r'^\| \[\x60(\w+)\x60\]', (ROOT / 'docs/tools.md').read_text(encoding="utf-8"), re.M)
+        review = (ROOT / 'docs/sdk-integration.md').read_text(encoding="utf-8").split('## Public alternatives by tool')[1]
         grouped = [name for line in review.splitlines() if line.startswith('| ') and not line.startswith('| Tools ')
                    for name in line.split('|')[1].split()]
         self.assertTrue(names)

@@ -71,6 +71,8 @@ Unreviewed ABI entries default to RE_STATIC. Slots describe the reference build.
 | IAudioEvent2::setFadeOut | 12 | RE_STATIC |
 | IAudioEvent2::setVolume | 8 | RE_STATIC |
 | IAudioEvent2::volume | 7 | RE_STATIC |
+| IAudioExport::configure | 3 | RE_STATIC |
+| IAudioExport::render | 4 | RE_STATIC |
 | IAutomation::isRead | 10 | RE_STATIC |
 | IAutomation::setRead | 9 | RE_STATIC |
 | IAutomation::trackFor | 4 | RE_STATIC |
@@ -95,6 +97,7 @@ Unreviewed ABI entries default to RE_STATIC. Slots describe the reference build.
 | IMidiEvent::velocity | 8 | RE_STATIC |
 | IMidiPart::initContent | 7 | RE_STATIC |
 | IOptionMenu::menu | 5 | RE_STATIC |
+| IPath::setType | 12 | RE_STATIC |
 | IProject4::createTrack | 17 | RE_STATIC |
 | IProject4::editContext | 16 | RE_STATIC |
 | IProject4::sampleRate | 7 | RE_STATIC |

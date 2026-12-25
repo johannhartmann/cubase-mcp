@@ -10,7 +10,7 @@ LEVELS = {'SDK_PUBLIC', 'SDK_REFERENCED', 'RE_VERIFIED', 'RE_STATIC'}
 
 
 def load():
-    rows = json.loads((ROOT / 'interfaces/registry.json').read_text())
+    rows = json.loads((ROOT / 'interfaces/registry.json').read_text(encoding="utf-8"))
     for key in ('uid', 'symbol', 'name'):
         values = [r[key] for r in rows if key in r]
         if len(values) != len(set(values)):
@@ -33,7 +33,7 @@ def load():
 def inventory(rows):
     by_id = {r['uid']: dict(r) for r in rows if 'uid' in r}
     for filename, key in [('iid_names', 'observed_interface'), ('hostclasses_named', 'host_class')]:
-        for line in (ROOT / f'docs/re/{filename}.txt').read_text().splitlines():
+        for line in (ROOT / f'docs/re/{filename}.txt').read_text(encoding="utf-8").splitlines():
             uid, _, *names = line.partition('|')[0].split()
             if not re.fullmatch('[A-F0-9]{32}', uid):
                 raise ValueError(line)
@@ -58,7 +58,7 @@ def index(rows):
         for method, evidence in row.get('methods', {}).items():
             methods[row['name'] + '::' + method] = evidence
 
-    abi = (ROOT / 'source/cubase_abi.h').read_text()
+    abi = (ROOT / 'source/cubase_abi.h').read_text(encoding="utf-8")
     for method, number in re.findall(r'constexpr Abi::Method \w+ \{"([^"]+)", (\d+)\}', abi):
         slot, _ = methods.setdefault(method, [int(number), 'RE_STATIC'])
         if slot != int(number):
@@ -107,6 +107,6 @@ if __name__ == '__main__':
     for name, content in outputs(rows).items():
         path = ROOT / name
         if args.write:
-            path.write_text(content)
-        elif not path.exists() or path.read_text() != content:
+            path.write_text(content, encoding="utf-8")
+        elif not path.exists() or path.read_text(encoding="utf-8") != content:
             raise SystemExit(f'{name} stale. Run python3 scripts/interface_registry.py --write')
