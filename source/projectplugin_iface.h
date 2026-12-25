@@ -35,7 +35,6 @@ public:
 
 	static const FUID iid;
 };
-DECLARE_CLASS_IID (IProjectPluginHost, 0x575879F1, 0xB27048BF, 0x821DBE11, 0x9CD3835F)
 
 //------------------------------------------------------------------------
 /** Implemented by project plugins (Cubase's own AXtFlowPlugin implements it as a stub). */
@@ -47,7 +46,6 @@ public:
 
 	static const FUID iid;
 };
-DECLARE_CLASS_IID (IProjectPlugin, 0x7352BE70, 0xC2C64F31, 0x96D15C58, 0x8BBBBAE7)
 
 /** Second project plugin interface; [3] returns a flag Cubase stores per plug-in (AXtFlowPlugin returns 1). */
 class IProjectPlugin2 : public FUnknown
@@ -57,6 +55,7 @@ public:
 
 	static const FUID iid;
 };
-DECLARE_CLASS_IID (IProjectPlugin2, 0x1BCAC41C, 0x0F0346AE, 0xA4A929B2, 0xAA9B925A)
+
+#include "projectplugin_ids.inc"
 
 } // namespace Steinberg

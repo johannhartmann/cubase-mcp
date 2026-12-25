@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "host_classes.h"
 #include "project_api.h"
 #include "windows_env.h"
 #include "recording_setup.h"
@@ -426,19 +427,6 @@ namespace {
  *  at any tempo and well over the rounding between Cubase's musical time and seconds */
 using MidiFile::kPositionSlackS;
 
-const TUID kHostClassesIID = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
-const TUID kProjectInfoCID = INLINE_UID (0x3D7C2813, 0x8ABF4AAE, 0xA23A11BF, 0x37214C36); // MProject singleton
-const TUID kProjectEditCID = INLINE_UID (0x3F322518, 0x90F4462A, 0xB9E9535C, 0x454C265E); // PProjectEdit
-const TUID kMidiPartCID = INLINE_UID (0x127806AF, 0x826D4B67, 0xBB4E6A07, 0x48E32BC3);    // MMidiPartEvent
-const TUID kMidiNoteCID = INLINE_UID (0x838CF1B8, 0x18004443, 0x8CA796B5, 0x3B9E1238);    // MMidiNote
-const TUID kMidiControllerCID = INLINE_UID (0xFDFDD528, 0x39AC4721, 0x8AE561E2, 0xFCF7FF81);   // MMidiController (0xB0)
-const TUID kMidiPitchBendCID = INLINE_UID (0xDECCA729, 0x42C74C79, 0xBEEC58CC, 0xD36AFDAF);    // MMidiPitchBend (0xE0)
-const TUID kMidiAfterTouchCID = INLINE_UID (0x5B18C5B6, 0x6C2E45EA, 0xBF6A173E, 0x5D3FC6C3);   // MMidiAfterTouch (0xD0)
-const TUID kMidiPolyPressureCID = INLINE_UID (0x2A5B2CA7, 0x495844B1, 0x95197905, 0xD815767B); // MMidiPolyPressure (0xA0)
-const TUID kMidiProgramCID = INLINE_UID (0x353F16A7, 0x41F64D4F, 0xB3FF74ED, 0xC2AFD3FD);      // MMidiProgramChange (0xC0)
-const TUID kProjectObject2IID = INLINE_UID (0x744BD8D2, 0x50424DB1, 0xB182EE91, 0x03928774);
-const TUID kMidiEventIID = INLINE_UID (0x280D584E, 0x88EF43EC, 0x908F7C22, 0xAE6994FB);
-
 template <typename R, typename... A>
 R vcall (const void* obj, int slot, A... a)
 {
@@ -464,15 +452,6 @@ R vcall (const void* obj, const Abi::Method& m, A... a)
 	return vcall<R> (obj, Abi::slotOf (obj, m), a...);
 #endif
 }
-
-struct IHostClassesRaw : FUnknown
-{
-	virtual tresult PLUGIN_API createInstance (const TUID cid, FUnknown** obj) = 0;
-};
-
-const TUID kTempoEventCID = INLINE_UID (0x744BA1A4, 0x81F44B37, 0xB0702929, 0xFB512527);     // MTempoEvent; also the ITempoObject IID
-const TUID kSignatureEventCID = INLINE_UID (0x08EB2289, 0x62424422, 0x96DF63D8, 0xF770BAF2); // MTimeSignatureEvent; also ISignatureObject
-const TUID kAudioEvent2IID = INLINE_UID (0x21FFE452, 0xD83240D6, 0xAE8B6DB6, 0xAE400165); // IAudioEvent2 (MAudioEvent +64)
 
 /** the complete object of an interface pointer (Itanium C++ ABI: offset-to-top sits before the vtable) */
 void* topOf (const void* obj)
@@ -569,7 +548,7 @@ std::string idOf (const char* prefix, const void* p)
 
 struct Session
 {
-	IHostClassesRaw* hc = nullptr;
+	CubaseHost::IHostClasses* hc = nullptr;
 	FUnknown* project = nullptr; // IProject4 of the active project (MRoot)
 	FUnknown* rootPO = nullptr;
 	Node root;
@@ -577,16 +556,16 @@ struct Session
 	Session ()
 	{
 		auto ctx = Introspect::lookup ("context");
-		if (!ctx || ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
+		if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 			throw std::runtime_error ("Cubase host interfaces not available (is the extension active?)");
-		FUnknown* info = create (kProjectInfoCID);
+		FUnknown* info = create (CubaseHost::projectInfo);
 		project = vcall<FUnknown*> (info, Slot::ActiveProject);
 		if (!project && vcall<int32> (info, Slot::ProjectCount) > 0)
 			project = vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0);
 		// MProject is a process-wide singleton: keep the reference rather than risk an over-release
 		if (!project)
 			throw std::runtime_error ("no active project");
-		rootPO = qiNoRef (project, kProjectObject2IID);
+		rootPO = qiNoRef (project, CubaseHost::projectObject2);
 		if (!rootPO)
 			throw std::runtime_error ("internal: project object interface missing");
 		root.po = rootPO;
@@ -811,7 +790,7 @@ struct Edit
 	Session& s;
 	FUnknown* e;
 	int changes = 0;
-	explicit Edit (Session& ss) : s (ss), e (ss.create (kProjectEditCID)) {}
+	explicit Edit (Session& ss) : s (ss), e (ss.create (CubaseHost::kProjectEditCID)) {}
 	~Edit () { if (e) e->release (); }
 	void insert (FUnknown* ctx, FUnknown* obj)
 	{
@@ -964,7 +943,7 @@ struct NoteData
 NoteData readNote (FUnknown* npo, const PartCtx& ctx)
 {
 	NoteData d;
-	auto me = qiNoRef (npo, kMidiEventIID);
+	auto me = qiNoRef (npo, CubaseHost::kMidiEventIID);
 	if (!me)
 		throw std::runtime_error ("internal: note without MIDI event interface");
 	d.pitch = vcall<uint16> (me, Slot::Pitch, ctx.ctx) & 0x7F;
@@ -978,12 +957,12 @@ NoteData readNote (FUnknown* npo, const PartCtx& ctx)
 /** a new note object, fully set up but not yet inserted */
 FUnknown* makeNote (Session& s, const PartCtx& partCtx, const NoteData& d)
 {
-	FUnknown* me = s.make (kMidiNoteCID); // IMidiEvent; owned by the part after insertion
+	FUnknown* me = s.make (CubaseHost::kMidiNoteCID); // IMidiEvent; owned by the part after insertion
 	vcall<int32> (me, Slot::SetPitch, partCtx.ctx, (int32)d.pitch, (FUnknown*)nullptr);
 	vcall<int32> (me, Slot::SetVelocity, partCtx.ctx, (int32)std::clamp (d.velocity, 1, 127), (FUnknown*)nullptr);
 	if (d.channel)
 		vcall<int32> (me, Slot::SetChannel, partCtx.ctx, (int32)d.channel, (FUnknown*)nullptr);
-	auto po = qiNoRef (me, kProjectObject2IID);
+	auto po = qiNoRef (me, CubaseHost::projectObject2);
 	vcall<int32> (po, Slot::SetStart, partCtx.ctx, d.start, (FUnknown*)nullptr);
 	vcall<int32> (po, Slot::SetEnd, partCtx.ctx, d.end, (FUnknown*)nullptr);
 	return me;
@@ -1076,7 +1055,7 @@ json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm)
 	}
 	j["muted"] = (vcall<int32> (p.po, Slot::IsMuted) & 1) != 0;
 	j["name"] = Session::name (p.po);
-	if (auto ae = qiNoRef (p.po, kAudioEvent2IID))
+	if (auto ae = qiNoRef (p.po, CubaseHost::kAudioEvent2IID))
 	{
 		auto r3 = [] (double x) { return std::round (x * 1000) / 1000; };
 		float g = vcall<float> (ae, AudioSlot::Volume);
@@ -1211,7 +1190,6 @@ void adoptTrackTimeFormat (FUnknown* partPo, FUnknown* trackPo)
 	vcall<void> (partNode, NodeSlot::SetTimeFormat, fmt);
 }
 
-
 /** The MIDI part for writing at [startS, rangeEnd): the part containing startS, else one ending exactly there
     (to be extended), else a new part on bar lines (its own undo step). Returns its IProjectObject2. */
 FUnknown* targetPart (Session& s, Node& t, double startS, double rangeEndB, const TimeMap& tm, bool& created)
@@ -1228,9 +1206,9 @@ FUnknown* targetPart (Session& s, Node& t, double startS, double rangeEndB, cons
 	double ps = tm.barStartBeats (startB);
 	double pe = tm.barStartBeats (rangeEndB - 1e-6);
 	pe += tm.barLengthBeats (pe);
-	FUnknown* mp = s.make (kMidiPartCID); // IMidiPart
+	FUnknown* mp = s.make (CubaseHost::kMidiPartCID); // IMidiPart
 	vcall<int32> (mp, Slot::InitContent, (FUnknown*)nullptr, mp);
-	FUnknown* part = qiNoRef (mp, kProjectObject2IID);
+	FUnknown* part = qiNoRef (mp, CubaseHost::projectObject2);
 	adoptTrackTimeFormat (part, t.po);
 	vcall<int32> (part, Slot::SetStart, tctx, tm.beatsToSeconds (ps), (FUnknown*)nullptr);
 	vcall<int32> (part, Slot::SetEnd, tctx, tm.beatsToSeconds (pe), (FUnknown*)nullptr);
@@ -1730,7 +1708,7 @@ json writeNotes (const json& args, const TimeMap& tm)
 			auto c = home[i] == part ? pctx : partCtx (s, home[i], &t);
 			FUnknown* me = makeNote (s, c, notes[i]);
 			e.insert (c.ctx, me);
-			ids.push_back (idOf ("note_", qiNoRef (me, kProjectObject2IID)));
+			ids.push_back (idOf ("note_", qiNoRef (me, CubaseHost::projectObject2)));
 			used.insert (home[i]);
 			if (!lyrics[i].text.empty ())
 			{
@@ -1918,7 +1896,7 @@ json editNotes (const json& args, const TimeMap& tm)
 			if (onlyVelocity)
 			{
 				if (nd.velocity != d.velocity)
-					e.setVelocity (qiNoRef (r.note, kMidiEventIID), pctx.ctx, nd.velocity);
+					e.setVelocity (qiNoRef (r.note, CubaseHost::kMidiEventIID), pctx.ctx, nd.velocity);
 			}
 			else
 			{
@@ -1932,7 +1910,7 @@ json editNotes (const json& args, const TimeMap& tm)
 					gone.insert (r.note);
 				}
 				copyNoteAttributes (e, r.part, r.note, me);
-				newIds[c["id"].get<std::string> ()] = idOf ("note_", qiNoRef (me, kProjectObject2IID));
+				newIds[c["id"].get<std::string> ()] = idOf ("note_", qiNoRef (me, CubaseHost::projectObject2));
 			}
 			++changed;
 		}
@@ -1972,7 +1950,6 @@ json editNotes (const json& args, const TimeMap& tm)
 // Group channels: created the way Cubase's own folder-group service does it
 //------------------------------------------------------------------------
 namespace {
-
 
 /** Most derived object of a Steinberg interface pointer (RTTI offset-to-top). */
 void* objectTop (FUnknown* iface)
@@ -2129,7 +2106,7 @@ json addTrack (const json& args)
 				FUnknown* f = vcall<FUnknown*> (s.project, Slot::CreateTrack, "folder");
 				if (!f)
 					throw std::runtime_error ("Cubase could not create a folder track");
-				folderPo = qiNoRef (f, kProjectObject2IID);
+				folderPo = qiNoRef (f, CubaseHost::projectObject2);
 				auto u = utf16 ("Gruppen");
 				vcall<int32> (folderPo, Slot::SetName, rctx, u.c_str (), (FUnknown*)nullptr);
 				Edit e (s);
@@ -2162,7 +2139,7 @@ json addTrack (const json& args)
 		FUnknown* trk = vcall<FUnknown*> (s.project, Slot::CreateTrack, cls.at (type));
 		if (!trk)
 			throw std::runtime_error ("Cubase could not create a '" + type + "' track");
-		auto po = qiNoRef (trk, kProjectObject2IID);
+		auto po = qiNoRef (trk, CubaseHost::projectObject2);
 		auto rctx = s.context (nullptr);
 		std::string name = args.value ("name", "");
 		if (!name.empty ())
@@ -2513,7 +2490,7 @@ CtlData readCtl (FUnknown* po, const PartCtx& ctx)
 {
 	CtlData d;
 	d.type = evType (po);
-	auto me = qiNoRef (po, kMidiEventIID);
+	auto me = qiNoRef (po, CubaseHost::kMidiEventIID);
 	if (!me)
 		throw std::runtime_error ("internal: event without MIDI event interface");
 	int d1 = vcall<uint16> (me, Slot::Pitch, ctx.ctx) & 0x7F;
@@ -2538,16 +2515,16 @@ FUnknown* makeCtl (Session& s, const PartCtx& partCtx, const CtlData& d)
 	int d1 = 0, d2 = 0;
 	switch (d.type)
 	{
-		case Ev::CC: cid = &kMidiControllerCID, d1 = d.controller, d2 = std::clamp (d.value, 0, 127); break;
+		case Ev::CC: cid = &CubaseHost::kMidiControllerCID, d1 = d.controller, d2 = std::clamp (d.value, 0, 127); break;
 		case Ev::PitchBend:
 		{
 			int v = std::clamp (d.value, -8192, 8191) + 8192;
-			cid = &kMidiPitchBendCID, d1 = v & 0x7F, d2 = v >> 7;
+			cid = &CubaseHost::kMidiPitchBendCID, d1 = v & 0x7F, d2 = v >> 7;
 			break;
 		}
-		case Ev::Aftertouch: cid = &kMidiAfterTouchCID, d2 = std::clamp (d.value, 0, 127); break;
-		case Ev::PolyPressure: cid = &kMidiPolyPressureCID, d1 = d.controller, d2 = std::clamp (d.value, 0, 127); break;
-		case Ev::Program: cid = &kMidiProgramCID, d1 = std::clamp (d.value, 0, 127); break;
+		case Ev::Aftertouch: cid = &CubaseHost::kMidiAfterTouchCID, d2 = std::clamp (d.value, 0, 127); break;
+		case Ev::PolyPressure: cid = &CubaseHost::kMidiPolyPressureCID, d1 = d.controller, d2 = std::clamp (d.value, 0, 127); break;
+		case Ev::Program: cid = &CubaseHost::kMidiProgramCID, d1 = std::clamp (d.value, 0, 127); break;
 		default: throw std::runtime_error ("internal: not a controller type");
 	}
 	FUnknown* me = s.make (*cid);
@@ -2555,7 +2532,7 @@ FUnknown* makeCtl (Session& s, const PartCtx& partCtx, const CtlData& d)
 	vcall<int32> (me, Slot::SetVelocity, partCtx.ctx, (int32)d2, (FUnknown*)nullptr);
 	if (d.channel)
 		vcall<int32> (me, Slot::SetChannel, partCtx.ctx, (int32)d.channel, (FUnknown*)nullptr);
-	auto po = qiNoRef (me, kProjectObject2IID);
+	auto po = qiNoRef (me, CubaseHost::projectObject2);
 	vcall<int32> (po, Slot::SetStart, partCtx.ctx, d.start, (FUnknown*)nullptr);
 	vcall<int32> (po, Slot::SetEnd, partCtx.ctx, d.start, (FUnknown*)nullptr);
 	return me;
@@ -2845,9 +2822,9 @@ PartContent readContent (Session& s, Node& part, Node& track)
 FUnknown* newPart (Session& s, Edit& e, Node& t, double a, double b)
 {
 	auto tctx = s.context (t.po);
-	FUnknown* mp = s.make (kMidiPartCID);
+	FUnknown* mp = s.make (CubaseHost::kMidiPartCID);
 	vcall<int32> (mp, Slot::InitContent, (FUnknown*)nullptr, mp);
-	FUnknown* part = qiNoRef (mp, kProjectObject2IID);
+	FUnknown* part = qiNoRef (mp, CubaseHost::projectObject2);
 	adoptTrackTimeFormat (part, t.po);
 	vcall<int32> (part, Slot::SetStart, tctx, a, (FUnknown*)nullptr);
 	vcall<int32> (part, Slot::SetEnd, tctx, b, (FUnknown*)nullptr);
@@ -2884,7 +2861,7 @@ Node& eventNode (Session& s, const std::string& id, Node*& track)
 	Node* p = findPart (s, id, &track);
 	if (!p)
 		throw std::runtime_error ("no part or audio event '" + id + "' (see project_overview)");
-	if (p->kind != Kind::MidiPart && !qiNoRef (p->po, kAudioEvent2IID))
+	if (p->kind != Kind::MidiPart && !qiNoRef (p->po, CubaseHost::kAudioEvent2IID))
 		throw std::runtime_error ("'" + id + "' is an audio part (a container of audio events): not supported");
 	return *p;
 }
@@ -2896,8 +2873,8 @@ FUnknown* cloneAudioEvent (FUnknown* po)
 	if (!Abi::plausibleObject (top, 30))
 		throw std::runtime_error ("internal: audio event object not recognized");
 	void* c = vcall<void*> (top, AudioSlot::Clone, (int32)0);
-	FUnknown* cpo = c ? qiNoRef ((FUnknown*)c, kProjectObject2IID) : nullptr;
-	if (!cpo || !qiNoRef (cpo, kAudioEvent2IID))
+	FUnknown* cpo = c ? qiNoRef ((FUnknown*)c, CubaseHost::projectObject2) : nullptr;
+	if (!cpo || !qiNoRef (cpo, CubaseHost::kAudioEvent2IID))
 		throw std::runtime_error ("Cubase did not copy the audio event");
 	return cpo;
 }
@@ -2927,7 +2904,7 @@ FUnknown* cloneMidiPart (FUnknown* po)
 	if (Introspect::className (top) != "Steinberg::MMidiPartEvent")
 		throw std::runtime_error ("internal: MIDI part object not recognized");
 	void* c = vcall<void*> (top, NodeSlot::ClonePart, (int32)0);
-	FUnknown* cpo = c ? qiNoRef ((FUnknown*)c, kProjectObject2IID) : nullptr;
+	FUnknown* cpo = c ? qiNoRef ((FUnknown*)c, CubaseHost::projectObject2) : nullptr;
 	if (!cpo || Session::children (cpo).size () != Session::children (po).size ())
 		throw std::runtime_error ("Cubase did not copy the MIDI part");
 	return cpo;
@@ -3319,7 +3296,7 @@ json importMidi (const std::vector<MidiFile::Track>& tracks, const json& target,
 				FUnknown* trk = vcall<FUnknown*> (s.project, Slot::CreateTrack, targetType.c_str ());
 				if (!trk)
 					throw std::runtime_error ("Cubase could not create a '" + targetType + "' track");
-				p.track = qiNoRef (trk, kProjectObject2IID);
+				p.track = qiNoRef (trk, CubaseHost::projectObject2);
 				auto u = utf16 (p.name);
 				vcall<int32> (p.track, Slot::SetName, rctx, u.c_str (), (FUnknown*)nullptr);
 				e.insert (rctx, trk);
@@ -3394,7 +3371,7 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 			bool midi = p.kind == Kind::MidiPart;
 			if (!midi)
 			{
-				auto ae = qiNoRef (p.po, kAudioEvent2IID);
+				auto ae = qiNoRef (p.po, CubaseHost::kAudioEvent2IID);
 				if (!ae || at - a < vcall<double> (ae, AudioSlot::FadeIn, tctx) - 1e-6 ||
 				    b - at < vcall<double> (ae, AudioSlot::FadeOut, tctx) - 1e-6)
 					throw std::runtime_error ("split inside an audio fade would change its level; choose a point outside the fade. Nothing was changed");
@@ -3415,13 +3392,13 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 				{
 					double off = std::max (0.0, vcall<double> (x.p->po, Slot::Offset, tctx));
 					x.right = cloneAudioEvent (x.p->po);
-					auto rae = qiNoRef (x.right, kAudioEvent2IID);
+					auto rae = qiNoRef (x.right, CubaseHost::kAudioEvent2IID);
 					vcall<int32> (x.right, Slot::SetStart, tctx, at, (FUnknown*)nullptr);
 					vcall<int32> (x.right, Slot::SetEnd, tctx, x.b, (FUnknown*)nullptr);
 					vcall<int32> (x.right, Slot::SetOffset, tctx, off + (at - x.a), (FUnknown*)nullptr);
 					vcall<int32> (rae, AudioSlot::SetFadeIn, tctx, 0.0, (FUnknown*)nullptr);
 					e.insert (tctx, x.right);
-					auto ae = qiNoRef (x.p->po, kAudioEvent2IID);
+					auto ae = qiNoRef (x.p->po, CubaseHost::kAudioEvent2IID);
 					if (vcall<double> (ae, AudioSlot::FadeOut, tctx) > 0)
 						e.setFadeOut (ae, tctx, 0.0);
 					e.setEnd (x.p->po, tctx, at);
@@ -3488,7 +3465,7 @@ json updateEvents (const json& changes, const TimeMap& tm)
 		{
 			Node* t = nullptr;
 			Node& p = eventNode (s, c.value ("id", ""), t);
-			bool audio = qiNoRef (p.po, kAudioEvent2IID) != nullptr;
+			bool audio = qiNoRef (p.po, CubaseHost::kAudioEvent2IID) != nullptr;
 			for (auto k : {"volume_db", "fade_in", "fade_out", "transpose", "fine_tune", "stretch"})
 				if (c.contains (k) && !audio)
 					throw std::runtime_error (std::string (k) + " applies to audio events; '" + c.value ("id", "") + "' is a MIDI part");
@@ -3508,7 +3485,7 @@ json updateEvents (const json& changes, const TimeMap& tm)
 			auto& c = *u.c;
 			auto tctx = s.context (u.t->po);
 			double a = Session::start (u.p->po, tctx), b = Session::end (u.p->po, tctx);
-			auto ae = qiNoRef (u.p->po, kAudioEvent2IID);
+			auto ae = qiNoRef (u.p->po, CubaseHost::kAudioEvent2IID);
 			// trim: new start and/or end; the audio stays where it is in the project (the clip offset follows)
 			if (c.contains ("start") || c.contains ("end"))
 			{
@@ -3787,7 +3764,7 @@ json applyNoteChanges (Session& s, std::vector<NoteRef>& notes, std::vector<Note
 			continue;
 		auto pctx = partCtx (s, notes[i].part);
 		if (std::fabs (a.start - b.start) < 1e-7 && std::fabs (a.end - b.end) < 1e-7)
-			e.setVelocity (qiNoRef (notes[i].note, kMidiEventIID), pctx.ctx, b.velocity);
+			e.setVelocity (qiNoRef (notes[i].note, CubaseHost::kMidiEventIID), pctx.ctx, b.velocity);
 		else
 		{
 			e.remove (pctx.ctx, notes[i].note);
@@ -3870,7 +3847,7 @@ std::vector<Node*> audioEventsOf (Node& t, int* containers = nullptr)
 		throw std::runtime_error ("track '" + Session::name (t.po) + "' is not an audio track");
 	std::vector<Node*> v;
 	for (auto& p : t.kids)
-		if (qiNoRef (p.po, kAudioEvent2IID))
+		if (qiNoRef (p.po, CubaseHost::kAudioEvent2IID))
 			v.push_back (&p);
 		else if (p.kind == Kind::AudioPart && containers)
 			++*containers;
@@ -3967,7 +3944,7 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 					hits.push_back ({{"at", tm.format (h.at)}, {"to", tm.format (h.at)}, {"shift_ms", 0}, {"rise_db", std::round (h.rise * 10) / 10}});
 				continue;
 			}
-			auto ae = qiNoRef (ev->po, kAudioEvent2IID);
+			auto ae = qiNoRef (ev->po, CubaseHost::kAudioEvent2IID);
 			if (left + vcall<double> (ae, AudioSlot::FadeIn, ctx) > a + 1e-9 ||
 			    right - vcall<double> (ae, AudioSlot::FadeOut, ctx) < b - 1e-9)
 				throw std::runtime_error ("quantize_audio: range intersects an event fade; narrow the range to preserve it");
@@ -4109,10 +4086,10 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 				if (originals.empty () || originals.back () != po)
 					originals.push_back (po);
 				double evA = Session::start (po, ctx), evB = Session::end (po, ctx);
-				auto ae = qiNoRef (po, kAudioEvent2IID);
+				auto ae = qiNoRef (po, CubaseHost::kAudioEvent2IID);
 				double off = std::max (0.0, vcall<double> (po, Slot::Offset, ctx));
 				x.made = cloneAudioEvent (po);
-				auto rae = qiNoRef (x.made, kAudioEvent2IID);
+				auto rae = qiNoRef (x.made, CubaseHost::kAudioEvent2IID);
 				double len = x.srcB - x.srcA, srcOff = off + (x.srcA - evA);
 				vcall<int32> (x.made, Slot::SetStart, ctx, x.newA, (FUnknown*)nullptr);
 				vcall<int32> (x.made, Slot::SetEnd, ctx, x.r != 1 ? x.newA + len : x.newB, (FUnknown*)nullptr);
@@ -4143,7 +4120,7 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 			double a = Session::start (po, ctx), b = Session::end (po, ctx);
 			if (std::fabs (a - x.newA) > 1e-6 || std::fabs (b - x.newB) > 1e-6)
 				throw std::runtime_error ("Cubase did not place the slice at " + tm.format (x.newA) + " as asked (undo to restore)");
-			if (x.r != 1 && std::fabs (stretchOf (qiNoRef (po, kAudioEvent2IID)) - x.f0 * x.r) > 1e-4)
+			if (x.r != 1 && std::fabs (stretchOf (qiNoRef (po, CubaseHost::kAudioEvent2IID)) - x.f0 * x.r) > 1e-4)
 				throw std::runtime_error ("Cubase did not stretch the slice at " + tm.format (x.newA) + " (undo to restore)");
 			ids.push_back (idOf ("prt_", po));
 		}
@@ -4188,7 +4165,6 @@ json humanizeNotes (const json& args, const TimeMap& tm)
 // Mixer: a track's channel strip (volume, pan, mute, solo)
 //------------------------------------------------------------------------
 namespace {
-
 
 /** Set a Binding value the way a UI control does: beginEdit, set, performEdit, endEdit.
  *  The setters alone only change the model; performEdit is what hands the value to its
@@ -4591,7 +4567,6 @@ void restoreSolo (const json& previous)
 //------------------------------------------------------------------------
 namespace {
 
-
 void* iface (void* obj, const char* base)
 {
 	void* p = Introspect::subobject (obj, base);
@@ -4852,10 +4827,9 @@ Steinberg::Vst::IEditController* editControllerOf (void* v, int32& index)
 	if (!Abi::plausibleObject (ctl, 10) ||
 	    !Abi::read ((const char*)v + Abi::field ("VstParamValue::index"), &index, sizeof (index)) || index < 0)
 		return nullptr;
-	// IEditController's IID (pluginterfaces/vst/ivsteditcontroller.h), local so the test host needs no SDK sources
-	static const Steinberg::TUID kEditControllerIID = INLINE_UID (0xDCD7BBE3, 0x7742448D, 0xA874AACC, 0x979C759E);
+
 	Steinberg::Vst::IEditController* ec = nullptr;
-	if (ctl->queryInterface (kEditControllerIID, (void**)&ec) != Steinberg::kResultOk || !ec)
+	if (ctl->queryInterface (INLINE_UID_OF (Steinberg::Vst::IEditController), (void**)&ec) != Steinberg::kResultOk || !ec)
 		return nullptr;
 	ec->release (); // owned by the plug-in instance, which outlives this call
 	return ec;
@@ -4887,7 +4861,6 @@ bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readO
 		*steps = info.stepCount;
 	return !title.empty ();
 }
-
 
 /** A parameter that only changes what the plug-in's window shows, not the sound (the channel EQ's "Show Spectrum"):
  *  writable, so not read-only, but no change of the mix either. Plug-ins mark such parameters only by name. */
@@ -6722,10 +6695,6 @@ json setSidechain (const json& args)
 //------------------------------------------------------------------------
 namespace {
 
-const TUID kParamEventCID = INLINE_UID (0x501B33DD, 0xB7174533, 0xB793E140, 0x8425375F); // MParamEvent
-
-
-
 struct AutoTarget
 {
 	Node* track = nullptr;
@@ -7524,8 +7493,8 @@ json writeAutomation (const json& args, const TimeMap& tm)
 				}
 		for (auto& p : sp.add)
 		{
-			FUnknown* obj = s.make (kParamEventCID);
-			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			FUnknown* obj = s.make (CubaseHost::kParamEventCID);
+			FUnknown* po = qiNoRef (obj, CubaseHost::projectObject2);
 			void* cp = Introspect::subobject (obj, "Steinberg::ICurvePoint");
 			if (!po || !cp)
 				throw std::runtime_error ("internal: automation point interfaces missing");
@@ -7913,8 +7882,6 @@ json automationGesture (const json& args, const TimeMap& tm)
 //------------------------------------------------------------------------
 namespace {
 
-const TUID kMarkerCID = INLINE_UID (0x0499AB46, 0x4C5F463D, 0x9BAF00E7, 0x04B52D35);      // MMarkerEvent
-const TUID kRangeMarkerCID = INLINE_UID (0xB52FC642, 0xAA6F4D32, 0xAFA27CE2, 0x72C1F81B); // MRangeMarkerEvent
 constexpr int kMarkerTrackSlot = 12; // IProject4: the marker track used for new markers
 
 bool endsWith (const std::string& s, const char* suf)
@@ -8012,8 +7979,6 @@ json getMarkers (const TimeMap& tm)
 // Chord track events (issue #67)
 //------------------------------------------------------------------------
 namespace {
-
-const TUID kChordEventCID = INLINE_UID (0xF73C97A3, 0x0F1B4B1E, 0xA5425DE4, 0x968ED97E); // MChordEvent (host class #54)
 
 /** The chord track; created (own undo step) when create is set and there is none. */
 Node* chordTrack (Session& s, bool create, bool& created)
@@ -8124,8 +8089,8 @@ json writeChords (const json& args)
 		std::vector<FUnknown*> added;
 		for (auto& a : add)
 		{
-			FUnknown* obj = s.make (kChordEventCID);
-			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			FUnknown* obj = s.make (CubaseHost::kChordEventCID);
+			FUnknown* po = qiNoRef (obj, CubaseHost::projectObject2);
 			void* ce = Introspect::subobject (obj, "Steinberg::IChordEvent");
 			if (!po || !ce || Introspect::className (obj) != "Steinberg::MChordEvent")
 				throw std::runtime_error ("internal: Cubase's chord event has unexpected interfaces");
@@ -8185,7 +8150,7 @@ std::vector<FUnknown*> arrangerEvents (Node& t)
 	std::vector<FUnknown*> v;
 	for (auto c : Session::children (t.po))
 		if (Introspect::className (c) == "Steinberg::MPlayRangeEvent")
-			if (FUnknown* po = qiNoRef (c, kProjectObject2IID))
+			if (FUnknown* po = qiNoRef (c, CubaseHost::projectObject2))
 				v.push_back (po);
 	return v;
 }
@@ -8278,7 +8243,6 @@ void* arrangerModeValueOrNull (void* track)
 	void* v = ictl ? vcall<void*> (ictl, MixSlot::Lookup, "playorderactivate") : nullptr;
 	return v ? Introspect::subobject (v, "Steinberg::IValue2") : nullptr;
 }
-
 
 /** The arranger editor's own chain operations; each is one undo step (counted) */
 struct PlayOrderOps
@@ -8566,7 +8530,7 @@ json writeArrangerSections (const json& args)
 			if (!obj || Introspect::className (obj) != "Steinberg::MPlayRangeEvent")
 				throw std::runtime_error ("internal: Cubase's arranger event factory returned something else");
 			s.fresh.insert (Session::identity (obj));
-			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			FUnknown* po = qiNoRef (obj, CubaseHost::projectObject2);
 			if (!po)
 				throw std::runtime_error ("internal: arranger event has no IProjectObject2");
 			double st = a["start"].get<double> (), en = a["end"].get<double> ();
@@ -8635,8 +8599,8 @@ json writeMarkers (const json& args, const TimeMap& tm)
 		{
 			bool cycle = a.contains ("end");
 			double st = tm.parsePosition (a.value ("pos", json ()));
-			FUnknown* obj = s.make (cycle ? kRangeMarkerCID : kMarkerCID);
-			FUnknown* po = qiNoRef (obj, kProjectObject2IID);
+			FUnknown* obj = s.make (cycle ? CubaseHost::kRangeMarkerCID : CubaseHost::kMarkerCID);
+			FUnknown* po = qiNoRef (obj, CubaseHost::projectObject2);
 			if (!po)
 				throw std::runtime_error ("internal: marker has no project object interface");
 			vcall<int32> (po, Slot::SetStart, ctx, st, (FUnknown*)nullptr); // start first: setStart moves the whole range
@@ -8693,7 +8657,7 @@ struct MusicalTrack { FUnknown* track; FUnknown* po; FUnknown* ctx; };
 MusicalTrack musicalTrack (Session& s, const Abi::Method& m)
 {
 	auto t = vcall<FUnknown*> (s.project, m);
-	auto po = t ? qiNoRef (t, kProjectObject2IID) : nullptr;
+	auto po = t ? qiNoRef (t, CubaseHost::projectObject2) : nullptr;
 	if (!po)
 		throw std::runtime_error ("internal: the project has no tempo / signature track");
 	return {t, po, s.context (po)};
@@ -8707,7 +8671,7 @@ std::vector<TempoEv> tempoEvents (const MusicalTrack& mt)
 {
 	std::vector<TempoEv> v;
 	for (auto c : Session::children (mt.po))
-		if (auto to = qiNoRef (c, kTempoEventCID))
+		if (auto to = qiNoRef (c, CubaseHost::kTempoEventCID))
 			v.push_back ({c, to, Session::start (c, mt.ctx), vcall<float> (to, MusicSlot::Bpm)});
 	std::sort (v.begin (), v.end (), [] (auto& a, auto& b) { return a.t < b.t; });
 	return v;
@@ -8716,8 +8680,8 @@ std::vector<TempoEv> tempoEvents (const MusicalTrack& mt)
 /** a new tempo event, not inserted yet: position and value set directly (they take effect with the insert) */
 FUnknown* newTempoEvent (Session& s, const MusicalTrack& mt, double t, double bpm)
 {
-	auto to = s.make (kTempoEventCID);
-	auto po = qiNoRef (to, kProjectObject2IID);
+	auto to = s.make (CubaseHost::kTempoEventCID);
+	auto po = qiNoRef (to, CubaseHost::projectObject2);
 	if (!po)
 		throw std::runtime_error ("internal: tempo event without IProjectObject2");
 	vcall<int32> (to, MusicSlot::SetBpm, mt.ctx, (float)bpm, (FUnknown*)nullptr);
@@ -8831,7 +8795,7 @@ json setTempo (const json& a, const TimeMap& tm)
 					if (isRamp (x) && beat > 0 && !eventAt (guard))
 					{
 						auto po = newTempoEvent (s, mt, guard, tempoAt (guard));
-						vcall<int32> (qiNoRef (po, kTempoEventCID), MusicSlot::SetType, mt.ctx, 1, (FUnknown*)nullptr);
+						vcall<int32> (qiNoRef (po, CubaseHost::kTempoEventCID), MusicSlot::SetType, mt.ctx, 1, (FUnknown*)nullptr);
 						e.insert (mt.ctx, po);
 					}
 					break;
@@ -8858,7 +8822,7 @@ json setTempo (const json& a, const TimeMap& tm)
 		{
 			FUnknown* po = newTempoEvent (s, mt, at, bpm);
 			if (ramp) // set directly before the insert, like position and bpm
-				vcall<int32> (qiNoRef (po, kTempoEventCID), MusicSlot::SetType, mt.ctx, type, (FUnknown*)nullptr);
+				vcall<int32> (qiNoRef (po, CubaseHost::kTempoEventCID), MusicSlot::SetType, mt.ctx, type, (FUnknown*)nullptr);
 			e.insert (mt.ctx, po);
 		}
 		e.commit ("MCP: Tempo");
@@ -8926,7 +8890,7 @@ json setTimeSignature (const json& a, const TimeMap& tm)
 		auto mt = musicalTrack (s, MusicSlot::SignatureTrack);
 		FUnknown *po = nullptr, *so = nullptr;
 		for (auto c : Session::children (mt.po))
-			if (auto x = qiNoRef (c, kSignatureEventCID); x && std::fabs (Session::start (c, mt.ctx) - sec) < 1e-6)
+			if (auto x = qiNoRef (c, CubaseHost::kSignatureEventCID); x && std::fabs (Session::start (c, mt.ctx) - sec) < 1e-6)
 				po = c, so = x;
 		Edit e (s);
 		if (remove)
@@ -8941,8 +8905,8 @@ json setTimeSignature (const json& a, const TimeMap& tm)
 			e.setSignature (so, mt.ctx, num, den);
 		else
 		{
-			auto nso = s.make (kSignatureEventCID);
-			auto npo = qiNoRef (nso, kProjectObject2IID);
+			auto nso = s.make (CubaseHost::kSignatureEventCID);
+			auto npo = qiNoRef (nso, CubaseHost::projectObject2);
 			if (!npo)
 				throw std::runtime_error ("internal: signature event without IProjectObject2");
 			vcall<int32> (nso, MusicSlot::SetSignature, mt.ctx, (int32)num, (int32)den, (FUnknown*)nullptr);
@@ -9169,13 +9133,13 @@ namespace {
 /** Cubase's transport device (a singleton: like the project information, it is Cubase's own and is not released) */
 FUnknown* transportDevice ()
 {
-	static const TUID kTransportDeviceCID = INLINE_UID (0x04521A9D, 0x85484860, 0x9242C980, 0x902A7281);
+
 	auto ctx = Introspect::lookup ("context");
-	IHostClassesRaw* hc = nullptr;
-	if (!ctx || ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
+	CubaseHost::IHostClasses* hc = nullptr;
+	if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 		return nullptr;
 	FUnknown* td = nullptr;
-	bool ok = hc->createInstance (kTransportDeviceCID, &td) == kResultOk;
+	bool ok = hc->createInstance (CubaseHost::kTransportDeviceCID, &td) == kResultOk;
 	hc->release ();
 	return ok ? td : nullptr;
 }
@@ -9499,7 +9463,7 @@ Document activeDocument (Session& s)
 	auto tracks = s.tracks ();
 	if (tracks.empty ())
 	{ // nothing to identify an empty project by: it is the one when no other project is open
-		if (!d.project || vcall<int32> (s.create (kProjectInfoCID), Slot::ProjectCount) != 1)
+		if (!d.project || vcall<int32> (s.create (CubaseHost::projectInfo), Slot::ProjectCount) != 1)
 			throw std::runtime_error ("the project has no tracks to tell it from the other open projects: close the others, or add a track");
 		return d;
 	}
@@ -10111,7 +10075,7 @@ FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l)
 	*(std::string*)((char*)attr + language) = l.language;
 	addAttribute (ev, attr, -1); // takes its own reference
 	((FUnknown*)attr)->release ();
-	FUnknown* po = qiNoRef ((FUnknown*)ev, kProjectObject2IID);
+	FUnknown* po = qiNoRef ((FUnknown*)ev, CubaseHost::projectObject2);
 	if (!po || !isScoreEvent (po))
 		throw std::runtime_error ("internal: Cubase made no lyric event");
 	vcall<int32> (po, Slot::SetStart, c.ctx, start, (FUnknown*)nullptr);
@@ -10542,7 +10506,7 @@ json setArticulations (const json& args, const TimeMap& tm)
 			if (!ev || !isScoreEvent (ev))
 				throw std::runtime_error ("internal: Cubase made no direction event for '" + d.art->name + "'");
 			s.fresh.insert (ev);
-			FUnknown* po = qiNoRef (ev, kProjectObject2IID);
+			FUnknown* po = qiNoRef (ev, CubaseHost::projectObject2);
 			if (!po)
 				throw std::runtime_error ("internal: direction event without IProjectObject2");
 			auto pctx = partCtx (s, d.part);

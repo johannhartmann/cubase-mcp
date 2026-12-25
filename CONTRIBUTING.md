@@ -7,6 +7,8 @@ Where things are going: the [roadmap](https://github.com/johannhartmann/cubase-m
 together: [docs/architecture.md](docs/architecture.md). How the Cubase internals were found and are located at run
 time: [docs/internals.md](docs/internals.md), [docs/robustness.md](docs/robustness.md).
 
+See [SDK integration](docs/sdk-integration.md) for registry changes, header generation and upstream checks.
+
 ## Setup
 
 For Windows development, see [Build and test the Windows project plug-in and MCP server](docs/windows.md).

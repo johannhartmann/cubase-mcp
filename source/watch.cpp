@@ -13,6 +13,8 @@
 // - the transport (playing or not): ITransportDevice3::isRunning, four times a second.
 // Renders switch solo buttons and may run the engine: mixer and transport are left alone while one runs.
 // All Cubase access runs through ProjectApi (on Cubase's main thread); update() itself only sets a flag.
+#include "host_classes.h"
+#include "sdk_dependency.h"
 #include "watch.h"
 #include "events.h"
 #include "host_bridge.h"
@@ -48,20 +50,6 @@ namespace CubaseMcp::Watch {
 
 namespace P = ProjectApi;
 
-static const TUID kUpdateHandlerIID = INLINE_UID (0xF5246D56, 0x86544D60, 0xB026AFB5, 0x7B697B37);
-static const TUID kDependentIID = INLINE_UID (0xF52B7AAE, 0xDE72416D, 0x8AF18ACE, 0x9DD7BD5E);
-static const TUID kHostClassesIID = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
-
-struct IHostClassesRaw : FUnknown
-{
-	virtual tresult PLUGIN_API createInstance (const TUID cid, FUnknown** obj) = 0;
-};
-struct IUpdateHandlerRaw : FUnknown
-{
-	virtual tresult PLUGIN_API addDependent (FUnknown* object, FUnknown* dependent) = 0;
-	virtual tresult PLUGIN_API removeDependent (FUnknown* object, FUnknown* dependent) = 0;
-};
-
 static std::atomic<bool> gDirty {false};
 static std::atomic<long long> gLastUpdateMs {0};
 
@@ -71,28 +59,16 @@ static long long steadyMs ()
 }
 
 /** IDependent: lives as long as the process (Cubase keeps no reference count on dependents) */
-struct Dependent : FUnknown
+struct Dependent final : CubaseMcp::StaticDependent
 {
-	virtual void PLUGIN_API update (FUnknown*, int32 message)
+	void PLUGIN_API update (FUnknown*, int32 message) override
 	{
-		if (message == 1) // kChanged
+		if (message == IDependent::kChanged)
 		{
 			gLastUpdateMs = steadyMs ();
 			gDirty = true;
 		}
 	}
-	tresult PLUGIN_API queryInterface (const TUID iid, void** obj) override
-	{
-		if (FUnknownPrivate::iidEqual (iid, kDependentIID) || FUnknownPrivate::iidEqual (iid, FUnknown::iid))
-		{
-			*obj = this;
-			return kResultOk;
-		}
-		*obj = nullptr;
-		return kNoInterface;
-	}
-	uint32 PLUGIN_API addRef () override { return 1; }
-	uint32 PLUGIN_API release () override { return 1; }
 };
 static Dependent gDependent;
 
@@ -127,14 +103,14 @@ static bool dependency (FUnknown* object, bool on)
 	Introspect::runGuarded (
 	    [&] {
 		    auto ctx = Introspect::lookup ("context");
-		    IHostClassesRaw* hc = nullptr;
-		    if (!ctx || ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
+		    CubaseHost::IHostClasses* hc = nullptr;
+		    if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 			    return;
 		    FUnknown* uh = nullptr;
-		    tresult cr = hc->createInstance (kUpdateHandlerIID, &uh);
+		    tresult cr = hc->createInstance (IUpdateHandler::iid, &uh);
 		    hc->release ();
-		    IUpdateHandlerRaw* u = nullptr;
-		    if (cr == kResultOk && uh && uh->queryInterface (kUpdateHandlerIID, (void**)&u) == kResultOk && u)
+		    IUpdateHandler* u = nullptr;
+		    if (cr == kResultOk && uh && uh->queryInterface (IUpdateHandler::iid, (void**)&u) == kResultOk && u)
 		    {
 			    ok = (on ? u->addDependent (object, &gDependent) : u->removeDependent (object, &gDependent)) == kResultOk;
 			    u->release ();

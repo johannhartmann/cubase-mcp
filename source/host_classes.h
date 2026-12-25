@@ -3,13 +3,9 @@
 // The SDK selects the platform GUID layout. Always use the returned interface pointer.
 #pragma once
 
-#include "pluginterfaces/base/funknown.h"
+#include "interface_ids.h"
 
 namespace Steinberg::CubaseHost {
-
-inline const TUID hostClasses = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
-inline const TUID projectInfo = INLINE_UID (0x3D7C2813, 0x8ABF4AAE, 0xA23A11BF, 0x37214C36);
-inline const TUID projectObject2 = INLINE_UID (0x744BD8D2, 0x50424DB1, 0xB182EE91, 0x03928774);
 
 struct IHostClasses : FUnknown
 {

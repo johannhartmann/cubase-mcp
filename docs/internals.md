@@ -1,8 +1,9 @@
 # Cubase 16 internals used by cubase-mcp
 
 Reverse-engineering reference for Cubase Pro **16.0.5.174** on macOS (arm64 slice), worked out with radare2,
-r2ghidra, the scripts in [re/](re/) and live inspection through `debug_inspect`. None of this is a public
-Steinberg API. Vtable slots, offsets and addresses can change with any Cubase update.
+r2ghidra, the scripts in [re/](re/) and live inspection through `debug_inspect`. The project API and object layouts are
+reconstructed. Public VST3 interfaces include FUnknown, IUpdateHandler, IDependent and IEditController.
+See [SDK integration](sdk-integration.md) and the [interface index](interface-index.md). Vtable slots, offsets and addresses can change with any Cubase update.
 
 Addresses are static addresses of the arm64 slice of the `Cubase 16` executable (image base 0x100000000), or
 offsets in the named bundle. The live address is the static address plus the ASLR slide of the session.

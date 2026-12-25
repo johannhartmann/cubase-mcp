@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "host_classes.h"
+#include "sdk_dependency.h"
 #include "introspect.h"
 #include "windows_env.h"
 #include "cubase_abi.h"
@@ -967,27 +969,14 @@ static void mainSync (const std::function<void ()>& fn)
 //------------------------------------------------------------------------
 // Convenience for reverse engineering: host classes, the active project, child objects
 //------------------------------------------------------------------------
-static const TUID kHostClassesIID2 = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
-static const TUID kProjectObject2IID = INLINE_UID (0x744BD8D2, 0x50424DB1, 0xB182EE91, 0x03928774);
 
-struct IHostClassesRaw2 : FUnknown
-{
-	virtual tresult PLUGIN_API createInstance (const TUID cid, FUnknown** obj) = 0;
-};
-
-json create (const std::string& cid)
+static json createById (const TUID t)
 {
 	json r;
 	mainSync ([&] {
-		TUID t;
-		if (!parseTUID (cid, t))
-		{
-			r = json {{"error", "bad cid"}};
-			return;
-		}
 		auto ctx = lookup ("context");
-		IHostClassesRaw2* hc = nullptr;
-		if (!ctx || ctx->queryInterface (kHostClassesIID2, (void**)&hc) != kResultOk || !hc)
+		CubaseHost::IHostClasses* hc = nullptr;
+		if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 		{
 			r = json {{"error", "IHostClasses not available"}};
 			return;
@@ -1006,9 +995,17 @@ json create (const std::string& cid)
 	return r;
 }
 
+json create (const std::string& cid)
+{
+	TUID t;
+	if (!parseTUID (cid, t))
+		return json {{"error", "bad cid"}};
+	return createById (t);
+}
+
 json project ()
 {
-	auto info = create ("3D7C2813-8ABF-4AAE-A23A-11BF37214C36"); // MProject -> IProjectInformation
+	auto info = createById (CubaseHost::projectInfo); // MProject -> IProjectInformation
 	if (info.contains ("error"))
 		return info;
 	json r;
@@ -1020,15 +1017,22 @@ json project ()
 			r = json {{"error", "IProjectInformation not available"}};
 			return;
 		}
-		// slot 5 of the SDK-declared IProjectInformation interface (a public interface layout, not an internal vtable)
-		auto active = ((FUnknown * (*)(void*)) vt[5]) (i);
+		// Use the queried subobject of the reconstructed interface.
+		tresult status;
+		auto projectInfo = CubaseHost::query<CubaseHost::IProjectInformation> (i, CubaseHost::projectInfo, status);
+		if (!projectInfo)
+		{
+			r = json {{"error", "IProjectInformation query failed"}};
+			return;
+		}
+		auto active = projectInfo->activeProject ();
 		if (!active)
 		{
 			r = json {{"error", "no active project"}};
 			return;
 		}
 		FUnknown* po = nullptr;
-		if (active->queryInterface (kProjectObject2IID, (void**)&po) == kResultOk && po)
+		if (active->queryInterface (CubaseHost::projectObject2, (void**)&po) == kResultOk && po)
 			po->release (); // owned by the project
 		r = {{"info", info["handle"]}, {"project", store (active, Ref::Borrow)}, {"project_object", po ? json (store (po, Ref::Borrow)) : json (nullptr)}};
 	});
@@ -1041,7 +1045,7 @@ json children (const std::string& handle, int limit)
 	mainSync ([&] {
 		auto obj = lookup (handle);
 		FUnknown* po = nullptr;
-		if (!obj || obj->queryInterface (kProjectObject2IID, (void**)&po) != kResultOk || !po)
+		if (!obj || obj->queryInterface (CubaseHost::projectObject2, (void**)&po) != kResultOk || !po)
 		{
 			r = json {{"error", "not an IProjectObject"}};
 			return;
@@ -1073,14 +1077,6 @@ json children (const std::string& handle, int limit)
 //------------------------------------------------------------------------
 // Change notifications (RE probe): an IDependent registered through the host's IUpdateHandler
 //------------------------------------------------------------------------
-static const TUID kUpdateHandlerIID = INLINE_UID (0xF5246D56, 0x86544D60, 0xB026AFB5, 0x7B697B37);
-static const TUID kDependentIID = INLINE_UID (0xF52B7AAE, 0xDE72416D, 0x8AF18ACE, 0x9DD7BD5E);
-
-struct IUpdateHandlerRaw : FUnknown
-{
-	virtual tresult PLUGIN_API addDependent (FUnknown* object, FUnknown* dependent) = 0;
-	virtual tresult PLUGIN_API removeDependent (FUnknown* object, FUnknown* dependent) = 0;
-};
 
 static std::mutex gEventsMutex;
 static std::deque<json> gEvents;
@@ -1089,9 +1085,9 @@ static std::map<FUnknown*, std::string> gWatched;
 static std::chrono::steady_clock::time_point gEventsStart = std::chrono::steady_clock::now ();
 
 /** update (changedUnknown, message): vtable slot 3 after FUnknown; static, never released */
-struct Probe : FUnknown
+struct Probe final : CubaseMcp::StaticDependent
 {
-	virtual void PLUGIN_API update (FUnknown* changed, int32 message)
+	void PLUGIN_API update (FUnknown* changed, int32 message) override
 	{
 		std::string cls = changed ? className (changed) : "";
 		double t = std::chrono::duration<double> (std::chrono::steady_clock::now () - gEventsStart).count ();
@@ -1105,18 +1101,6 @@ struct Probe : FUnknown
 		if (gEvents.size () > 2000)
 			gEvents.pop_front ();
 	}
-	tresult PLUGIN_API queryInterface (const TUID iid, void** obj) override
-	{
-		if (FUnknownPrivate::iidEqual (iid, kDependentIID) || FUnknownPrivate::iidEqual (iid, FUnknown::iid))
-		{
-			*obj = this;
-			return kResultOk;
-		}
-		*obj = nullptr;
-		return kNoInterface;
-	}
-	uint32 PLUGIN_API addRef () override { return 1; }
-	uint32 PLUGIN_API release () override { return 1; }
 };
 static Probe gProbe;
 
@@ -1131,17 +1115,17 @@ json watch (const std::string& handle, bool on)
 			return;
 		}
 		auto ctx = lookup ("context");
-		IHostClassesRaw2* hc = nullptr;
-		if (!ctx || ctx->queryInterface (kHostClassesIID2, (void**)&hc) != kResultOk || !hc)
+		CubaseHost::IHostClasses* hc = nullptr;
+		if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 		{
 			r = {{"error", "IHostClasses not available"}};
 			return;
 		}
 		FUnknown* uh = nullptr;
-		tresult cr = hc->createInstance (kUpdateHandlerIID, &uh);
+		tresult cr = hc->createInstance (IUpdateHandler::iid, &uh);
 		hc->release ();
-		IUpdateHandlerRaw* u = nullptr;
-		if (cr != kResultOk || !uh || uh->queryInterface (kUpdateHandlerIID, (void**)&u) != kResultOk || !u)
+		IUpdateHandler* u = nullptr;
+		if (cr != kResultOk || !uh || uh->queryInterface (IUpdateHandler::iid, (void**)&u) != kResultOk || !u)
 		{
 			if (uh)
 				uh->release ();
@@ -1196,13 +1180,13 @@ void forgetWatches ()
 	runGuarded (
 	    [&] {
 		    auto ctx = lookup ("context");
-		    IHostClassesRaw2* hc = nullptr;
-		    IUpdateHandlerRaw* u = nullptr;
+		    CubaseHost::IHostClasses* hc = nullptr;
+		    IUpdateHandler* u = nullptr;
 		    FUnknown* uh = nullptr;
-		    if (ctx && ctx->queryInterface (kHostClassesIID2, (void**)&hc) == kResultOk && hc)
+		    if (ctx && ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) == kResultOk && hc)
 		    {
-			    if (hc->createInstance (kUpdateHandlerIID, &uh) == kResultOk && uh)
-				    uh->queryInterface (kUpdateHandlerIID, (void**)&u);
+			    if (hc->createInstance (IUpdateHandler::iid, &uh) == kResultOk && uh)
+				    uh->queryInterface (IUpdateHandler::iid, (void**)&u);
 			    hc->release ();
 		    }
 		    for (auto& [key, handle] : watched)
@@ -1249,13 +1233,6 @@ json writeMemory (const std::string& address, const std::string& hexBytes)
 //------------------------------------------------------------------------
 // Cubase commands (Key Commands) via the application's GCommandManager singleton
 //------------------------------------------------------------------------
-static const TUID kHostClassesIID = INLINE_UID (0xEEC89683, 0x80DB4336, 0x9177273E, 0x138A763B);
-static const TUID kCommandManagerCID = INLINE_UID (0x762F3F61, 0x11D14115, 0x92F97AC6, 0xF239460F);
-
-struct IHostClassesRaw : FUnknown
-{
-	virtual tresult PLUGIN_API createInstance (const TUID cid, FUnknown** obj) = 0;
-};
 
 json command (const std::string& category, const std::string& name, bool checkOnly, const std::function<std::string ()>& precondition)
 {
@@ -1273,14 +1250,14 @@ json command (const std::string& category, const std::string& name, bool checkOn
 			r = json {{"error", "no host context (extension not initialized)"}};
 			return;
 		}
-		IHostClassesRaw* hc = nullptr;
-		if (ctx->queryInterface (kHostClassesIID, (void**)&hc) != kResultOk || !hc)
+		CubaseHost::IHostClasses* hc = nullptr;
+		if (ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 		{
 			r = json {{"error", "IHostClasses not available"}};
 			return;
 		}
 		FUnknown* am = nullptr; // IActionManager2 sub-object of GCommandManager
-		tresult cr = hc->createInstance (kCommandManagerCID, &am);
+		tresult cr = hc->createInstance (CubaseHost::kCommandManagerCID, &am);
 		hc->release ();
 		if (cr != kResultOk || !am)
 		{

@@ -17,6 +17,7 @@ run() { # run name command...
     echo "== $name"
     if "$@" 2>&1 | tee "$OUT/$name.log"; then :; else FAILED+=("$name"); fi
 }
+run sdk_test "$BIN/cubase-mcp-sdk-test"
 run abi_test "$BIN/cubase-mcp-abi-test"
 run scratch_guard_test python3 tests/scratch_guard_test.py
 run connect_clients_test bash tests/connect_clients_test.sh

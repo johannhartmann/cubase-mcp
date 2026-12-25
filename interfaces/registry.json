@@ -1,0 +1,322 @@
+[
+  {
+    "name": "IUpdateHandler",
+    "uid": "F5246D5686544D60B026AFB57B697B37",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IDependent",
+    "uid": "F52B7AAEDE72416D8AF18ACE9DD7BD5E",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "ProjectEdit",
+    "uid": "3F32251890F4462AB9E9535C454C265E",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kProjectEditCID"
+  },
+  {
+    "name": "MidiPart",
+    "uid": "127806AF826D4B67BB4E6A0748E32BC3",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiPartCID"
+  },
+  {
+    "name": "MidiNote",
+    "uid": "838CF1B8180044438CA796B53B9E1238",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiNoteCID"
+  },
+  {
+    "name": "MidiController",
+    "uid": "FDFDD52839AC47218AE561E2FCF7FF81",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiControllerCID"
+  },
+  {
+    "name": "MidiPitchBend",
+    "uid": "DECCA72942C74C79BEEC58CCD36AFDAF",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiPitchBendCID"
+  },
+  {
+    "name": "MidiAfterTouch",
+    "uid": "5B18C5B66C2E45EABF6A173E5D3FC6C3",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiAfterTouchCID"
+  },
+  {
+    "name": "MidiPolyPressure",
+    "uid": "2A5B2CA7495844B195197905D815767B",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiPolyPressureCID"
+  },
+  {
+    "name": "MidiProgram",
+    "uid": "353F16A741F64D4FB3FF74EDC2AFD3FD",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiProgramCID"
+  },
+  {
+    "name": "IMidiEvent",
+    "uid": "280D584E88EF43EC908F7C22AE6994FB",
+    "kind": "IID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMidiEventIID"
+  },
+  {
+    "name": "TempoEvent",
+    "uid": "744BA1A481F44B37B0702929FB512527",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kTempoEventCID"
+  },
+  {
+    "name": "SignatureEvent",
+    "uid": "08EB22896242442296DF63D8F770BAF2",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kSignatureEventCID"
+  },
+  {
+    "name": "IAudioEvent2",
+    "uid": "21FFE452D83240D6AE8B6DB6AE400165",
+    "kind": "IID",
+    "provenance": "RE_STATIC",
+    "symbol": "kAudioEvent2IID"
+  },
+  {
+    "name": "IEditController",
+    "uid": "DCD7BBE37742448DA874AACC979C759E",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "ParamEvent",
+    "uid": "501B33DDB7174533B793E1408425375F",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kParamEventCID"
+  },
+  {
+    "name": "Marker",
+    "uid": "0499AB464C5F463D9BAF00E704B52D35",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kMarkerCID"
+  },
+  {
+    "name": "RangeMarker",
+    "uid": "B52FC642AA6F4D32AFA27CE272C1F81B",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kRangeMarkerCID"
+  },
+  {
+    "name": "ChordEvent",
+    "uid": "F73C97A30F1B4B1EA5425DE4968ED97E",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kChordEventCID"
+  },
+  {
+    "name": "TransportDevice",
+    "uid": "04521A9D854848609242C980902A7281",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kTransportDeviceCID"
+  },
+  {
+    "name": "CommandManager",
+    "uid": "762F3F6111D1411592F97AC6F239460F",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kCommandManagerCID"
+  },
+  {
+    "name": "IHostClasses",
+    "uid": "EEC8968380DB43369177273E138A763B",
+    "kind": "IID",
+    "provenance": "SDK_REFERENCED",
+    "symbol": "hostClasses",
+    "references": [
+      "base/iupdatehandler.h",
+      "base/ipersistent.h"
+    ],
+    "methods": {
+      "createInstance": [
+        3,
+        "RE_VERIFIED"
+      ]
+    },
+    "verified_builds": [
+      "16.0.5.174-macos-arm64"
+    ]
+  },
+  {
+    "name": "IProjectInformation",
+    "uid": "3D7C28138ABF4AAEA23A11BF37214C36",
+    "kind": "IID+CID",
+    "provenance": "RE_VERIFIED",
+    "symbol": "projectInfo",
+    "methods": {
+      "projectCount": [
+        3,
+        "RE_VERIFIED"
+      ],
+      "projectAt": [
+        4,
+        "RE_STATIC"
+      ],
+      "activeProject": [
+        5,
+        "RE_VERIFIED"
+      ]
+    },
+    "verified_builds": [
+      "16.0.5.174-macos-arm64"
+    ]
+  },
+  {
+    "name": "IProjectObject2",
+    "uid": "744BD8D250424DB1B182EE9103928774",
+    "kind": "IID",
+    "provenance": "RE_VERIFIED",
+    "symbol": "projectObject2",
+    "verified_builds": [
+      "16.0.5.174-macos-arm64"
+    ]
+  },
+  {
+    "name": "IProjectPluginHost",
+    "uid": "575879F1B27048BF821DBE119CD3835F",
+    "kind": "IID",
+    "provenance": "RE_VERIFIED",
+    "declare": true,
+    "methods": {
+      "request": [
+        3,
+        "RE_VERIFIED"
+      ],
+      "lookupRequest": [
+        4,
+        "RE_STATIC"
+      ]
+    },
+    "verified_builds": [
+      "16.0.5.174-macos-arm64"
+    ]
+  },
+  {
+    "name": "IProjectPlugin",
+    "uid": "7352BE70C2C64F3196D15C588BBBBAE7",
+    "kind": "IID",
+    "provenance": "RE_STATIC",
+    "declare": true,
+    "methods": {
+      "projectPluginReserved0": [
+        3,
+        "RE_STATIC"
+      ]
+    }
+  },
+  {
+    "name": "IProjectPlugin2",
+    "uid": "1BCAC41C0F0346AEA4A929B2AA9B925A",
+    "kind": "IID",
+    "provenance": "RE_STATIC",
+    "declare": true,
+    "methods": {
+      "projectPluginFlag": [
+        3,
+        "RE_STATIC"
+      ]
+    }
+  },
+  {
+    "name": "IProjectPluginService",
+    "uid": "E20B81BA5D3949499C8EE9693872DEF6",
+    "kind": "IID",
+    "provenance": "RE_STATIC"
+  },
+  {
+    "name": "IProjectPluginRequestCallback",
+    "kind": "callback",
+    "provenance": "RE_VERIFIED",
+    "methods": {
+      "requestStarted": [
+        3,
+        "RE_STATIC"
+      ],
+      "requestFinished": [
+        4,
+        "RE_VERIFIED"
+      ],
+      "requestFailed": [
+        5,
+        "RE_STATIC"
+      ]
+    },
+    "verified_builds": [
+      "16.0.5.174-macos-arm64"
+    ]
+  },
+  {
+    "name": "FUnknown",
+    "uid": "0000000000000000C000000000000046",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IPluginBase",
+    "uid": "22888DDB156E45AE8358B34808190625",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IUpdateManager",
+    "uid": "030B780CD6E6418D8CE00BC209C834D4",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IAttributes2",
+    "uid": "1382126AFECA487197D52A45B042AE99",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IAttributeList",
+    "uid": "1E5F0AEBCC7F4533A254401138AD5EE4",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IAttributes",
+    "uid": "FA1E32F9CA6D46F5A982F956B1191B58",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IString",
+    "uid": "F99DB7A30FC14821800B0CF98E348EDF",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  },
+  {
+    "name": "IMessage",
+    "uid": "936F033BC6C047DBBB0882F813C1E613",
+    "kind": "IID",
+    "provenance": "SDK_PUBLIC"
+  }
+]
