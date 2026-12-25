@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <limits>
 
 namespace CubaseMcp::HostImage {
 
@@ -25,6 +26,34 @@ inline bool isCubaseExecutable (std::wstring_view filename)
 	if (version.empty ()) return false;
 	for (auto ch : version) if (ch < L'0' || ch > L'9') return false;
 	return true;
+}
+
+/** Numeric CLI selector; zero means automatic selection, not a supported-version list. */
+inline int majorSelector (std::string_view text)
+{
+	if (text.empty ()) return 0;
+	int value = 0;
+	for (char c : text)
+	{
+		if (c < '0' || c > '9' || value > (std::numeric_limits<int>::max () - (c - '0')) / 10) return 0;
+		value = value * 10 + c - '0';
+	}
+	return value;
+}
+
+/** A requested host identity must match; this is routing, never a compatibility gate. */
+inline bool matchesMajor (std::string_view selector, std::string_view version)
+{
+    return selector.empty () || (majorSelector (selector) > 0 &&
+        majorSelector (selector) == majorSelector (version.substr (0, version.find ('.'))));
+}
+
+inline int majorFromName (std::wstring_view name)
+{
+	if (!isCubaseExecutable (name)) return 0;
+	std::string number;
+	for (auto c : name.substr (6, name.size () - 10)) if (c != L' ') number += char (c);
+	return majorSelector (number);
 }
 
 /** machine is IMAGE_FILE_HEADER::Machine. An Arm64EC executable says AMD64 there and is told apart by the hybrid

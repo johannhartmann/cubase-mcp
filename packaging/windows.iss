@@ -1,4 +1,4 @@
-; SPDX-License-Identifier: Apache-2.0
+﻿; SPDX-License-Identifier: Apache-2.0
 ; Compile with scripts/package_windows.ps1 -Compiler (Inno Setup 7).
 [Setup]
 #ifdef TestBuild
@@ -51,16 +51,16 @@ en.Companion=Cubase MCP in the notification area
 de.Companion=Cubase MCP im Infobereich
 en.Launch=Open Cubase MCP
 de.Launch=Cubase MCP öffnen
-en.Title=Connect Cubase 16
-de.Title=Cubase 16 verbinden
+en.Title=Connect Cubase
+de.Title=Cubase verbinden
 en.Subtitle=Quit Cubase and Cubase MCP before installing. Only your Windows account will be changed.
 de.Subtitle=Bitte Cubase und Cubase MCP vor der Installation beenden. Die Installation gilt nur für dein Benutzerkonto.
-en.Details=The project plug-in is tested with Cubase Pro 16.0.10.208. Other builds may have limited functionality. Cubase 15 is experimental and will be skipped.
-de.Details=Das Projekt-Plug-in wurde mit Cubase Pro 16.0.10.208 getestet. Andere Builds können eingeschränkt sein. Cubase 15 ist experimentell und wird übersprungen.
+en.Details=Setup detects installed Cubase versions. The running host determines which interfaces and functions are available.
+de.Details=Setup erkennt installierte Cubase-Versionen. Der laufende Host bestimmt, welche Schnittstellen und Funktionen verfügbar sind.
 en.Browse=Choose Cubase folder...
 de.Browse=Cubase-Ordner wählen...
-en.NotFound=Cubase 16 was not detected. Select the folder containing Cubase 16.exe.
-de.NotFound=Cubase 16 wurde nicht gefunden. Bitte den Ordner mit Cubase 16.exe auswählen.
+en.NotFound=Cubase was not detected. Select the folder containing Cubase.exe.
+de.NotFound=Cubase wurde nicht gefunden. Bitte den Ordner mit Cubase.exe auswählen.
 en.Clients=Add a local MCP server to installed clients (existing entries stay unchanged)
 de.Clients=Lokalen MCP-Server in installierten Clients einrichten (bestehende Einträge bleiben erhalten)
 en.Gemini=Gemini Desktop detected. No automatic local MCP configuration is available for this Windows app.
@@ -75,8 +75,8 @@ en.Access=Local applications can edit projects by default. Existing access setti
 de.Access=Lokale Programme dürfen standardmäßig Projekte bearbeiten. Vorhandene Zugriffsregeln bleiben erhalten.
 en.Observe=Start with read-only access
 de.Observe=Mit reinem Lesezugriff starten
-en.Finish=Start Cubase 16 and open a project. In the right zone, choose the puzzle icon, Add Extension and Cubase MCP. No mixer insert is needed.%n%nLocal MCP address%nhttp://127.0.0.1:7720/mcp
-de.Finish=Starte Cubase 16 und öffne ein Projekt. Wähle in der rechten Zone das Puzzle-Symbol, dann Erweiterung hinzufügen und Cubase MCP. Ein Mixer-Insert ist nicht nötig.%n%nLokale MCP-Adresse%nhttp://127.0.0.1:7720/mcp
+en.Finish=Start Cubase and open a project. In the right zone, choose the puzzle icon, Add Extension and Cubase MCP. No mixer insert is needed.%n%nLocal MCP address%nhttp://127.0.0.1:7720/mcp
+de.Finish=Starte Cubase und öffne ein Projekt. Wähle in der rechten Zone das Puzzle-Symbol, dann Erweiterung hinzufügen und Cubase MCP. Ein Mixer-Insert ist nicht nötig.%n%nLokale MCP-Adresse%nhttp://127.0.0.1:7720/mcp
 en.Warning=Installation succeeded. Check the following client connections.
 de.Warning=Die Installation war erfolgreich. Bitte diese Client-Verbindungen prüfen.
 en.Error=Could not run the installation helper. Check the setup log.
@@ -96,6 +96,7 @@ Name: "skills"; Description: "{cm:Skills}"
 ; Only these scripts belong to Inno. The shared installer owns the runtime
 ; and VST3 and verifies their hashes before upgrades and removal.
 Source: "{#Payload}\install.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "HostDiscovery.cs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_wizard.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_clients.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "windows_skills.ps1"; DestDir: "{app}"; Flags: ignoreversion
@@ -188,6 +189,7 @@ begin
   ExtractTemporaryFile('windows_clients.ps1');
   ExtractTemporaryFile('windows_skills.ps1');
   ExtractTemporaryFile('install.ps1');
+  ExtractTemporaryFile('HostDiscovery.cs');
   if RunHelper('Clients', ExpandConstant('{tmp}'), '') then begin
     Apps := Report;
     if Pos('gemini' + #13#10, Apps) > 0 then AppNotice := #13#10 + CustomMessage('Gemini');

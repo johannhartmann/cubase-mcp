@@ -14,6 +14,7 @@ runs:
       if: inputs.architecture == 'x64'
       shell: pwsh
       run: |
+        ./tests/windows/host_discovery_test.ps1
         python tests/windows/adapter_test.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tests/wav_samples_test.py

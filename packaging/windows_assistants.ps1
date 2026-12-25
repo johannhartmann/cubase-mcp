@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+﻿# SPDX-License-Identifier: Apache-2.0
 # Status is read-only. Connect reuses the installer's ownership and backup rules.
 [CmdletBinding()]
 param([ValidateSet('Status','Connect')][string]$Action='Status',
@@ -22,22 +22,25 @@ function Get-ConnectionState($id) {
     $path = if ($id -eq 'claude-code') { $apps[$id] } else { Get-DesktopConfig $id $apps }
     $content = Read-DesktopConfig $path
     if ($id -in 'chatgpt','codex') {
-        if ($content -match '(?m)^\s*\[mcp_servers\.["'']?cubase-mcp(-16)?["'']?\]') { return 'connected' }
+        if ($content -match '(?m)^\s*\[mcp_servers\.["'']?cubase-mcp(-[0-9]+)?["'']?\]') { return 'connected' }
     } elseif ($content) {
         $servers = ($content | ConvertFrom-Json).mcpServers
-        if ($servers.'cubase-mcp' -or $servers.'cubase-mcp-16') { return 'connected' }
+        if (@($servers.PSObject.Properties.Name | Where-Object { $_ -match '^cubase-mcp(?:-[0-9]+)?$' }).Count -gt 0) { return 'connected' }
     }
     return 'available'
 }
 $result = [ordered]@{}
 $shared = $false
+$diagnostics = [ordered]@{}
 foreach ($id in 'chatgpt','desktop','antigravity','claude-code','codex','gemini') {
     if ($id -eq 'codex' -and $apps.chatgpt) { continue }
+    $operation = 'read configuration'
     try {
         $state = Get-ConnectionState $id
         if ($connect -and $Client -in 'all',$id -and $state -in 'available','connected') {
+            $operation = 'register MCP and install skills'
             if ($state -eq 'available') {
-                if ($id -in 'claude-code','codex') { $null = Set-ClientConnection $id 'cubase-mcp-16' 16 6>$null }
+                if ($id -in 'claude-code','codex') { $null = Set-ClientConnection $id 'cubase-mcp' 0 6>$null }
                 else { $null = Update-DesktopClient $id $apps }
                 $state = Get-ConnectionState $id
             }
@@ -45,9 +48,16 @@ foreach ($id in 'chatgpt','desktop','antigravity','claude-code','codex','gemini'
             if ($id -in 'codex','chatgpt','antigravity') { $shared = $true }
         }
         $result[$id] = $state
-    } catch { $result[$id] = 'error' }
+    } catch {
+        $result[$id] = 'error'
+        $diagnostics[$id] = @{state='error';operation=$operation;message=$_.Exception.Message;code=$_.FullyQualifiedErrorId}
+    }
 }
 if ($shared) {
-    try { Update-CubaseSkills } catch { $result['skills'] = 'error' }
+    try { Update-CubaseSkills } catch {
+        $result['skills'] = 'error'
+        $diagnostics['skills'] = @{state='error';operation='install skills';message=$_.Exception.Message;code=$_.FullyQualifiedErrorId}
+    }
 }
-$result | ConvertTo-Json -Compress
+$result['diagnostics'] = $diagnostics
+$result | ConvertTo-Json -Compress -Depth 5

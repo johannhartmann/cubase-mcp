@@ -20,6 +20,29 @@ class Checks(unittest.TestCase):
         self.assertEqual(c.plan(live.__file__, ["revoice"], set()), {"import_audio", "revoice"})
         self.assertFalse(c.plan(live.__file__, None, live.ON_REQUEST) & live.ON_REQUEST)
 
+    def test_step_failure_keeps_accounting_and_stops_dependents(self):
+        def fail():
+            live.created.append("owned")
+            raise live.ToolError("host refused")
+
+        with patch.object(live, "planned", {"first", "next"}), patch.object(live, "executed", {}), \
+                patch.object(live, "created", ["shared"]), patch.object(live, "tool") as call:
+            with self.assertRaisesRegex(RuntimeError, "host refused"):
+                live.step("first", fail)
+                live.step("next", lambda: None)
+            self.assertEqual(live.executed, {"first": "failed"})
+            self.assertEqual(live.created, ["shared"])
+            self.assertEqual([x.args for x in call.call_args_list], [
+                ("transport", {"action": "stop"}), ("update_track", {"track": "owned", "delete": True})])
+
+    def test_step_preserves_selection_and_optional_accounting(self):
+        with patch.object(live, "planned", {"selected"}), patch.object(live, "executed", {}), \
+                patch.object(live, "optional", []), patch.object(live, "tool") as call:
+            live.step("not selected", lambda: self.fail("unplanned scenario ran"))
+            live.step("selected", lambda: live.skip("optional", "unavailable"))
+            self.assertEqual(live.executed, {"selected": "incomplete"})
+            call.assert_not_called()
+
     def test_cleanup_failure(self):
         def fake(name, *args):
             if name == "cubase_status":

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -77,8 +77,8 @@ namespace CubaseCompanion
                 log("Comparison history, keep and revert scope OK");
                 running = true; status = Parse(Encode(new { version = AppVersion, connected = true, project = new { id = "demo", name = "Demo Song" } }));
                 apps = Parse(Encode(new { desktop = "connected", chatgpt = "connected", antigravity = "available", gemini = "unavailable" }));
-                changes = new[] { Parse(Encode(new { client = "claude-code 2", name = "Chorus", started = "2026-01-01T10:09:00", records = new[] { new { summary = "Write notes track=Demo Keys from=9.1.1.0 to=17.1.1.0" } } })) };
-                if (!Scope(changes[0]).Contains("9–16")) throw new InvalidDataException();
+                changes = new[] { Parse(Encode(new { client = "claude-code 2", name = "Chorus", started = "2026-01-01T10:09:00", records = new[] { new { title = "Write notes", summary = "display text", scope = new { tracks = new[] { "Demo Keys from=unparsed 🎹" }, from = "9.1.1.0", to = "17.1.1.0" } } } })) };
+                if (!Scope(changes[0]).Contains("9–16") || !Scope(changes[0]).Contains("Demo Keys from=unparsed 🎹")) throw new InvalidDataException();
                 policy = new J { { "default", "assist" } };
                 foreach (bool de in new[] { true, false })
                 {

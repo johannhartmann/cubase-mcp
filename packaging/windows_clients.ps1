@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+﻿# SPDX-License-Identifier: Apache-2.0
 # Desktop integrations for the per-user Windows wizard (Windows PowerShell 5.1).
 # Never treat a standalone CLI or an abandoned preferences directory as an app.
 function Find-StoreClaudeConfig([string]$Family, [string]$Local, [string]$Roaming) {
@@ -83,10 +83,11 @@ function Read-DesktopConfig([string]$Path) {
     }
 }
 
-function Get-CodexEntryHash([string]$Text) {
+function Get-CodexEntryHash([string]$Text, [string]$Name = 'cubase-mcp') {
     # Only own the single, simple section emitted by "codex mcp add".
-    $section = [regex]::Match($Text, '(?ms)^\[mcp_servers\.cubase-mcp-16\]\s*.*?(?=^\s*\[|\z)')
-    if (!$section.Success -or $Text -match '(?m)^\s*\[mcp_servers\.cubase-mcp-16\.') {
+    $escaped = [regex]::Escape($Name)
+    $section = [regex]::Match($Text, ('(?ms)^\[mcp_servers\.' + $escaped + '\]\s*.*?(?=^\s*\[|\z)'))
+    if (!$section.Success -or $Text -match ('(?m)^\s*\[mcp_servers\.' + $escaped + '\.')) {
         throw 'Cannot verify the Codex entry. Check it manually.'
     }
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -102,15 +103,15 @@ function Update-ChatGPT([string]$Exe, [string]$Path, [string]$Bridge, $Owner) {
     $list = & $Exe mcp list --json 2>$null
     if ($LASTEXITCODE -ne 0 -or !$list) { throw 'Cannot check Codex servers.' }
     $servers = ($list -join ' ') | ConvertFrom-Json
-    $name = 'cubase-mcp-16'
+    $name = if ($Owner) { if ($Owner.name) { $Owner.name } else { 'cubase-mcp-16' } } else { 'cubase-mcp' }
     if ($Owner) {
         if ($servers.name -notcontains $name -or !$before -or
-            (Get-CodexEntryHash $before) -cne $Owner.hash) { return }
-    } elseif ($servers.name -contains $name -or $servers.name -contains 'cubase-mcp') { return }
+            (Get-CodexEntryHash $before $name) -cne $Owner.hash) { return }
+    } elseif (@($servers.name | Where-Object { $_ -match '^cubase-mcp(?:-[0-9]+)?$' }).Count -gt 0) { return }
     if ($before -cne (Read-DesktopConfig $Path)) { throw 'Codex configuration changed. Retry setup.' }
     if ($null -ne $before) { [IO.File]::Copy($Path, "$Path.cubase-mcp-$([guid]::NewGuid()).bak") }
     if ($Owner) { $null = & $Exe mcp remove $name 2>$null }
-    else { $null = & $Exe mcp add $name -- $Bridge --cubase 16 2>$null }
+    else { $null = & $Exe mcp add $name -- $Bridge 2>$null }
     if ($LASTEXITCODE -ne 0) { throw 'Codex registration command failed.' }
     if (!$Owner) { return Get-CodexEntryHash (Read-DesktopConfig $Path) }
 }
@@ -132,15 +133,16 @@ function Update-JsonClient([string]$Path, [string]$Bridge, $Owner, [string]$Agy)
         $name = 'cubase-mcp'
         $entry = [pscustomobject]@{disabled=$false;serverUrl='http://127.0.0.1:7720/mcp'}
     } else {
-        $name = 'cubase-mcp-16'
-        $entry = [pscustomobject]@{command=$Bridge;args=@('--cubase','16')}
+        $name = if ($Owner) { if ($Owner.name) { $Owner.name } else { 'cubase-mcp-16' } } else { 'cubase-mcp' }
+        $entry = [pscustomobject]@{command=$Bridge;args=@()}
+        if ($Owner -and $name -match '^cubase-mcp-([0-9]+)$') { $entry.args = @('--cubase', $Matches[1]) }
     }
     if ($Owner) {
         if (!$servers[$name] -or
             ($servers[$name].Value | ConvertTo-Json -Compress -Depth 10) -cne ($entry | ConvertTo-Json -Compress)) { return }
         $servers.Remove($name)
     } else {
-        if ($servers['cubase-mcp-16'] -or $servers['cubase-mcp']) { return }
+        if (@($servers.Name | Where-Object { $_ -match '^cubase-mcp(?:-[0-9]+)?$' }).Count -gt 0) { return }
         $data.mcpServers | Add-Member NoteProperty $name $entry
     }
     if ($Agy -and $Agy -ne 'json') {
@@ -197,7 +199,7 @@ function Update-DesktopClient([ValidateSet('chatgpt','desktop','antigravity')][s
             else { Update-JsonClient $path $bridge $owner }
     if ($Remove) { [IO.File]::Delete($marker) }
     elseif ($hash) {
-        @{path=$path;hash=$hash} | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
+        @{path=$path;hash=$hash;name='cubase-mcp'} | ConvertTo-Json | Set-Content -LiteralPath $marker -Encoding UTF8
     }
 }
 
@@ -217,7 +219,9 @@ function Test-ClientConnection([string]$Cli, [string]$Server) {
 function Set-ClientConnection([string]$Client, [string]$Server, [int]$Major) {
     $cli = Get-ClientCommand $Client
     if (Test-ClientConnection $cli $Server) { Write-Host "$Client already has $Server. Keeping that entry."; return }
-    if ($Client -eq 'codex') { & $cli mcp add $Server -- $bridge --cubase $Major }
-    else { & $cli mcp add --scope user --transport stdio $Server -- $bridge --cubase $Major }
+    $arguments = @($bridge)
+    if ($Major -gt 0) { $arguments += @('--cubase', [string]$Major) }
+    if ($Client -eq 'codex') { & $cli mcp add $Server -- @arguments }
+    else { & $cli mcp add --scope user --transport stdio $Server -- @arguments }
     if ($LASTEXITCODE -ne 0) { throw "Could not register $Server in $Client." }
 }

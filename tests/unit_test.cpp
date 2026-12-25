@@ -2,6 +2,9 @@
 // Copyright 2026 Johann-Peter Hartmann
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
+#include "tool_contract.h"
+#include "resolution_state.h"
+#include "change_scope.h"
 #include "audio_analysis.h"
 #include "audio_import.h"
 #include "automation_shapes.h"
@@ -70,6 +73,8 @@ static std::string thrown (const std::function<void ()>& f)
 static void hostImage ()
 {
 	using namespace HostImage;
+	check ("host selector: future major is an identity", majorSelector ("99") == 99 && majorFromName (L"Cubase 99.exe") == 99);
+	check ("host selector: malformed and overflowing selectors rejected", majorSelector ("16junk") == 0 && majorSelector ("-1") == 0 && majorSelector ("99999999999999") == 0);
 
 	check ("host name: Cubase versions are not allowlisted", isCubaseExecutable (L"Cubase15.exe") &&
 	       isCubaseExecutable (L"Cubase 16.exe") && isCubaseExecutable (L"Cubase 17.exe") &&
@@ -2517,6 +2522,24 @@ static void audioImport ()
 
 int main ()
 {
+    auto effects = [](const char* name, const json& args) { return CubaseMcp::ToolContract::forTool(name, false, false).evaluate(args); };
+    if (effects("transport", {{"action", "play"}}).changesProject || effects("transport", {{"action", "record"}}).consent != "record" ||
+        effects("export_midi", {}).changesProject || !effects("export_midi", {}).writesFiles || effects("export_midi", {{"dry_run", true}}).writesFiles ||
+        effects("apply_mix_setup", {}).changesProject || !effects("apply_mix_setup", {{"apply", true}}).changesProject ||
+        !effects("save_project", {{"path", "test.cpr"}}).saveOver || effects("save_project", {{"copy", true}}).saveOver ||
+        effects("revert_changes", {}).changesProject || !effects("revert_changes", {{"confirm", true}}).changesProject) ++failures;
+    if (!CubaseMcp::HostImage::matchesMajor("99", "99.12.34.5678") ||
+        CubaseMcp::HostImage::matchesMajor("99", "16.0.10.208") ||
+        CubaseMcp::HostImage::matchesMajor("invalid", "16.0") ||
+        !CubaseMcp::HostImage::matchesMajor("", "future")) ++failures;
+    Abi::ResolutionState resolution;
+    resolution.set("method", 1, "missing", "ambiguous method");
+    resolution.set("method", 2, "code_resolved");
+    if (!resolution.record("method")["partial"].get<bool>() || resolution.record("method")["reason"] != "ambiguous method") ++failures;
+    resolution.set("method", 1, "code_resolved");
+    if (resolution.record("method")["state"] != "code_resolved") ++failures;
+    auto scope = CubaseMcp::changeScope({{"track", "Piano from=🎹"}, {"tracks", {"Piano from=🎹", "Bass", 42}}, {"from", "9.1.1.0"}});
+    if (scope["tracks"].size() != 3 || scope["tracks"][0] != "Piano from=🎹" || scope["from"] != "9.1.1.0") ++failures;
 	audioImport ();
 	pluginInventory ();
 	recordingSetup ();

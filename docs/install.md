@@ -14,7 +14,8 @@ adapter for Cubase's internal interfaces.
 | Windows 11 x64 | Cubase Pro 16.0.10.208 | [Per-user setup or ZIP](#windows-setup) |
 | macOS 15 or later, Apple silicon | Cubase Pro 16.0.5.174 running natively | [Installer package or per-user script](#macos-installer-package) |
 
-**Cubase 15** is experimental. The Windows wizard skips it. The diagnostic probe on Windows
+**Cubase 15** is experimental. Windows setup detects it, as well as future numbered versions;
+installation does not certify that the host provides the required interfaces. The diagnostic probe on Windows
 could read host status but did not establish project editing. See the [compatibility matrix](compatibility.md#cubase-15-and-16)
 for the separate macOS experiment and edition limits.
 

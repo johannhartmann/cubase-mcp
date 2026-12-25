@@ -19,7 +19,7 @@ $stage = Join-Path $Build ('package-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\licenses",$Output -Force | Out-Null
 & "$PSScriptRoot\build_companion.ps1" -Output "$stage\companion" -Version $version
 Copy-Item -LiteralPath $bundle -Destination $stage -Recurse -Force
-Copy-Item -LiteralPath $bridge,"$root\packaging\install.ps1","$root\docs\windows.md" -Destination $stage
+Copy-Item -LiteralPath $bridge,"$root\packaging\install.ps1","$root\packaging\HostDiscovery.cs","$root\docs\windows.md" -Destination $stage
 Copy-Item -LiteralPath "$root\LICENSE","$root\NOTICE","$root\packaging\licenses\COMPONENTS.txt" -Destination "$stage\licenses"
 Copy-Item -LiteralPath "$root\third_party\nlohmann\LICENSE.MIT" -Destination "$stage\licenses\nlohmann-json-LICENSE.MIT"
 Copy-Item -LiteralPath "$root\third_party\vst3sdk\LICENSE.txt" -Destination "$stage\licenses\vst3sdk-LICENSE.txt"

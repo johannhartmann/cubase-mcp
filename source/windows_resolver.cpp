@@ -3,6 +3,7 @@
 // No build identity, timestamp, image size or reference RVA selects a target.
 #include "abi_resolver.h"
 #include "code_evidence.h"
+#include "resolution_state.h"
 #include "compat.h"
 #include "introspect.h"
 #include <windows.h>
@@ -16,10 +17,14 @@ namespace Abi {
 namespace {
 namespace E = CubaseMcp::CodeEvidence;
 std::recursive_mutex resolverMutex;
-std::map<std::string, std::string> states;
-std::map<std::string, uintptr_t> values;
-std::map<std::pair<const void*, std::string>, int> slots;
-std::set<std::pair<const void*, std::string>> slotMisses;
+struct ResolverContext {
+    ResolutionState diagnostics;
+    std::map<std::string, uintptr_t> values;
+    std::map<std::string, std::string> misses;
+    std::map<std::pair<const void*, std::string>, int> slots;
+    std::map<std::pair<const void*, std::string>, std::string> slotMisses;
+    std::optional<std::vector<uintptr_t>> tables;
+} context;
 
 json parseCatalog (std::initializer_list<std::string_view> chunks)
 {
@@ -122,7 +127,7 @@ bool tableMatches (uintptr_t table, const std::string& type, const std::string& 
 
 const std::vector<uintptr_t>& tables ()
 {
-	static const std::vector<uintptr_t> found = [] {
+	if (!context.tables) context.tables = [] {
 		std::vector<uintptr_t> out;
 		for (const auto& range : image ().data)
 			for (size_t i = 0; i + 2 * sizeof (void*) <= range.size; i += sizeof (void*))
@@ -136,7 +141,7 @@ const std::vector<uintptr_t>& tables ()
 			}
 		return out;
 	} ();
-	return found;
+	return *context.tables;
 }
 
 std::optional<int> method (const void* const* table, const json& row, bool pooled)
@@ -157,16 +162,17 @@ std::optional<int> method (const void* const* table, const json& row, bool poole
 	});
 }
 
-[[noreturn]] void missing (const std::string& id, const char* reason = "missing")
+[[noreturn]] void missing (const std::string& id, const char* reason = "missing", uintptr_t receiver = 0)
 {
-	states[id] = "missing";
+	context.diagnostics.set (id, receiver, "missing", reason);
+	if (!receiver) context.misses[id] = reason;
 	throw std::runtime_error ("Windows runtime dependency " + id + ": " + reason);
 }
 
 uintptr_t resolve (const std::string& id)
 {
-	if (auto it = values.find (id); it != values.end ()) return it->second;
-	if (states[id] == "missing") missing (id);
+	if (auto it = context.values.find (id); it != context.values.end ()) return it->second;
+	if (auto it = context.misses.find (id); it != context.misses.end ()) missing (id, it->second.c_str ());
 	const auto& patterns = catalog ().at ("patterns");
 	if (!patterns.contains (id)) missing (id, "no code evidence for this architecture");
 	const auto& row = patterns.at (id);
@@ -240,8 +246,8 @@ uintptr_t resolve (const std::string& id)
 			if (!executable) missing (id, "target is not code");
 		}
 	}
-	states[id] = "code_resolved";
-	values[id] = result;
+	context.diagnostics.set (id, 0, "code_resolved");
+	context.values[id] = result;
 	return result;
 }
 bool isInterface (std::string_view id) { return !id.empty () && id.front () == 'I' && id.find ("::") != id.npos; }
@@ -262,16 +268,18 @@ int slotOf (const void* obj, const Method& m)
 {
 	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
 	const void* const* table = nullptr;
-	if (!read (obj, &table, sizeof table) || !table) missing (m.id, "invalid object");
+	if (!read (obj, &table, sizeof table) || !table)
+		throw std::runtime_error (std::string ("Windows runtime dependency ") + m.id + ": invalid object");
+	auto receiver = reinterpret_cast<uintptr_t> (table);
 	if (isInterface (m.id))
 	{
-		if (!entry (table, m.slot)) missing (m.id, "invalid interface target");
-		states[m.id] = "interface";
+		if (!entry (table, m.slot)) missing (m.id, "invalid interface target", receiver);
+		context.diagnostics.set (m.id, receiver, "interface");
 		return m.slot;
 	}
 	auto key = std::make_pair (static_cast<const void*> (table), std::string (m.id));
-	if (slots.count (key)) { states[m.id] = "code_resolved"; return slots.at (key); }
-	if (slotMisses.count (key)) missing (m.id);
+	if (context.slots.count (key)) return context.slots.at (key);
+	if (auto it = context.slotMisses.find (key); it != context.slotMisses.end ()) missing (m.id, it->second.c_str (), receiver);
 	const auto& defs = catalog ().at ("methods");
 	std::set<int> found;
 	if (defs.contains (m.id))
@@ -281,17 +289,21 @@ int slotOf (const void* obj, const Method& m)
 			if (row.at ("type") == type)
 				if (auto slot = method (table, row, true)) found.insert (*slot);
 	}
-	if (found.size () != 1) { slotMisses.insert (key); missing (m.id, found.empty () ? "method not found" : "ambiguous method"); }
+	if (found.size () != 1) {
+        auto& reason = context.slotMisses[key];
+        reason = found.empty () ? "method not found" : "ambiguous method";
+        missing (m.id, reason.c_str (), receiver);
+    }
 	int slot = *found.begin ();
 	if (std::string_view (m.id) == "GApplication::saveDocument") resolve ("GApplication::writer");
-	states[m.id] = "code_resolved";
-	return slots[key] = slot;
+	context.diagnostics.set (m.id, receiver, "code_resolved");
+	return context.slots[key] = slot;
 }
 json report ()
 {
 	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
 	json records = json::object ();
-	for (const auto& [id, state] : states) records[id] = {{"state", state}};
+	for (const auto& [id, variants] : context.diagnostics.entries) records[id] = context.diagnostics.record (id);
 	return {{"resolved", records}, {"platform", Compat::build ().platform}, {"resolver", "runtime_code"}};
 }
 json probe (const std::vector<std::string>& ids)
@@ -308,7 +320,7 @@ json probe (const std::vector<std::string>& ids)
 		              id == "VSTVolumeValue::dbToPosition" || id == "VSTVolumeValue::positionToDb" ||
 		              id == "MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand" ||
 		              id == "PTrackController::chordTrackSettings";
-		result[id] = states.count (id) ? states.at (id) : method ? "not_used_yet" : "missing";
+		result[id] = context.diagnostics.entries.count (id) ? context.diagnostics.record (id).at ("state").get<std::string> () : method ? "not_used_yet" : "missing";
 	}
 	return result;
 }
@@ -316,7 +328,7 @@ json probe (const std::vector<std::string>& ids)
 void setCodeRangeForTests (const void* base, size_t size)
 {
 	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
-	values.clear (); states.clear (); slots.clear (); slotMisses.clear ();
+	context = ResolverContext {};
 	if (!base) { testImage.reset (); return; }
 	testImage.emplace ();
 	testImage->base = reinterpret_cast<uintptr_t> (base);

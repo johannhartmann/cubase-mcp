@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 
+#include "tool_contract.h"
+#include "change_scope.h"
 #include "tools.h"
 #include "windows_env.h"
 #include "events.h"
@@ -109,17 +111,12 @@ static json cubase (json payload, double timeout = 30.0)
 
 static json musicalTrack (const char* type, double from = 0, double duration = 360000.0)
 {
-	try
-	{
-		return {{"response", cubase ({{"command", "GetMusicalTrack"},
-		                              {"type", type},
-		                              {"range", {{"mode", "Seconds"}, {"start_time", from}, {"duration", duration}}}},
-		                             10.0)}};
-	}
-	catch (const std::exception&)
-	{
-		return json::object (); // the time map falls back to 120 bpm, 4/4
-	}
+    try {
+        return {{"response", cubase ({{"command", "GetMusicalTrack"}, {"type", type},
+            {"range", {{"mode", "Seconds"}, {"start_time", from}, {"duration", duration}}}}, 10.0)}};
+    } catch (const std::exception& e) {
+        throw std::runtime_error (std::string ("Cannot read project ") + type + ": " + e.what ());
+    }
 }
 
 /** With the tempo track switched off Cubase plays one fixed tempo, whatever the tempo track holds. */
@@ -130,14 +127,7 @@ static P::TimeMap timeMap ()
 		tempo = {{"response", {{"track", {{{"events", {{{"start_time", 0.0}, {"tempo", *f}}}}}}}}}};
 	else
 	{ // ramps: GetMusicalTrack lists the events without their type
-		std::vector<double> ramps;
-		try
-		{
-			ramps = P::tempoRampTimes ();
-		}
-		catch (const std::exception&)
-		{
-		}
+		auto ramps = P::tempoRampTimes ();
 		if (!ramps.empty () && tempo.contains ("response") && tempo["response"].contains ("track"))
 			for (auto& t : tempo["response"]["track"])
 				if (t.contains ("events"))
@@ -289,6 +279,13 @@ struct Hints
 	bool readOnly = false, destructive = false, idempotent = false;
 };
 
+struct Recovery
+{
+	std::function<json (const json& args)> before; // the state the call is going to overwrite
+	std::function<void (const json& args, const json& before, const json& out, json& rec)> after;
+};
+static const std::map<std::string, Recovery>& recoveries ();
+
 struct Tool
 {
 	std::string name, title, description;
@@ -297,6 +294,8 @@ struct Tool
 	std::function<json (const json&)> run;
 	bool debug = false;
 	bool rangeRequired = false; // from/to (left/right) or a section must be given
+	ToolContract contract;
+	const Recovery* recovery = nullptr;
 };
 
 // change sets (defined near call ())
@@ -982,11 +981,9 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	r.projectRate = project.value ("sample_rate", 0);
 	if (!r.projectRate && a.value ("_match_project_rate", false) && Compat::build ().inCubase)
 		throw std::runtime_error ("cannot verify the project sample rate for export");
-#if defined(__APPLE__) && defined(__arm64__)
+// The same validated host export interface on both platforms. Never infer
+	// project rate from the legacy JSON export, which may resample to 44.1 kHz.
 	const bool direct = Compat::build ().inCubase && r.projectRate > 0;
-#else
-	const bool direct = false;
-#endif
 	r.waitedForVoiceMs = waitForSungLine ();
 	// Cubase hands some edits to the engine on its next idle pass (audio event fades, undo of event volume):
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
@@ -1019,7 +1016,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 			auto target = dir / "audiopreview.wav";
 			try
 			{
-				resp = P::nativeExport (project.at ("id"), r.projectRate, r.from, r.to - r.from, target.string ());
+				resp = P::nativeExport (project.at ("id"), r.projectRate, r.from, r.to - r.from, target.u8string ());
 				// A cancelled native mixdown may return an error or no WAV. Use the
 				// request flag before interpreting either as a host failure.
 				throwIfCancelled ();
@@ -1027,7 +1024,7 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 					throw std::runtime_error (resp["error"].get<std::string> ());
 				if (!fs::exists (target))
 					throw std::runtime_error ("Cubase cancelled the native export or wrote no file");
-				resp["file_path"] = moveToRenderCache (target.string ());
+				resp["file_path"] = moveToRenderCache (target.u8string ());
 			}
 			catch (...)
 			{
@@ -11615,7 +11612,18 @@ t.push_back ({"list_presets",
 
 static const std::vector<Tool>& tools ()
 {
-	static const std::vector<Tool> t = makeTools ();
+	static const std::vector<Tool> t = [] {
+        auto definitions = makeTools ();
+        std::set<std::string> names;
+        for (auto& tool : definitions) {
+            if (!names.insert(tool.name).second) throw std::logic_error("Duplicate tool definition: " + tool.name);
+            tool.contract = ToolContract::forTool(tool.name, tool.hints.readOnly, tool.debug);
+            if (auto recovery = recoveries().find(tool.name); recovery != recoveries().end()) tool.recovery = &recovery->second;
+        }
+        for (const auto& recovery : recoveries())
+            if (!names.count(recovery.first)) throw std::logic_error("Recovery without tool: " + recovery.first);
+        return definitions;
+    } ();
 	return t;
 }
 
@@ -12182,11 +12190,7 @@ static json diagnostics ()
 //   restore     [{tool, arguments}] to run in this order
 //   lost        what cannot be restored
 //------------------------------------------------------------------------
-struct Recovery
-{
-	std::function<json (const json& args)> before; // the state the call is going to overwrite
-	std::function<void (const json& args, const json& before, const json& out, json& rec)> after;
-};
+
 
 static json restoreCall (const char* tool, json args) { return {{"tool", tool}, {"arguments", std::move (args)}}; }
 
@@ -13175,35 +13179,6 @@ static const std::map<std::string, Recovery>& recoveries ()
 static bool flagArg (const json& a, const char* key);
 static std::string stringArg (const json& a, const char* key);
 
-/** Whether this call can change the project: what observe refuses and what takes the change lock. Reading the
-    cursor, playing and stopping (listening), dry runs and a revert plan without confirm only read. */
-static bool changesProject (const Tool& t, const json& a)
-{
-	static const std::set<std::string> no = {"export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
-	                                         "measure_render_variation", "watch_sound", "audition_takes",
-	                                         "compare_structure", "export_delivery", "render_contexts", "check_delivery", "review_passage",
-	                                         "capture_mix_setup", "review_mix", "export_midi",
-	                                             "begin_changes", "end_changes", "debug_event"};
-	if (t.hints.readOnly || t.debug || no.count (t.name))
-		return false;
-	if (t.name == "transport")
-	{
-		std::string act = stringArg (a, "action");
-		return act != "position" && act != "play" && act != "stop";
-	}
-	if (flagArg (a, "dry_run") || flagArg (a, "check_only"))
-		return false;
-	if (t.name == "revert_changes" && !flagArg (a, "confirm"))
-		return false;
-	if (t.name == "create_variations" && !a.contains ("apply") && !a.contains ("preview")) // a proposal only reads; a preview writes and undoes
-		return false;
-	if ((t.name == "automation_gesture" || t.name == "apply_mix_setup") && !flagArg (a, "apply")) // a preview or plan only reads
-		return false;
-	if (t.name == "try_mix_experiment" && stringArg (a, "kind") == "eq_cut" && !flagArg (a, "confirm_whole_track")) // whole track: a preview first
-		return false;
-	return true;
-}
-
 /** One change at a time: undo steps counted across a call belong to it. */
 static std::timed_mutex gChangeMutex;
 
@@ -13258,7 +13233,7 @@ struct ChangeRecord
 	int seq = 0;
 	std::string time, client, project, tool, title, set;
 	std::string connection; // the instance of the client that made it
-	json args, fullArgs;
+	json args, fullArgs, scope;
 	json recovery = json::object (), result = json::object (); // result: ids the call created (note_ids, part_id, id)
 	json afterSnap;               // the values the call left (for restore-kind records), to spot later hand edits
 	bool hasAfter = false, ok = true, reverted = false;
@@ -13365,7 +13340,7 @@ static json setJson (const ChangeSet& c, bool details)
 		{
 			undo += r->undo;
 			kinds.insert (r->recovery.value ("kind", r->ok ? "unknown" : "failed"));
-			json j = {{"seq", r->seq}, {"summary", recordSummary (*r)}, {"recovery", r->recovery.value ("kind", "")}, {"undo_steps", r->undo}};
+			json j = {{"seq", r->seq}, {"summary", recordSummary (*r)}, {"title", r->title}, {"scope", r->scope}, {"recovery", r->recovery.value ("kind", "")}, {"undo_steps", r->undo}};
 			if (!r->ok)
 				j["error"] = r->error;
 			if (r->reverted)
@@ -13431,6 +13406,7 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 	r.tool = t.name;
 	r.title = t.title;
 	r.args = briefArgs (a);
+	r.scope = CubaseMcp::changeScope (a); // before history-size limits abbreviate arrays
 	json slim = a; // an inline mix setup is not needed to check or take the change back (the mapping is)
 	if (slim.contains ("recipe") && slim["recipe"].is_object ())
 		slim["recipe"] = "(inline)";
@@ -15284,10 +15260,10 @@ static std::string stringArg (const json& a, const char* key)
 	return a.is_object () && a.contains (key) && a[key].is_string () ? a[key].get<std::string> () : std::string ();
 }
 
-static std::string accessRefusal (const Tool& t, const json& a, bool changes)
+static std::string accessRefusal (const Tool& t, const CallEffects& effects)
 {
 	tSaveOverRefusal.clear ();
-	if (t.name == "cubase_status" || t.name == "diagnostics")
+	if (effects.diagnostic)
 		return "";
 	auto c = accessConfig ();
 	std::string unproven;
@@ -15296,28 +15272,19 @@ static std::string accessRefusal (const Tool& t, const json& a, bool changes)
 	std::string fix = " Nothing was changed. The user decides this in " + accessPath () + "." + (unproven.empty () ? "" : " Note: " + unproven + ".");
 	if (mode == Access::Paused)
 		return std::string ("cubase-mcp is paused") + (c.paused ? " by the user" : " for this client (" + tClient + ")") + "." + fix;
-	bool reads = !changes;
+	bool reads = !effects.changesProject;
 	if (t.debug && mode != Access::Full) // arbitrary calls into Cubase: as much as any change, and more
 		return "Refused by " + who + ": the debug tools need the mode full." + fix;
 	if (mode == Access::Observe && !reads)
 		return "Refused by " + who + ": " + t.name + " changes the project; this client may only read and listen." + fix;
 	// files written where the client says (not cubase-mcp's own caches): the user's files, so not for observe
-	bool writesFiles = (t.name == "export_delivery" && flagArg (a, "confirm")) || (t.name == "export_midi" && !flagArg (a, "dry_run")) ||
-	                   (t.name == "check_delivery" && a.is_object () && a.contains ("preview_folder") && a.contains ("encode"));
-	if (mode == Access::Observe && writesFiles)
+
+	if (mode == Access::Observe && effects.writesFiles)
 		return "Refused by " + who + ": " + t.name + " writes files into a folder of yours; this client may only read and listen." + fix;
 	if (mode == Access::Assist)
 	{
-		std::string need;
-		if (t.name == "run_command")
-			need = "run_command";
-		else if (t.name == "transport" && stringArg (a, "action") == "record")
-			need = "record";
-		else if (flagArg (a, "discard"))
-			need = "discard";
-		else if (t.name == "save_project" && changes && !flagArg (a, "copy") && !a.contains ("path"))
-			need = "save"; // the state in the file before it cannot be taken back; a first save or a copy replaces nothing
-		else if (t.name == "save_project" && changes && !flagArg (a, "copy") && !c.allow.count ("save"))
+        const auto& need = effects.consent;
+        if (effects.saveOver && !c.allow.count ("save"))
 			tSaveOverRefusal = "Refused by " + who + ": 'path' names the project's own file, and saving over it needs the user's consent (add \"save\" "
 			                   "to \"allow\", or mode full). The user decides this in " + accessPath ();
 		if (!need.empty () && !c.allow.count (need))
@@ -15589,8 +15556,9 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		const json ed = editionInfo ().value ("edition", json ());
 		P::setEdition (ed.is_string () ? ed.get<std::string> () : "");
 	}
-	bool changes = changesProject (*it, args);
-	if (std::string why = accessRefusal (*it, args, changes); !why.empty ())
+	const auto effects = it->contract.evaluate (args);
+	bool changes = effects.changesProject;
+	if (std::string why = accessRefusal (*it, effects); !why.empty ())
 	{
 		r.isError = true;
 		r.text = why;
@@ -15621,10 +15589,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		if (auto o = gOpenSet.find (clientKey ()); o != gOpenSet.end ())
 			setAtStart = o->second;
 	}
-	const Recovery* rec = nullptr;
-	if (changes)
-		if (auto f = recoveries ().find (name); f != recoveries ().end ())
-			rec = &f->second;
+	const Recovery* rec = changes ? it->recovery : nullptr;
 	json before, afterSnap, called = args;
 	bool haveBefore = false, haveAfter = false;
 	TransportCall transport (name, args);
@@ -15633,11 +15598,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		json a = it->debug ? args : withMarkers (*it, checkArgs (*it, args));
 		// Record and execute against one identity. Names and indices can point to
 		// different channels by the time a restore is previewed or confirmed.
-		if (changes && rec && a.contains ("track") &&
-		    (name == "set_mixer" || name == "set_channel_strip" || name == "set_insert" ||
-		     name == "set_send" || name == "set_channel_eq" || name == "set_sidechain" ||
-		     name == "set_plugin_params" || name == "set_instrument" || name == "load_preset" ||
-		     name == "set_expression_map" || name == "write_automation"))
+		if (changes && rec && a.contains ("track") && it->contract.canonicalTrack)
 			a["track"] = P::trackId (a.at ("track"));
 		called = a;
 		if (rec && rec->before)

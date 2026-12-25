@@ -77,7 +77,11 @@ int main ()
 	Abi::setCodeRangeForTests (code.data (), code.size ());
 	try { Abi::field ("VstParamValue::index"); check ("conflicting layout evidence is refused", false); }
 	catch (const std::runtime_error&) { check ("conflicting layout evidence is refused", true); }
-	Abi::setCodeRangeForTests (nullptr, 0);
+	auto firstFailure = Abi::report ()["resolved"]["VstParamValue::index"];
+    try { Abi::field ("VstParamValue::index"); } catch (const std::runtime_error&) {}
+    check ("cached failures preserve their diagnostic reason", !firstFailure["reason"].get<std::string>().empty () &&
+           Abi::report ()["resolved"]["VstParamValue::index"] == firstFailure);
+    Abi::setCodeRangeForTests (nullptr, 0);
 
 	// Real executable targets, with a synthetic vtable and no known host identity.
 	const void* methods[12] {};

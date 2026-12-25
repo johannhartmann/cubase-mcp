@@ -43,7 +43,9 @@ func main() async {
         }
         check(deriveState(Observation(cubaseRunning: true, status: status)) == .ready, "state: ready with a project")
         let tempoBefore = ((try await app.call("project_summary"))["tempo"] as? JSON)?["items"] as? [JSON]
-        let bpmBefore = tempoBefore?.first?["bpm"] as? Double ?? 120
+        guard let bpmBefore = tempoBefore?.first?["bpm"] as? Double, bpmBefore.isFinite, bpmBefore > 0 else {
+            print("Cannot read the original project tempo: nothing was changed"); exit(2)
+        }
 
         guard tempoBefore?.count == 1 else { print("needs a single tempo"); exit(2) }
         let loc = try await app.call("locators")

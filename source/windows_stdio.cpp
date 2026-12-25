@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Route Cubase 16 to the shared stdio bridge. Cubase 15 and --status use
-// the read-only compatibility endpoint, independent of the HTTP listener.
+// Route by the running host's reported entry point, independently of its version.
+// --status uses the read-only compatibility endpoint.
 #include "windows_status.h"
 #include "version.h"
+#include "host_image.h"
 #include "nlohmann/json.hpp"
 #include <iostream>
 #include <string>
+#include <vector>
 
 using json = nlohmann::json;
 using namespace CubaseMcp::Windows;
@@ -15,16 +17,21 @@ namespace {
 int majorVersion (DWORD pid)
 {
 	HANDLE process = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-	if (!process) return 0;
+	if (!process) return -1;
 	wchar_t path[32768];
 	DWORD n = 32768;
 	BOOL ok = QueryFullProcessImageNameW (process, 0, path, &n);
 	CloseHandle (process);
-	if (!ok) return 0;
+	if (!ok) return -1;
 	const auto* name = wcsrchr (path, L'\\');
-	if (!name) return 0;
-	if (!_wcsicmp (name + 1, L"Cubase15.exe") || !_wcsicmp (name + 1, L"Cubase 15.exe")) return 15;
-	if (!_wcsicmp (name + 1, L"Cubase 16.exe") || !_wcsicmp (name + 1, L"Cubase16.exe")) return 16;
+	if (!name || !CubaseMcp::HostImage::isCubaseExecutable (name + 1)) return -1;
+	if (int major = CubaseMcp::HostImage::majorFromName (name + 1)) return major;
+	DWORD unused = 0, bytes = GetFileVersionInfoSizeW (path, &unused);
+	std::vector<char> info (bytes);
+	VS_FIXEDFILEINFO* version = nullptr; UINT size = 0;
+	if (bytes && GetFileVersionInfoW (path, 0, bytes, info.data ()) &&
+	    VerQueryValueW (info.data (), L"\\", (void**)&version, &size) && size >= sizeof (*version))
+		return HIWORD (version->dwFileVersionMS);
 	return 0;
 }
 
@@ -41,7 +48,7 @@ json status (int target)
 		DWORD pid = 0;
 		GetWindowThreadProcessId (h, &pid);
 		int major = majorVersion (pid);
-		if (!major || (target && major != target)) continue;
+		if (major < 0 || (target && major != target)) continue;
 		if (selected && pid != selected) { ambiguous = true; break; }
 		selected = pid;
 		version = major;
@@ -56,7 +63,7 @@ json status (int target)
 		if (!best || rank (flags) > rank (best)) best = flags;
 	}
 	if (ambiguous)
-		result["note"] = "Multiple hosts detected. Select a single running instance with --cubase 15 or --cubase 16.";
+		result["note"] = "Multiple hosts detected. Select a single running version with --cubase MAJOR.";
 	else if (!selected)
 		result["note"] = "Start Cubase and activate Cubase MCP under Project Plug-ins in the right zone.";
 	else if (!best)
@@ -133,22 +140,20 @@ int main (int argc, char** argv)
 	int target = 0;
 	if (argc == 3 && std::string (argv[1]) == "--cubase")
 	{
-		if (std::string (argv[2]) == "15") target = 15;
-		if (std::string (argv[2]) == "16") target = 16;
+		target = CubaseMcp::HostImage::majorSelector (argv[2]);
 	}
 	if (argc != 1 && !target)
 	{
-		std::cerr << "Usage: cubase-mcp-stdio [--status] [--cubase 15|16]\n";
+		std::cerr << "Usage: cubase-mcp-stdio [--status] [--cubase MAJOR]\n";
 		return 2;
 	}
 	// The shared bridge handles reconnects even when the client starts before Cubase.
-	if (!statusOnly && target == 16) return bridgeMain (1, argv);
-	if (!statusOnly && !target)
-	{ // only a running Cubase 15 needs the read-only endpoint; otherwise the shared bridge, which also answers while
-	  // Cubase 16 is not started yet or still loading, and connects once it is
-		auto host = status (0);
-		if (host["cubase"].value ("major", 0) != 15)
-			return bridgeMain (1, argv);
+	if (!statusOnly)
+	{ // Select the compatibility path only when the live host reports an insert.
+	  // Offline or unknown hosts retain reconnect support through the shared bridge.
+		auto host = status (target);
+		if (host["cubase"].value ("entry", "") != "insert")
+			return bridgeMain (argc, argv);
 	}
 	std::string line;
 	while (std::getline (std::cin, line))

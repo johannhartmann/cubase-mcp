@@ -237,9 +237,7 @@ struct RevertView: View {
     }
 
     func changeWords(_ item: JSON) -> String {
-        let (title, v) = ChangeScope.parse(summary: item["change"] as? String ?? "")
-        let short = title.replacingOccurrences(of: " …", with: "").trimmingCharacters(in: .whitespaces)
-        return [short, v["track"] ?? v["name"]].compactMap { $0 }.joined(separator: " · ")
+        item["change"] as? String ?? ""
     }
 
     func planWords(_ item: JSON) -> String {

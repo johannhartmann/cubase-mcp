@@ -27,7 +27,7 @@ var broken = inCubase
 broken["project"] = ["open": NSNull(), "error": "internal: x"]
 if case .connectionFailed = deriveState(Observation(cubaseRunning: true, status: broken)) { check(true, "state: an unreadable project is a connection problem") }
 else { check(false, "state: an unreadable project is a connection problem") }
-check(isCubaseBundle("com.steinberg.cubase16") && isCubaseBundle("com.steinberg.cubase15") && !isCubaseBundle("com.steinberg.dorico5"), "Cubase is found by bundle id")
+check(isCubaseBundle("com.steinberg.cubase16") && isCubaseBundle("com.steinberg.cubase15") && isCubaseBundle("com.steinberg.cubase99") && !isCubaseBundle("com.steinberg.dorico5"), "Cubase is found by bundle id")
 for s in [ConnectionState.cubaseClosed, .extensionInactive, .connectionFailed("x"), .noProject, .ready] {
     check(!s.title.isEmpty && !s.advice.isEmpty && !s.symbol.isEmpty, "state \(s.title): text and symbol (not color alone)")
 }

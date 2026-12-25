@@ -506,38 +506,13 @@ final class AppModel: ObservableObject {
             .compactMap { $0 }.first { FileManager.default.isReadableFile(atPath: $0.path) }
     }
 
-    /** runs connect-clients off the main thread; its output lines */
-    nonisolated static func runConnect(_ mode: String, script: URL, bridge: URL?) -> [String] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script.path, mode]
-        var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        // an app started from the Dock has a short PATH: add where the assistants' commands live
-        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin"
-        if let bridge { env["CUBASE_MCP_CONNECT_BRIDGE"] = bridge.path }
-        p.environment = env
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = out
-        p.standardInput = FileHandle.nullDevice
-        do {
-            try p.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            p.waitUntilExit()
-            return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-        } catch {
-            return ["Could not run the connect script: \(error.localizedDescription)"]
-        }
-    }
-
     /** which assistants are installed and connected (reads only) */
     func refreshAssistants() {
         guard !simulated, let script = Self.connectScript() else { assistantsChecked = !simulated ? true : assistantsChecked; return }
         lastAssistantCheck = Date()
         let bridge = bridgeChoice.bridge
         Task.detached {
-            let found = AssistantConnection.parse(Self.runConnect("status", script: script, bridge: bridge).joined(separator: "\n"))
+            let found = AssistantConnection.parse(AssistantConnector.run("status", script: script, bridge: bridge).joined(separator: "\n"))
             await MainActor.run {
                 self.assistants = found.filter { $0.state != .notInstalled } + found.filter { $0.state == .notInstalled }
                 self.assistantsChecked = true
@@ -554,7 +529,7 @@ final class AppModel: ObservableObject {
         connectLog = []
         let bridge = bridgeChoice.bridge
         Task.detached {
-            let lines = Self.runConnect("connect", script: script, bridge: bridge).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
+            let lines = AssistantConnector.run("connect", script: script, bridge: bridge).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
             await MainActor.run {
                 self.connectLog = lines.isEmpty ? [L("Nothing to do.")] : lines
                 self.connecting = false
@@ -587,9 +562,7 @@ final class AppModel: ObservableObject {
     }
 
     static func changeWords(_ summary: String) -> String {
-        let (title, v) = ChangeScope.parse(summary: summary)
-        let short = title.replacingOccurrences(of: " …", with: "").trimmingCharacters(in: .whitespaces)
-        return [short, v["track"] ?? v["name"]].compactMap { $0 }.joined(separator: " · ")
+        summary // legacy revert descriptions are display text, never parsed as fields
     }
 
     // --- updates (#15): only when the user asks; nothing is contacted on its own ------------------------------

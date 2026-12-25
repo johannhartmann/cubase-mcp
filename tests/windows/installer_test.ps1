@@ -19,8 +19,8 @@ try {
     $failed = $false
     try { & $setup -CubaseRoot $app } catch { $failed = $_.Exception.Message -like 'No Cubase*' }
     if (-not $failed -or (Test-Path -LiteralPath $runtime)) { throw 'Expected no detected hosts.' }
-    foreach ($v in 15,16) {
-        $name = if ($v -eq 16) { 'Cubase 16.exe' } else { 'Cubase15.exe' }
+    foreach ($v in 15,16,17,99) {
+        $name = if ($v -eq 16) { 'Cubase 16.exe' } else { "Cubase$v.exe" }
         New-Item -ItemType File -Path "$app\Cubase $v\$name" -Force | Out-Null
         if ($v -eq 16) {
             # Direct -File invocation must resolve the extracted ZIP on 5.1.
@@ -44,9 +44,9 @@ try {
         throw 'Lost standalone FFmpeg during update.'
     }
     $state = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
-    if ($state.hosts.Count -ne 2 -or $state.hosts[0].entry -ne 'insert' -or $state.hosts[1].entry -ne 'project' -or
-        $state.mcpServers.'cubase-mcp-15'.args[1] -ne '15' -or $state.mcpServers.'cubase-mcp-16'.args[1] -ne '16') {
-        throw 'Wrong dual-host routing.'
+    if ($state.hosts.Count -ne 4 -or @($state.hosts | Where-Object entry -ne 'unverified').Count -ne 0 -or
+        $state.mcpServers.'cubase-mcp-15'.args[1] -ne '15' -or $state.mcpServers.'cubase-mcp-16'.args[1] -ne '16' -or $state.mcpServers.'cubase-mcp-99'.args[1] -ne '99') {
+        throw 'Wrong version-independent host routing.'
     }
     if (Test-Path "$root\user\Programs\Common\VST3\CubaseMCPProbe.vst3") { throw 'Probe leaked into release.' }
     $stamp = (Get-Item "$runtime\hosts.json").LastWriteTimeUtc

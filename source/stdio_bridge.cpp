@@ -11,6 +11,7 @@
 // - When Cubase is not running the bridge answers initialize itself with an empty tool list, and announces
 //   notifications/tools/list_changed as soon as the extension is reachable.
 #include "skills.h"
+#include "host_image.h"
 
 #include "nlohmann/json.hpp"
 
@@ -33,6 +34,7 @@
 using json = nlohmann::json;
 
 static int gPort = 7720;
+static int gHostMajor = 0;
 static std::mutex gOutMutex;
 static std::mutex gPendingMutex;
 struct Pending
@@ -295,6 +297,7 @@ static void forwardMessage (json msg)
 	std::string headers = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string (gPort) +
 	                      "\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n" +
 	                      "User-Agent: cubase-mcp-stdio/" CUBASE_MCP_VERSION_STR " (pid " + std::to_string (getpid ()) + ")\r\n";
+	if (gHostMajor) headers += "X-Cubase-MCP-Host-Major: " + std::to_string (gHostMajor) + "\r\n";
 	if (const char* key = getenv ("CUBASE_MCP_KEY"); key && *key) // proves the client's name in access.json
 		headers += "X-Cubase-MCP-Key: " + headerValue (key) + "\r\n";
 	if (modern)
@@ -535,6 +538,12 @@ int main (int argc, char** argv)
 			usage ();
 			return 0;
 		}
+        if (a == "--cubase" && i + 1 < argc)
+        {
+            gHostMajor = CubaseMcp::HostImage::majorSelector (argv[++i]);
+            if (!gHostMajor) { fprintf (stderr, "Invalid Cubase major version\n"); return 2; }
+            continue;
+        }
 		if (a == "--port" && i + 1 < argc)
 		{
 			int p = atoi (argv[++i]);

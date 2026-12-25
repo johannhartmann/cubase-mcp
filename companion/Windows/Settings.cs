@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -55,9 +55,9 @@ namespace CubaseCompanion
         }
         void OpenCubase()
         {
-            string exe = Read(@"runtime\hosts.json").Rows("hosts").FirstOrDefault(h => h.S("major") == "16").S("executable");
-            if (!File.Exists(exe) || !new[] { "Cubase 16.exe", "Cubase16.exe" }.Contains(Path.GetFileName(exe), StringComparer.OrdinalIgnoreCase))
-                throw new IOException(T("Start Cubase 16 from the Start menu.", "Starte Cubase 16 im Startmenü."));
+            string exe = Read(@"runtime\hosts.json").Rows("hosts").OrderByDescending(h => Convert.ToInt32(h.Get("major"))).FirstOrDefault(h => File.Exists(h.S("executable")) && HostDiscovery.IsExecutable(h.S("executable"))).S("executable");
+            if (!File.Exists(exe) || !HostDiscovery.IsExecutable(exe))
+                throw new IOException(T("Start Cubase from the Start menu.", "Starte Cubase im Startmenü."));
             Process.Start(exe);
         }
         string[] Pages => new[] { T("Assistants", "Assistenten"), T("Permissions", "Berechtigungen"), T("References", "Referenzen"), "Updates", T("Troubleshooting", "Fehlerdiagnose") };
@@ -111,6 +111,8 @@ namespace CubaseCompanion
                 string detail = s == "connected" ? T("Configured", "Eingerichtet") : s == "absent" ? T("Not installed", "Nicht installiert") :
                     s == "unavailable" ? (pair.Key == "gemini" ? T("No local MCP integration", "Keine lokale MCP-Anbindung") : T("Start this app once.", "App einmal starten.")) :
                     s == "error" ? T("Check configuration", "Konfiguration prüfen") : T("Not connected", "Nicht verbunden");
+                if (s == "error" && assistantDiagnostics.Obj(pair.Key).S("message").Length > 0)
+                    detail += ": " + assistantDiagnostics.Obj(pair.Key).S("operation") + " — " + assistantDiagnostics.Obj(pair.Key).S("message") + " (" + assistantDiagnostics.Obj(pair.Key).S("code") + ")";
                 if (s == "available") Pair(c, Friendly(pair.Key), AsyncBtn(T("Connect", "Verbinden"), () => Reload(pair.Key)), detail);
                 else Pair(c, Friendly(pair.Key), Text(detail, 13, false, s == "connected" ? Blue : Muted));
             }
@@ -225,7 +227,7 @@ namespace CubaseCompanion
             var tools = await Rpc("tools/list", new { });
             var s = await Call("cubase_status");
             var input = Encode(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "cubase_status", arguments = new { } } });
-            var output = await Core.Run(Bridge, "--cubase 16", input);
+            var output = await Core.Run(Bridge, "", input);
             var other = Parse(output).Obj("result").Obj("structuredContent");
             if (!other.Yes("connected") || other.Obj("project").S("id") != s.Obj("project").S("id") || tools.Rows("tools").Length == 0)
                 throw new IOException(T("Bridge and plug-in do not agree.", "Bridge und Plug-in melden unterschiedliche Projekte."));

@@ -12,20 +12,21 @@ The MCP tools and project API remain shared with macOS; machine-code decoders ar
 1. [Check the downloaded installer](install.md#windows-check-update-uninstall).
    Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
    Setup installs for your account without administrator privileges. If detection
-   misses a custom installation, choose the directory containing `Cubase 16.exe`.
+   misses a custom installation, choose the directory containing the Cubase executable.
    Starting in 1.0.1, review the [desktop connections](#desktop-connections) selected by setup.
    Separate **Codex CLI** and **Claude Code** tasks require their commands on PATH.
-   The wizard skips Cubase 15. To use the ZIP instead, extract it and run
-   `.\install.ps1 -ProjectOnly` in x64 PowerShell. Use `.\install.ps1 -Detect`
-   for discovery only, including experimental 15 installations. A developer can instead
+   Detection accepts numbered and unnumbered Cubase executables without a major-version allowlist.
+   It records host capability as unverified until the live interface probe answers.
+   To use the ZIP instead, extract it and run `.\install.ps1` in x64 PowerShell.
+   Use `.\install.ps1 -Detect` for discovery only; `-ProjectOnly` remains a compatibility argument. A developer can instead
    copy the entire `build/win/VST3/Release/CubaseMCP.vst3` bundle to
    `%LOCALAPPDATA%\Programs\Common\VST3`.
 2. Open a scratch project in Cubase 16. Click the puzzle icon in the right zone and choose
    **Erweiterung hinzufügen → Cubase MCP** in the German UI. No mixer insert or probe is required.
    The installer does not change this Cubase preference.
 3. Restart the selected apps. For a manual connection use `http://127.0.0.1:7720/mcp` or launch the installed
-   `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` with arguments
-   `["--cubase", "16"]`. For a development build use `build/win/bin/cubase-mcp-stdio.exe`
+   `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` without version arguments. Use `["--cubase", "MAJOR"]` only to select a particular host;
+   a different host answering the endpoint refuses that request. For a development build use `build/win/bin/cubase-mcp-stdio.exe`
    or `build/vs/bin/Release/cubase-mcp-stdio.exe`. The bridge forwards requests to the same
    local HTTP server. A client may start before Cubase. See the [client guide](clients.md#other-clients)
    for the generated `hosts.json` entry. Avoid registering both the bridge and HTTP endpoint in the same client.
@@ -39,7 +40,7 @@ access by default. Local applications can call it. To limit access before starti
 `%LOCALAPPDATA%\cubase-mcp\access.json`. Render files go to
 `%LOCALAPPDATA%\cubase-mcp\cache\renders`. The installer check and `--status --cubase 16`
 use a separate read-only window message that only returns interface flags and project counts.
-Cubase 15 only has the experimental status route. To see the most recent plug-in activity,
+An insert entry point offers the experimental status route; its major version does not decide the route. To see the most recent plug-in activity,
 run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnostic probe writes a separate log.
 
 ### Windows companion
@@ -250,7 +251,7 @@ the release EXE including registration. Both tests use simulated hosts and
 isolated installation paths. Distribute only the files in `dist`.
 
 The `plugin-status` test loads the regular VST3 and checks the status endpoint through both entry
-points. The `stdio-15` and `stdio-16` tests check protocol handling with each version selector.
+points. The `stdio-15`, `stdio-16`, `stdio-17` and `stdio-99` tests check protocol handling with known and synthetic version selectors.
 They use the isolated `--status` mode without an installed DAW and do not certify compatibility with a specific Cubase build.
 The `probe-factory` test loads the diagnostic module, creates both classes and checks both project
 plug-in interfaces. A simulated host exercises missing host classes, failed creation, zero open
@@ -605,3 +606,46 @@ With the updated probe loaded, a live MCP `tools/call` for `cubase_status` retur
 `connected=true`, `project.count=1`, `project.open=true` and `IProjectObject2=true` both
 with automatic selection and with `--cubase 15`. Selecting 16 with only 15 present returned
 `connected=false`.
+
+## Review corrections and validation
+
+The installer and Windows companion compile the same `packaging/HostDiscovery.cs`.
+Version numbers identify hosts; actual interface and runtime code evidence determine
+capability. New desktop connections use the version-neutral bridge. Existing managed
+and manual connections are retained. The companion displays registration failures
+with the operation, error message and diagnostic code returned by its helper.
+
+The shared C++ `TimeMap` now lives in `source/time_map.{h,cpp}` and rejects missing,
+malformed or unreadable tempo/signature data. It never substitutes 120 BPM or 4/4
+for a failed read. Tool access checks and change tracking use one argument-dependent
+`ToolContract`. Change records publish structured `title` and `scope` fields consumed
+by both companions; legacy summaries are display text only. Resolver diagnostics
+retain each receiver variant and the reason for cached failures.
+
+Live scenarios deliberately share a scratch project. A failed assertion or exception
+now stops dependent scenarios, stops transport and cleans the failed group's owned
+tracks, followed by suite teardown. It does not claim that arbitrary plug-in state
+can be restored by a blind undo. Rerun a failed scenario in a fresh scratch project.
+Native macOS and Arm64 validation must be run on those platforms.
+
+Validation on 2026-12-25 (Cubase Pro 16.0.10.208 x64):
+
+| Check | Result |
+|---|---|
+| Release build and CTest | 13/13 passed, including unknown build identities, moved methods/fields, ambiguous/missing dependencies and strict time maps |
+| Host discovery and installer fixtures | 15, 16, 17, 99 and unnumbered hosts; unknown-version setup install/upgrade/uninstall passed |
+| Desktop clients and companion | Managed-registration preservation, 32 packaged skills, structured helper errors, offline companion checks passed |
+| Live integration scenarios | 166 assertions in 17 selected groups passed; one source-change warning because the final timing hardening was built during the run |
+| Final timing build `f22865071aae` | 51 additional assertions in six groups passed, zero errors/warnings; includes native timing reads, ramps, signatures, MIDI export/import and structured history |
+| Explicit host selection | HTTP and stdio accept the running major and reject a different unknown selector, rather than routing to the wrong host |
+| Companion live connection | HTTP and stdio agree on the active project, 98 tools |
+| Closed-project timing | Explicit `Cannot read project Tempo` failure; no fabricated 120 BPM or 4/4 |
+| Native export | Project-rate 48 kHz float32 WAV without resampling; AIFF delivery and audio quantization passed |
+
+These are focused regression scenarios, not a complete run of every live group.
+No Synthesizer V was used. The native macOS/Swift and Windows Arm64 checks were not
+run on this x64 machine. The macOS companion now also has an unknown-major bundle
+identifier fixture, to run with its native tests. Large host integration modules
+still contain further refactoring opportunities; the extracted timing, tool-effect,
+change-scope, resolver-state and assistant-process boundaries are the changes tested
+here. Local detailed logs are under `build/review-*.log` (not committed).

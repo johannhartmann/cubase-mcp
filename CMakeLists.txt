@@ -97,6 +97,7 @@ smtg_add_vst3plugin(CubaseMCP
     source/audio_analysis.cpp
     source/music_analysis.cpp
     source/project_api.cpp
+    source/time_map.cpp
     source/compat.cpp
     source/iids.cpp
     ${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp
@@ -171,7 +172,7 @@ if(WIN32)
         target_link_libraries(${target} PRIVATE sdk comctl32)
     endforeach()
     add_executable(cubase-mcp-stdio source/windows_stdio.cpp source/stdio_bridge.cpp)
-    target_link_libraries(cubase-mcp-stdio PRIVATE cubase-mcp-skills ws2_32)
+    target_link_libraries(cubase-mcp-stdio PRIVATE cubase-mcp-skills ws2_32 version)
     target_compile_options(cubase-mcp-stdio PRIVATE /utf-8)
     target_compile_definitions(cubase-mcp-stdio PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
     target_include_directories(cubase-mcp-stdio PRIVATE third_party ${vst3sdk_SOURCE_DIR})
@@ -182,7 +183,7 @@ if(WIN32)
     add_dependencies(cubase-mcp-probe-test CubaseMCPProbe CubaseMCP)
     add_test(NAME probe-factory COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCPProbe>")
     add_test(NAME plugin-status COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCP>" plugin)
-    foreach(major 15 16)
+    foreach(major 15 16 17 99)
         add_test(NAME stdio-${major} COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:cubase-mcp-stdio>
             -DMAJOR=${major} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/stdio_test.cmake)
     endforeach()
@@ -215,6 +216,7 @@ if(CUBASE_MCP_BUILD_TESTHOST)
         source/audio_analysis.cpp
         source/music_analysis.cpp
         source/project_api.cpp
+    source/time_map.cpp
         source/compat.cpp
         source/abi_resolver.cpp
     )
@@ -232,6 +234,13 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     target_include_directories(cubase-mcp-music-test PRIVATE source)
 
     # Host-independent logic (also built alone by tests/portable/CMakeLists.txt, without the SDK)
+    add_executable(cubase-mcp-time-map-test tests/time_map_test.cpp source/time_map.cpp)
+    target_include_directories(cubase-mcp-time-map-test PRIVATE source third_party)
+    add_test(NAME time-map COMMAND cubase-mcp-time-map-test)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME live-fixture COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/live_fixture_test.py)
+    endif()
     add_executable(cubase-mcp-unit-test tests/unit_test.cpp source/audio_analysis.cpp source/music_analysis.cpp)
     target_include_directories(cubase-mcp-unit-test PRIVATE source third_party)
 endif()

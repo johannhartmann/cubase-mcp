@@ -7,6 +7,8 @@
 // and the initialize handshake of 2025-11-25 and earlier.
 #include "mcp_server.h"
 #include "host_bridge.h"
+#include "host_image.h"
+#include "compat.h"
 #include "tools.h"
 #include "events.h"
 #include "skills.h"
@@ -818,6 +820,13 @@ static void serveConnection (Socket fd)
 				throw BadRequest ("JSON nested more than 64 levels deep");
 			return true;
 		}, false);
+        if (!HostImage::matchesMajor (req.header ("x-cubase-mcp-host-major"), Compat::build ().version))
+        {
+            auto id = msg.is_object () ? msg.value ("id", json (nullptr)) : json (nullptr);
+            sendResponse (fd, 200, "application/json", rpcError (id, -32000,
+                "The requested Cubase version is not the host serving this endpoint. Start that host or use the automatic connection.").dump ());
+            return;
+        }
 		tUserAgent = req.header ("user-agent").substr (0, 256);
 		Tools::setClientKey (req.header ("x-cubase-mcp-key"));
 		// two instances of one HTTP client send the same User-Agent: the session id this server hands out with

@@ -26,6 +26,9 @@ The host WAV header must agree with the project rate before any delivery
 processing. A native WAV from export_mix is moved unchanged. Delivery can still
 sum shared vocal prints or apply requested gain at that same rate.
 
-Other architectures retain the project service. A mismatched WAV cannot pass a
-project-rate export. Preview analysis on those architectures can still use
-the host's original clock.
+The same native export path is now used on Windows when the project rate is known;
+its dependencies are resolved individually at runtime. Windows paths are normalized
+before constructing the host IPath and compared after the host reads them back.
+Cubase 16.0.10.208 x64 was checked live at 48,000 Hz / float32 without resampling.
+If the project rate is unavailable, project-rate export fails explicitly. Only calls
+that do not require a project-rate match can use the legacy project service.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -33,7 +33,7 @@ namespace CubaseCompanion
         StackPanel body;
         bool pinned;
         bool polling, scanning, expanded, busy, paused, badPolicy, dark, running;
-        J status = new J(), apps = new J(), policy = new J();
+        J status = new J(), apps = new J(), assistantDiagnostics = new J(), policy = new J();
         J[] changes = Array.Empty<J>(), auditions = Array.Empty<J>();
         string project => status.Obj("project").S("id");
         string title => status.Obj("project").S("name");
@@ -263,7 +263,7 @@ namespace CubaseCompanion
             polling = true;
             try
             {
-                running = Process.GetProcessesByName("Cubase 16").Concat(Process.GetProcessesByName("Cubase16")).Any();
+                running = HostDiscovery.Running();
                 try { policy = Policy(); badPolicy = false; } catch { badPolicy = true; }
                 paused = policy.Yes("paused") || policy.S("default") == "paused";
                 try { auditions = Auditions(); } catch { auditions = Array.Empty<J>(); }
@@ -301,7 +301,7 @@ namespace CubaseCompanion
         {
             if (scanning) return;
             scanning = true;
-            try { apps = await Assistants(client); scanned = DateTime.Now; }
+            try { apps = await Assistants(client); assistantDiagnostics = apps.Obj("diagnostics"); apps.Remove("diagnostics"); scanned = DateTime.Now; }
             catch (Exception e) { diagnostic = e.Message; apps = new J { { "skills", "error" } }; }
             finally { scanning = false; if (main != null) Render(); }
         }

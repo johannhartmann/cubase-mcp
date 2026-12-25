@@ -47,8 +47,8 @@ try {
     try { Update-DesktopClient desktop @{desktop=''} } catch { $rejected = $true }
     Assert-Desktop ($rejected -and !(Test-Path $path)) 'do not guess a missing Store profile'
     Update-DesktopClient desktop $clients
-    $command = (Read-DesktopConfig $path | ConvertFrom-Json).mcpServers.'cubase-mcp-16'
-    Assert-Desktop ($command.command -eq $bridge -and ($command.args -join ',') -ceq '--cubase,16') 'new Claude profile'
+    $command = (Read-DesktopConfig $path | ConvertFrom-Json).mcpServers.'cubase-mcp'
+    Assert-Desktop ($command.command -eq $bridge -and $command.args.Count -eq 0) 'new Claude profile'
     $custom = '{"mcpServers":{"cubase-mcp-16":{"command":"manual","args":[]}}}'
     [IO.File]::WriteAllText($path,$custom)
     Update-DesktopClient desktop $clients -Remove
@@ -112,9 +112,9 @@ try {
     [IO.File]::WriteAllText($config,$original)
     $clients = @{chatgpt=$cli}
     Update-DesktopClient chatgpt $clients
-    $entry = (& $cli mcp get cubase-mcp-16 --json | Out-String) | ConvertFrom-Json
+    $entry = (& $cli mcp get cubase-mcp --json | Out-String) | ConvertFrom-Json
     Assert-Desktop ($entry.enabled -and $entry.transport.type -eq 'stdio' -and
-        $entry.transport.command -eq $bridge -and ($entry.transport.args -join ',') -ceq '--cubase,16') 'ChatGPT reads installed stdio command'
+        $entry.transport.command -eq $bridge -and $entry.transport.args.Count -eq 0) 'ChatGPT reads installed stdio command'
     $check = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}'
     $arguments = $entry.transport.args
     $response = $check | & $entry.transport.command @arguments | ConvertFrom-Json

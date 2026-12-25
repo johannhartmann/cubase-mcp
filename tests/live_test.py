@@ -30,6 +30,7 @@ for stream in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from live_checks import input_matches, isolated, tone_hz, manifest_ok, plan, roundtrip, reverted, conflict, snapshot  # noqa: E402
+from live_fixture import GroupFixture  # noqa: E402
 from scratch_guard import disposable  # noqa: E402
 import tmpdirs  # noqa: E402
 
@@ -115,19 +116,25 @@ ON_REQUEST = {"save_project", "record_take"}  # record_take records a second fro
 
 
 def step(name, fn):
-    """Run one check; a tool error fails the check instead of stopping the suite."""
+    """Keep scenario accounting; a failed shared fixture stops dependent scenarios."""
     if name not in planned:
         return
     before = failures, len(optional)
+    failed = False
+    fixture = GroupFixture(created,
+                           lambda name: tool("update_track", {"track": name, "delete": True}),
+                           lambda: tool("transport", {"action": "stop"}),
+                           lambda: failures)
     try:
-        fn()
-    except Exception as e:  # noqa: BLE001 - report and go on
+        fixture.run(name, fn)
+    except Exception:
+        failed = True
         if os.environ.get("LIVE_TRACEBACK"):
             import traceback
             traceback.print_exc()
-        report(False, name, f"{type(e).__name__}: {e}")
+        raise
     finally:
-        executed[name] = "failed" if failures > before[0] else "incomplete" if len(optional) > before[1] else "passed"
+        executed[name] = "failed" if failed or failures > before[0] else "incomplete" if len(optional) > before[1] else "passed"
         print("STEP", name, executed[name], flush=True)
 
 
@@ -1634,6 +1641,30 @@ def main():
         tool("update_track", {"track": tid, "delete": True})
         created.remove(y)
     step("change_sets", change_sets)
+
+    def structured_scope():
+        name = PREFIX + " from=9.1.1.0 to=bad 🎹"
+        tid = tool("add_track", {"type": "midi", "name": name})["id"]
+        created.append(tid)
+        change = tool("begin_changes", {"name": "structured scope"})["change_set"]
+        opened = True
+        try:
+            # Enough arguments to trigger history abbreviation; the scope remains lossless.
+            notes = [{"pitch": 60, "start": i * 0.25, "length": 0.1} for i in range(128)]
+            tool("write_notes", {"track": name, "start": 9, "length": 32, "notes": notes})
+            tool("end_changes")
+            opened = False
+            records = tool("list_changes", {"change_set": change})["records"]
+            row = next(r for r in records if r.get("tool") == "write_notes")
+            report(row.get("scope") == {"tracks": [name], "start": 9} and bool(row.get("title")),
+                   "change scope preserves Unicode and key-like names independently of abbreviated history", json.dumps(row.get("scope"), ensure_ascii=False))
+        finally:
+            if opened:
+                tool("end_changes")
+            tool("update_track", {"track": tid, "delete": True})
+            created.remove(tid)
+    step("structured_scope", structured_scope)
+
 
     def events():
         # what one client did reaches another one in its next result; a render is announced; waiting times out

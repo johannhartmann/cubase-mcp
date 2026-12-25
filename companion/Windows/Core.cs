@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+﻿// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -114,6 +114,7 @@ namespace CubaseCompanion
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
+                RedirectStandardError = true,
                 RedirectStandardInput = true,
                 WorkingDirectory = Here,
                 StandardOutputEncoding = Encoding.UTF8
@@ -130,6 +131,7 @@ namespace CubaseCompanion
                         if (Parse(line).S("id") == "1") return line;
                     throw new EndOfStreamException();
                 }
+                var stderr = p.StandardError.ReadToEndAsync();
                 var output = Response();
                 if (await Task.WhenAny(output, Task.Delay(30000)) != output)
                 {
@@ -141,7 +143,8 @@ namespace CubaseCompanion
                     p.Kill();
                     throw new TimeoutException();
                 }
-                if (p.ExitCode != 0) throw new IOException(T("The local check failed.", "Lokale Prüfung fehlgeschlagen."));
+                if (p.ExitCode != 0)
+                    throw new IOException(T("The local check failed", "Lokale Prüfung fehlgeschlagen") + " (" + p.ExitCode + "): " + (await stderr).Trim());
                 return (await output).Trim();
             }
         }
@@ -173,11 +176,16 @@ namespace CubaseCompanion
             var bars = new List<int>();
             foreach (var r in set.Rows("records"))
             {
-                string s = r.S("summary");
-                var m = Regex.Match(s, @" track=(.+?)(?= (?:name|tracks|bpm|volume_db|pan|from|to|start|plugin|slot|strength|grid)=|$)");
-                if (m.Success) tracks.Add(m.Groups[1].Value);
-                foreach (Match b in Regex.Matches(s, @" (from|start|to)=(\d+)(\.1\.1\.0)?"))
-                    if (int.TryParse(b.Groups[2].Value, out int bar)) bars.Add(b.Groups[1].Value == "to" && b.Groups[3].Success ? bar - 1 : bar);
+                if (r.ContainsKey("error")) continue;
+                var scope = r.Obj("scope");
+                foreach (var track in scope.Arr("tracks")) tracks.Add(Convert.ToString(track, CultureInfo.InvariantCulture));
+                foreach (var key in new[] { "from", "start", "to" })
+                {
+                    string position = Convert.ToString(scope.Get(key), CultureInfo.InvariantCulture) ?? "";
+                    var fields = position.Split('.');
+                    if (int.TryParse(fields[0], out int bar) && bar > 0)
+                        bars.Add(key == "to" && (position.EndsWith(".1.1.0") || fields.Length == 1) && bar > 1 ? bar - 1 : bar);
+                }
             }
             var parts = new List<string> { Friendly(set.S("client")), string.Join(", ", tracks) };
             if (bars.Count > 0) parts.Add(bars.Min() == bars.Max() ? T("Bar ", "Takt ") + bars.Min() : T("Bars ", "Takte ") + bars.Min() + "–" + bars.Max());

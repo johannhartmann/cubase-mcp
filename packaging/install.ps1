@@ -24,52 +24,18 @@ foreach ($client in $clients) {
     if ($client -notin 'codex','claude-code') { throw "Unknown client $client. Choose codex or claude-code." }
 }
 
-function Find-CubaseInstallations {
-    $roots = @($CubaseRoot)
-    if (-not $CubaseRoot) {
-        $roots = @("$env:ProgramFiles\Steinberg", "$env:LOCALAPPDATA\Programs\Steinberg")
-        foreach ($hive in 'HKLM:', 'HKCU:') {
-            $base = "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion"
-            $roots += @(Get-ItemProperty "$base\Uninstall\*" -ErrorAction SilentlyContinue |
-                Where-Object { $_.DisplayName -match '^(Steinberg )?Cubase (15|16)\b' -and $_.InstallLocation } |
-                ForEach-Object { $_.InstallLocation })
-            foreach ($major in 15,16) {
-                foreach ($name in "Cubase $major.exe", "Cubase$major.exe") {
-                    $app = Get-Item -LiteralPath "$base\App Paths\$name" -ErrorAction SilentlyContinue
-                    if ($app -and $app.GetValue('')) { $roots += Split-Path $app.GetValue('').Trim('"') }
-                }
-            }
-        }
-    }
-    foreach ($major in 15,16) {
-        foreach ($root in $roots) {
-            if (-not $root) { continue }
-            $exe = @($root, "$root\Cubase $major", "$root\Steinberg\Cubase $major") |
-                ForEach-Object { "$_\Cubase $major.exe"; "$_\Cubase$major.exe" } |
-                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-            if ($exe) {
-                [pscustomobject]@{
-                    major = $major
-                    executable = (Get-Item -LiteralPath $exe).FullName
-                    entry = if ($major -eq 15) { 'insert' } else { 'project' }
-                    server = "cubase-mcp-$major"
-                }
-                break
-            }
-        }
-    }
+# Use the same discovery implementation as the companion; no major-version allowlist.
+if (-not ('CubaseCompanion.HostDiscovery' -as [type])) {
+    Add-Type -Path (Join-Path $PSScriptRoot 'HostDiscovery.cs')
 }
-
-$hostsFound = @(Find-CubaseInstallations)
+$hostsFound = @([CubaseCompanion.HostDiscovery]::Find([string[]]$CubaseRoot))
 foreach ($h in $hostsFound) {
     $build = (Get-Item -LiteralPath $h.executable).VersionInfo.FileVersion
     Write-Host "Cubase $($h.major) $build  $($h.executable)"
 }
-if ($ProjectOnly) {
-    $hostsFound = @($hostsFound | Where-Object { $_.entry -eq 'project' })
-    if (-not $hostsFound -and -not $Uninstall) { throw 'Cubase 16 required. Select the folder containing Cubase 16.exe.' }
-}
-if (-not $hostsFound -and -not $Uninstall) { throw 'No Cubase 15 or 16 found. Use -CubaseRoot for a custom installation.' }
+# Installation is not proof of host capability. The live status probe reports
+# whether the host actually offers a project or insert entry point.
+if (-not $hostsFound -and -not $Uninstall) { throw 'No Cubase installation found. Use -CubaseRoot for a custom installation.' }
 if ($Detect) { return }
 $baseDir = Join-Path $env:LOCALAPPDATA 'cubase-mcp'
 $runtime = Join-Path $baseDir 'runtime'
@@ -83,8 +49,10 @@ $state = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config 
 
 function Test-StatusBridge {
     param([string]$Program, [int]$Major, [switch]$RequireLive)
+    $probeArgs = @('--status')
+    if ($Major -gt 0) { $probeArgs += @('--cubase', [string]$Major) }
     $response = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cubase_status","arguments":{}}}' |
-        & $Program --status --cubase $Major | ConvertFrom-Json
+        & $Program @probeArgs | ConvertFrom-Json
     $s = $response.result.structuredContent
     if ($LASTEXITCODE -ne 0 -or $null -eq $s.connected) { throw "MCP self-test failed for Cubase $Major." }
     if ($s.connected -and $s.cubase.major -eq $Major) {
@@ -133,7 +101,7 @@ if ($Uninstall) {
     if (-not $state -or $state.product -ne 'cubase-mcp') { throw 'No managed user installation found.' }
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $state.pluginHash -or
         (Get-FileHash -LiteralPath $bridge).Hash -ne $state.bridgeHash) { throw 'Installed files changed. Preserving them.' }
-    if (Get-Process Cubase15,Cubase16,'Cubase 15','Cubase 16' -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $state.hosts.executable }) {
+    if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -in $state.hosts.executable }) {
         throw 'Quit Cubase before uninstalling.'
     }
     New-Item -ItemType Directory -Path $previous | Out-Null
@@ -161,7 +129,7 @@ if ($oldHash -and $oldHash -ne $pluginHash -and ($state.product -ne 'cubase-mcp'
     throw "Unknown or changed plug-in at $bundle. Preserving it."
 }
 $replacePlugin = $oldHash -ne $pluginHash
-if ($replacePlugin -and (Get-Process Cubase15,Cubase16,'Cubase 15','Cubase 16' -ErrorAction SilentlyContinue |
+if ($replacePlugin -and (Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -in $hostsFound.executable })) { throw 'Quit Cubase before installing a different VST3 build.' }
 foreach ($client in $clients) { $null = Get-ClientCommand $client }
 # Never replace an existing access policy. Set the requested policy before
@@ -178,7 +146,7 @@ if ($Observe) {
 }
 $servers = [ordered]@{}
 foreach ($h in $hostsFound) {
-    $servers[$h.server] = [ordered]@{command=$bridge; args=@('--cubase', [string]$h.major)}
+    $servers[$h.server] = [ordered]@{command=$bridge; args=$(if ($h.major -gt 0) { @('--cubase', [string]$h.major) } else { @() })}
 }
 $manifest = [ordered]@{product='cubase-mcp'; pluginHash=$pluginHash; bridgeHash=$bridgeHash; hosts=$hostsFound; mcpServers=$servers}
 if (!$NoCompanion -and (Test-Path -LiteralPath "$Source\companion\Cubase MCP.exe" -PathType Leaf)) {
@@ -232,8 +200,7 @@ if ($replacePlugin -or $replaceRuntime) {
 } else { Write-Host 'The installed files and configuration are current.' }
 Write-Host "Installed $bundle and $bridge"
 foreach ($h in $hostsFound) {
-    if ($h.major -eq 15) { Write-Host 'Cubase 15 - experimental support only.' }
-    else { Write-Host 'Cubase 16 - activate Cubase MCP in Project Plug-ins in the right zone.' }
+    Write-Host 'Activate Cubase MCP under Project Plug-ins if your host offers it. Run the live check to verify its capabilities.'
     foreach ($client in $clients) { Set-ClientConnection $client $h.server $h.major }
     $null = Test-StatusBridge $bridge $h.major
 }
