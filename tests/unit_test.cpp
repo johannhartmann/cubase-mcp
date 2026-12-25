@@ -70,6 +70,13 @@ static std::string thrown (const std::function<void ()>& f)
 static void hostImage ()
 {
 	using namespace HostImage;
+
+	check ("host name: Cubase versions are not allowlisted", isCubaseExecutable (L"Cubase15.exe") &&
+	       isCubaseExecutable (L"Cubase 16.exe") && isCubaseExecutable (L"Cubase 17.exe") &&
+	       isCubaseExecutable (L"CUBASE 99.EXE") && isCubaseExecutable (L"Cubase.exe"));
+	check ("host name: unrelated applications are rejected", !isCubaseExecutable (L"Cubase MCP.exe") &&
+	       !isCubaseExecutable (L"Cubase 16.exe.bak") && !isCubaseExecutable (L"Cubase .exe") &&
+	       !isCubaseExecutable (L"Nuendo 16.exe") && !isCubaseExecutable (L""));
 	check ("host image: x64", archOf (0x8664, false) == Arch::X64 && archName (Arch::X64) == "x86_64" && platformName (Arch::X64) == "windows-x64");
 	check ("host image: Arm64EC has the x64 machine type and hybrid metadata",
 	       archOf (0x8664, true) == Arch::Arm64EC && archName (Arch::Arm64EC) == "arm64ec" && platformName (Arch::Arm64EC) == "windows-arm64ec");

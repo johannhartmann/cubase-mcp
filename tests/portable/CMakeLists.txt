@@ -12,6 +12,10 @@ if(MSVC)
 endif()
 enable_testing()
 
+add_executable(cubase-mcp-code-evidence-test ${ROOT}/tests/code_evidence_test.cpp)
+target_include_directories(cubase-mcp-code-evidence-test PRIVATE ${ROOT}/source)
+add_test(NAME code-evidence COMMAND cubase-mcp-code-evidence-test)
+
 # Chords, keys and groove on notes with known answers
 add_executable(cubase-mcp-music-test ${ROOT}/tests/music_test.cpp ${ROOT}/source/music_analysis.cpp)
 target_include_directories(cubase-mcp-music-test PRIVATE ${ROOT}/source)

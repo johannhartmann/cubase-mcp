@@ -6,10 +6,26 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace CubaseMcp::HostImage {
 
 enum class Arch { Unknown, X64, Arm64EC, Arm64 };
+
+/** Host-name recognition, not a supported-version list. Capability checks happen on the actual interfaces. */
+inline bool isCubaseExecutable (std::wstring_view filename)
+{
+	std::wstring name (filename);
+	for (auto& ch : name) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+	if (name.size () < 10 || name.compare (0, 6, L"cubase") ||
+	    name.compare (name.size () - 4, 4, L".exe")) return false;
+	auto version = std::wstring_view (name).substr (6, name.size () - 10);
+	if (version.empty ()) return true;
+	if (version.front () == L' ') version.remove_prefix (1);
+	if (version.empty ()) return false;
+	for (auto ch : version) if (ch < L'0' || ch > L'9') return false;
+	return true;
+}
 
 /** machine is IMAGE_FILE_HEADER::Machine. An Arm64EC executable says AMD64 there and is told apart by the hybrid
  *  metadata of its load configuration (CHPEMetadataPointer), which an x64 executable does not have. */

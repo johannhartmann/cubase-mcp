@@ -13,7 +13,11 @@ runs:
     - name: Check Windows adapters against the shared Cubase ABI
       if: inputs.architecture == 'x64'
       shell: pwsh
-      run: python tests/windows/adapter_test.py
+      run: |
+        python tests/windows/adapter_test.py
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tests/wav_samples_test.py
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Configure Windows x64
       if: inputs.architecture == 'x64'
       shell: pwsh

@@ -44,7 +44,7 @@ const Build& build ()
 		wchar_t path[32768] {};
 		GetModuleFileNameW (nullptr, path, 32768);
 		auto name = std::filesystem::path (path).filename ().wstring ();
-		r.inCubase = !_wcsicmp (name.c_str (), L"Cubase 16.exe") || !_wcsicmp (name.c_str (), L"Cubase16.exe");
+		r.inCubase = CubaseMcp::HostImage::isCubaseExecutable (name);
 		DWORD unused = 0;
 		std::vector<char> data (GetFileVersionInfoSizeW (path, &unused));
 		VS_FIXEDFILEINFO* v = nullptr;

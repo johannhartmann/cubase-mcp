@@ -3918,6 +3918,7 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		std::vector<Slice> slices;
 		json hits = json::array ();
 		int merged = 0;
+		bool fadeBlocked = false;
 		for (auto ev : events)
 		{
 			const double left = Session::start (ev->po, ctx), right = Session::end (ev->po, ctx);
@@ -3947,7 +3948,17 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 			auto ae = qiNoRef (ev->po, CubaseHost::kAudioEvent2IID);
 			if (left + vcall<double> (ae, AudioSlot::FadeIn, ctx) > a + 1e-9 ||
 			    right - vcall<double> (ae, AudioSlot::FadeOut, ctx) < b - 1e-9)
-				throw std::runtime_error ("quantize_audio: range intersects an event fade; narrow the range to preserve it");
+			{
+				if (!dry)
+					throw std::runtime_error ("quantize_audio: range intersects an event fade; narrow the range to preserve it");
+				// Timing analysis is read-only, including on slices faded by an earlier pass.
+				// Report the attacks but do not propose edits that would discard a fade.
+				fadeBlocked = true;
+				for (const auto& h : hs)
+					hits.push_back ({{"at", tm.format (h.at)}, {"to", tm.format (h.to)},
+					                 {"shift_ms", std::round ((h.to - h.at) * 10000) / 10}, {"rise_db", std::round (h.rise * 10) / 10}});
+				continue;
+			}
 			// slice borders just before each attack; an attack at the event start moves the first slice
 			std::vector<std::pair<double, double>> cuts; // (border, shift)
 			double shift0 = 0, att0 = 0;
@@ -4056,6 +4067,8 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		}
 		slices.swap (bounded);
 		json res = {{"onsets", hits.size ()}, {"slices", slices.size ()}, {"grid_beats", grid}, {"gaps", gaps}};
+		if (fadeBlocked)
+			res["cannot_apply"] = "range intersects an event fade; narrow the range to preserve it";
 		if (stretched)
 		{
 			res["stretched"] = {{"slices", stretched}, {"min", std::round (minR * 1000) / 1000}, {"max", std::round (maxR * 1000) / 1000}};

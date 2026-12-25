@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+// Resolve each Windows dependency from code and RTTI in the running image.
+// No build identity, timestamp, image size or reference RVA selects a target.
+#include "abi_resolver.h"
+#include "code_evidence.h"
+#include "compat.h"
+#include "introspect.h"
+#include <windows.h>
+#include <map>
+#include <mutex>
+#include <set>
+#include <stdexcept>
+
+using json = nlohmann::json;
+namespace Abi {
+namespace {
+namespace E = CubaseMcp::CodeEvidence;
+std::recursive_mutex resolverMutex;
+std::map<std::string, std::string> states;
+std::map<std::string, uintptr_t> values;
+std::map<std::pair<const void*, std::string>, int> slots;
+std::set<std::pair<const void*, std::string>> slotMisses;
+
+json parseCatalog (std::initializer_list<std::string_view> chunks)
+{
+	std::string text;
+	for (auto chunk : chunks) text.append (chunk.data (), chunk.size ());
+	return json::parse (text);
+}
+
+const json& catalog ()
+{
+	static const json data = [] {
+		if (Compat::build ().arch == "x86_64") return parseCatalog (
+#include "windows_x64_fingerprints.inc"
+		);
+#if __has_include("windows_arm64ec_fingerprints.inc")
+		if (Compat::build ().arch == "arm64ec") return parseCatalog (
+#include "windows_arm64ec_fingerprints.inc"
+		);
+#endif
+		return json {{"patterns", json::object ()}, {"methods", json::object ()}, {"fingerprints", json::array ()}};
+	} ();
+	return data;
+}
+
+std::vector<uint8_t> unhex (const std::string& str)
+{
+	std::vector<uint8_t> out;
+	if (str.size () % 2) throw std::runtime_error ("Invalid ABI evidence");
+	for (size_t i = 0; i < str.size (); i += 2) out.push_back (uint8_t (std::stoul (str.substr (i, 2), nullptr, 16)));
+	return out;
+}
+E::Pattern pattern (const json& j) { return {unhex (j.at ("bytes")), unhex (j.at ("mask"))}; }
+
+struct Image
+{
+	std::vector<E::Range> code, data;
+	uintptr_t base = reinterpret_cast<uintptr_t> (GetModuleHandleW (nullptr));
+	size_t size = 0;
+	Image ()
+	{
+		IMAGE_DOS_HEADER dos {}; IMAGE_NT_HEADERS64 nt {};
+		if (!read ((void*)base, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 ||
+		    !read ((void*)(base + dos.e_lfanew), &nt, sizeof nt) || nt.Signature != IMAGE_NT_SIGNATURE) return;
+		size = nt.OptionalHeader.SizeOfImage; // bounds only, never identity
+		uintptr_t at = base + dos.e_lfanew + sizeof (DWORD) + sizeof (IMAGE_FILE_HEADER) + nt.FileHeader.SizeOfOptionalHeader;
+		for (unsigned i = 0; i < nt.FileHeader.NumberOfSections; ++i)
+		{
+			IMAGE_SECTION_HEADER s {};
+			if (!read ((void*)(at + i * sizeof s), &s, sizeof s)) break;
+			if (s.VirtualAddress > size || s.Misc.VirtualSize > size - s.VirtualAddress) continue;
+			uintptr_t p = base + s.VirtualAddress, end = p + s.Misc.VirtualSize;
+			while (p < end)
+			{
+				MEMORY_BASIC_INFORMATION m {};
+				if (!VirtualQuery ((void*)p, &m, sizeof m)) break;
+				uintptr_t next = std::min (end, reinterpret_cast<uintptr_t> (m.BaseAddress) + m.RegionSize);
+				if (next <= p) break;
+				if (m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+				{
+					auto& ranges = s.Characteristics & IMAGE_SCN_MEM_EXECUTE ? code : data;
+					ranges.push_back ({reinterpret_cast<const uint8_t*> (p), size_t (next - p), p});
+				}
+				p = next;
+			}
+		}
+	}
+	bool contains (uintptr_t p) const { return p >= base && p - base < size; }
+};
+#ifdef CUBASE_MCP_ABI_TEST
+std::optional<Image> testImage;
+#endif
+const Image& image ()
+{
+#ifdef CUBASE_MCP_ABI_TEST
+	if (testImage) return *testImage;
+#endif
+	static const Image i; return i;
+}
+
+bool matches (uintptr_t address, const E::Pattern& p)
+{
+	std::vector<uint8_t> bytes (p.bytes.size ());
+	return read ((void*)address, bytes.data (), bytes.size ()) && p.matches (bytes.data (), bytes.size ());
+}
+const void* entry (const void* const* table, int n)
+{
+	const void* fn = nullptr; MEMORY_BASIC_INFORMATION m {};
+	if (!table || n < 0 || n > 1024 || !read (table + n, &fn, sizeof fn) ||
+	    !VirtualQuery (fn, &m, sizeof m) || m.State != MEM_COMMIT || m.Type != MEM_IMAGE ||
+	    !(m.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return nullptr;
+	return fn;
+}
+
+bool tableMatches (uintptr_t table, const std::string& type, const std::string& base)
+{
+	const void* mock = reinterpret_cast<const void*> (table);
+	return CubaseMcp::Introspect::className (&mock) == type &&
+	       CubaseMcp::Introspect::subobject (&mock, base) == &mock;
+}
+
+const std::vector<uintptr_t>& tables ()
+{
+	static const std::vector<uintptr_t> found = [] {
+		std::vector<uintptr_t> out;
+		for (const auto& range : image ().data)
+			for (size_t i = 0; i + 2 * sizeof (void*) <= range.size; i += sizeof (void*))
+			{
+				uintptr_t col = 0; uint32_t words[6] {};
+				memcpy (&col, range.data + i, sizeof col);
+				if (!image ().contains (col) || !read ((void*)col, words, sizeof words) ||
+				    words[0] != 1 || words[2] || col - image ().base != words[5]) continue;
+				uintptr_t vt = range.address + i + sizeof (void*);
+				if (entry ((const void* const*)vt, 0)) out.push_back (vt);
+			}
+		return out;
+	} ();
+	return found;
+}
+
+std::optional<int> method (const void* const* table, const json& row, bool pooled)
+{
+	// An adjacent RTTI locator/non-code entry ends this vtable. Never let a
+	// matching method in the next object's table satisfy a missing dependency.
+	int count = 0;
+	while (count < 1024 && entry (table, count)) ++count;
+	const auto& pool = catalog ().at ("fingerprints");
+	E::Pattern body = pattern (pooled ? pool.at (row.at ("pattern").get<size_t> ()) : row.at ("pattern"));
+	std::vector<E::Anchor> anchors;
+	if (row.contains ("anchors"))
+		for (const auto& a : row.at ("anchors")) anchors.push_back ({a.at (0), pattern (pool.at (a.at (1).get<size_t> ()))});
+	return E::method (row.at ("slot"), body, anchors, [&] (int n, const E::Pattern& fp) {
+		if (n < 0 || n >= count) return false;
+		auto fn = entry (table, n);
+		return fn && matches (reinterpret_cast<uintptr_t> (fn), fp);
+	});
+}
+
+[[noreturn]] void missing (const std::string& id, const char* reason = "missing")
+{
+	states[id] = "missing";
+	throw std::runtime_error ("Windows runtime dependency " + id + ": " + reason);
+}
+
+uintptr_t resolve (const std::string& id)
+{
+	if (auto it = values.find (id); it != values.end ()) return it->second;
+	if (states[id] == "missing") missing (id);
+	const auto& patterns = catalog ().at ("patterns");
+	if (!patterns.contains (id)) missing (id, "no code evidence for this architecture");
+	const auto& row = patterns.at (id);
+	uintptr_t result = 0;
+	if (row.at ("kind") == "sum")
+	{
+		for (const auto& part : row.at ("sum")) result += resolve (part);
+		if (result > 0x100000) missing (id, "invalid composed field");
+	}
+	else if (row.at ("kind") == "vtable")
+	{
+		std::set<uintptr_t> targets;
+		for (auto vt : tables ())
+			if (tableMatches (vt, row.at ("type"), row.at ("base")))
+				if (auto slot = method ((const void* const*)vt, row, false))
+					targets.insert (reinterpret_cast<uintptr_t> (entry ((const void* const*)vt, *slot)));
+		if (targets.size () != 1) missing (id, targets.empty () ? "method not found" : "ambiguous method");
+		result = *targets.begin ();
+	}
+	else
+	{
+		auto fp = pattern (row);
+		std::set<int64_t> operands;
+		uintptr_t firstMatch = 0;
+		auto found = E::locate (image ().code, fp, [&] (uintptr_t at) {
+			if (row.contains ("refs")) for (const auto& ref : row.at ("refs"))
+			{
+				int32_t disp = 0;
+				if (!read ((void*)(at + ref.at ("at").get<size_t> ()), &disp, sizeof disp) ||
+				    !tableMatches (at + ref.at ("relative").get<size_t> () + disp, ref.at ("type"), ref.at ("base"))) return false;
+			}
+			if (row.value ("consensus", false) && row.at ("result") == "field")
+			{
+				std::vector<uint8_t> bytes (fp.bytes.size ());
+				if (!read ((void*)at, bytes.data (), bytes.size ())) return false;
+				auto value = E::integer (bytes.data (), bytes.size (), row.at ("capture"), row.at ("width"), row.value ("signed", true));
+				if (value) { operands.insert (*value); firstMatch = at; }
+				return false; // inspect every occurrence, even after a disagreement
+			}
+			return true;
+		});
+		if (firstMatch) found = operands.size () == 1 ? E::Match {E::Match::Unique, firstMatch} : E::Match {E::Match::Ambiguous, 0};
+		if (found.state != E::Match::Unique) missing (id, found.state == E::Match::Ambiguous ? "ambiguous code" : "code not found");
+		if (row.at ("kind") == "address") result = found.address + row.value ("add", 0);
+		else
+		{
+			std::vector<uint8_t> bytes (fp.bytes.size ());
+			if (!read ((void*)found.address, bytes.data (), bytes.size ())) missing (id);
+			auto n = E::integer (bytes.data (), bytes.size (), row.at ("capture"), row.at ("width"),
+			                     row.at ("kind") == "relative" || row.value ("signed", true));
+			if (!n) missing (id);
+			int64_t value = *n + row.value ("add", 0);
+			if (row.at ("kind") == "relative") result = found.address + row.at ("relative").get<size_t> () + value;
+			else
+			{
+				if (row.contains ("subtract")) value -= resolve (row.at ("subtract"));
+				if (value < 0 || value > 0x100000) missing (id, "invalid layout operand");
+				result = uintptr_t (value);
+			}
+		}
+		if (row.contains ("target") && !matches (result, pattern (row.at ("target")))) missing (id, "callee code changed");
+		if (row.contains ("target_id") && result != resolve (row.at ("target_id"))) missing (id, "callee identity changed");
+	}
+	if (row.at ("result") != "field")
+	{
+		if (!image ().contains (result)) missing (id, "target outside host image");
+		if (row.at ("result") == "code")
+		{
+			bool executable = false;
+			for (auto& range : image ().code) if (result >= range.address && result - range.address < range.size) executable = true;
+			if (!executable) missing (id, "target is not code");
+		}
+	}
+	states[id] = "code_resolved";
+	values[id] = result;
+	return result;
+}
+bool isInterface (std::string_view id) { return !id.empty () && id.front () == 'I' && id.find ("::") != id.npos; }
+}
+
+void* function (const char* id)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	return reinterpret_cast<void*> (resolve (id));
+}
+void* dataRef (const char* id) { return function (id); }
+size_t field (const char* id)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	return resolve (id);
+}
+int slotOf (const void* obj, const Method& m)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	const void* const* table = nullptr;
+	if (!read (obj, &table, sizeof table) || !table) missing (m.id, "invalid object");
+	if (isInterface (m.id))
+	{
+		if (!entry (table, m.slot)) missing (m.id, "invalid interface target");
+		states[m.id] = "interface";
+		return m.slot;
+	}
+	auto key = std::make_pair (static_cast<const void*> (table), std::string (m.id));
+	if (slots.count (key)) { states[m.id] = "code_resolved"; return slots.at (key); }
+	if (slotMisses.count (key)) missing (m.id);
+	const auto& defs = catalog ().at ("methods");
+	std::set<int> found;
+	if (defs.contains (m.id))
+	{
+		std::string type = CubaseMcp::Introspect::className (obj);
+		for (const auto& row : defs.at (m.id))
+			if (row.at ("type") == type)
+				if (auto slot = method (table, row, true)) found.insert (*slot);
+	}
+	if (found.size () != 1) { slotMisses.insert (key); missing (m.id, found.empty () ? "method not found" : "ambiguous method"); }
+	int slot = *found.begin ();
+	if (std::string_view (m.id) == "GApplication::saveDocument") resolve ("GApplication::writer");
+	states[m.id] = "code_resolved";
+	return slots[key] = slot;
+}
+json report ()
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	json records = json::object ();
+	for (const auto& [id, state] : states) records[id] = {{"state", state}};
+	return {{"resolved", records}, {"platform", Compat::build ().platform}, {"resolver", "runtime_code"}};
+}
+json probe (const std::vector<std::string>& ids)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	json result = json::object ();
+	for (const auto& id : ids)
+	{
+		if (catalog ().at ("patterns").contains (id))
+			try { resolve (id); } catch (const std::exception&) {}
+		bool method = isInterface (id) || catalog ().at ("methods").contains (id) ||
+		              id == "Binding::Value::getNormalized" || id == "UMenuValue::populateMenu" ||
+		              id == "UMenuValue::updateRange" || id == "UCommandMenuItem::tag" ||
+		              id == "VSTVolumeValue::dbToPosition" || id == "VSTVolumeValue::positionToDb" ||
+		              id == "MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand" ||
+		              id == "PTrackController::chordTrackSettings";
+		result[id] = states.count (id) ? states.at (id) : method ? "not_used_yet" : "missing";
+	}
+	return result;
+}
+#ifdef CUBASE_MCP_ABI_TEST
+void setCodeRangeForTests (const void* base, size_t size)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	values.clear (); states.clear (); slots.clear (); slotMisses.clear ();
+	if (!base) { testImage.reset (); return; }
+	testImage.emplace ();
+	testImage->base = reinterpret_cast<uintptr_t> (base);
+	testImage->size = size;
+	testImage->code = {{static_cast<const uint8_t*> (base), size, reinterpret_cast<uintptr_t> (base)}};
+	testImage->data.clear ();
+}
+json evidenceForTests (const char* id) { return catalog ().at ("patterns").at (id); }
+int methodForTests (const void* const* table, const json& row) { return method (table, row, false).value_or (-1); }
+#endif
+} // namespace Abi

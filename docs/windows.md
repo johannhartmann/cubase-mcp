@@ -2,8 +2,10 @@
 
 Cubase 16 on Windows x64 runs the shared MCP server, tool registry, project API, event
 watcher and audio analysis in the project plug-in. The Windows adapter supplies the UI
-thread, window selection, WinSock transport, class metadata and the x64 layout for
-Cubase Pro 16.0.10.208. The macOS arm64 resolver remains separate.
+thread, window selection, WinSock transport, class metadata and runtime ABI discovery.
+The x64 resolver identifies native code, virtual methods and layout operands in the
+loaded executable. Versions, timestamps and image sizes do not select an ABI profile.
+The MCP tools and project API remain shared with macOS; machine-code decoders are platform-specific.
 
 ## Connect a Windows client
 
@@ -198,10 +200,13 @@ Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `Cub
 
 Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
 
-The adapter in `source/windows_host.cpp` selects a profile by architecture, version, time stamp and image size of
-the running Cubase. `source/windows_arm64ec.h` holds the addresses of Cubase Pro 16.0.10.208 for Windows on Arm.
-Object layouts and vtable slots are shared with the x64 build. The Arm addresses come from static analysis. With
-any other Arm build, features that need Cubase internals report `partial` with the missing names.
+The runtime resolver in `source/windows_resolver.cpp` has replaced the fixed Windows
+address/layout tables. **The Arm64EC operand decoder and evidence catalog are still missing.** Native
+operations on Arm therefore remain unavailable in this working-tree migration, while
+IID-based interface calls remain independent of it. Do not treat the historical Arm
+results below as validation of this resolver or publish an Arm release from this state.
+Arm decoding, generation and live validation must be completed on the native Arm environment;
+the x64 generator deliberately refuses a different PE machine type.
 
 The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
 the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needed FFmpeg. The other was the test
@@ -295,13 +300,60 @@ python tests/windows/live_delivery.py
 
 The Windows workflow also runs `python tests/windows/adapter_test.py` without
 Cubase. It compares the shared method declarations and the generated macOS ABI
-catalog with the Windows dispatch tables. Three macOS lookup anchors locate
+catalog with the Windows x64 runtime evidence catalog. Three macOS lookup anchors locate
 track version and preset helpers. Windows maps their targets directly. This
 check catches an absent mapping even when a test never selects the relevant
 track type. It cannot verify native calling conventions or object layouts.
-Features without Windows addresses are named in the test's `KNOWN_GAPS`.
-The current development build maps every feature, including lyrics on notes.
-Native layouts are verified for Cubase Pro 16.0.10.208.
+Missing x64 declarations are named in the test's `KNOWN_GAPS`. Declaration coverage
+does not prove a live object's method or layout was found, and does not cover Arm64EC.
+
+Generate x64 evidence from a local reference executable (Capstone is a generator-only
+dependency):
+
+```powershell
+python scripts/gen_windows_abi.py 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe'
+```
+
+This writes `source/windows_x64_fingerprints.inc`. Reference RVAs in
+`scripts/windows_abi_reference.json` are offline input; no reference address is used
+by the plug-in. Functions use unique code/RTTI evidence, fields use decoded instruction
+operands, and virtual methods use code with unique neighbours when needed. Partial
+generation (`--only code`, `methods` or `fields`) requires a cache from the same inputs.
+Regenerate all stages when the reference executable or manifest changes. Unknown
+versions are allowed; unrecognized or ambiguous code is reported per dependency.
+
+Concrete-method lookup currently searches up to 24 slots on either side of the reference
+position, stopping at the actual vtable boundary. The reference slot is a search hint,
+never a fallback target. Larger shifts or compiler changes can require new evidence;
+the synthetic update tests are not a guarantee for every future executable.
+
+Runtime-migration validation on Cubase Pro 16.0.10.208, Windows x64:
+
+- Release build and all nine CTest targets pass, including the actual resolver with an
+  unknown build identity, moved methods, changed field operands and conflicting evidence.
+  The adapter coverage check and both PCM/float WAV-reader tests also pass.
+- The broad development run (`build/windows-runtime-live-retry.log`) recorded 301 passing
+  checks, nine failures and one warning. It exposed missing project-root method coverage,
+  plus test-harness and quantization-preview errors. An earlier run had already exposed
+  masked jump-thunk ambiguity, which was corrected before this broad run. These development
+  runs are not a successful full-suite certification.
+- The targeted follow-up (`build/windows-runtime-live-final.log`, source hash
+  `22738627f544`) passed 164 checks across mixer volume, duplication, recording setup,
+  project saves, arranger chains, audio events, tempo, lyrics, commands and status (plus
+  audio import). All 211 used dependencies resolved. Its one remaining failure was the
+  Python output code page rejecting Japanese lyric diagnostics; there were no warnings.
+- After correcting UTF-8 test output and the shared read-only quantization preview,
+  `--only=quantize_audio,lyrics,verified_status` (plus automatic audio import) passed all
+  57 checks in 196 seconds, with no failures or warnings. Source hash: `4915d15d4a64`;
+  log: `build/windows-runtime-live-followup.log`. All 188 used dependencies resolved.
+  All 16 quantized attacks measured 0.0 ms grid deviation, fade protection and undo passed,
+  Japanese/long lyrics survived round trips, and Omnivocal's rendered vowels differed
+  as expected (ah 16.9 dB, ee -7.4 dB in the test's spectral comparison).
+
+These are local x64 migration tests, not an all-groups certification, a macOS live run
+or Arm64EC validation. Synthesizer V was not used. The native Arm checks are performed
+separately by the maintainer; the missing Arm decoder/catalog described above remain work
+to complete before that platform can use the new native resolver.
 
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
 regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
@@ -477,9 +529,11 @@ instrument tracks. Two live takes confirmed that only the armed audio track
 recorded and that a one-bar count-in at 120 bpm shortened the recorded material
 by about two seconds for the same transport time.
 
-This is partial coverage of a private interface. The Windows adapter checks the executable
-version, PE timestamp and image size before using the x64 method table. It has no arm64
-code-pattern fallback. Further live checks exercised track versions, arranger events,
+This is partial coverage of a private interface, recorded before the runtime resolver migration.
+The current x64 adapter has no executable-version, PE timestamp or image-size allowlist.
+Code and layout evidence is checked per dependency; a missing or ambiguous match disables
+the affected operation. New code fingerprints may still be needed after compiler changes.
+Further live checks exercised track versions, arranger events,
 Expression Maps, send and plug-in automation, audio quantization, time edits and undo.
 The German export dialog was tested with cancellation during a long render and during a
 multi-file delivery, including restoration of mixer and locator state. The temporary

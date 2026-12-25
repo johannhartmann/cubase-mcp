@@ -119,7 +119,7 @@ if(APPLE)
         MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}
     )
 else()
-    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_ui.cpp)
+    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp)
     target_link_libraries(CubaseMCP PRIVATE cubase-mcp-skills ws2_32 winsqlite3 version)
     target_compile_options(CubaseMCP PRIVATE /bigobj /utf-8)
     target_compile_options(cubase-mcp-skills PRIVATE /utf-8)
@@ -154,6 +154,12 @@ if(CUBASE_MCP_TEST_INSTRUMENT)
 endif()
 
 if(WIN32)
+    add_executable(cubase-mcp-windows-abi-test tests/windows/abi_runtime_test.cpp source/windows_host.cpp source/windows_resolver.cpp)
+    target_include_directories(cubase-mcp-windows-abi-test PRIVATE source third_party ${vst3sdk_SOURCE_DIR})
+    target_compile_definitions(cubase-mcp-windows-abi-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN CUBASE_MCP_ABI_TEST)
+    target_compile_options(cubase-mcp-windows-abi-test PRIVATE /utf-8 /bigobj)
+    add_test(NAME windows-abi-unknown-build COMMAND cubase-mcp-windows-abi-test)
+
     smtg_add_vst3plugin(CubaseMCPProbe
         tests/windows/project_probe.cpp
         source/iids.cpp

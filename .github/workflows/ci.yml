@@ -36,6 +36,7 @@ jobs:
           cmake -S tests/portable -B build-portable -DCMAKE_BUILD_TYPE=Release
           cmake --build build-portable -j 4
           ctest --test-dir build-portable --output-on-failure
+          python3 tests/wav_samples_test.py
 
   windows:
     # Keep PRs read-only. Calling the release workflow would require id-token

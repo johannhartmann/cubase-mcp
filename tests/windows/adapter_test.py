@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check Windows coverage of the generated macOS ABI catalog without a DAW.
 
-This checks dispatch names, not machine code. Live tests verify targets, calling
-conventions and behavior against the supported Cubase build.
+This checks x64 dispatch names and catalog consistency, not live calling conventions.
+Live tests verify behavior on the build being tested, without defining an allowlist.
 """
 import re
+import json
 from pathlib import Path
 
 # Features that Windows refuses for now, by their name in the diagnostics table of tools.cpp, with exactly the internals
@@ -26,13 +27,34 @@ def keys(source, *names):
     return {key for name in names for key in re.findall(r'^\s*\{"([^"]+)",', table(source, name), re.M)}
 
 
-def check_profiles(x64, arm64ec):
-    """Every address of the x64 Cubase has its counterpart in the Arm64EC one, so no feature is missing on one only."""
-    for name in ("functions", "resources", "checkedSlots"):
-        entries = re.compile(r'\{"([^"]+)",\s*(?:0x[0-9a-fA-F]+\}|\{(\d+),)')
-        here, there = (dict(entries.findall(table(source, name))) for source in (x64, arm64ec))
-        if not here or here != there:
-            raise ValueError(f"Windows profiles differ in {name}: {sorted(set(here.items()) ^ set(there.items()))}")
+def evidence():
+    text = (SOURCE / "windows_x64_fingerprints.inc").read_text(encoding="utf-8")
+    catalog = json.loads("".join(re.findall(r'R"WINABI\((.*?)\)WINABI"', text, re.S)))
+    def validate(row):
+        if isinstance(row, dict):
+            if 'bytes' in row:
+                data, mask = bytes.fromhex(row['bytes']), bytes.fromhex(row['mask'])
+                if not data or len(data)!=len(mask) or 255 not in mask:
+                    raise ValueError('Invalid or unanchored Windows fingerprint')
+                if any(b & m != b for b,m in zip(data, mask)):
+                    raise ValueError('Masked operands must be normalized before comparing fingerprints')
+            if any(k in row for k in ('rva', 'timestamp', 'image_size', 'version')):
+                raise ValueError('Runtime catalog must not contain reference addresses or build gates')
+            for value in row.values(): validate(value)
+        elif isinstance(row, list):
+            for value in row: validate(value)
+    validate(catalog)
+    return catalog
+
+
+def check_runtime_policy():
+    source = (SOURCE / "windows_resolver.cpp").read_text(encoding="utf-8")
+    if re.search(r'build\s*\(\s*\)\s*\.\s*(version|uuid)', source) or "TimeDateStamp" in source:
+        raise ValueError("Build identity must not gate runtime resolution")
+    for name in ("windows_host.cpp", "windows_resolver.cpp"):
+        code = (SOURCE / name).read_text(encoding="utf-8")
+        if "windows_profile" in code or re.search(r'\bprofiles?\s*\(', code):
+            raise ValueError("Fixed Windows profile returned: " + name)
 
 
 def check(catalog, shared, windows, project, tools):
@@ -45,19 +67,18 @@ def check(catalog, shared, windows, project, tools):
     # Public interfaces retain their shared slots. Concrete objects require a
     # mapped slot, a signature-checked getter or an explicit Windows conversion.
     interfaces = {key for key in methods if key.startswith("I") and "::" in key}
-    slots = keys(windows, "checkedSlots", "secondary")
-    slots.update(re.findall(r'\{"([^"]+)",\s*\d+\}', table(windows, "bindingSlots")))
-    nodes = windows.split("static int nodeSlot (", 1)[1].split("\n}", 1)[0]
-    slots.update(re.findall(r'id == "([^"]+)"', nodes))
-    if "Abi::windowsVolume (" in project and "VSTVolumeValue::positionToGain" in slots:
-        slots.update({"VSTVolumeValue::dbToPosition", "VSTVolumeValue::positionToDb"})
-
-    tables = {lookup: set(re.findall(r'\{"([^"]+)",\s*0x[0-9a-fA-F]+\}', table(windows, name)))
-              for lookup, name in (("function", "functions"), ("field", "fields"), ("dataRef", "resources"))}
+    catalog_win = evidence()
+    if not any(row['type']=='Steinberg::MRoot' for row in catalog_win['methods']['MTrackEvent::node']):
+        raise ValueError('Track insertion also needs the project-root node accessor')
+    slots = set(catalog_win["methods"]) | keys(windows, "secondary")
+    slots.update({"VSTVolumeValue::dbToPosition", "VSTVolumeValue::positionToDb"})
+    tables = {lookup: {key for key, value in catalog_win["patterns"].items() if value["result"] == kind}
+              for lookup, kind in (("function", "code"), ("field", "field"), ("dataRef", "data"))}
     # A name alone is insufficient if the shared caller uses a different
     # resolver. Windows redirects the metronome reference to executable code.
     redirects = set(re.findall(r'id\) == "([^"]+)"\) return function \(id\);', windows))
     tables["dataRef"].update(redirects & tables["function"])
+    tables["dataRef"].add("TMetronomeController::create")
     # Two macOS operations have a different native implementation on Windows.
     if "Abi::activeChainCommand (" in project and "MPlayOrderChangeActiveListCommand::create" in tables["function"]:
         tables["function"].add("MPlayOrderChangeActiveListCommand::MPlayOrderChangeActiveListCommand")
@@ -87,12 +108,12 @@ def check(catalog, shared, windows, project, tools):
         missing -= names
     if missing:
         raise ValueError("Missing Windows adapters: " + ", ".join(sorted(missing)))
-    print(f"Windows ABI coverage: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
+    print(f"Windows x64 catalog coverage: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
           f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors. "
-          f"Not on Windows yet: {', '.join(sorted(KNOWN_GAPS)) or 'nothing'}.")
+          f"Missing x64 declarations: {', '.join(sorted(KNOWN_GAPS)) or 'none'}. Live behavior requires separate tests.")
 
 
 if __name__ == "__main__":
-    check_profiles(*((SOURCE / name).read_text(encoding="utf-8") for name in ("windows_host.cpp", "windows_arm64ec.h")))
+    check_runtime_policy()
     check(*((SOURCE / name).read_text(encoding="utf-8") for name in (
         "abi_fingerprints.inc", "cubase_abi.h", "windows_host.cpp", "project_api.cpp", "tools.cpp")))

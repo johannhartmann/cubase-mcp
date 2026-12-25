@@ -24,10 +24,16 @@ import sys
 import time
 import urllib.request
 
+# Redirected Windows output otherwise uses a legacy code page, including for lyric diagnostics.
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from audition_cleanup import forget as forget_auditions  # noqa: E402
 from scratch_guard import disposable  # noqa: E402
 import tmpdirs  # noqa: E402
+from wav_samples import left_channel  # noqa: E402
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 URL = ARGS[0] if ARGS else "http://127.0.0.1:7720/mcp"
@@ -219,13 +225,9 @@ def expect_lufs(name, want, frm=1, to=3, tol=0.6):
 
 def tone_hz(path, frm=0.1, to=0.9):
     """Frequency of a rendered sine (zero crossings of the left channel between the given fractions)."""
-    import wave
-    with wave.open(path) as w:
-        n, ch, sw, sr = w.getnframes(), w.getnchannels(), w.getsampwidth(), w.getframerate()
-        raw = w.readframes(n)
-    def sample(i):
-        o = i * ch * sw
-        return int.from_bytes(raw[o:o + sw], "little", signed=True)
+    samples, sr = left_channel(path)
+    n = len(samples)
+    sample = samples.__getitem__
     a, b = int(n * frm), int(n * to)
     ups = sum(1 for i in range(a + 1, b) if sample(i - 1) < 0 <= sample(i))
     return ups / ((b - a) / sr)
@@ -233,12 +235,9 @@ def tone_hz(path, frm=0.1, to=0.9):
 
 def sung_midi(path, t, win=2048):
     """MIDI pitch a voice sings at t seconds (YIN on the left channel), None in silence"""
-    import wave
-    with wave.open(path) as w:
-        n, ch, sw, sr = w.getnframes(), w.getnchannels(), w.getsampwidth(), w.getframerate()
-        w.setpos(min(n - 1, int(t * sr)))
-        raw = w.readframes(win)
-    s = [int.from_bytes(raw[o:o + sw], "little", signed=True) / float(1 << (8 * sw - 1)) for o in range(0, len(raw) - sw * ch + 1, sw * ch)]
+    samples, sr = left_channel(path)
+    start = min(len(samples) - 1, int(t * sr))
+    s = samples[start:start + win]
     if len(s) < win or sum(v * v for v in s) < 1e-4:
         return None
     lo, hi, half = int(sr / 800), int(sr / 70), win // 2
@@ -253,14 +252,9 @@ def sung_midi(path, t, win=2048):
 
 def flutter_db(path, win=0.01, skip=0.5):
     """How much the level moves: mean change of the left channel's RMS (dB) between successive windows after skip s"""
-    import wave
-    with wave.open(path) as w:
-        n, ch, sw, sr = w.getnframes(), w.getnchannels(), w.getsampwidth(), w.getframerate()
-        raw = w.readframes(n)
-    full = float(1 << (8 * sw - 1))
-    def sample(i):
-        o = i * ch * sw
-        return int.from_bytes(raw[o:o + sw], "little", signed=True) / full
+    samples, sr = left_channel(path)
+    n = len(samples)
+    sample = samples.__getitem__
     size = int(sr * win)
     db = []
     for a in range(int(sr * skip), n - size, size):
@@ -2568,9 +2562,15 @@ def main():
                 report(not any(x["armed"] for x in r["tracks"]) and any("no track is armed" in n for n in r["notes"]), f"set_recording_setup: {t} disarmed", json.dumps(r["notes"]))
                 # every input Cubase offers, and none
                 one = tool("get_recording_setup", {"track": t})["tracks"][0]
+                project_names = {x["name"] for x in tool("project_overview")["tracks"]}
                 for want in one["input_choices"][:3] + [None, one["input"]]:
                     got = {x["track"]: x for x in tool("set_recording_setup", {"tracks": [{"track": t, "input": want}]})["tracks"]}[t]["input"]
-                    report(got == want, f"set_recording_setup: input of {t}: {want}", str(got))
+                    # Routing menus can append a localized channel-kind label,
+                    # while the selected value reports the project's channel name.
+                    decorated = [n for n in project_names if isinstance(want, str) and want.startswith(n + " - ")]
+                    equivalent = got == want or (len(decorated) == 1 and got == decorated[0])
+                    fresh = tool("get_recording_setup", {"track": t})["tracks"][0]["input"]
+                    report(equivalent and fresh == got, f"set_recording_setup: input of {t}: {want}", str(got))
             # the metronome: every switch, and the length of the count-in, read back by a fresh controller
             m0 = before["metronome"]
             other = 3 if m0["count_in_bars"] != 3 else 2
@@ -3460,7 +3460,7 @@ def main():
         tool("set_tempo", {"at": 5, "until": 7, "bpm": 100})
         try:
             def convert(unit, items):
-                return tool("map_project_time", {"unit": unit, "items": items, "sample_rate": 48000})["items"]
+                return tool("map_project_time", {"unit": unit, "items": items, **({"sample_rate": 48000} if unit == "samples" else {})})["items"]
             bars7 = convert("position", [6, 7, 8])
             for unit in ("beats", "seconds", "samples", "position"):
                 items = [round(x["seconds"] * 48000) if unit == "samples" else x["pos" if unit == "position" else unit] for x in bars7]
@@ -3786,6 +3786,12 @@ def main():
                 tool("undo", {"steps": bounded["undo_steps"]})
         fade = tool("update_events", {"changes": [{"id": events()[0]["id"], "fade_in": 2}]})
         faded = events()
+        preview = tool("quantize_audio", {"track": Q, "dry_run": True})
+        report(not preview["changed"] and preview["hits"] and preview.get("cannot_apply") and events() == faded,
+               "timing preview reads faded events without changing them")
+        refused, message = tool_error("quantize_audio", {"track": Q})
+        report(refused and "fade" in message and events() == faded,
+               "quantize still refuses destructive edits across authored fades")
         zero = tool("quantize_audio", {"track": Q, "strength": 0})
         report(not zero["changed"] and events() == faded, "zero strength preserves the event and fades")
         tool("undo", {"steps": fade["recovery"]["undo_steps"]})
@@ -4354,8 +4360,7 @@ def main():
         if next((f["status"] for f in tool("diagnostics")["features"] if f["id"] == "lyrics"), "") == "unavailable":
             warn("lyrics", "lyrics are not available in this Cubase: not tested")
             return
-        L = PREFIX + "Lyrics"
-        tool("add_track", {"type": "instrument", "name": L})
+        L = tool("add_track", {"type": "instrument", "name": PREFIX + "Lyrics"})["id"]
         created.append(L)
 
         def on_notes():
@@ -4370,7 +4375,7 @@ def main():
         def ids_now():
             return [n["id"] for p in tool("get_notes", {"track": L})["parts"] for n in p["notes"]]
 
-        part = next(t for t in tool("project_overview")["tracks"] if t["name"] == L)["parts"][0]
+        part = next(t for t in tool("project_overview")["tracks"] if t["id"] == L)["parts"][0]
         report(part.get("controller_events", 0) == 0 and not tool("get_controllers", {"track": L})["events"],
                "lyrics do not count as controllers")
         refused, _ = tool_error("write_notes", {"track": L, "mode": "add", "start": 9,

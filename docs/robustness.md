@@ -133,7 +133,26 @@ shows the feature `events` as unavailable with that reason, and only the transpo
 
 macOS: Apple silicon only. Intel Macs no longer matter in practice, so the plug-in is built for arm64 only and
 there is no x86-64 table (on an Intel Mac Cubase does not load the plug-in at all, so nothing is guessed there).
-Windows needs an x64 back end for the scanner and resolver; table format and resolver logic stay.
+Windows x64 uses `windows_resolver.cpp` and `windows_x64_fingerprints.inc`. Native functions
+and resources are found by masked code and RTTI constraints; fields are decoded from matched
+instruction operands. Concrete methods follow slot shifts using code and independently unique
+neighbours. Declared IID interfaces retain their interface-contract slots. Results are cached,
+and ambiguous/missing evidence disables only the dependent operation. No build identity gates calls.
+
+`scripts/gen_windows_abi.py` generates the x64 catalog from a local reference PE using Capstone.
+`windows_abi_reference.json` contains offline discovery locations only and is never compiled into
+the plug-in. Generator caches are bound to their input image and manifest, not used as runtime gates.
+Masked operand bytes are normalized before comparing fingerprints, so different jump destinations
+cannot make otherwise identical thunks appear unique. Ambiguous class variants are omitted.
+
+`tests/code_evidence_test.cpp` covers moved code and methods, changed field offsets, ambiguous
+matches and conflicting anchors. `tests/windows/abi_runtime_test.cpp` exercises the actual resolver
+with an unknown build identity, a moved field witness and conflicting layout evidence, plus interface
+calls that remain available when another dependency is missing. Synthetic tests do not certify every
+future compiler output. The Arm64EC operand decoder, evidence catalog and native live validation are still outstanding;
+historical Arm tests do not validate this migration. The macOS resolver remains unchanged;
+project/tool implementations stay shared. A separate shared fix allows read-only audio-quantization
+timing analysis on faded events, reporting `cannot_apply` while preserving the editing guard.
 
 ## 9. Status and next steps
 

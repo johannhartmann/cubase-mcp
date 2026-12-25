@@ -1,0 +1,555 @@
+{
+  "description": "Reference locations used only by the offline generator. Never linked into the plugin or used as runtime addresses.",
+  "x64": {
+    "functions": {
+      "operator new": 62533588,
+      "ProjectEdit::addCommand": 41057232,
+      "MTrackList::removeCommand": 41402096,
+      "MTrackList::insertCommand": 41401888,
+      "MProject::folder": 41280496,
+      "PArrangement::isModified": 30385984,
+      "PSequencerApplication::writeProject": 30769360,
+      "PAppVersion::programName": 56858896,
+      "PAppVersion::programVersion": 56859280,
+      "PAppVersion::isSame": 30384512,
+      "TMetronomeController::create": 45521184,
+      "MAudioEvent::setVolume": 23536336,
+      "MAudioEvent::pitchFactor": 23519936,
+      "MAudioEvent::stretchFactor": 23521056,
+      "PAudioPitchCommand::PAudioPitchCommand": 23617920,
+      "PAudioStretchCommand::PAudioStretchCommand": 23618560,
+      "MMacroCommand::MMacroCommand": 41007792,
+      "MMacroCommand::add": 41024928,
+      "ResourceString::get": 61395984,
+      "CommandManager::registerExecuted": 41044928,
+      "projectOf(MTrackEvent)": 41179536,
+      "GAction::GAction": 56510096,
+      "GAction::setInt": 56510768,
+      "GAction::interpret": 56513152,
+      "AddTrack FX Channel drop": 23322306,
+      "FolderGroup::Services::createTrack": 41643008,
+      "TrackVersions::count": 41624560,
+      "TrackVersions::at": 41625872,
+      "TrackVersions::active": 41625584,
+      "TrackVersions::activateCommand": 41636096,
+      "MPlayRangeEvent::create": 29946976,
+      "MPlayOrderList::name": 29950752,
+      "PlayOrder::newChain": 29969088,
+      "PlayOrder::duplicateChain": 29969968,
+      "PlayOrder::removeActiveChain": 29983088,
+      "PlayOrder::renameActiveChain": 29983952,
+      "PlayOrder::appendSection": 29977840,
+      "PlayOrder::setRepeats": 29967488,
+      "PlayOrder::removeEntry": 29982560,
+      "MPlayOrderChangeActiveListCommand::create": 29966256,
+      "MEvent::controller": 41178544,
+      "ArrangerImpl::activate": 29939776,
+      "MEvent::controllerCreate": 41176192,
+      "MProject::undoManager": 41280480,
+      "PChordTrackAtrributesController::setFollow": 26881920,
+      "CmAttributes::find": 23519264,
+      "MScoreEvent::MScoreEvent": 32600160,
+      "MScoreEvent::addAttribute": 32474480,
+      "ScLyricAttrib::ScLyricAttrib": 32467360,
+      "ExpressionMapPool::get": 28482928,
+      "ExpressionMapPool::createFromTrack": 28481856,
+      "ExpressionMapPool::remove": 28484192,
+      "MMidiTrack::setExpressionMap": 36131712,
+      "ExpressionMap::articulationAt": 28308080,
+      "USlotVisuals::matches": 28471152,
+      "USlotVisuals::makeAttribute": 28649632,
+      "PExpressionMapDevice::directionEvent": 28531200,
+      "MAddData::MAddData": 32465280,
+      "MRemoveData::MRemoveData": 32465728,
+      "FNPath::FNPath": 61949584,
+      "VstPresetMedium::VstPresetMedium": 33663888,
+      "VstPresetMedium::kind": 33665280,
+      "PathToVstPresetMedium::convert": 33728688,
+      "VSTChannel::ofTrack": 30594160,
+      "InsertSlots::firstFree": 23370784,
+      "InsertSlots::loadPreset": 23375776,
+      "ObjectList::init": 61435440,
+      "ObjectList::append": 61436144,
+      "ObjectList::destroy": 61435600,
+      "MediaApplier::instance": 33729056,
+      "MediaApplier::apply": 33726288
+    },
+    "resources": {
+      "GApplication::instance": 93850464,
+      "UDesktop::instance": 93852080,
+      "SaveMode::flags": 93123840,
+      "AddTrack undo name": 93124192,
+      "Switch to Version undo name": 93240472
+    },
+    "methods": {
+      "Binding::ValueProxy::target": {
+        "slot": 72,
+        "targets": [
+          23028240
+        ]
+      },
+      "GApplication::activeDocument": {
+        "slot": 56,
+        "targets": [
+          30648528
+        ]
+      },
+      "GApplication::saveDocument": {
+        "slot": 57,
+        "targets": [
+          30769152
+        ]
+      },
+      "PArrangement::setPath": {
+        "slot": 27,
+        "targets": [
+          30405904
+        ]
+      },
+      "UDesktop::isModal": {
+        "slot": 117,
+        "targets": [
+          56893952
+        ]
+      },
+      "MMidiPartEvent::clone": {
+        "slot": 25,
+        "targets": [
+          36004400
+        ]
+      },
+      "MTrackEvent::clone": {
+        "slot": 25,
+        "targets": [
+          36093312,
+          24426976,
+          28211488
+        ]
+      },
+      "MAudioEvent::clone": {
+        "slot": 25,
+        "targets": [
+          23527040
+        ]
+      },
+      "CmLinkedList::at": {
+        "slot": 33,
+        "targets": [
+          61404912
+        ]
+      }
+    }
+  },
+  "arm64ec": {
+    "functions": {
+      "operator new": 51881400,
+      "ProjectEdit::addCommand": 27447408,
+      "MTrackList::removeCommand": 27877072,
+      "MTrackList::insertCommand": 27876792,
+      "MProject::folder": 27727136,
+      "PArrangement::isModified": 15672480,
+      "PSequencerApplication::writeProject": 16076312,
+      "PAppVersion::programName": 45440672,
+      "PAppVersion::programVersion": 45441000,
+      "PAppVersion::isSame": 15670200,
+      "TMetronomeController::create": 32593232,
+      "MAudioEvent::setVolume": 8170040,
+      "MAudioEvent::pitchFactor": 8150944,
+      "MAudioEvent::stretchFactor": 8152392,
+      "PAudioPitchCommand::PAudioPitchCommand": 8239232,
+      "PAudioStretchCommand::PAudioStretchCommand": 8240440,
+      "MMacroCommand::MMacroCommand": 27362856,
+      "MMacroCommand::add": 27383072,
+      "ResourceString::get": 50547552,
+      "CommandManager::registerExecuted": 27428984,
+      "projectOf(MTrackEvent)": 27595344,
+      "GAction::GAction": 45018128,
+      "GAction::setInt": 45019200,
+      "GAction::interpret": 45021576,
+      "AddTrack FX Channel drop": 7912224,
+      "FolderGroup::Services::createTrack": 28166680,
+      "TrackVersions::count": 28145280,
+      "TrackVersions::at": 28147008,
+      "TrackVersions::active": 28146984,
+      "TrackVersions::activateCommand": 28156056,
+      "MPlayRangeEvent::create": 15198600,
+      "MPlayOrderList::name": 15203128,
+      "PlayOrder::newChain": 15217264,
+      "PlayOrder::duplicateChain": 15218520,
+      "PlayOrder::removeActiveChain": 15240424,
+      "PlayOrder::renameActiveChain": 15241576,
+      "PlayOrder::appendSection": 15229568,
+      "PlayOrder::setRepeats": 15214504,
+      "PlayOrder::removeEntry": 15239632,
+      "MPlayOrderChangeActiveListCommand::create": 15212352,
+      "MEvent::controller": 27594088,
+      "ArrangerImpl::activate": 15189480,
+      "MEvent::controllerCreate": 27590744,
+      "MProject::undoManager": 27727120,
+      "PChordTrackAtrributesController::setFollow": 11956944,
+      "CmAttributes::find": 8149952,
+      "MScoreEvent::MScoreEvent": 18134736,
+      "MScoreEvent::addAttribute": 17959584,
+      "ScLyricAttrib::ScLyricAttrib": 17950568,
+      "ExpressionMapPool::get": 13651216,
+      "ExpressionMapPool::createFromTrack": 13649808,
+      "ExpressionMapPool::remove": 13652800,
+      "MMidiTrack::setExpressionMap": 22000280,
+      "ExpressionMap::articulationAt": 13451280,
+      "USlotVisuals::matches": 13635552,
+      "USlotVisuals::makeAttribute": 13827512,
+      "PExpressionMapDevice::directionEvent": 13708568,
+      "MAddData::MAddData": 17947552,
+      "MRemoveData::MRemoveData": 17948296,
+      "FNPath::FNPath": 51203040,
+      "VstPresetMedium::VstPresetMedium": 19331520,
+      "VstPresetMedium::kind": 19333416,
+      "PathToVstPresetMedium::convert": 19406264,
+      "VSTChannel::ofTrack": 15900744,
+      "InsertSlots::firstFree": 7957376,
+      "InsertSlots::loadPreset": 7970888,
+      "ObjectList::init": 50594416,
+      "ObjectList::append": 50595360,
+      "ObjectList::destroy": 50594584,
+      "MediaApplier::instance": 18633464,
+      "MediaApplier::apply": 18631408
+    },
+    "resources": {
+      "GApplication::instance": 111920272,
+      "UDesktop::instance": 111921888,
+      "SaveMode::flags": 111196576,
+      "AddTrack undo name": 111196928,
+      "Switch to Version undo name": 111313216
+    },
+    "methods": {
+      "Binding::ValueProxy::target": {
+        "slot": 72,
+        "targets": [
+          7615952
+        ]
+      },
+      "GApplication::activeDocument": {
+        "slot": 56,
+        "targets": [
+          15954584
+        ]
+      },
+      "GApplication::saveDocument": {
+        "slot": 57,
+        "targets": [
+          16076000
+        ]
+      },
+      "PArrangement::setPath": {
+        "slot": 27,
+        "targets": [
+          15699064
+        ]
+      },
+      "UDesktop::isModal": {
+        "slot": 117,
+        "targets": [
+          45481040
+        ]
+      },
+      "MMidiPartEvent::clone": {
+        "slot": 25,
+        "targets": [
+          21840584
+        ]
+      },
+      "MTrackEvent::clone": {
+        "slot": 25,
+        "targets": [
+          21950416,
+          9183608,
+          13346984
+        ]
+      },
+      "MAudioEvent::clone": {
+        "slot": 25,
+        "targets": [
+          8159432
+        ]
+      },
+      "CmLinkedList::at": {
+        "slot": 33,
+        "targets": [
+          50560576
+        ]
+      }
+    }
+  },
+  "fields": {
+    "VstParamValue::plugin": 136,
+    "VstParamValue::index": 196,
+    "PlugIn::parameterHost": 1456,
+    "ParameterHost::editController": 40,
+    "MContext::editTarget": 208,
+    "PAudioPitchCommand::size": 64,
+    "PAudioStretchCommand::size": 64,
+    "MMacroCommand::size": 88,
+    "TrackVersions::activateSize": 56,
+    "GAction::size": 192,
+    "FNPath::size": 232,
+    "VstPresetMedium::size": 72,
+    "VSTChannel::inserts": 5664,
+    "FNPath::name": 32,
+    "FNPath::folder": 208,
+    "GDocument::path": 48,
+    "PArrangement::project": 264,
+    "PArrangement::fileVersion": 256,
+    "MPlayRangeTrackEvent::chains": 432,
+    "MPlayRangeTrackEvent::activeChain": 472,
+    "MPlayRangeListItem::event": 16,
+    "MPlayRangeListItem::repeats": 24,
+    "MPlayRangeListItem::fraction": 32,
+    "MPlayOrderChangeActiveListCommand::size": 56,
+    "PChordTrackAtrributesController::follower": 40,
+    "PChordTrackParam::flags": 120,
+    "PChordTrackParam::mode": 16,
+    "PChordTrackParam::voice": 18,
+    "MTrackEvent::chordTrackParam": 16,
+    "GActionNode::previous": 16,
+    "GUndoManager::current": 144,
+    "CmObject::attributes": 40,
+    "CmArray::count": 28,
+    "CmArray::items": 32,
+    "MScoreEvent::size": 176,
+    "ScLyricAttrib::size": 184,
+    "ScLyricAttrib::text": 40,
+    "ScLyricAttrib::tail": 72,
+    "ScLyricAttrib::tailPosition": 32,
+    "ScLyricAttrib::language": 152,
+    "MTrackEvent::track": 80,
+    "MTrack::root": 24,
+    "MMidiTrack::expressionDevice": 1192,
+    "PExpressionMapDevice::map": 304,
+    "ExpressionMapPool::count": 44,
+    "ExpressionMapPool::maps": 48,
+    "ExpressionMap::name": 16,
+    "ExpressionMap::articulations": 48,
+    "USlotVisuals::display": 16,
+    "USlotVisuals::kind": 18,
+    "USlotVisuals::text": 40,
+    "USlotVisuals::description": 104,
+    "USlotVisuals::group": 144,
+    "MAddData::size": 64,
+    "MRemoveData::size": 64
+  },
+  "binding": {
+    "Binding::Value::setValue": 27,
+    "Binding::Value::getValue": 28,
+    "Binding::Value::maximum": 31,
+    "Binding::Value::setNormalized": 34,
+    "Binding::Value::performEdit": 44,
+    "Binding::Value::beginEdit": 45,
+    "Binding::Value::endEdit": 46,
+    "VSTVolumeValue::getGain": 77,
+    "VSTVolumeValue::setGain": 79,
+    "VSTVolumeValue::positionToGain": 76
+  },
+  "field_recipes": {
+    "VstParamValue::plugin": {
+      "instruction": 34182455
+    },
+    "VstParamValue::index": {
+      "instruction": 34184233
+    },
+    "PlugIn::parameterHost": {
+      "instruction": 28237819
+    },
+    "ParameterHost::editController": {
+      "instruction": 28237831
+    },
+    "MContext::editTarget": {
+      "instruction": 23536617
+    },
+    "VSTChannel::inserts": {
+      "instruction": 46845716
+    },
+    "FNPath::name": {
+      "instruction": 61961098
+    },
+    "FNPath::folder": {
+      "instruction": 61960677
+    },
+    "GDocument::path": {
+      "instruction": 31214064
+    },
+    "PArrangement::project": {
+      "instruction": 30378997
+    },
+    "PArrangement::fileVersion": {
+      "instruction": 30383175
+    },
+    "MPlayRangeTrackEvent::chains": {
+      "instruction": 29966002
+    },
+    "MPlayRangeTrackEvent::activeChain": {
+      "instruction": 29958246
+    },
+    "MPlayRangeListItem::event": {
+      "instruction": 29950288
+    },
+    "MPlayRangeListItem::repeats": {
+      "instruction": 29950326
+    },
+    "MPlayRangeListItem::fraction": {
+      "instruction": 29950304
+    },
+    "PChordTrackAtrributesController::follower": {
+      "instruction": 26881935
+    },
+    "PChordTrackParam::flags": {
+      "instruction": 26599306
+    },
+    "PChordTrackParam::mode": {
+      "instruction": 26599332
+    },
+    "PChordTrackParam::voice": {
+      "instruction": 26599392
+    },
+    "MTrackEvent::chordTrackParam": {
+      "instruction": 41179930
+    },
+    "GActionNode::previous": {
+      "instruction": 59499978
+    },
+    "GUndoManager::current": {
+      "instruction": 59496848
+    },
+    "CmObject::attributes": {
+      "instruction": 28482956
+    },
+    "CmArray::count": {
+      "instruction": 61416230
+    },
+    "CmArray::items": {
+      "instruction": 61416361
+    },
+    "ScLyricAttrib::tail": {
+      "instruction": 32467486
+    },
+    "ScLyricAttrib::tailPosition": {
+      "instruction": 32467508,
+      "subtract": "ScLyricAttrib::tail"
+    },
+    "ScLyricAttrib::language": {
+      "instruction": 32467563
+    },
+    "MTrackEvent::track": {
+      "instruction": 24423033
+    },
+    "MTrack::root": {
+      "instruction": 36104736
+    },
+    "MMidiTrack::expressionDevice": {
+      "instruction": 36131784
+    },
+    "PExpressionMapDevice::map": {
+      "instruction": 28531229
+    },
+    "ExpressionMap::name": {
+      "instruction": 28304579
+    },
+    "ExpressionMap::articulations": {
+      "instruction": 28311712
+    },
+    "USlotVisuals::display": {
+      "instruction": 28781005
+    },
+    "USlotVisuals::kind": {
+      "instruction": 28781027
+    },
+    "USlotVisuals::text": {
+      "instruction": 28781065
+    },
+    "USlotVisuals::description": {
+      "instruction": 28781103
+    },
+    "USlotVisuals::group": {
+      "instruction": 28781122
+    },
+    "MPlayOrderChangeActiveListCommand::track": {
+      "instruction": 29958219
+    },
+    "MPlayOrderChangeActiveListCommand::chain": {
+      "instruction": 29958235
+    },
+    "ScLyricAttrib::text": {
+      "instruction": 32467473,
+      "operand": "imm"
+    },
+    "ExpressionMapPool::list": {
+      "instruction": 28478418,
+      "operand": "imm"
+    },
+    "ExpressionMapPool::count": {
+      "sum": [
+        "ExpressionMapPool::list",
+        "CmArray::count"
+      ]
+    },
+    "ExpressionMapPool::maps": {
+      "sum": [
+        "ExpressionMapPool::list",
+        "CmArray::items"
+      ]
+    },
+    "PAudioPitchCommand::size": {
+      "instruction": 24084845,
+      "operand": "imm"
+    },
+    "PAudioStretchCommand::size": {
+      "instruction": 24351121,
+      "operand": "imm"
+    },
+    "MMacroCommand::size": {
+      "instruction": 23554212,
+      "operand": "imm"
+    },
+    "TrackVersions::activateSize": {
+      "instruction": 33124774,
+      "operand": "imm"
+    },
+    "GAction::size": {
+      "instruction": 22979946,
+      "operand": "imm"
+    },
+    "FNPath::size": {
+      "instruction": 27398724,
+      "operand": "imm"
+    },
+    "VstPresetMedium::size": {
+      "instruction": 33664308,
+      "operand": "imm"
+    },
+    "MPlayOrderChangeActiveListCommand::size": {
+      "instruction": 29966262,
+      "operand": "imm"
+    },
+    "MScoreEvent::size": {
+      "instruction": 28525253,
+      "operand": "imm"
+    },
+    "ScLyricAttrib::size": {
+      "instruction": 32561622,
+      "operand": "imm"
+    },
+    "MAddData::size": {
+      "instruction": 28646335,
+      "operand": "imm"
+    },
+    "MRemoveData::size": {
+      "instruction": 28645795,
+      "operand": "imm"
+    }
+  },
+  "call_recipes": {
+    "GApplication::writer": {
+      "instruction": 30769327,
+      "target": "PSequencerApplication::writeProject"
+    }
+  }
+}
