@@ -13,6 +13,11 @@
 
 namespace CubaseMcp::Delivery {
 
+inline bool nativeRate (int project, int host)
+{
+	return project >= 8000 && project <= 384000 && host == project;
+}
+
 struct Track
 {
 	std::string id, name, type; // type as project_overview names it: audio, instrument, midi, group, fx, folder ...

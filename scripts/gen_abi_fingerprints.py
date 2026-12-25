@@ -139,6 +139,9 @@ METHODS = [
     ("GApplication::saveDocument", "N9Steinberg12GApplicationE", 58),
     ("PArrangement::setPath", "N9Steinberg12PArrangementE", 28),  # (document, FNPath*): keeps its own reference
     ("UDesktop::isModal", "N9Steinberg8UDesktopE", 120),  # a dialog is open (a counter > 0): File > Save is off then
+    ("IAudioExport::configure", "N9Steinberg12IAudioExportE", 3),
+    ("IAudioExport::render", "N9Steinberg12IAudioExportE", 4),
+    ("IPath::setType", "N9Steinberg5IPathE", 12),
 ]
 
 FUNCTIONS = [

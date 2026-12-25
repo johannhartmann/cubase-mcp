@@ -4585,7 +4585,9 @@ def main():
                "export_mix: concurrent full and silent solo stay isolated")
         rate = tool("cubase_status")["project"]["sample_rate"]
         report(rate == full_result["sample_rate"] == full_result["project_sample_rate"] and
-               full_result["resampled"] == (rate != full_result["host_sample_rate"]), "export_mix reports actual output rate")
+               rate == full_result["host_sample_rate"] and full_result["resampled"] is False and
+               solo_result["host_sample_rate"] == rate and solo_result["resampled"] is False,
+               "export_mix: both renders native at project rate")
         sets = tool("list_changes", {"limit": 1})["total"]
         ask = {"versions": [{"name": "Full"}, {"name": "Without A", "without": [A]}, {"name": "Only A", "tracks": [A]},
                             {"name": "Full -6", "gain_db": -6}],
@@ -4605,7 +4607,8 @@ def main():
             report(abs(v["Full -6"]["integrated_lufs"] - v["Full"]["integrated_lufs"] + 6) < 0.2, "export_delivery: gain-only version 6 dB quieter",
                    f'{v["Full -6"]["integrated_lufs"]} / {v["Full"]["integrated_lufs"]}')
             frames = {x.get("frames") for x in r["versions"] if x.get("frames")}
-            report(len(frames) == 1 and all(x["sample_rate"] == rate for x in v.values()) and
+            report(len(frames) == 1 and all(x["sample_rate"] == rate == x["host_sample_rate"] and
+                                            x["resampled"] is False for x in v.values()) and
                    r["alignment"]["aligned"] == all(x["verified"] for x in v.values()),
                    "export_delivery: equal frames and project rate, alignment requires all versions verified", str(frames))
             for name in ("Full", "Full -6"):

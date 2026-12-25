@@ -12,6 +12,13 @@
     "provenance": "SDK_PUBLIC"
   },
   {
+    "name": "AudioExport",
+    "uid": "34B5E3CAD595694D82EC3C49193C6C47",
+    "kind": "CID",
+    "provenance": "RE_STATIC",
+    "symbol": "kAudioExportCID"
+  },
+  {
     "name": "ProjectEdit",
     "uid": "3F32251890F4462AB9E9535C454C265E",
     "kind": "CID",

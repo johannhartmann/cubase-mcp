@@ -4,6 +4,7 @@
 #include "pluginterfaces/base/funknown.h"
 
 namespace Steinberg::CubaseHost {
+inline const TUID kAudioExportCID = INLINE_UID (0x34B5E3CA, 0xD595694D, 0x82EC3C49, 0x193C6C47);
 inline const TUID kProjectEditCID = INLINE_UID (0x3F322518, 0x90F4462A, 0xB9E9535C, 0x454C265E);
 inline const TUID kMidiPartCID = INLINE_UID (0x127806AF, 0x826D4B67, 0xBB4E6A07, 0x48E32BC3);
 inline const TUID kMidiNoteCID = INLINE_UID (0x838CF1B8, 0x18004443, 0x8CA796B5, 0x3B9E1238);

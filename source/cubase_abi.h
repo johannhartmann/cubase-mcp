@@ -18,6 +18,17 @@ namespace CubaseAbi {
 // analysed build's and only a starting point.
 //------------------------------------------------------------------------
 namespace Slot {
+// SKIAudioExport and FNPath. See docs/re/audio-export.md.
+constexpr Abi::Method ConfigureExport {"IAudioExport::configure", 3};
+constexpr Abi::Method RenderExport {"IAudioExport::render", 4};
+constexpr Abi::Method SetPathType {"IPath::setType", 12};
+struct WaveType
+{
+	uint32_t flags = 0;
+	char extension[8] = "wav";
+	char description[64] = "Wave File";
+};
+static_assert (sizeof (WaveType) == 76 && offsetof (WaveType, description) == 12);
 // IProjectInformation
 constexpr Abi::Method ProjectCount {"IProjectInformation::projectCount", 3};
 constexpr Abi::Method ProjectAt {"IProjectInformation::projectAt", 4}; // (int index)

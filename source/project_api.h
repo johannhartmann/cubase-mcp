@@ -208,6 +208,7 @@ bool findMarker (const std::string& name, double& startSeconds, double& endSecon
 std::string noteName (int pitch);
 std::string trackId (const nlohmann::json& selector);
 nlohmann::json trackIds ();                // ids of the open project's tracks, in order (cheap: no parts)
+nlohmann::json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target);
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one
 std::string projectId ();                 // the open project (changes when another project is active)
 std::string fingerprint (const TimeMap& tm, bool stable = false); // content hash: tracks, parts, notes, markers, tempo, signatures

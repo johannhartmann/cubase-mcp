@@ -9537,6 +9537,51 @@ struct CopyMode
 
 } // namespace
 
+// Render synchronously on the host main thread. Only the extension supplies target.
+json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target)
+{
+	return run ([&] () -> json {
+		Session s;
+		if (project != idOf ("prj_", s.project) || rate <= 0 || vcall<float> (s.project, Slot::ProjectRate) != rate)
+			throw std::runtime_error ("project or sample rate changed before export");
+		void* output = nullptr;
+		for (auto t : s.tracks ())
+		{
+			std::string cls;
+			void* ch = trackChannel (*t, &cls);
+			if (!ch || cls != "steinberg::vstoutputchannel")
+				continue;
+			if (output)
+				throw std::runtime_error ("native export requires one unambiguous output bus");
+			output = Introspect::subobject (ch, "Steinberg::FObject");
+			if (!output)
+				throw std::runtime_error ("cannot resolve the export channel object");
+		}
+		if (!output)
+			throw std::runtime_error ("native export needs a VST output channel");
+		auto exporter = owned (s.create (CubaseHost::kAudioExportCID));
+		auto* audio = Introspect::subobject (exporter.get (), "Steinberg::IAudioExport");
+		if (!audio)
+			throw std::runtime_error ("host has no IAudioExport");
+		using PathCtor = void* (*) (void*, const char16_t*, int64_t);
+		auto ctor = (PathCtor)Abi::function ("FNPath::FNPath");
+		auto wide = utf16 (target);
+		void* path = allocateHost (Abi::field ("FNPath::size"));
+		ctor (path, wide.c_str (), 0);
+		struct Guard { void* path; ~Guard () { releaseObject (path); } } guard {path};
+		auto* iface = Introspect::subobject (path, "Steinberg::IPath");
+		Slot::WaveType wav;
+		if (!iface || vcall<tresult> (iface, Slot::SetPathType, &wav) != kResultOk ||
+		    pathText (path) != target || std::filesystem::exists (target))
+			throw std::runtime_error ("cannot prepare a fresh native WAV path");
+		if (vcall<tresult> (audio, Slot::ConfigureExport, &wav, (double)rate, (int32)2) != kResultOk)
+			throw std::runtime_error ("IAudioExport rejected the project rate");
+		if (vcall<tresult> (audio, Slot::RenderExport, iface, output, start, duration) != kResultOk)
+			throw std::runtime_error ("IAudioExport did not finish the mixdown");
+		return {{"file_path", target}, {"file_type", "WAV"}};
+	});
+}
+
 json projectFile ()
 {
 	json r = run ([&] {

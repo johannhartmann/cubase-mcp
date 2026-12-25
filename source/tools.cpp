@@ -977,7 +977,15 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 		throw std::runtime_error ("'to' must be after 'from'");
 	if (r.to - r.from > 4 * 3600)
 		throw std::runtime_error ("a render is at most four hours long; give a shorter range");
-	r.projectRate = P::projectBrief ().value ("sample_rate", 0);
+	const auto project = P::projectBrief ();
+	r.projectRate = project.value ("sample_rate", 0);
+	if (!r.projectRate && a.value ("_match_project_rate", false) && Compat::build ().inCubase)
+		throw std::runtime_error ("cannot verify the project sample rate for export");
+#if defined(__APPLE__) && defined(__arm64__)
+	const bool direct = Compat::build ().inCubase && r.projectRate > 0;
+#else
+	const bool direct = false;
+#endif
 	r.waitedForVoiceMs = waitForSungLine ();
 	// Cubase hands some edits to the engine on its next idle pass (audio event fades, undo of event volume):
 	// a render that starts right after an edit can play the old state. One pass takes well under 50 ms.
@@ -1000,11 +1008,36 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	try
 	{
 		RenderWatch watch (r.to - r.from);
-		json request = {{"command", "ExportMix"}, {"file_type", fmt},
-		                {"range", {{"mode", "Seconds"}, {"start_time", r.from}, {"duration", r.to - r.from}}}};
-		if (r.projectRate)
-			request["sample_rate"] = r.projectRate;
-		resp = cubase (request, 600.0);
+		if (direct)
+		{
+			namespace fs = std::filesystem;
+			fs::create_directories (renderCache ());
+			auto dir = renderCache () / ("native-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+			if (!fs::create_directory (dir))
+				throw std::runtime_error ("cannot reserve a native render folder");
+			auto target = dir / "audiopreview.wav";
+			try
+			{
+				resp = P::nativeExport (project.at ("id"), r.projectRate, r.from, r.to - r.from, target.string ());
+				if (resp.contains ("error"))
+					throw std::runtime_error (resp["error"].get<std::string> ());
+				if (!fs::exists (target))
+					throw std::runtime_error ("Cubase cancelled the native export or wrote no file");
+				resp["file_path"] = moveToRenderCache (target.string ());
+			}
+			catch (...)
+			{
+				std::error_code ec;
+				fs::remove (target, ec);
+				fs::remove (dir, ec);
+				throw;
+			}
+			std::error_code ec;
+			fs::remove (dir, ec);
+		}
+		else
+			resp = cubase ({{"command", "ExportMix"}, {"file_type", fmt},
+			                {"range", {{"mode", "Seconds"}, {"start_time", r.from}, {"duration", r.to - r.from}}}}, 600.0);
 		cancelled = tCall && tCall->cancelled;
 	}
 	catch (...)
@@ -1036,20 +1069,17 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 		throw std::runtime_error ("Cubase did not report the rendered file");
 	if (!std::filesystem::exists (r.file, ec))
 		throw std::runtime_error ("the render was cancelled in Cubase (no file)");
-	r.file = moveToRenderCache (r.file);
-	r.hostRate = r.exportRate = (int)Audio::fileRate (r.file);
-	if (a.value ("_match_project_rate", false) && r.projectRate && r.hostRate != r.projectRate)
+	if (!direct)
+		r.file = moveToRenderCache (r.file);
+	try
 	{
-		try
-		{
-			auto converted = Audio::atRate (Audio::read (r.file), r.projectRate, [] { throwIfCancelled (); });
-			Audio::writeFloatWav (r.file, converted);
-			r.exportRate = (int)Audio::fileRate (r.file);
-			if (r.exportRate != r.projectRate)
-				throw std::runtime_error ("render sample rate verification failed");
-		}
-		catch (...) { removeRender (r.file); throw; }
+		r.hostRate = r.exportRate = (int)Audio::fileRate (r.file);
+		if ((direct || (a.value ("_match_project_rate", false) && r.projectRate)) &&
+		    !Delivery::nativeRate (r.projectRate, r.hostRate))
+			throw std::runtime_error ("Cubase rendered at " + std::to_string (r.hostRate) + " Hz, expected " +
+			                          std::to_string (r.projectRate) + " Hz. No conversion was performed.");
 	}
+	catch (...) { removeRender (r.file); throw; }
 	if (format == "aiff")
 	{
 		auto dst = std::filesystem::path (r.file).replace_extension (".aiff");

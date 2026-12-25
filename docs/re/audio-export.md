@@ -1,0 +1,28 @@
+# Native project-rate mixdown
+
+The macOS arm64 project service shipped with Cubase Pro 16.0.5.174 sets a fixed
+44,100 Hz in its ExportMix handler. In the thin projectplugin binary the call
+at 0x2c8c passes double bits 0x40e5888000000000 and mode 2. The sample_rate
+string is used by the response serializer. Sending a rate in JSON cannot
+select another clock on this build.
+
+The service creates SKIAudioExport via IHostClasses. Its IAudioExport interface
+has two methods after FUnknown. Slot 3 copies a 76-byte file type, a double
+sample rate and a 32-bit mode. Slot 4 renders an IPath and an output channel
+with start and duration in seconds (call at 0x2e28). The callee reads the
+file type back from IPath, so both calls need the same WAV descriptor.
+The mixdown engine exposes IMixdown3 on PAudioMixdownHost alongside IMixdown2,
+IMixdown and ITriggerDefaultMixdown. The service does not call those interfaces
+directly. Using IAudioExport keeps engine setup and teardown in Cubase.
+
+ProjectApi::nativeExport uses the host main thread, the active project's rate,
+a single unambiguous output, and a fresh FNPath inside a reserved cache directory.
+The three new method fingerprints are generated with scripts/gen_abi_fingerprints.py.
+If any method cannot be resolved, export stops. No dialog command is dispatched.
+The host WAV header must agree with the project rate before any delivery
+processing. A native WAV from export_mix is moved unchanged. Delivery can still
+sum shared vocal prints or apply requested gain at that same rate.
+
+Other architectures retain the project service. A mismatched WAV cannot pass a
+project-rate export. Preview analysis on those architectures can still use
+the host's original clock.

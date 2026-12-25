@@ -197,60 +197,6 @@ void sumAligned (Buffer& mix, const Buffer& stem)
 			mix.channels[c][i] += stem.channels[c][i];
 }
 
-// The host can return a fixed-rate preview even when asked for the project rate.
-// Interpolate on the output sample grid with a symmetric windowed sinc and no group delay.
-Buffer atRate (const Buffer& src, int rate, const std::function<void ()>& cancel)
-{
-	if (rate < 8000 || rate > 384000 || !(src.sampleRate >= 8000 && src.sampleRate <= 384000) || !src.frames ())
-		throw std::runtime_error ("invalid sample rate or empty render");
-	if (src.sampleRate == rate)
-		return src;
-	const double step = src.sampleRate / rate, cutoff = std::min (1.0, 1.0 / step);
-	const size_t frames = (size_t)std::llround (src.frames () / step);
-	if (!frames || frames * src.channels.size () > (1ULL << 29))
-		throw std::runtime_error ("converted render exceeds size limits");
-	const int radius = (int)std::ceil (48 / cutoff);
-	const int phases = 2048;
-	std::vector<std::vector<double>> kernels (phases + 1);
-	Buffer dst;
-	dst.sampleRate = rate;
-	dst.channelMask = src.channelMask;
-	dst.channels.resize (src.channels.size (), std::vector<float> (frames));
-	for (size_t i = 0; i < frames; ++i)
-	{
-		if (cancel && i % 16384 == 0)
-			cancel ();
-		const double t = i * step;
-		const int center = (int)t;
-		const int phase = (int)std::round ((t - center) * phases);
-		auto& w = kernels[phase];
-		if (w.empty ())
-		{
-			double sum = 0;
-			for (int k = 1 - radius; k <= radius; ++k)
-			{
-				double x = M_PI * (k - (double)phase / phases);
-				double y = x * cutoff;
-				double window = .42 + .5 * std::cos (x / radius) + .08 * std::cos (2 * x / radius);
-				w.push_back (window * (y == 0 ? 1 : std::sin (y) / y));
-				sum += w.back ();
-			}
-			for (auto& v : w)
-				v /= sum;
-		}
-		int start = center + 1 - radius;
-		int lo = std::max (0, -start), hi = std::min (2 * radius, (int)src.frames () - start);
-		for (size_t c = 0; c < src.channels.size (); ++c)
-		{
-			double sample = 0;
-			for (int j = lo; j < hi; ++j)
-				sample += src.channels[c][start + j] * w[j];
-			dst.channels[c][i] = (float)sample;
-		}
-	}
-	return dst;
-}
-
 Buffer read (const std::string& path)
 {
 	File file (path);

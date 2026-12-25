@@ -1092,21 +1092,17 @@ static void delivery ()
 	Audio::Buffer signal;
 	signal.sampleRate = 44100;
 	signal.channels.assign (2, std::vector<float> (4410, .125f));
-	auto converted = Audio::atRate (signal, 48000);
-	check ("delivery: 44.1 -> 48 kHz preserves channels, duration and DC", converted.frames () == 4800 &&
-	       converted.sampleRate == 48000 && converted.channels.size () == 2 && std::abs (converted.channels[1][120] - .125f) < 1e-6);
-	auto copy = Audio::atRate (converted, 48000);
-	check ("delivery: native rate is bit transparent", copy.channels == converted.channels);
-	Audio::sumAligned (copy, converted);
-	check ("delivery: float stem sum does not mutate the print", copy.channels[1][120] == .25f && converted.channels[1][120] == .125f);
+	check ("delivery: reject converted previews and missing rates",
+	       !nativeRate (48000, 44100) && !nativeRate (44100, 48000) && !nativeRate (0, 0) && !nativeRate (48000, 0));
+	for (int hz : {44100, 48000, 88200, 96000, 192000})
+		check ("delivery: exact native clock", nativeRate (hz, hz), std::to_string (hz));
+	auto copy = signal;
+	Audio::sumAligned (copy, signal);
+	check ("delivery: float stem sum does not mutate the print", copy.channels[1][120] == .25f && signal.channels[1][120] == .125f);
 	bool mismatch = false;
+	copy.sampleRate = 48000;
 	try { Audio::sumAligned (copy, signal); } catch (const std::runtime_error&) { mismatch = true; }
 	check ("delivery: no summing different clocks", mismatch);
-	for (int i = 0; i < 4800; ++i)
-		converted.channels[0][i] = i % 2 ? 1.f : -1.f;
-	auto down = Audio::atRate (converted, 44100);
-	check ("delivery: downsample filters frequencies above Nyquist", down.frames () == 4410 &&
-	       std::all_of (down.channels[0].begin () + 100, down.channels[0].end () - 100, [] (float x) { return std::abs (x) < .001; }));
 	check ("delivery: an encoder message that is not UTF-8 becomes valid text (bytes as ?), UTF-8 kept",
 	       validUtf8 ("fail (\xff\xfe\x01x) \xc3\xa4\xe2\x82\xac \xc3 \xed\xa0\x80") == "fail (???x) \xc3\xa4\xe2\x82\xac ? ???" &&
 	           json (validUtf8 ("\xc0\xaf\xf8")).dump ().size () > 0,
