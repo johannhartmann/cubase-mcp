@@ -124,3 +124,11 @@ A delivery sheet:
 
 Say "not ready" when something would be heard by a listener (clipping, a cut tail, a missing vocal in the full mix,
 silence that does not belong). Measurements alone that no one would hear are notes, not blockers.
+
+## When exact reconstruction is required
+
+For a linear master, export the mix and disjoint stems together with identical boundaries and no individual gain changes. Reuse the same vocal print inside this delivery. Independent performances belong to a separate musical check. Bus compression or limiting can prevent an exact sum.
+
+Run `check_delivery` on the actual float32 WAV files. Supply one `files` object with `role: "mix"` and at least two with `role: "stem"`, each with its absolute `file` path. List stems in summation order, backing first, then voices in project order. Leave controls and alternative mixes untagged. Never substitute a second mix for the sum.
+
+Require `reconstruction.status` to be `exact` for an exact delivery. Report `different_samples`, `first_difference_frame` and `max_abs_error` for `different`, or the reason for `incompatible`. File verification and alignment alone cannot establish reconstruction. A mismatch warrants a routing and gain check, not a musical downgrade.

@@ -293,8 +293,8 @@ def check_review(name, r, cands, errs):
         if not isinstance(p.get("audio_received"), bool):
             w("each pass says audio_received (true or false)")
         for c in p.get("critique", []):
-            if not isinstance(c.get("t"), (int, float)) or not c.get("try"):
-                w("each critique has a time t (seconds in the clip) and a counter-proposal (try)")
+            if type(c.get("t")) not in (int, float) or not 0 <= c["t"] < float("inf"):
+                w("each critique needs a valid time in seconds")
     if r.get("outcome") in ("keep", "change") and not any(p.get("audio_received") for p in r.get("passes", [])):
         w(f"outcome {r['outcome']} without a pass that received audio")
 

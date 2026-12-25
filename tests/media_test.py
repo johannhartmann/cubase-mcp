@@ -459,6 +459,58 @@ try:
     r = modern("preview_audio", {"file": CH, "kind": "waveform", "width": 300, "height": 80, "media": True, "result_mode": "content_only"})
     report(not r.get("isError") and [b["type"] for b in r["content"]] == ["text", "image"], "chain: a waveform across the jumps as an image")
 
+    # Different phases can give the same musical performance. A pitch or timing change needs review.
+    def voice(name, hz, phase, start=0.4):
+        return render(name, 2, lambda t: 0 if t < start else .2 * math.sin(t * hz * 2 * math.pi + phase))
+
+    voices = [voice(f"voice-{k}", 220, k) for k in range(3)]
+    def consistency(paths):
+        err, text, result = tool("measure_render_variation", {"files": paths, "vocal": True})
+        report(not err, "vocal comparison accepted", text[:150])
+        return result["variation"]
+
+    musical = consistency(voices)
+    report(not musical["null_test"]["identical"] and musical["musical_consistency"]["status"] == "consistent",
+           "phase is not a musical failure")
+    report(consistency(voices[:2])["musical_consistency"]["status"] == "insufficient_evidence", "two takes insufficient")
+    for path in [voice("off-key", 245, 0), voice("late", 220, 0, .48)]:
+        report(consistency(voices[:2] + [path])["musical_consistency"]["status"] == "review",
+               "pitch or entry changed")
+    report(consistency([SILENCE] * 3)["musical_consistency"]["status"] == "insufficient_evidence", "no pitch in silence")
+
+    for key, fn in [
+            ("quieter", lambda t: 0 if t < .4 else .08 * math.sin(t * 440 * math.pi)),
+            ("gap", lambda t: 0 if t < .4 or .8 < t < 1.3 else .2 * math.sin(t * 440 * math.pi))]:
+        changed = consistency(voices[:2] + [render("voice-" + key, 2, fn)])
+        report(changed["musical_consistency"]["status"] == "review", f"isolated change detected: {key}")
+    rich = render("voice-rich", 2, lambda t: 0 if t < .4 else .11 * math.sin(t * 440 * math.pi) + .16 * math.sin(t * 880 * math.pi))
+    colour = consistency(voices[:2] + [rich])["musical_consistency"]
+    report(colour["centroid_spread_percent"] > 10 and colour["status"] == "review",
+           "spectral change detected at unchanged fundamental")
+    repeat = consistency([voices[0]] * 3)
+    report(repeat["null_test"]["identical"], "a repeated file is an exact copy, not evidence of independent takes")
+
+    def float_file(name, gain, error=0.0, count=48000):
+        data = bytearray()
+        for i in range(count):
+            data += struct.pack("<f", gain * (1 if i % 100 < 50 else -1) + (error if i == 37 else 0))
+        path = os.path.join(cache, "render-" + name + ".wav")
+        with open(path, "wb") as stream:
+            stream.write(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", len(data)+36, b"WAVE", b"fmt ", 16,
+                                     3, 1, RATE, RATE*4, 4, 32, b"data", len(data)) + data)
+        return path
+
+    err, text, near = tool("measure_render_variation", {"files": [float_file("near", .375), float_file("near-diff", .375, 1e-7)]})
+    report(not err and not near["variation"]["null_test"]["identical"], "general null test detects one tiny float residual", text[:180])
+    stems = [{"file": float_file("sum-a", .125), "role": "stem"}, {"file": float_file("sum-b", .25), "role": "stem"}]
+    for path, state in [(float_file("sum-ok", .375), "exact"), (float_file("sum-diff", .375, 1e-7), "different"),
+                        (float_file("sum-short", .375, count=47999), "incompatible"), (TONE, "incompatible")]:
+        err, text, result = tool("check_delivery", {"files": [{"file": path, "role": "mix"}] + stems})
+        report(not err and result["reconstruction"]["status"] == state, "stem sum " + state, text[:180])
+        if state == "different":
+            report(result["reconstruction"]["first_difference_frame"] == 37 and
+                   result["reconstruction"]["different_samples"] == 1, "tiny residual located exactly")
+
     # --- issue #54: render variation from files -------------------------------------------------------------------
     same = [render(f"2000-{k}", 3.0, tone(440, -10, 0)) for k in range(3)]
     louder = render("2001-0", 3.0, tone(440, -9, 0))

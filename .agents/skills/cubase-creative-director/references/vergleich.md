@@ -7,6 +7,12 @@
 3. **Analyse** umfasst Lesen, bestehende Aufnahmen und unterstützte zustandsneutrale Render. Bei „nur beurteilen“ keine neuen Takes ins Projekt schreiben, keine temporären Mutes, keine MIDI- oder Mixänderung. Bei unklarer Zustandsneutralität Gegenprobe als Vorschlag kennzeichnen. **Bearbeitung** nur im beauftragten Bereich. Vorher Revision, Routing und Mute/Solo erfassen. Versuche separat mit begin_changes und end_changes abgrenzen, Ergebnis rücklesen. Nicht gewählte Änderungen gezielt zurücknehmen und den Zustand prüfen. Bei Konflikten mit Nutzeränderungen keine pauschalen Undos.
 4. **Neue synthetische Stimmen** nur mit Omnivocal über Cubase MCP erzeugen. Prüfen, ob `sing_melody` angeboten wird. Für eine neue Gesangsspur `cubase-vocal-direction` befolgen. Fehlt Omnivocal, bei beauftragter Melodiearbeit eine MIDI-Leitstimme nutzen und deutlich als solche kennzeichnen. Vorhandene Vocals separat erhalten. Erst nach einem hörbaren Render die geänderte Melodie als gesungen bewerten.
 
+## Gesang und technische Lieferung
+
+Bei einer Prüfung auf Wiederholbarkeit von Omnivocal drei unabhängige Durchläufe derselben isolierten Stimme mit `measure_render_variation` und `renders: 3` messen. Noten, Text, Tempo, Bereich und Routing gleich lassen. In `variation.musical_consistency` Tonhöhen, zeitlichen Verlauf, lokale Dynamik und Klangfarbe vergleichen. Auffällige Stellen über `preview_audio` in allen Takes anhören. Unsichere Tonhöhen, Oktavfehler und unklare Aussprache am Ton prüfen. Eine Wellenformabweichung allein ist kein musikalischer Mangel. Eine geteilte Gesangsaufnahme zählt als ein Take.
+
+Nur für eine geforderte exakte Rekonstruktion den gespeicherten Mix gegen die Summe seiner Einzelspuren mit `check_delivery` prüfen. Dazu cubase-delivery befolgen. Musikalische Konsistenz und technische Identität separat berichten.
+
 ## Vergleich wählen
 
 - **Einzelkritik** braucht keinen zweiten Kandidaten. Bei einer einzigen Aufnahme weder einen A/B-Sieg noch eine Verbesserung behaupten.

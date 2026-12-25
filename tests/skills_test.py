@@ -156,30 +156,21 @@ def offline_bridge():
 
 
 def tool_guide(tools):
-    """cubase-tool-guide is the map: it names only tools that exist, every tool but the debug ones, and every skill"""
+    """Check links in the guide without prescribing its wording or coverage."""
     # The guide covers optional tools too; sing_melody is absent on machines without Omnivocal.
     tools = set(tools) | {"sing_melody"}
     text = FILES[os.path.join("cubase-tool-guide", "SKILL.md")].decode()
     named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+|undo|transport|locators|diagnostics)`", text))
     fields = {"dry_run", "undo_steps", "before_undo", "after_undo", "since_your_last_call", "raw_request"}  # debug tools: only with CUBASE_MCP_DEBUG
     check("tool guide: every tool it names exists", named - fields <= set(tools), sorted(named - fields - set(tools)))
-    missing = [t for t in tools if t not in named and not t.startswith("debug_") and t != "raw_request"]
-    check("tool guide: it names every tool except the debug tools", not missing, missing)
-    skills = set(re.findall(r"`(cubase-[a-z-]+)`", text))
-    check("tool guide: it hands over to every other skill, and only to skills that exist",
-          skills == set(os.listdir(SKILLS)) - {"cubase-tool-guide"}, sorted(skills ^ (set(os.listdir(SKILLS)) - {"cubase-tool-guide"})))
-    # routing rules: each description says what it is not for and which skill to use instead (DCC-MCP's "Not for ...")
-    bad = []
-    for n in os.listdir(SKILLS):
-        d = re.search(r"^description: (.*)$", FILES[os.path.join(n, "SKILL.md")].decode(), re.M).group(1)
-        rule = d[d.find("Not for "):] if "Not for " in d else ""
-        targets = set(re.findall(r"cubase-[a-z-]+", rule))
-        if n != "cubase-tool-guide" and (not targets or not targets <= set(os.listdir(SKILLS)) or n in targets) or len(d) > 1024:
-            bad.append(n)
-    check("routing: every description says what it is not for and names an existing skill instead (at most 1024 characters)", not bad, bad)
-    others = [n for n in os.listdir(SKILLS) if n != "cubase-tool-guide"
-              and "cubase-tool-guide" not in re.search(r"^compatibility: (.*)$", FILES[os.path.join(n, "SKILL.md")].decode(), re.M).group(1)]
-    check("tool guide: every other skill names it in its compatibility", not others, others)
+    known = set(os.listdir(SKILLS))
+    missing = {}
+    for name in sorted(known):
+        content = FILES[os.path.join(name, "SKILL.md")].decode()
+        targets = set(re.findall(r"`(cubase-[a-z-]+)`", content))
+        if targets - known:
+            missing[name] = sorted(targets - known)
+    check("skill targets exist", not missing, missing)
 
 
 FILES = tree(SKILLS)

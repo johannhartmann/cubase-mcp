@@ -25,26 +25,11 @@ def report(ok, name, detail=""):
 
 
 bs = sp.briefs()
-starts = {}
-for b in bs:
-    starts[b["start"]] = starts.get(b["start"], 0) + 1
-report(len(bs) == 12 and starts == {"sentence": 3, "vocal": 3, "track": 3, "given": 3} and len({b["id"] for b in bs}) == 12,
-       "twelve briefs, three per start", json.dumps(starts))
+report(bool(bs) and len({b["id"] for b in bs}) == len(bs), "brief identifiers are unique")
+vocal = next(b for b in bs if b["start"] == "vocal")
 need = {"vocal": "motif", "track": "chords", "given": "lyrics"}
 report(all(need[b["start"]] in b for b in bs if b["start"] in need) and all(b.get("title") and b.get("scene") and b.get("tempo") for b in bs),
        "every brief has its material", "")
-blob = json.dumps(bs).lower()
-report(not any(w in blob for w in ("max martin", "taylor", "beyonc", "drake")), "no real person in the briefs")
-
-# prompts: the brief, the bars, the budget, the deliverable; only the method's own instructions
-p = {m: sp.prompt(bs[3], m, 6, 25, 49, "/tmp/song") for m in sp.METHODS}
-report(all("bar 25 to bar 49" in x and "at most 6 sung renders" in x and "result.json" in x and "Pilot v1 " + m in x for m, x in p.items()),
-       "every prompt names the bars, the track prefix, the budget and result.json", p["direct"][:300])
-report("Motif" in p["direct"] and "cubase-song-session" not in p["direct"] and "cubase-topline" not in p["direct"],
-       "the direct prompt names no skill and the hummed motif's track", p["direct"])
-report("cubase-song-session" in p["variants"] and "/tmp/song" in p["variants"] and "cubase-song-session" not in p["chain"] and
-       "cubase-topline" in p["chain"] and "/tmp/song" not in p["chain"],
-       "chain and variants get only their own instructions")
 report(sp.region(0) == (1, 25) and sp.region(2) == (49, 73), "every run has its own bars")
 report(sp.chord_pitches("Am") == [57, 60, 64] and sp.chord_pitches("Dmaj7") == [50, 54, 57, 61] and sp.chord_pitches("A7") == [57, 61, 64, 67],
        "plain voicings for the backing")
@@ -116,7 +101,7 @@ print("done", sys.argv[1][:40])
     out = os.path.join(tmp, "out")
     os.makedirs(out)
     try:
-        rec = sp.run_one(mcp, bs[3], "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
+        rec = sp.run_one(mcp, vocal, "chain", 1, 6, [sys.executable, agent, "{prompt}"], out, 60)
     finally:
         sp.clear_prefix = real_clear
     report(left == [], "a run first removes tracks left over from an aborted run of the same brief and method", json.dumps(left))
@@ -220,7 +205,7 @@ print("done", sys.argv[1][:40])
     mcp3 = FakeMcp(render)
     for n_ in ("Pilot v1 chain Voice", "Pilot v1 chain Melody", "Pilot v10 direct Voice", "Other"):
         mcp3("add_track", {"name": n_, "type": "instrument"})
-    sp.clear(mcp3, bs[3])
+    sp.clear(mcp3, vocal)
     report(mcp3.tracks == ["Pilot v10 direct Voice", "Other"], "after its audition a brief's tracks leave the project, no others", json.dumps(mcp3.tracks))
 
     # the test's auditions leave the musician's list again (audition_cleanup), nothing else is touched

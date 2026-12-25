@@ -123,3 +123,9 @@ Read `cubase_status` once before you plan. The server checks the edition; the pl
 - A live model test plays real audio to a model, and that costs money. Keep such tests out of default CI.
   `tests/listen_helper_test.py` covers the helper with synthetic signals, and its answer key never reaches a
   listener's prompt.
+
+## Musical consistency of a solo voice
+
+Use three independent unchanged renders with `measure_render_variation` on one Omnivocal track, or three independent files with `vocal: true`. Read `variation.musical_consistency` only for valid comparisons. Inspect all pairs for pitch spread in cents, envelope timing and similarity, local level, loudness and spectral centroid. These are screening thresholds, not a listening verdict. The timing estimate measures a global envelope shift in 10 ms steps within ±100 ms, not individual phoneme boundaries.
+
+For `review`, compare matching excerpts including `largest_level_difference_s` and listen for changes in accent, vowels, note transitions or missing words. Octave estimates can follow a harmonic. For `insufficient_evidence`, report what could not be measured. A `consistent` screen cannot prove lyric fidelity. Keep `null_test` out of musical scoring. Use exact equality only for a technical check such as stem reconstruction.

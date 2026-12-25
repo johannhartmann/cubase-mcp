@@ -1344,6 +1344,7 @@ How much unchanged renders of one passage differ, before a small difference is t
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
 | `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `vocal` | boolean |  | Compare musical consistency of isolated monophonic takes. Automatic for a single Omnivocal track |
 
 ## watch_sound
 
@@ -1493,7 +1494,7 @@ Measure audio files meant for delivery without rendering: per file the sample ra
 |---|---|---|---|
 | `encode` | array of string |  | Codec previews to make and check |
 | `expected_seconds` | number |  | Expected length of every file |
-| `files` | array of ['string', 'object'] | yes | WAV or AIFF files |
+| `files` | array of ['string', 'object'] | yes | WAV or AIFF files. For exact float32 WAV reconstruction give one object role mix and at least two role stem in summation order |
 | `preview_folder` | string |  | Where previews go (default local previews folder) |
 
 ## compare_tracks

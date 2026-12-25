@@ -21,5 +21,5 @@ for png in menu-closed menu-inactive menu-failed menu-noproject menu-ready menu-
            settings-assistants settings-permissions settings-references settings-updates settings-troubleshooting settings-permissions-de; do
   [ -s "$OUT/$png.png" ] || { echo "FAIL $png.png was not rendered"; fail=1; }
 done
-[ $fail = 0 ] && echo "companion snapshots: ok ($OUT)"
+[ $fail = 0 ] && echo "snapshot files generated and accessibility labels checked ($OUT)"
 exit $fail

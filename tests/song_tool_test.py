@@ -126,11 +126,11 @@ try:
     rv["passes"][0].update(audio_received=True, critique=[{"t": 3.2, "issue": "title word masked"}])
     json.dump(rv, open(os.path.join(d, "reviews", "r1.json"), "w"))
     code, out = run("check", d)
-    report(code == 1 and any("counter-proposal" in e for e in out["errors"]), "a critique needs a time and a counter-proposal")
-    rv["passes"][0]["critique"][0]["try"] = "move the snare off beat 1 of bar 3"
+    report(code == 0, "a timed observation needs no proposed edit", json.dumps(out))
+    rv["passes"][0]["critique"][0].pop("t")
     json.dump(rv, open(os.path.join(d, "reviews", "r1.json"), "w"))
     code, out = run("check", d)
-    report(code == 0, "a review with times and counter-proposals passes", json.dumps(out))
+    report(code == 1 and any("time" in e for e in out["errors"]), "untimed observations are rejected")
 
     # duplicates: a transposition is the same idea, a new rhythm is not; other words are flagged
     run("new", d, "B01", "--parent", "A01")

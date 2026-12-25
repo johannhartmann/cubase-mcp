@@ -145,7 +145,7 @@ The tool descriptions have the parameters; read the one you call.
 | Several views of one passage, aligned (full mix, track alone, mix without a track) | `render_contexts` |
 | An excerpt, waveform or spectrogram of a render for the conversation | `preview_audio` |
 | Loudness, peaks, bands, width, a timeline per bar | `analyze_audio` |
-| How much renders differ without any change | `measure_render_variation` |
+| Variation of unchanged renders and musical consistency of isolated Omnivocal takes | `measure_render_variation` |
 | A blind, level-matched choice by the musician | `audition_takes` |
 
 ### Compare with a reference
@@ -160,7 +160,7 @@ The tool descriptions have the parameters; read the one you call.
 | Task | Tool |
 | --- | --- |
 | Named versions (full mix, instrumental, stems) of one range, written and checked | `export_delivery` |
-| Check delivery files and codec previews (AAC, MP3, Opus) | `check_delivery` |
+| Check delivery files, exact float32 stem sums (mix and stem roles) and codec previews (AAC, MP3, Opus) | `check_delivery` |
 | Import audio or MIDI | `import_audio`, `import_midi` |
 | Export MIDI | `export_midi` |
 | Save, or a copy as a way back | `save_project` (only when asked) |

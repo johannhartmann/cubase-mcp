@@ -108,9 +108,9 @@ def check(catalog, shared, windows, project, tools):
         missing -= names
     if missing:
         raise ValueError("Missing Windows adapters: " + ", ".join(sorted(missing)))
-    print(f"Windows x64 catalog coverage: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
+    print(f"Static Windows x64 binding inventory: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
           f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors. "
-          f"Missing x64 declarations: {', '.join(sorted(KNOWN_GAPS)) or 'none'}. Live behavior requires separate tests.")
+          f"Known mapping gaps: {sorted(KNOWN_GAPS)}. Runtime support requires the DLL and live tests.")
 
 
 if __name__ == "__main__":

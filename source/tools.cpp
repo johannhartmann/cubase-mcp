@@ -1020,6 +1020,9 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 			try
 			{
 				resp = P::nativeExport (project.at ("id"), r.projectRate, r.from, r.to - r.from, target.string ());
+				// A cancelled native mixdown may return an error or no WAV. Use the
+				// request flag before interpreting either as a host failure.
+				throwIfCancelled ();
 				if (resp.contains ("error"))
 					throw std::runtime_error (resp["error"].get<std::string> ());
 				if (!fs::exists (target))
@@ -2073,6 +2076,15 @@ static json measureVariation (const json& a)
 		return r;
 	}
 	std::vector<json> passes, nullTests;
+	bool vocal = a.value ("vocal", false);
+	if (!a.contains ("files") && a.contains ("tracks") && a["tracks"].is_array () && a["tracks"].size () == 1)
+	{
+		auto ins = P::getInserts ({{"track", a["tracks"][0]}});
+		auto label = ins.value ("instrument", json ());
+		if (label.is_string () && Delivery::lowerCase (label.get<std::string> ()).find ("omnivocal") != std::string::npos)
+			vocal = true;
+	}
+	std::vector<Audio::VocalContour> contours;
 	json files = json::array ();
 	bool bound = false;
 	Listening::BaselineKey key;
@@ -2093,6 +2105,7 @@ static json measureVariation (const json& a)
 			std::string path = f.get<std::string> ();
 			Audio::Buffer b = Audio::read (path);
 			json an = Audio::analyze (b);
+			if (vocal) contours.push_back (Audio::vocalContour (b, [] { throwIfCancelled (); }));
 			if (passes.empty ())
 				first = b;
 			else
@@ -2160,6 +2173,7 @@ static json measureVariation (const json& a)
 				start.tracks = canonicalTracks (r.tracks);
 			Audio::Buffer b = Audio::read (r.file);
 			json an = Audio::analyze (b);
+			if (vocal) contours.push_back (Audio::vocalContour (b, [] { throwIfCancelled (); }));
 			if (passes.empty ())
 				first = b;
 			else
@@ -2183,6 +2197,12 @@ static json measureVariation (const json& a)
 		rangeLabel = {{"from", tm.format (from)}, {"to", tm.format (to)}};
 	}
 	json variation = Audio::variation (passes, nullTests);
+	if (vocal)
+	{
+		variation["musical_consistency"] = invalid.empty () ? Audio::vocalConsistency (contours, variation.at ("metrics"))
+		                                                 : json {{"status", "insufficient_evidence"}, {"reason", invalid}};
+		variation["null_test"]["technical_only"] = true;
+	}
 	json rec = baselineRecord (a.contains ("files") ? "files" : "renders", bound, key, rangeLabel, variation, files);
 	const std::string id = rec["id"];
 	json out = {{"baseline", invalid.empty () ? json (id) : json (nullptr)}, {"passes", passes.size ()}, {"valid", invalid.empty ()}};
@@ -7365,6 +7385,67 @@ static json alignmentOf (const json& versions)
 	return {{"aligned", false}, {"why", "the verified versions differ in sample rate, channels or length"}};
 }
 
+// Exact reconstruction uses the written WAVs in the declared stem order.
+// Never normalize, shift, fit gain or render another performance here.
+static json reconstruction (const json& files)
+{
+	std::string mix;
+	std::vector<std::string> stems;
+	std::set<std::string> paths;
+	for (const auto& entry : files)
+	{
+		if (!entry.is_object () || !entry.contains ("role")) continue;
+		auto role = entry.at ("role").get<std::string> ();
+		auto file = entry.at ("file").get<std::string> ();
+		if (!paths.insert (std::filesystem::u8path (file).lexically_normal ().u8string ()).second)
+			throw std::runtime_error ("duplicate file in reconstruction");
+		if (role == "stem") stems.push_back (file);
+		else if (role == "mix" && mix.empty ()) mix = file;
+		else throw std::runtime_error ("use one role mix and at least two role stem files");
+	}
+	if (paths.empty ()) return nullptr;
+	if (mix.empty () || stems.size () < 2)
+		throw std::runtime_error ("reconstruction needs one mix and at least two stems");
+	json result = {{"mix", mix}, {"stems", stems}, {"status", "incompatible"}, {"identical", nullptr}};
+	try
+	{
+		auto load = [] (const std::string& path) {
+			throwIfCancelled ();
+			auto header = Audio::fileFormat (path);
+			if (!header.floatWave32 ())
+				throw std::runtime_error ("exact float stem check requires native float32 WAV files");
+			return Audio::read (path);
+		};
+		auto sum = load (stems.front ());
+		for (size_t i = 1; i < stems.size (); ++i) Audio::sumAligned (sum, load (stems[i]));
+		auto ref = load (mix);
+		if (sum.sampleRate != ref.sampleRate || sum.frames () != ref.frames () || sum.channels.size () != ref.channels.size ())
+			throw std::runtime_error ("mix and stems must match in rate, length and channels");
+		double peak = 0;
+		size_t count = 0, first = ref.frames ();
+		for (size_t ch = 0; ch < ref.channels.size (); ++ch)
+			for (size_t i = 0; i < ref.frames (); ++i)
+			{
+				double d = std::abs ((double)sum.channels[ch][i] - ref.channels[ch][i]);
+				if (!std::isfinite (d)) throw std::runtime_error ("non-finite sample");
+				if (d != 0)
+				{
+					++count;
+					first = std::min (first, i);
+					peak = std::max (peak, d);
+				}
+			}
+		result["identical"] = count == 0;
+		result["status"] = count == 0 ? "exact" : "different";
+		result["different_samples"] = count;
+		result["max_abs_error"] = peak;
+		if (count) result["first_difference_frame"] = first;
+	}
+	catch (const Cancelled&) { throw; }
+	catch (const std::exception& e) { result["reason"] = e.what (); }
+	return result;
+}
+
 static json checkDelivery (const json& a)
 {
 	if (!a.contains ("files") || !a["files"].is_array () || a["files"].empty () || a["files"].size () > 16)
@@ -7395,6 +7476,8 @@ static json checkDelivery (const json& a)
 		versions.push_back (v);
 	}
 	json out = {{"versions", versions}, {"alignment", alignmentOf (versions)}};
+	auto sum = reconstruction (a.at ("files"));
+	if (!sum.is_null ()) out["reconstruction"] = sum;
 	if (!codecs.empty ())
 		out["preview_folder"] = previewDir;
 	out["note"] = "The files are only read; previews are written to preview_folder and decoded copies are removed.";
@@ -7644,6 +7727,7 @@ static json exportDelivery (const json& a)
 		catch (...) { fs::remove (stage, ec); throw; }
 		return result;
 	};
+	const auto manifestPath = folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"));
 	tStages = (int)plan.size ();
 	for (size_t i = 0; i < plan.size (); ++i)
 	{
@@ -7661,7 +7745,9 @@ static json exportDelivery (const json& a)
 		fs::path tmp = folder / fs::u8path (".writing-" + v.file);
 		try
 		{
+			throwIfCancelled ();
 			auto rendered = deliveryRender (v);
+			throwIfCancelled ();
 			if (!overwrite && fs::exists (file, ec))
 				throw std::runtime_error ("'" + file.u8string () + "' appeared meanwhile; not replaced");
 			// Keep the exact delivery in the bounded render cache, including gain.
@@ -7681,6 +7767,11 @@ static json exportDelivery (const json& a)
 				fs::copy_file (rendered.file, tmp, fs::copy_options::overwrite_existing, ec);
 				if (ec)
 					throw std::runtime_error ("cannot write " + tmp.u8string () + ": " + ec.message ());
+			}
+			if (tCall && tCall->cancelled)
+			{
+				fs::remove (tmp, ec);
+				throw Cancelled ();
 			}
 			fs::rename (tmp, file, ec);
 			if (ec)
@@ -7725,8 +7816,12 @@ static json exportDelivery (const json& a)
 			r["verified"] = false;
 		}
 		results.push_back (r);
-		writeManifest (folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json")), project, range, results);
+		// Commit the cancelled set once, including every unstarted version.
+		if (!cancelled)
+			writeManifest (manifestPath, project, range, results);
 	}
+	if (cancelled)
+		writeManifest (manifestPath, project, range, results);
 	tStage = 0;
 	tStages = 1;
 	json after;
@@ -7745,7 +7840,7 @@ static json exportDelivery (const json& a)
 		after = {{"unchanged", nullptr}, {"why", std::string ("cannot be read: ") + e.what ()}};
 	}
 	json done = {{"project", project}, {"range", range}, {"folder", folder.u8string ()}, {"versions", results},
-	             {"manifest", (folder / fs::u8path (Delivery::safeFileName ((project.empty () ? "" : project + " - ") + "delivery.json"))).u8string ()},
+	             {"manifest", manifestPath.u8string ()},
 	             {"alignment", alignmentOf (results)}, {"session", after}};
 	done["shared_prints"] = json::array ();
 	for (const auto& entry : prints)
@@ -10739,6 +10834,7 @@ t.push_back ({"list_presets",
 	              obj ({{"from", kPos},
 	                    {"to", kPos},
 	                    {"tracks", kTracks},
+	                    {"vocal", boolean ("Compare musical consistency of isolated monophonic takes. Automatic for a single Omnivocal track")},
 	                    {"renders", integer ("Number of renders, 2 to 8 (3 or more give a usable spread). Required unless 'files'")},
 	                    {"files", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "2 to 16 existing renders of the same unchanged passage"}}},
 	                    {"list", boolean ("List the stored baselines (newest first) and whether each applies to the open project; renders nothing")}}),
@@ -10958,7 +11054,7 @@ t.push_back ({"list_presets",
 	              "reported as unavailable. The files are only read.",
 	              obj ({{"files", {{"type", "array"}, {"minItems", 1}, {"maxItems", 16},
 	                               {"items", {{"type", {"string", "object"}}, {"description", "A path, or {name, file}"}}},
-	                               {"description", "WAV or AIFF files"}}},
+	                               {"description", "WAV or AIFF files. For exact float32 WAV reconstruction give one object role mix and at least two role stem in summation order"}}},
 	                    {"expected_seconds", number ("Expected length of every file")},
 	                    {"encode", {{"type", "array"}, {"items", {{"type", "string"}, {"enum", {"aac", "mp3", "opus"}}}}, {"description", "Codec previews to make and check"}}},
 	                    {"preview_folder", str ("Where previews go (default local previews folder)")}},

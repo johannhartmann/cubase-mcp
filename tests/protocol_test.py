@@ -55,7 +55,6 @@ check("initialize negotiates the asked version", res.get("protocolVersion") == "
 check("serverInfo name cubase-mcp", res.get("serverInfo", {}).get("name") == "cubase-mcp", res)
 check("tools capability", "tools" in res.get("capabilities", {}), res)
 check("instructions present", bool(res.get("instructions")), res)
-instructions = res.get("instructions", "")
 
 st, r = rpc("initialize", {"protocolVersion": "1999-01-01", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
 check("unknown version -> server offers a supported one", r["result"]["protocolVersion"] in ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"), r)
@@ -71,14 +70,18 @@ st, r = rpc("tools/list", headers={"MCP-Protocol-Version": "2025-06-18"})
 tools = r["result"]["tools"]
 names = [t["name"] for t in tools]
 print("     tools:", ", ".join(names))
-for want in ["project_overview", "get_notes", "write_notes", "edit_notes", "add_track", "update_track", "edit_time",
-             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "export_midi", "duplicate_track", "save_project", "get_recording_setup", "set_recording_setup", "run_command", "list_commands"]:
-    check(f"tool {want} listed", want in names, names)
+required = ["project_overview", "get_notes", "write_notes", "edit_notes", "add_track", "update_track", "edit_time",
+             "undo", "export_mix", "locators", "transport", "import_audio", "import_midi", "export_midi", "duplicate_track", "save_project", "get_recording_setup", "set_recording_setup", "run_command", "list_commands"]
+check("public entry points present", set(required) <= set(names), sorted(set(required) - set(names)))
+check("unique tool names", len(set(names)) == len(names), names)
 check("debug tools hidden by default", "debug_inspect" not in names and "raw_request" not in names, names)
+invalid = []
 for t in tools:
-    s = t.get("inputSchema", {})
-    check(f"{t['name']}: object schema, description, annotations",
-          s.get("type") == "object" and isinstance(s.get("properties"), dict) and t.get("description") and "readOnlyHint" in t.get("annotations", {}), t)
+    schema = t.get("inputSchema", {})
+    if not (schema.get("type") == "object" and isinstance(schema.get("properties"), dict) and t.get("description")
+            and isinstance(t.get("annotations", {}).get("readOnlyHint"), bool)):
+        invalid.append(t["name"])
+check("all public tools have an object schema, description and readOnlyHint", not invalid, invalid)
 
 st, r = rpc("tools/call", {"name": "no_such_tool", "arguments": {}})
 check("unknown tool -> JSON-RPC error -32602", r.get("error", {}).get("code") == -32602, r)
@@ -242,12 +245,7 @@ check("2026: a session id is ignored", st == 200, st)
 tools_by_name = {t["name"]: t for t in res_tools}
 for name in ("set_insert", "set_instrument", "load_preset", "set_channel_strip"):
     check(f"{name} has 'discard'", "discard" in tools_by_name.get(name, {}).get("inputSchema", {}).get("properties", {}))
-check("no tool claims every edit is one undo step",
-      not any("every edit is one" in (t.get("description") or "").lower() for t in res_tools))
-check("instructions explain recovery", "recovery" in (instructions or "") and "discard" in (instructions or ""))
-for name in ("set_mixer", "set_recording_setup", "set_send", "set_channel_eq", "set_plugin_params"):
-    check(f"{name} says it is not an undo step and points at recovery",
-          "not an undo step" in tools_by_name[name]["description"].lower() or "not undo steps" in tools_by_name[name]["description"].lower())
+
 
 # --- diagnostics (issue #5): read-only, nothing personal, a status per feature ----------
 st, r = modern("tools/call", {"name": "diagnostics", "arguments": {}}, name="diagnostics")

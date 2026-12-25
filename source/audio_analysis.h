@@ -35,6 +35,14 @@ struct FileFormat
 FileFormat fileFormat (const std::string& path);
 inline double fileRate (const std::string& path) { return fileFormat (path).rate; }
 void sumAligned (Buffer& mix, const Buffer& stem);
+struct VocalContour
+{
+	double rate = 0;
+	size_t frames = 0, channels = 0;
+	std::vector<double> level, pitch;
+};
+VocalContour vocalContour (const Buffer& b, const std::function<void ()>& cancel = {});
+nlohmann::json vocalConsistency (const std::vector<VocalContour>& takes, const nlohmann::json& metrics);
 
 /** A stretch of the file for the loudness timeline (seconds from the file start). */
 struct Segment

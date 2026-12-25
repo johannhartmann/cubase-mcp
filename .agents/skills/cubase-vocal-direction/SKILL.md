@@ -116,3 +116,9 @@ the setting that wins; record what each version changed.
 - the limits: a synthetic voice, a language it may not sing natively, audio not received.
 
 A real take comes next with `cubase-take-coach`.
+
+## Check independent singing takes
+
+For a repeatability check, keep the same notes, syllables, tempo, plug-in parameters, routing and range. Use `measure_render_variation` with `tracks: [voice_id]` and `renders: 3`. A solo Omnivocal track activates the musical check automatically. For existing independent solo takes use `files` and `vocal: true`. Never count copies of one print as independent takes.
+
+Follow cubase-listening to compare verse, hook and flagged passages across takes. Judge pitch, timing, stress, timbre and intelligibility. A different waveform alone is not a defect. Report any specific audible differences separately from the numerical screen. For exact stem delivery follow cubase-delivery.

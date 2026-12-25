@@ -3,7 +3,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 #
 # Runs every test that needs no Cubase against a build and writes one log per suite:
-#   scripts/ci_tests.sh [build-dir] [results-dir] [port]
+#   scripts/ci_tests.sh [build-dir] [results-dir] [port] [all|product|inventory|evaluation]
 # ABI resolver, the scratch-project guard, music analysis, then protocol, audio, stdio bridge, access-mode, events and
 # robustness (hostile input) tests, and the media, render-variation and audition tests
 # against the test host (the access and media tests start their own hosts on port+1 and port+5 with a temporary HOME).
@@ -12,17 +12,25 @@ BUILD="${1:-build}"; OUT="${2:-test-results}"; PORT="${3:-7799}"
 BIN="$BUILD/bin/Release"
 mkdir -p "$OUT"
 FAILED=()
+GROUP=product
+PROFILE="${4:-all}"
+case "$PROFILE" in all|product|evaluation|inventory) ;; *) echo "Unknown test profile: $PROFILE" >&2; exit 2 ;; esac
+printf 'group\tsuite\tresult\n' >"$OUT/results.tsv"
 run() { # run name command...
     local name="$1"; shift
+    if [ "$PROFILE" != all ] && [ "$PROFILE" != "$GROUP" ]; then return 0; fi
     echo "== $name"
-    if "$@" 2>&1 | tee "$OUT/$name.log"; then :; else FAILED+=("$name"); fi
+    if "$@" 2>&1 | tee "$OUT/$name.log"; then status=pass; else status=fail; FAILED+=("$name"); fi
+    printf '%s\t%s\t%s\n' "$GROUP" "$name" "$status" >>"$OUT/results.tsv"
 }
+run live_checks python3 tests/live_checks_test.py
 run sdk_test "$BIN/cubase-mcp-sdk-test"
 run abi_test "$BIN/cubase-mcp-abi-test"
 run scratch_guard_test python3 tests/scratch_guard_test.py
 run connect_clients_test bash tests/connect_clients_test.sh
 run music_test "$BIN/cubase-mcp-music-test"
 run unit_test "$BIN/cubase-mcp-unit-test"
+GROUP=inventory
 run compat_table python3 scripts/check_compat_table.py
 run windows_adapter_test python3 tests/windows/adapter_test.py
 "$BIN/cubase-mcp-testhost" "$PORT" >"$OUT/testhost.log" 2>&1 &
@@ -48,6 +56,7 @@ check_tool_docs() (
         diff -u docs/tools.md "$OUT/generated_tools.md"
 )
 run tool_docs check_tool_docs
+GROUP=product
 run optional_tools_test python3 tests/optional_tools_test.py "$BIN/cubase-mcp-testhost"
 run protocol_test python3 tests/protocol_test.py "http://127.0.0.1:$PORT/mcp"
 run audio_test python3 tests/audio_test.py "http://127.0.0.1:$PORT/mcp" "$BIN/cubase-mcp-testhost"
@@ -59,11 +68,12 @@ run media_test python3 tests/media_test.py "$BIN/cubase-mcp-testhost" "$BIN/cuba
 run edition_test python3 tests/edition_test.py "$BIN/cubase-mcp-testhost" "$((PORT + 7))"
 run skills_test python3 tests/skills_test.py "$BIN/cubase-mcp-testhost" "$BIN/cubase-mcp-stdio" "$((PORT + 8))"
 run listen_helper_test python3 tests/listen_helper_test.py
-run listening_eval_test python3 tests/listening_eval_test.py
 run production_skills_test python3 tests/production_skills_test.py
-run routing_eval python3 tests/routing_eval.py check
 run song_tool_test python3 tests/song_tool_test.py
+GROUP=evaluation
+run listening_eval_test python3 tests/listening_eval_test.py
+run routing_eval python3 tests/routing_eval.py check
 run song_pilot_test python3 tests/song_pilot_test.py
 run audio_delivery_test python3 tests/audio_delivery_test.py
 echo
-if [ ${#FAILED[@]} -eq 0 ]; then echo "all suites passed"; else echo "failed: ${FAILED[*]}"; exit 1; fi
+if [ ${#FAILED[@]} -eq 0 ]; then echo "$PROFILE suites passed"; else echo "failed: ${FAILED[*]}"; exit 1; fi

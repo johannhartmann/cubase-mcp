@@ -92,8 +92,8 @@ this very build. Nothing is switched on or off by it. Bug reports name the build
   updates. A method is inserted or removed (methods are found at their new slots, trivial ones via anchors).
   Code is replaced (refused). One instruction changes (accepted as similar). A function moves (found) or
   appears twice (refused). A data address is decoded.
-- Live regression suite on a scratch project, `python3 tests/live_test.py`: every mutating tool, checked by
-  its **audible** result with `analyze_audio` (mute → silence, −6 dB → −26 LUFS, pan, plug-in cut, bypass,
+- Live regression suite on a scratch project, `python3 tests/live_test.py`: project edits, checked by
+  their **audible** result with `analyze_audio` (mute → silence, −6 dB → −26 LUFS, pan, plug-in cut, bypass,
   send to a new group, automation, undo/redo), events (no tool edit taken for the user's), plus the
   `cubase_status` resolution table. Run it on each
   Cubase update, ideally on beta builds.

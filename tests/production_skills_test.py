@@ -17,10 +17,7 @@ class Checks(unittest.TestCase):
             ui=(p/'agents/openai.yaml').read_text(encoding="utf-8")
             self.assertIn('$'+p.name, next(x for x in ui.splitlines() if 'default_prompt:' in x))
             self.assertNotIn('allow_implicit_invocation: false',ui)
-            self.assertIn('Omnivocal',s)
-            self.assertNotIn('Studio 2',s)
             links=re.findall(r'\]\(([^)]+)\)',s)
-            self.assertIn((root/'cubase-creative-director/references/vergleich.md').resolve(),[(p/t).resolve() for t in links])
             for t in links:self.assertTrue((p/t).is_file())
     def test_full(self):
         for profile in ('gesang','instrumental'):

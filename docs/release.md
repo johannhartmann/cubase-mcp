@@ -9,8 +9,11 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
 1. Set the version in `project(CubaseMCP VERSION x.y.z)` in `CMakeLists.txt` and build. It is the only place: the
    extension, the bridge, `serverInfo`, the bundle's `Info.plist`, the `.mcpb` manifest and `server.json` take it
    from there. The live checks below then test the candidate exactly as it will be released.
-2. Install that build and run the checks that need Cubase, on the Mac with Cubase and an empty scratch project
-   open: `python3 tests/live_test.py` and `python3 tests/protocol_test.py http://127.0.0.1:7720/mcp`. Record the
+2. Install that build and run the checks that need Cubase, on macOS arm64, Windows x64 and Windows Arm with Cubase and an empty scratch project
+   open: `python3 tests/live_test.py` and `python3 tests/protocol_test.py http://127.0.0.1:7720/mcp`. Keep each platform's scenario totals, skipped capabilities, source hash and cleanup result.
+   Run the Windows probes and delivery checks in [windows.md](windows.md) on the matching architecture.
+   Missing mandatory scenarios or a failed cleanup block verification. Use --require-all to enforce
+   optional capabilities on a provisioned test machine. Record the
    pair in `kVerified` (`source/verified_builds.h`: Cubase build and edition, version, commit, date, suite and result) and in
    the table in [compatibility.md](compatibility.md); `scripts/check_compat_table.py` checks that both agree.
 3. Add a section `## [x.y.z] - date` to `CHANGELOG.md`; it becomes the release notes, after

@@ -783,7 +783,7 @@ json compare (const Buffer& before, const json& a, const Buffer& after, json& b,
 				ref += (double)before.channels[ch][i] * before.channels[ch][i];
 				maxDiff = std::max (maxDiff, std::fabs (d));
 			}
-		c["identical"] = maxDiff < 1e-5 && before.frames () == after.frames ();
+		c["identical"] = maxDiff == 0 && before.frames () == after.frames ();
 		c["difference_db"] = (diff > kTiny && ref > kTiny) ? db (diff / ref) : json (nullptr);
 	}
 	else
@@ -1645,6 +1645,142 @@ std::vector<MetricDef> variationMetrics (const json& an)
 	return m;
 }
 
+// A solo voice only. Track energy in 10 ms bins, estimate periodicity on
+// overlapping 40 ms windows. Unvoiced frames are missing, never zero cents.
+VocalContour vocalContour (const Buffer& b, const std::function<void ()>& cancel)
+{
+	VocalContour out;
+	out.rate = b.sampleRate;
+	out.frames = b.frames ();
+	out.channels = b.channels.size ();
+	if (out.rate < 6000 || !out.channels)
+		return out;
+	std::vector<double> x (240);
+	for (size_t block = 0; ; ++block)
+	{
+		if (cancel && block % 100 == 0) cancel ();
+		const auto pos = [&] (size_t i) { return (size_t)std::llround ((block * 60 + i) * out.rate / 6000); };
+		if (pos (240) > out.frames) break;
+		double power = 0, mean = 0;
+		for (size_t i = 0; i < x.size (); ++i)
+		{
+			double sum = 0;
+			size_t start = pos (i), end = pos (i + 1);
+			for (size_t j = start; j < end; ++j)
+				for (const auto& channel : b.channels) sum += channel[j];
+			x[i] = sum / ((end - start) * out.channels);
+			mean += x[i];
+			if (i >= 90 && i < 150) power += x[i] * x[i];
+		}
+		out.level.push_back (std::sqrt (power / 60));
+		out.pitch.push_back (0);
+		if (block % 2 || out.level.back () < .001) continue;
+		for (auto& sample : x) sample -= mean / x.size ();
+		double score[83] = {};
+		for (int lag = 5; lag <= 82; ++lag)
+		{
+			double energy = 0, cross = 0;
+			for (int j = 0; j < 158; ++j)
+			{
+				double u = x[j], v = x[j + lag];
+				energy += u * u + v * v;
+				cross += u * v;
+			}
+			if (energy > 0) score[lag] = 2 * cross / energy;
+		}
+		int best = 0;
+		for (int d = 6; d <= 80; ++d)
+			if (score[d] > .75 && score[d] > score[d-1] && score[d] >= score[d+1] && score[d] > score[best] + .14)
+				best = d;
+		if (best)
+		{
+			double l = score[best-1], m = score[best], r = score[best+1];
+			out.pitch.back () = 6000 / (best + .5 * (l - r) / (l + r - 2*m));
+		}
+	}
+	return out;
+}
+
+json vocalConsistency (const std::vector<VocalContour>& takes, const json& metrics)
+{
+	json report = {{"status", "insufficient_evidence"}, {"pairs", json::array ()},
+	               {"scope", "Solo voice. Acoustic screening only. Listen for diction, phrasing and possible octave errors."},
+	               {"review_limits", {{"pitch_median_cents", 35}, {"pitch_p95_cents", 100}, {"envelope_similarity_min", .95},
+	                                  {"absolute_lag_ms", 20}, {"joint_voiced_fraction_min", .7}, {"local_level_p95_db", 3}, {"loudness_lu", 1}, {"centroid_percent", 10}}}};
+	if (takes.size () < 2) return report;
+	bool insufficient = takes.size () < 3, review = false;
+	for (size_t a = 0; a < takes.size (); ++a)
+		for (size_t b = a + 1; b < takes.size (); ++b)
+		{
+			const auto& x = takes[a];
+			const auto& y = takes[b];
+			if (x.rate != y.rate || x.channels != y.channels || x.frames != y.frames || x.level.size () != y.level.size ())
+			{
+				report["reason"] = "Different rates, channel counts or frame counts";
+				return report;
+			}
+			std::vector<double> cents, levels;
+			double xx = 0, xy = 0, yy = 0, worst = 0;
+			size_t voiced = 0, worstAt = 0;
+			for (size_t i = 0; i < x.level.size (); ++i)
+			{
+				double u = x.level[i], v = y.level[i];
+				xx += u*u; xy += u*v; yy += v*v;
+				if (x.pitch[i] || y.pitch[i]) ++voiced;
+				if (x.pitch[i] && y.pitch[i])
+					cents.push_back (1200 * std::abs (std::log2 (x.pitch[i] / y.pitch[i])));
+				if (std::max (u,v) > .005)
+				{
+					double delta = std::abs (20 * std::log10 (std::max (u,.0001) / std::max (v,.0001)));
+					levels.push_back (delta);
+					if (delta > worst) worst = delta, worstAt = i;
+				}
+			}
+			json pair = {{"passes", {a+1,b+1}}, {"joint_voiced_frames", cents.size ()}, {"union_voiced_frames", voiced}};
+			if (cents.size () < 20 || levels.empty () || !(xx*yy > 0))
+				insufficient = true;
+			else
+			{
+				std::sort (cents.begin (), cents.end ());
+				std::sort (levels.begin (), levels.end ());
+				// Estimate a global timing offset without shifting the audio.
+				double similarity = xy / std::sqrt (xx*yy), best = similarity;
+				int lag = 0;
+				for (int step = -10; step <= 10; ++step)
+				{
+					double cross = 0;
+					for (size_t j = (size_t)std::max (0,-step); j + step < y.level.size (); ++j)
+						cross += x.level[j] * y.level[j + step];
+					if (cross / std::sqrt (xx*yy) > best + 1e-8)
+						best = cross / std::sqrt (xx*yy), lag = step;
+				}
+				pair["envelope_lag_ms"] = lag * 10;
+				if (std::abs (lag) > 2) review = true;
+				double median = cents[cents.size ()/2],
+				       p95 = cents[(cents.size ()-1)*95/100], level = levels[(levels.size ()-1)*95/100];
+				pair.update (json {{"envelope_similarity", similarity}, {"pitch_median_cents", median},
+				                   {"pitch_p95_cents", p95}, {"local_level_p95_db", level},
+				                   {"largest_level_difference_s", .02 + .01*worstAt}});
+				if (cents.size () < .7*voiced || median > 35 || p95 > 100 || similarity < .95 || level > 3) review = true;
+			}
+			report["pairs"].push_back (pair);
+		}
+	if (!metrics.contains ("integrated_lufs") || !metrics.contains ("centroid_hz"))
+		insufficient = true;
+	else
+	{
+		double lu = metrics.at ("integrated_lufs").at ("spread");
+		auto& hz = metrics.at ("centroid_hz");
+		double colour = 100 * hz.at ("spread").get<double> () / std::max (1., hz.at ("mean").get<double> ());
+		report["loudness_spread_lu"] = lu;
+		report["centroid_spread_percent"] = colour;
+		if (lu > 1 || colour > 10) review = true;
+	}
+	if (insufficient) report["reason"] = "Need three comparable passes, measurable loudness and spectrum, and 20 jointly pitched frames per pair";
+	else report["status"] = review ? "review" : "consistent";
+	return report;
+}
+
 json variation (const std::vector<json>& passes, const std::vector<json>& nullTests)
 {
 	json out = {{"passes", passes.size ()}, {"metrics", json::object ()}, {"unavailable", json::object ()}};
@@ -1706,11 +1842,7 @@ json variation (const std::vector<json>& passes, const std::vector<json>& nullTe
 		}
 		out["null_test"] = {{"identical", identical},
 		                    {"difference_db", diffs},
-		                    {"note", identical ? "Every pass was sample-identical to the first: this passage renders deterministically, so "
-		                                         "a waveform difference after an edit comes from the edit."
-		                                       : "The passes are not sample-identical: this sound varies from render to render (random "
-		                                         "modulation, free-running LFOs, round robin, analogue modelling), so a failing null test "
-		                                         "after an edit is no evidence of the edit."}};
+		                    {"note", "Exact samples are a technical diagnostic. Use musical consistency for independent vocal performances."}};
 	}
 	json notes = json::array ();
 	if (passes.size () < 3)

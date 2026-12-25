@@ -87,8 +87,14 @@ jobs:
           build/companion/companion-core-test | tee test-results/companion_core_test.log
           scripts/companion_snapshot_check.sh build test-results/companion-snapshots
 
-      - name: Protocol, audio and stdio bridge tests (test host, no Cubase)
-        run: scripts/ci_tests.sh build test-results
+      - name: Product tests (test host, no Cubase)
+        run: scripts/ci_tests.sh build test-results 7799 product
+      - name: Generated documentation and binding inventory
+        if: "!cancelled()"
+        run: scripts/ci_tests.sh build test-results/inventory 7810 inventory
+      - name: Evaluation harness self-tests (no model)
+        if: "!cancelled()"
+        run: scripts/ci_tests.sh build test-results/evaluation 7820 evaluation
 
       - name: Crash reports of the test host (only after a failure)
         if: failure()

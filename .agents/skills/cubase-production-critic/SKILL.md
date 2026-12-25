@@ -24,3 +24,7 @@ Die [Hörmaßstäbe](references/matrix.md) enthalten elf belegbare Dimensionen u
 Bei beauftragter Exportprüfung beurteile die tatsächlich exportierte Datei mit analyze_audio und hörend an Anfang, dichtestem Übergang, leisester Stelle und Ende. Gib Messfenster, LUFS, True Peak, Clipping und Stereowerte separat an. Bei unklarer Stimme, schwacher zentraler Hook, ungeprüfter Referenznähe oder fehlender Hörprobe keine entsprechende Freigabe. Ein Instrumental belegt keine Gesangsqualität. Eine technisch valide Datei kann künstlerisch offen bleiben.
 
 Priorisiere bis zu drei belegte Probleme nach Auswirkung. Fehlen Hörbelege, nenne den nächsten erforderlichen Test und lasse das Hörurteil offen. Nenne je Takt, Ursache als Hypothese, Gegenprobe, gewünschtes Ergebnis und zuständigen Cubase-Skill. Bei ausdrücklich beauftragter Revision nur die getesteten Änderungen übernehmen und anschließend den gleichen Vergleich wiederholen.
+
+## Wiederholbarkeit
+
+Bei unabhängigen synthetischen Gesangstakes die musikalische Konsistenz nach dem gemeinsamen Verfahren und cubase-listening prüfen. Die Wellenform geht nicht in die musikalische Wertung ein. Eine geforderte exakte Stem-Summe separat nach cubase-delivery beurteilen.

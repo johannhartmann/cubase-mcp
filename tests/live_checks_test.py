@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Negative controls for the live test harness. No connection to Cubase."""
+import json
+import math
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+import live_checks as c
+import live_test as live
+
+
+class Checks(unittest.TestCase):
+    def test_select(self):
+        with patch.object(live, "ONLY", ["typo"]), patch.object(live, "tool") as call:
+            with self.assertRaises(ValueError):
+                live.main()
+            call.assert_not_called()
+        self.assertEqual(c.plan(live.__file__, ["revoice"], set()), {"import_audio", "revoice"})
+        self.assertFalse(c.plan(live.__file__, None, live.ON_REQUEST) & live.ON_REQUEST)
+
+    def test_cleanup_failure(self):
+        def fake(name, *args):
+            if name == "cubase_status":
+                return {"project": {"id": "p"}}
+            raise live.ToolError("delete refused")
+
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "created", ["mine"]), \
+                patch.object(live, "tool", side_effect=fake), patch.object(live, "report") as report:
+            live.cleanup()
+            self.assertIs(report.call_args.args[0], False)
+
+    def test_project_switch(self):
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "created", ["mine"]), \
+                patch.object(live, "tool", return_value={"project": {"id": "other"}}) as call:
+            with self.assertRaises(RuntimeError):
+                live.cleanup()
+            call.assert_called_once_with("cubase_status")
+
+    def test_silent_success(self):
+        self.assertFalse(c.reverted({"plan": [{"status": "will do"}]}))
+        self.assertFalse(c.conflict({"change_set": "a", "plan": []}, "a"))
+        self.assertFalse(c.conflict({"change_set": "b", "plan": [{"status": "conflict"}]}, "a"))
+        self.assertFalse(c.roundtrip([1, 2], [{"beats": 1}], [1, 2]))
+        self.assertFalse(c.roundtrip([], [], [1, 2]))
+
+    def test_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = root / "delivery.json"
+            manifest.write_text('{"versions":[]}')
+            self.assertFalse(c.manifest_ok(manifest))
+            rows = [{"name": "One", "verified": True, "status": "written and verified", "file": str(root / "1.wav")},
+                    {"name": "Two", "verified": False, "status": "cancelled while rendering: no file", "file": str(root / "2.wav")},
+                    {"name": "Three", "verified": False, "status": "not rendered (cancelled)", "file": str(root / "3.wav")}]
+            manifest.write_text(json.dumps({"versions": rows}))
+            (root / "1.wav").write_bytes(bytes(60))
+            self.assertTrue(c.manifest_ok(manifest))
+            rows[1]["status"] = "failed"
+            manifest.write_text(json.dumps({"versions": rows}))
+            self.assertFalse(c.manifest_ok(manifest))
+            rows[1]["status"] = "cancelled while rendering: no file"
+            manifest.write_text(json.dumps({"versions": rows}))
+            manifest.write_text(json.dumps({"versions": rows[:2]}))
+            self.assertFalse(c.manifest_ok(manifest))
+            manifest.write_text(json.dumps({"versions": rows}))
+            for name in [".writing-2.wav", "2.wav", "3.wav"]:
+                f = root / name
+                f.touch()
+                self.assertFalse(c.manifest_ok(manifest))
+                f.unlink()
+
+    def test_input_choice(self):
+        tracks = [{"type": "fx", "name": "Room"}]
+        want = "Room - Effekt"
+        self.assertTrue(c.input_matches(want, "Room", [want], tracks))
+        self.assertFalse(c.input_matches(want, "Room", [want, "Room - Bus"], tracks))
+        self.assertFalse(c.input_matches(want, "Room", [want], tracks * 2))
+        self.assertFalse(c.input_matches(want, "Hall", [want], tracks))
+        self.assertFalse(c.input_matches("Left - Stereo In", "Left", ["Left - Stereo In"], tracks))
+        self.assertTrue(c.input_matches(None, None, [], []))
+
+    def test_stereo_channels(self):
+        for quiet in [None, -194, -200]:
+            self.assertTrue(c.isolated(-23, quiet))
+        for levels in [(-23, -23), (-23, -80), (-194, -23), (-194, None), (None, None)]:
+            self.assertFalse(c.isolated(*levels))
+
+    def test_channels_and_encodings(self):
+        with tempfile.TemporaryDirectory() as d:
+            wav = Path(d) / "signal.wav"
+            rate = 8000
+            for tag, fmt, scale, bits in [(1, "h", 30000, 16), (3, "f", .9, 32)]:
+                data = b"".join(struct.pack("<" + fmt * 2, *(round(scale * math.sin(i * 2 * math.pi * h / rate)) if tag == 1
+                                else scale * math.sin(i * 2 * math.pi * h / rate) for h in (440, 880))) for i in range(rate))
+                wav.write_bytes(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", len(data) + 36, b"WAVE", b"fmt ", 16, tag, 2, rate,
+                                            len(data), bits // 4, bits, b"data", len(data)) + data)
+                self.assertAlmostEqual(c.tone_hz(wav), 440, delta=1.3)
+
+
+if __name__ == "__main__":
+    unittest.main()

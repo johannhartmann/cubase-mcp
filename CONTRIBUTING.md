@@ -113,18 +113,23 @@ you close it without saving. Never run the suites in a real song: they add and d
    ```
 
 2. Create an empty project and activate **Cubase MCP** under Project Plug-ins (right zone).
-3. Run the live suite (about four minutes; keep Cubase in front, some Cubase commands only run in the active app).
-   It needs bars 1-3 to be silent and 120 BPM (a new project), renders the mix to check every change by its sound,
-   checks the events (no tool edit may come out as the user's), and removes what it created. Its sounds are
-   Steinberg's factory presets that come with Cubase Pro, chosen by name (HALion Sonic's sampled grand pianos, a
-   Compressor preset), never whatever library sorts first; a missing one falls back to another factory preset with
-   a warning. The server and its tests use only what Cubase brings, never a third-party plug-in. For the refusal of a preset whose plug-in is not installed, the suite writes its own preset of a
-   plug-in no Mac has into `~/Library/Caches/cubase-mcp/test-presets` (read in debug mode only, so start Cubase
-   with `CUBASE_MCP_DEBUG=1`) and removes it again:
+3. Run the live suite on a disposable empty project at 120 BPM. Keep Cubase in front.
+   The runner checks MCP readbacks, audio, cancellation and recovery. It verifies the original tracks,
+   mixer, tempo, markers and locators after cleanup. Do not count individual log lines as scenarios.
+   The SCENARIOS and OPTIONAL GAPS records distinguish missing capabilities from failures.
+   --only accepts exact scenario IDs separated by commas. An unknown ID fails before project edits.
+   --test-instrument selects the controlled Test Keys fixtures. Standard runs use installed Steinberg
+   content. --require-all rejects optional gaps, including missing debug support. Recording and saving
+   are separate explicit --only scenarios. Companion choices and reference approvals are never forged
+   on a live installation. Test their file protocols only in a temporary test-host home.
 
    ```bash
    python3 tests/live_test.py
+   python3 tests/live_test.py --only=stereo_import,export_midi
    ```
+
+   Offline reports are grouped by product, inventory and evaluation in results.tsv. The evaluation
+   group tests the scoring tools and runners. Assessment of a real model is a separate experiment.
 
 4. The protocol test also runs against the real extension:
 
