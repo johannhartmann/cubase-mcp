@@ -19,7 +19,7 @@ public enum MCPError: Error, CustomStringConvertible, Equatable {
     }
 }
 
-/** What the demo and the tests need of a client: one tool call (MCPClient, or a mock in tests). */
+/** Shared client contract for app workflows and tests: one tool call (MCPClient, or a mock in tests). */
 public protocol ToolCalling: AnyObject {
     func call(_ tool: String, _ args: JSON, timeout: TimeInterval?) async throws -> JSON
 }

@@ -9,7 +9,7 @@ $csc = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -f
 if (!$csc) { throw 'Install Visual Studio Build Tools with MSBuild and Roslyn.' }
 $ref = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
 $refs = 'mscorlib','System','System.Core','System.Net.Http','System.Web.Extensions','WindowsBase','PresentationCore',
-        'PresentationFramework','System.Xaml','System.Drawing','System.Windows.Forms','System.Xml','Microsoft.VisualBasic'
+        'PresentationFramework','System.Xaml','System.Drawing','System.Windows.Forms','System.Xml'
 $argsRef = $refs | ForEach-Object { "/reference:$ref\$_.dll" }
 $src = Get-ChildItem "$root\companion\Windows\*.cs" -File | ForEach-Object FullName
 $src += "$root\packaging\HostDiscovery.cs"

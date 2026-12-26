@@ -38,74 +38,7 @@ final class FilePlayback {
     }
 }
 
-/** Worker-only preparation. Buffers are at most 64K frames regardless of file duration. */
-enum AudioFilePreparation {
-    static let chunk: AVAudioFrameCount = 65536
-    static func peaks(_ file: AVAudioFile, columns: Int = 400) throws -> [Float] {
-        guard file.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else { return [] }
-        var out = [Float](repeating: 0, count: columns)
-        file.framePosition = 0
-        while file.framePosition < file.length {
-            try Task.checkCancellation()
-            let start = file.framePosition
-            try file.read(into: buffer, frameCount: chunk)
-            guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
-            for i in 0..<Int(buffer.frameLength) {
-                let column = min(columns - 1, Int((start + Int64(i)) * Int64(columns) / file.length))
-                for c in 0..<Int(buffer.format.channelCount) { out[column] = max(out[column], abs(channels[c][i])) }
-            }
-        }
-        file.framePosition = 0
-        return out
-    }
-    static func difference(_ a: AVAudioFile, _ b: AVAudioFile, url: URL) throws -> AVAudioFile {
-        guard let x = AVAudioPCMBuffer(pcmFormat: a.processingFormat, frameCapacity: chunk),
-              let y = AVAudioPCMBuffer(pcmFormat: b.processingFormat, frameCapacity: chunk) else {
-            throw CocoaError(.fileReadTooLarge)
-        }
-        a.framePosition = 0; b.framePosition = 0
-        do {
-            let output = try AVAudioFile(forWriting: url, settings: a.processingFormat.settings)
-            var left = min(a.length, b.length)
-            while left > 0 {
-                try Task.checkCancellation()
-                let count = AVAudioFrameCount(min(left, Int64(chunk)))
-                try a.read(into: x, frameCount: count); try b.read(into: y, frameCount: count)
-                guard x.frameLength == count, y.frameLength == count,
-                      let ac = x.floatChannelData, let bc = y.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
-                for c in 0..<Int(x.format.channelCount) {
-                    for i in 0..<Int(count) { bc[c][i] -= ac[c][i] }
-                }
-                try output.write(from: y); left -= Int64(count)
-            }
-        }
-        a.framePosition = 0; b.framePosition = 0
-        return try AVAudioFile(forReading: url)
-    }
-}
-
-final class ComparisonFiles {
-    let a: AVAudioFile, b: AVAudioFile
-    let peaksA: [Float], peaksB: [Float]
-    let difference: AVAudioFile?
-    let temporary: URL?
-    init(a: String, b: String, differenceAllowed: Bool) throws {
-        self.a = try AVAudioFile(forReading: URL(fileURLWithPath: a))
-        self.b = try AVAudioFile(forReading: URL(fileURLWithPath: b))
-        peaksA = try AudioFilePreparation.peaks(self.a)
-        peaksB = try AudioFilePreparation.peaks(self.b)
-        if differenceAllowed && self.a.processingFormat == self.b.processingFormat {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("cubase-mcp-difference-\(UUID().uuidString).caf")
-            do { difference = try AudioFilePreparation.difference(self.a, self.b, url: url) }
-            catch { try? FileManager.default.removeItem(at: url); throw error }
-            temporary = url
-        } else { difference = nil; temporary = nil }
-    }
-    deinit {
-        if let url = temporary { DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: url) } }
-    }
-}
-
+/** Worker-only file validation; playback streams bounded segments. */
 struct TakeFiles {
     var files: [AVAudioFile?] = []
     var lengths: [Double] = []

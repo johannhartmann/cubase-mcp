@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 // The menu bar window: one sentence on the state with at most one action, Pause, and the latest changes by
-// assistants, each to hear before and after and to take back. Everything else is in the settings.
+// assistants, each to review and take back. Everything else is in the settings.
 import AppKit
 import CompanionCore
 import SwiftUI
@@ -62,9 +62,7 @@ func accessSentence(_ m: AccessMode) -> String {
 
 enum Route: Equatable {
     case home
-    case listen(String)           // a comparison
     case revertSet(String)        // a change set
-    case revertComparison(String) // the change sets heard in a comparison
 }
 
 struct MainView: View {
@@ -80,9 +78,7 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 12) {
             switch current {
             case .home: HomeView(go: { route.v = $0 })
-            case let .listen(id): ListenView(comparisonId: id, go: { route.v = $0 })
-            case let .revertSet(id): RevertView(target: .changeSet(id), go: { route.v = $0 })
-            case let .revertComparison(id): RevertView(target: .comparison(id), go: { route.v = $0 })
+            case let .revertSet(id): RevertView(id: id, go: { route.v = $0 })
             }
         }
         .padding(14)
@@ -119,7 +115,6 @@ struct HomeView: View {
                     model.connectAssistants()
                 }
             }
-            if model.state.isReady && model.effectiveAccess.mode != .paused { BeforeSection(go: go) }
             changes
             if let busy = model.busy {
                 HStack { ProgressView().controlSize(.small); Text(busy).font(.callout) }.accessibilityElement(children: .combine)
@@ -159,7 +154,7 @@ struct HomeView: View {
                     .buttonStyle(.link).font(.callout)
             }
         } else if model.state.isReady {
-            Text(L("When an assistant changes something, it shows up here: to listen to and to take back."))
+            Text(L("When an assistant changes something, it shows up here: to review and to take back."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -235,21 +230,13 @@ struct MessageBox: View {
     }
 }
 
-/** the rarely used things of the menu bar: the setup again, the demo song */
+/** the rarely used things of the menu bar: the setup again */
 struct MoreMenu: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         Menu {
             Button(L("Show the setup")) { openWindow(id: WindowID.setup); bringToFront() }
-            Button(L("Build the demo song in this empty project…")) { Task { await model.buildDemo() } }
-                .disabled(!model.state.isReady || model.busy != nil)
-            if RangeOptions.isDemo(model.summary) {
-                Button(L("Check the demo keys")) { model.checkDemoKeys() }
-            }
-            if !model.auditions.isEmpty && model.auditions.first?.id != model.waitingAudition?.id || model.auditions.count > 1 {
-                Button(L("Earlier blind comparisons…")) { openWindow(id: WindowID.audition); bringToFront() }
-            }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
@@ -260,7 +247,7 @@ struct MoreMenu: View {
     }
 }
 
-/** one change set: what, who, where; hear it (when a "before" was kept) and take it back */
+/** one change set: what, who, where; review it and take it back */
 struct ChangeCard: View {
     @EnvironmentObject var model: AppModel
     let cs: JSON
@@ -272,7 +259,6 @@ struct ChangeCard: View {
         let scope = ChangeScope.of(records: cs["records"] as? [JSON] ?? [])
         let status = cs["status"] as? String ?? ""
         let byHand = model.handEdits.touching(id)
-        let cmp = model.comparison(covering: id)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(cs["name"] as? String ?? L("Change")).font(.body.weight(.semibold)).lineLimit(2)
@@ -290,10 +276,6 @@ struct ChangeCard: View {
             }
             if status != "reverted" {
                 HStack(spacing: 8) {
-                    if let c = cmp {
-                        Button { go(.listen(c.id)) } label: { Label(L("Listen before/after"), systemImage: "play.fill") }
-                            .buttonStyle(.borderedProminent).controlSize(.small)
-                    }
                     if status != "open" {
                         Button(L("Take back…")) { go(.revertSet(id)) }.controlSize(.small)
                     }
@@ -322,104 +304,4 @@ struct ChangeCard: View {
 func timeOf(_ iso: String?) -> String {
     guard let s = iso, s.count >= 16 else { return "" }
     return String(s.dropFirst(11).prefix(5))
-}
-
-/** before the change: keep a "before" of a range, so the change can be heard against it */
-struct BeforeSection: View {
-    @EnvironmentObject var model: AppModel
-    let go: (Route) -> Void
-    @StateObject private var uiRange = Box<String>("")
-    @StateObject private var uiFrom = Box<String>("")
-    @StateObject private var uiTo = Box<String>("")
-    @StateObject private var uiTracks = Box<String>("")
-    @StateObject private var uiOpen = Box<Bool>(false)
-
-    var choices: [RangeChoice] { RangeOptions.choices(summary: model.summary, selection: model.selection) }
-    var tracks: [String] { uiTracks.v.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
-    var chosen: RangeChoice? { choices.first { $0.id == uiRange.v } ?? (uiRange.v == "custom" ? nil : defaultChoice) }
-    /** the locators (what a user means by "here"), else a chorus marker, else the first marker */
-    var defaultChoice: RangeChoice? {
-        choices.first { $0.kind == .locators } ?? choices.first { $0.kind == .selection }
-            ?? choices.first { c in ["chorus", "refrain"].contains { c.label.lowercased().hasPrefix($0) } } ?? choices.first
-    }
-    var preview: RenderPreview {
-        RenderPreview.make(project: model.projectName, choice: chosen, typedFrom: uiFrom.v, typedTo: uiTo.v, tracks: tracks, summary: model.summary)
-    }
-
-    var body: some View {
-        if let w = model.comparisons.first(where: { $0.projectId == model.projectId && $0.status == .waitingForEdit }) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "record.circle").foregroundStyle(Color.accentColor).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L("The “before” is kept (%@).", rangeWords(w.from, w.to, w.tracks))).font(.callout.weight(.semibold))
-                    Text(w.aMetrics?.silent == true ? L("It is silent: an instrument may still be loading. Check Cubase, then keep it again.")
-                                                    : L("Now ask your assistant for the change. Then you can hear both."))
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        if w.aMetrics?.silent == true { Button(L("Keep again")) { model.renderAAgain(w.id) }.controlSize(.small) }
-                        Button(L("Discard")) { model.deleteComparison(w.id) }.controlSize(.small)
-                    }
-                }
-            }
-            .padding(10)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-        } else {
-            let p = preview
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(L("Hear the next change")).font(.callout.weight(.semibold))
-                    Spacer()
-                    Button(L("Keep “before”")) { model.startComparison(p) }
-                        .controlSize(.small).disabled(model.busy != nil || !p.ok)
-                        .help(L("Renders this range now, so you can compare it with the result of the next change."))
-                }
-                Text(L("Keep the “before” first, then ask your assistant.")).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Picker(L("Range"), selection: Binding(get: { chosen?.id ?? "custom" }, set: { uiRange.v = $0 })) {
-                        ForEach(choices) { c in Text(rangeLabel(c)).lineLimit(1).truncationMode(.middle).tag(c.id) }
-                        Text(L("Other range…")).tag("custom")
-                    }
-                    .labelsHidden()
-                    Button { uiOpen.v.toggle() } label: { Image(systemName: "slider.horizontal.3") }
-                        .buttonStyle(.borderless).help(L("Only some tracks")).accessibilityLabel(L("Only some tracks"))
-                }
-                if chosen == nil {
-                    HStack {
-                        TextField(L("From bar"), text: $uiFrom.v).accessibilityLabel(L("From bar"))
-                        TextField(L("To bar"), text: $uiTo.v).accessibilityLabel(L("To bar"))
-                    }
-                    .textFieldStyle(.roundedBorder)
-                }
-                if uiOpen.v || !uiTracks.v.isEmpty {
-                    TextField(L("Only these tracks (comma separated)"), text: $uiTracks.v).textFieldStyle(.roundedBorder)
-                }
-                if !p.ok && (chosen == nil || !p.problems.isEmpty) && !(uiFrom.v.isEmpty && uiTo.v.isEmpty && chosen == nil && choices.isEmpty == false) {
-                    ForEach(p.problems, id: \.self) { Text(L($0)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                }
-            }
-            .padding(10)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
-        }
-    }
-
-    func rangeLabel(_ c: RangeChoice) -> String {
-        let span = barsWords(c.from, c.to)
-        switch c.kind {
-        case .locators: return L("Between the locators") + " · " + span
-        case .selection: return L("Selected parts") + " · " + span
-        case .marker: return (c.label.components(separatedBy: " (").first ?? c.label) + " · " + span
-        case .custom: return span
-        }
-    }
-}
-
-/** "bars 9–17" from positions */
-func barsWords(_ from: String, _ to: String) -> String {
-    let a = Int(from.split(separator: ".").first ?? ""), b = Int(to.split(separator: ".").first ?? "")
-    guard let a, let b else { return "\(from) – \(to)" }
-    return b > a + 1 ? L("bars %d–%d", a, b - 1) : L("bar %d", a)
-}
-
-func rangeWords(_ from: String, _ to: String, _ tracks: [String]) -> String {
-    barsWords(from, to) + (tracks.isEmpty ? "" : " · " + tracks.joined(separator: ", "))
 }

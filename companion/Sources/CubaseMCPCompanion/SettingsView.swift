@@ -300,6 +300,8 @@ struct ReferencesPane: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var uiList = Box<[ReferenceEntry]>([])
     @StateObject private var uiError = Box<String?>(nil)
+    @StateObject private var uiCurrent = Box<[String: Bool]>([:])
+    @StateObject private var uiBusy = Box<Bool>(false)
     let files = ReferenceFiles()
 
     var body: some View {
@@ -310,39 +312,66 @@ struct ReferencesPane: View {
                     Image(systemName: "waveform").accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(r.label).lineLimit(1).truncationMode(.middle)
-                        Text(r.current ? L("for “%@”", r.projectName) : L("The file was replaced: choose it again."))
+                        Text(uiCurrent.v[r.id] == true ? L("for “%@”", r.projectName) : L("The file was replaced: choose it again."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(L("Remove")) { revoke(r.id) }.controlSize(.small).accessibilityLabel(L("Remove reference %@", r.label))
+                    Button(L("Remove")) { revoke(r.id) }.controlSize(.small).disabled(uiBusy.v).accessibilityLabel(L("Remove reference %@", r.label))
                 }
             }
             if uiList.v.isEmpty { Text(L("No reference yet.")).foregroundStyle(.secondary) }
-            Button(L("Add a reference…")) { choose() }.disabled(model.projectId.isEmpty)
+            Button(L("Add a reference…")) { choose() }.disabled(model.projectId.isEmpty || uiBusy.v)
             if model.projectId.isEmpty { Text(L("Open a project in Cubase first.")).font(.caption).foregroundStyle(.secondary) }
             if let e = uiError.v { Text(e).font(.caption) }
         }
-        .onAppear { if !model.simulated { uiList.v = files.load() } } // snapshots read no user files
+        .onAppear {
+            if !model.simulated && !uiBusy.v {
+                uiBusy.v = true
+                Task { await reload(); uiBusy.v = false }
+            }
+        } // snapshots read no user files
+    }
+
+    @MainActor func reload() async {
+        let source = files
+        let (list, current) = await Task.detached(priority: .utility) {
+            let list = source.load()
+            return (list, Dictionary(list.map { ($0.id, $0.current) }, uniquingKeysWith: { _, latest in latest }))
+        }.value
+        uiList.v = list; uiCurrent.v = current
     }
 
     func choose() {
+        guard !uiBusy.v else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.wav, .aiff]
         panel.allowsMultipleSelection = false
         panel.message = L("Choose a WAV or AIFF file your assistant may listen to while “%@” is open", model.projectName)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try files.add(path: url.path, projectId: model.projectId, projectName: model.projectName)
-            uiError.v = nil
-        } catch {
-            uiError.v = "\(error)"
+        let project = model.projectId, name = model.projectName, source = files
+        uiBusy.v = true
+        Task { @MainActor in
+            defer { uiBusy.v = false }
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try source.add(path: url.path, projectId: project, projectName: name)
+                }.value
+                uiError.v = nil
+            } catch { uiError.v = "\(error)" }
+            await reload()
         }
-        uiList.v = files.load()
     }
 
     func revoke(_ id: String) {
-        do { try files.revoke(id) } catch { uiError.v = "\(error)" }
-        uiList.v = files.load()
+        guard !uiBusy.v else { return }
+        uiBusy.v = true
+        let source = files
+        Task { @MainActor in
+            defer { uiBusy.v = false }
+            do { try await Task.detached(priority: .userInitiated) { try source.revoke(id) }.value }
+            catch { uiError.v = "\(error)" }
+            await reload()
+        }
     }
 }
 
@@ -447,25 +476,6 @@ struct TroubleshootingPane: View {
             }
             .padding(.top, 6)
         } label: { Text(L("Other assistants")).font(.headline) }
-        PaneSection(title: L("Try it out")) {
-            Text(L("The demo song: a 16-bar song with Cubase's own instruments, built into an empty project."))
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button(L("Build the demo song")) { Task { await model.buildDemo() } }.disabled(!model.state.isReady || model.busy != nil)
-                if RangeOptions.isDemo(model.summary) { Button(L("Check the demo keys")) { model.checkDemoKeys() } }
-            }
-            if let m = model.message { Text(m).font(.callout).fixedSize(horizontal: false, vertical: true) }
-            ForEach(model.demoLog, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            if RangeOptions.isDemo(model.summary) || !model.demoLog.isEmpty {
-                ForEach(DemoSong.prompts, id: \.prompt) { p in
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("“\(p.prompt)”").font(.caption.bold()).textSelection(.enabled)
-                        Text(p.hear).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
     }
 
     func addToDesktop(port: Int) {

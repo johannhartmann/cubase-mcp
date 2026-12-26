@@ -2,16 +2,14 @@
 // Copyright 2026 Johann-Peter Hartmann
 // The companion's state: polls the extension (read-only cubase_status, list_changes) and listens to its events
 // (events/stream: edits by hand and by assistants refresh at once), keeps access.json, runs connection tests,
-// comparisons, reverts and the demo. Every call goes through the same MCP endpoint assistants use.
+// blind choices and reverts. Every call goes through the same MCP endpoint assistants use.
 import AppKit
-import AVFoundation
 import CompanionCore
 import Foundation
 
 @MainActor
 final class AppModel: ObservableObject {
     let mcp = MCPClient(port: Int(ProcessInfo.processInfo.environment["CUBASE_MCP_PORT"] ?? "") ?? MCPClient.defaultPort)
-    let store = ComparisonStore()
     let install = Installation()
 
     @Published var state: ConnectionState = .cubaseClosed
@@ -19,19 +17,13 @@ final class AppModel: ObservableObject {
     @Published var changeSets: [JSON] = []
     @Published var access: AccessFile?
     @Published var accessError: String?
-    @Published var comparisons: [Comparison] = []
-    @Published var busy: String?          // what is running now (render, revert, demo ...)
+    @Published var busy: String?          // what is running now (connection check or revert)
     @Published var message: String?      // the last result, for the user
     @Published var testResult: [String] = []
     @Published var release: Release?
-    @Published var demoLog: [String] = []
     @Published var handEdits = HandEdits()   // the user's edits in Cubase, from the events
     @Published var eventsConnected = false
     @Published var activity = AssistantActivity() // other clients' successful calls (#38)
-    @Published var demoCheckFailed = false         // the empty-project check could not be done: offer Retry (#30)
-    @Published var summary: JSON = [:]             // project_summary, for the range choices (#39)
-    @Published var selection: JSON?                // get_selection, for the range choices
-    @Published var summaryProject = ""             // the project the summary is from
     @Published var auditions: [Audition] = []      // audition_takes, newest first (#51)
     @Published var auditionsError: String?
     @Published var takeRevisions: [String: String] = [:] // each take's render as it is now (re-rendered or missing = changed)
@@ -58,8 +50,7 @@ final class AppModel: ObservableObject {
     var effectiveAccess: EffectiveAccess { EffectiveAccess(file: access, error: accessError, client: activity.lastClient) }
     /** the one stdio bridge for the probe, the shown command and the client settings (#36) */
     var bridgeChoice: Installation.BridgeChoice { install.resolveBridge() }
-    /** a blind comparison to offer in the menu: waiting for a pick, prepared recently, every take still there
-     *  (older ones, for example left by tests, stay under ⋯ > Earlier blind comparisons) */
+    /** A recent blind comparison awaiting a pick, with every take still available. */
     var waitingAudition: Audition? {
         auditions.first { a in
             a.isPending && a.isRecent() && (simulated || a.takes.allSatisfy { FileManager.default.fileExists(atPath: $0.file) })
@@ -94,15 +85,6 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(d, forKey: "dismissedAssistants")
         objectWillChange.send()
     }
-    /** the comparison whose "before" was kept before this change set, in the open project */
-    func comparison(covering changeSet: String) -> Comparison? {
-        comparisons.first { c in
-            c.projectId == projectId && [.readyToRenderB, .ready, .bFailed, .kept].contains(c.status)
-                && (c.revertTargets.contains(changeSet) || c.changeSets.contains(changeSet))
-        }
-    }
-    private var comparing: Bool { comparisons.contains { [.waitingForEdit, .readyToRenderB, .ready, .bFailed].contains($0.status) } }
-
     /** simulated: no polling, no files read (snapshots of every state, see Snapshots.swift) */
     let simulated: Bool
 
@@ -110,8 +92,6 @@ final class AppModel: ObservableObject {
         self.simulated = simulated
         if simulated { return }
         loadAccess()
-        comparisons = store.all()
-        loadAuditions()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.poll(coalesce: false) }
         }
@@ -157,7 +137,7 @@ final class AppModel: ObservableObject {
             }
         }
         lastPoll = Date()
-        loadAuditions() // files only: also while Cubase is closed
+        await loadAuditions() // files only: also while Cubase is closed
         if Date().timeIntervalSince(lastAssistantCheck) > 120 { refreshAssistants() }
         let running = Self.cubaseRunning
         do {
@@ -166,14 +146,11 @@ final class AppModel: ObservableObject {
             state = deriveState(Observation(cubaseRunning: running, status: s))
             activity.ingest(status: s, project: projectId)
             if state.isReady || state == .noProject {
-                // comparisons need every set since A: the extension keeps 100
-                changeSets = (try? await mcp.call("list_changes", ["limit": comparing ? 100 : 20], timeout: 5))?["change_sets"] as? [JSON] ?? changeSets
+                changeSets = (try? await mcp.call("list_changes", ["limit": 20], timeout: 5))?["change_sets"] as? [JSON] ?? changeSets
                 if Date().timeIntervalSince(lastDiagnosticPoll) >= 120 {
                     lastDiagnosticPoll = Date()
                     await observeAssistants()
                 }
-                await advanceComparisons()
-                if state.isReady && summaryProject != projectId { await refreshRange() }
             }
         } catch let e as MCPError {
             status = [:]
@@ -181,7 +158,6 @@ final class AppModel: ObservableObject {
         } catch {
             state = deriveState(Observation(cubaseRunning: running, error: .protocolError("\(error)")))
         }
-        if state != .ready { markProjectGone() }
     }
 
     func reconnect() { Task { await poll() } }
@@ -198,35 +174,61 @@ final class AppModel: ObservableObject {
     // --- blind auditions of several takes (#51) ----------------------------------------------------------------
     /** auditions.json as the extension wrote it, with choices written here; published only when something changed,
      *  so the player is not reloaded by the poll */
-    func loadAuditions() {
-        guard !simulated else { return }
+    private var auditionGeneration = 0
+    private var loadingAuditions = false
+    @Published private(set) var choosingAudition = false
+
+    func loadAuditions() async {
+        guard !simulated, !loadingAuditions, !choosingAudition else { return }
+        loadingAuditions = true
+        defer { loadingAuditions = false }
+        let generation = auditionGeneration
+        let files = auditionFiles
         do {
-            let list = try auditionFiles.load()
+            let (list, revs) = try await Task.detached(priority: .utility) {
+                let list = try files.load()
+                var revs: [String: String] = [:]
+                for a in list where a.isPending {
+                    for t in a.takes where revs[t.file] == nil {
+                        try Task.checkCancellation()
+                        revs[t.file] = renderRevision(t.file)
+                    }
+                }
+                return (list, revs)
+            }.value
+            guard generation == auditionGeneration, !Task.isCancelled else { return }
             if list != auditions { auditions = list }
+            if revs != takeRevisions { takeRevisions = revs }
             auditionsError = nil
         } catch {
+            guard generation == auditionGeneration else { return }
             auditionsError = "The auditions cannot be read (\(error)). The extension writes \(auditionFiles.auditions.path)."
         }
-        var revs: [String: String] = [:]
-        for a in auditions where a.isPending { for t in a.takes { revs[t.file] = renderRevision(t.file) } }
-        if revs != takeRevisions { takeRevisions = revs }
     }
 
-    /** the pick, against the takes' renders as they are right now; written where audition_takes reads it */
-    func choose(_ id: String, take: Int, ranking: String, notes: String) -> String? {
-        guard var a = auditions.first(where: { $0.id == id }) else { return "This audition is gone (the extension keeps the newest 20)." }
-        let revs = Dictionary(a.takes.map { ($0.file, renderRevision($0.file)) }, uniquingKeysWith: { x, _ in x })
+    /** Hash and re-read on a worker; no older poll may overwrite a confirmed pick. */
+    func choose(_ id: String, take: Int, ranking: String, notes: String) async -> String? {
+        guard !choosingAudition else { return "A choice is already being checked." }
+        guard let original = auditions.first(where: { $0.id == id }) else { return "This audition is gone (the extension keeps the newest 20)." }
+        choosingAudition = true
+        auditionGeneration += 1
+        defer { choosingAudition = false }
+        let files = auditionFiles
         do {
-            let c = try a.choose(take: take, ranking: a.parseRanking(ranking), notes: notes, currentRevisions: revs,
-                                 at: ISO8601DateFormatter().string(from: Date()))
-            try auditionFiles.write(c)
-            if let i = auditions.firstIndex(where: { $0.id == id }) { auditions[i] = a }
-            // let the extension check and take the pick now (a read: audition_takes status merges it); if Cubase is not
-            // running or the call is refused, the assistant's next audition_takes call does it
-            Task {
-                _ = try? await mcp.call("audition_takes", ["action": "status", "audition": id], timeout: 10)
-                loadAuditions()
-            }
+            let chosen = try await Task.detached(priority: .userInitiated) {
+                var a = original
+                let revs = Dictionary(a.takes.map { ($0.file, renderRevision($0.file)) }, uniquingKeysWith: { x, _ in x })
+                // The record may have been replaced while its renders were read.
+                guard let current = try files.load().first(where: { $0.id == id }), current == original else {
+                    throw MCPError.protocolError("The comparison changed. Refresh it before choosing.")
+                }
+                let c = try a.choose(take: take, ranking: a.parseRanking(ranking), notes: notes, currentRevisions: revs,
+                                     at: ISO8601DateFormatter().string(from: Date()))
+                try files.write(c)
+                return a
+            }.value
+            if let i = auditions.firstIndex(where: { $0.id == id }) { auditions[i] = chosen }
+            _ = try? await mcp.call("audition_takes", ["action": "status", "audition": id], timeout: 10)
             return nil
         } catch let e as AuditionError {
             return e.description
@@ -344,176 +346,6 @@ final class AppModel: ObservableObject {
         return (lines, complete)
     }
 
-    // --- comparisons (A before, B after) ---------------------------------------------------------------------
-    private func history() async -> [JSON]? {
-        (try? await mcp.call("list_changes", ["limit": 100], timeout: 10))?["change_sets"] as? [JSON]
-    }
-
-    /** the range choices of the open project (#39) */
-    func refreshRange() async {
-        guard state.isReady, !simulated else { return } // snapshots never contact the extension
-        let id = projectId
-        if let s = try? await mcp.call("project_summary", ["max_tracks": 500], timeout: 20) {
-            summary = s
-            summaryProject = id
-        }
-        selection = try? await mcp.call("get_selection", ["max_notes": 0], timeout: 10)
-    }
-
-    /** renders A exactly as previewed: the resolved range, the listed tracks, in the project that was shown */
-    func startComparison(_ preview: RenderPreview) {
-        guard state.isReady else { message = state.advice; return }
-        guard preview.ok, let from = preview.from, let to = preview.to else { message = preview.problems.joined(separator: " "); return }
-        let shownProject = summaryProject
-        guard shownProject == projectId else { message = "Another project was opened: check the range again."; Task { await refreshRange() }; return }
-        busy = L("Keeping the “before”…")
-        Task {
-            defer { busy = nil }
-            do {
-                let id = "cmp-" + String(Int(Date().timeIntervalSince1970 * 1000))
-                let started = Date()
-                let before = await history() ?? []
-                var args: JSON = ["from": from, "to": to]
-                if !preview.tracks.isEmpty { args["tracks"] = preview.tracks }
-                let r = try await mcp.call("export_mix", args, timeout: 900)
-                guard let file = r["file"] as? String else { throw MCPError.protocolError("export_mix returned no file") }
-                let after = await history() ?? before
-                await poll()
-                guard projectId == shownProject else { throw MCPError.tool("another project was opened while A was rendering; nothing was kept") }
-                let kept = try store.keep(render: file, as: "A", in: id)
-                var c = Comparison(id: id, created: started, projectId: shownProject, projectName: preview.project,
-                                   from: r["from"] as? String ?? from, to: r["to"] as? String ?? to, tracks: preview.tracks, aFile: kept)
-                c.mode = preview.mode
-                c.recordA(before: before, after: after)
-                c.aMetrics = Metrics(analysis: try await mcp.call("analyze_audio", ["file": kept, "timeline": "none"], timeout: 120))
-                if c.aMetrics?.silent == true {
-                    c.message = "A is silent. An instrument may still be loading, or the tracks have no sound: check the instruments in Cubase (the demo uses HALion Sonic and Groove Agent SE), then Render A again."
-                }
-                try store.save(c)
-                comparisons = store.all()
-                message = c.aMetrics?.silent == true ? c.message : nil
-            } catch {
-                message = L("The “before” could not be recorded: %@", "\(error)")
-            }
-        }
-    }
-
-    /** a silent A: render the same range again (after checking the instruments) */
-    func renderAAgain(_ id: String) {
-        guard let c = comparisons.first(where: { $0.id == id }) else { return }
-        guard projectId == c.projectId else { message = "Another project is open: A must come from \(c.projectName)."; return }
-        let p = RenderPreview(project: c.projectName, from: c.from, to: c.to, tracks: c.tracks, mode: c.mode ?? "whole mix", problems: [])
-        deleteComparison(id)
-        summaryProject = projectId
-        startComparison(p)
-    }
-
-    /** waiting comparisons show the change sets since A; a frozen B only gains a list of later sets (#31) */
-    private func advanceComparisons() async {
-        var changed = false
-        for var c in comparisons where c.projectId == projectId {
-            var this = false
-            switch c.status {
-            case .waitingForEdit, .readyToRenderB:
-                guard let p = c.pending(changeSets) else { continue }
-                if p.included.map(\.id) != c.changeSets {
-                    c.changeSets = p.included.map(\.id)
-                    c.changeSetNames = p.included.map(\.name)
-                    if c.status == .waitingForEdit && !p.included.isEmpty { c.status = .readyToRenderB }
-                    this = true
-                }
-            case .ready, .bFailed:
-                if c.updateLater(changeSets) {
-                    c.message = "Changes made after B are not in it: render B again to hear them. Revert leaves them alone."
-                    this = true
-                }
-            default: continue
-            }
-            if this { try? store.save(c); changed = true }
-        }
-        if changed { comparisons = store.all() }
-    }
-
-    private func markProjectGone() {
-        guard state == .noProject || state == .cubaseClosed else { return }
-        var changed = false
-        for var c in comparisons where [.waitingForEdit, .readyToRenderB].contains(c.status) {
-            c.status = .projectGone
-            c.message = "The project was closed. The renders stay; nothing can be rendered or reverted for it any more."
-            try? store.save(c)
-            changed = true
-        }
-        if changed { comparisons = store.all() }
-    }
-
-    func renderB(_ id: String) {
-        guard var c = comparisons.first(where: { $0.id == id }) else { return }
-        guard projectId == c.projectId else { message = "Another project is open: B must come from \(c.projectName)."; return }
-        busy = L("Recording the “after”…")
-        Task {
-            defer { busy = nil }
-            let start = await history() ?? changeSets
-            do {
-                var args: JSON = ["from": c.from, "to": c.to]
-                if !c.tracks.isEmpty { args["tracks"] = c.tracks }
-                let r = try await mcp.call("export_mix", args, timeout: 900)
-                guard let file = r["file"] as? String else { throw MCPError.protocolError("export_mix returned no file") }
-                let end = await history() ?? start
-                await poll()
-                guard projectId == c.projectId else { throw MCPError.tool("another project was opened while B was rendering") }
-                let mcp = self.mcp
-                try await store.publishB(&c, render: file, decode: { f in
-                    let af = try AVAudioFile(forReading: URL(fileURLWithPath: f))
-                    guard ABPlayer.read(af) != nil else { throw MCPError.tool("the new B render could not be decoded") }
-                }) { f in
-                    Metrics(analysis: try await mcp.call("analyze_audio", ["file": f, "timeline": "none"], timeout: 120))
-                }
-                c.freeze(atStart: start, atEnd: end)
-                c.status = .ready
-                c.message = nil
-            } catch {
-                if let b = c.bFile, let rev = c.bRevision {
-                    // the previous B stays what you hear, with the change sets frozen for it
-                    let at = c.bRenderedAt.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short) } ?? "earlier"
-                    c.bError = "The new B could not be rendered (\(error)). You still hear B revision \(rev) from \(at): it does not contain later changes."
-                    c.message = c.bError
-                    _ = b
-                    if c.status == .bFailed { c.status = .ready }
-                } else {
-                    c.freeze(atStart: start, atEnd: start, heard: false)
-                    c.status = .bFailed
-                    c.message = "B could not be rendered: \(error). The edits are still applied: render B again, or review and revert them."
-                }
-            }
-            try? store.save(c)
-            comparisons = store.all()
-        }
-    }
-
-    func keep(_ id: String) {
-        guard var c = comparisons.first(where: { $0.id == id }) else { return }
-        c.status = .kept
-        c.message = "Kept: the project stays as it is now."
-        try? store.save(c)
-        comparisons = store.all()
-    }
-
-    func revertComparison(_ id: String) async -> [String] {
-        guard var c = comparisons.first(where: { $0.id == id }) else { return [] }
-        guard projectId == c.projectId else { return ["Another project is open: open \(c.projectName) to revert."] }
-        let targets = c.revertTargets
-        let (lines, complete) = await revert(targets)
-        (c.status, c.message) = c.revertOutcome(complete: complete, applied: targets)
-        try? store.save(c)
-        comparisons = store.all()
-        return lines
-    }
-
-    func deleteComparison(_ id: String) {
-        try? store.remove(id)
-        comparisons = store.all()
-    }
-
     // --- assistants: the installer's connect-clients, also after the installation ---------------------------
     static func connectScript() -> URL? {
         [Bundle.main.url(forResource: "connect-clients", withExtension: nil),
@@ -607,42 +439,4 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // --- demo (#20, #30, #40) ------------------------------------------------------------------------------
-    /** checks that the open project is empty (read-only), then builds the demo bound to that project */
-    func buildDemo() async {
-        guard state.isReady else { message = state.advice; return }
-        busy = "Checking that the project is empty"
-        demoLog = []
-        demoCheckFailed = false
-        defer { busy = nil }
-        let outcome = await DemoSong.run(with: mcp) { [weak self] step in
-            Task { @MainActor in self?.busy = step }
-        }
-        demoLog = outcome.log
-        switch outcome.stopped {
-        case nil:
-            message = "The demo is ready: press Play in Cubase (the locators are on the chorus). Its edits are grouped as \"\(DemoSong.changeSetName)\". Then try the first prompt below."
-        case let .notEmpty(check)?:
-            if case .failed = check { demoCheckFailed = true }
-            message = check.message
-        case let stop?:
-            message = "The demo stopped: \(stop). " + outcome.recovery
-        }
-        await poll()
-        await refreshRange()
-    }
-
-    /** reads Demo Keys and says whether the first prompt's edit (or its revert) is there */
-    func checkDemoKeys() {
-        Task {
-            do {
-                let r = try await mcp.call("get_notes", ["track": DemoSong.prefix + "Keys"], timeout: 20)
-                let notes = ((r["parts"] as? [JSON]) ?? []).flatMap { ($0["notes"] as? [JSON]) ?? [] }
-                let edited = DemoSong.verifyKeysEdit(notes), original = DemoSong.verifyKeysEdit(notes, edited: false)
-                message = edited.ok ? "Edit found: \(edited.detail)" : (original.ok ? "Unchanged: \(original.detail)" : "Neither the edit nor the original: \(edited.detail)")
-            } catch {
-                message = "Could not read Demo Keys: \(error)"
-            }
-        }
-    }
 }

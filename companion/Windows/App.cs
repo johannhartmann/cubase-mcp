@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -37,7 +37,6 @@ namespace CubaseCompanion
         J[] changes = Array.Empty<J>(), auditions = Array.Empty<J>();
         string project => status.Obj("project").S("id");
         string title => status.Obj("project").S("name");
-        J waitingForEdit;
         string lastView = "", diagnostic = "";
         DateTime scanned = DateTime.MinValue;
         readonly HashSet<string> dismissed = new HashSet<string>();
@@ -97,7 +96,6 @@ namespace CubaseCompanion
             DockPanel.SetDock(quit, Dock.Right); bottom.Children.Add(quit);
             var options = Btn("⚙   " + T("Settings", "Einstellungen"), () => Settings(0));
             DockPanel.SetDock(options, Dock.Left); bottom.Children.Add(options);
-            bottom.Children.Add(Btn(T("Comparisons", "Vergleiche"), Library));
             DockPanel.SetDock(bottom, Dock.Bottom); panel.Children.Add(bottom);
             body = Page();
             body.Margin = new Thickness(18, 3, 18, 0);
@@ -234,8 +232,6 @@ namespace CubaseCompanion
             var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
             void Add(string name, Action a) { var item = new MenuItem { Header = name }; item.Click += (_, __) => a(); menu.Items.Add(item); }
             Add(T("Show setup", "Einrichtung anzeigen"), Setup);
-            Add(T("Comparisons", "Vergleiche"), Library);
-            Add(T("Demo song", "Demosong"), Demo);
             Add(T("Check connection", "Verbindung prüfen"), () => Settings(4));
             menuOpen = true;
             menu.Closed += (_, __) => { menuOpen = false; if (!main.IsActive && !pinned) main.Hide(); };
@@ -245,8 +241,7 @@ namespace CubaseCompanion
         readonly HashSet<string> edited = new HashSet<string>();
         async Task Edits()
         {
-            if (eventProject != project) { edited.Clear(); cursor = ""; eventProject = project; waitingForEdit = null; }
-            if (waitingForEdit != null && changes.Any(c => Covers(waitingForEdit, c))) waitingForEdit = null;
+            if (eventProject != project) { edited.Clear(); cursor = ""; eventProject = project; }
             if (project == "") return;
             var args = new J { { "types", new[] { "project.edited", "mixer.changed" } }, { "limit", 200 } };
             if (cursor != "") args["cursor"] = cursor;
@@ -319,8 +314,7 @@ namespace CubaseCompanion
         void Render()
         {
             var pending = auditions.FirstOrDefault(Waiting);
-            string message = waitingForEdit == null ? "" : T("Before saved. Ask your assistant for a change.", "Vorher gesichert. Bitte deinen Assistenten um eine Änderung.");
-            string view = Encode(new { state = State(), title, project, mode = policy.S("default"), apps, changes, expanded, message, edited, waiting = pending.S("id"), dismissed, version = status.S("version") });
+            string view = Encode(new { state = State(), title, project, mode = policy.S("default"), apps, changes, expanded, edited, waiting = pending.S("id"), dismissed, version = status.S("version") });
             if (view == lastView) return;
             lastView = view; body.Children.Clear();
             var card = Card(body, true);
@@ -331,7 +325,6 @@ namespace CubaseCompanion
                 project != "" ? title + "  ·  " + Mode(policy.S("default", "full")) : T("Follow the setup steps.", "Folge den Schritten zur Einrichtung."));
             if (!paused && !badPolicy && (project == "" || !Connected)) card.Children.Add(Btn(T("Show setup", "Einrichtung anzeigen"), Setup, true));
             if (project != "" && AppVersion != status.S("version")) card.Children.Add(Text(T("Different plug-in version. Check for updates.", "Abweichende Plug-in-Version. Updates prüfen."), 12, false, Muted));
-            if (message != "") body.Children.Add(Text(message, 13, false, Blue));
             if (pending != null) Pair(Card(body), T("Blind comparison", "Blindvergleich") + "  ·  " + pending.Arr("order").Length + " Takes", AsyncBtn(T("Open", "Öffnen"), () => Audition(pending), true));
             var found = apps.FirstOrDefault(a => (string)a.Value == "available" && !dismissed.Contains(a.Key)).Key;
             if (found != null)
@@ -341,15 +334,12 @@ namespace CubaseCompanion
             }
             if (project != "" && !paused)
             {
-                var listen = Card(body);
-                Pair(listen, T("Hear the next change", "Nächste Änderung hören"), Btn(T("Keep before", "Vorher sichern"), Capture),
-                    T("Record a passage first, then ask your assistant.", "Erst die Passage sichern, dann den Assistenten fragen."));
                 Label(body, T("Latest changes", "Letzte Änderungen"));
                 if (changes.Length == 0)
                 {
                     var empty = Card(body);
                     empty.Children.Add(Text(T("No changes yet", "Noch keine Änderungen"), 15, true));
-                    empty.Children.Add(Text(T("Changes made by assistants appear here. You can listen to them and take them back.", "Hier erscheinen Änderungen deiner Assistenten. Du kannst sie anhören und zurücknehmen."), 13, false, Muted));
+                    empty.Children.Add(Text(T("Changes made by assistants appear here. You can review them and take them back.", "Hier erscheinen Änderungen deiner Assistenten. Du kannst sie prüfen und zurücknehmen."), 13, false, Muted));
                 }
                 foreach (var c in changes.Take(expanded ? 100 : 3)) ChangeCard(c);
                 if (changes.Length > 3) body.Children.Add(Btn(expanded ? T("Show fewer", "Weniger anzeigen") : T("All changes", "Alle Änderungen"), () => { expanded = !expanded; Render(); }));

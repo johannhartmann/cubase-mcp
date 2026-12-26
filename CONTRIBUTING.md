@@ -96,9 +96,9 @@ CI runs the same script on every push and pull request, then packages the releas
 (`scripts/package_release.sh`, `scripts/verify_release.sh`) and tests the installer in a throwaway home folder.
 
 The menu bar companion: `scripts/build_companion.sh` builds it and `build/companion/companion-core-test` tests its
-core (states, `access.json`, client configurations, loudness matching, comparison records, rollback, the demo song);
+core (states, `access.json`, client configurations, blind choices, render revisions and rollback);
 CI runs both, and `tests/installer_test.sh dist` after packaging. `"build/companion/Cubase MCP.app/Contents/MacOS/Cubase MCP" --snapshot DIR`
-renders the menu, the listen and take-back views, every Settings tab, the setup and the blind comparison window in
+renders the menu and take-back views, every Settings tab, the setup and the blind comparison window in
 simulated states, in English and German, to look at; `scripts/companion_snapshot_check.sh` checks them.
 
 ## Tests that need Cubase
@@ -137,8 +137,8 @@ you close it without saving. Never run the suites in a real song: they add and d
    python3 tests/protocol_test.py http://127.0.0.1:7720/mcp
    ```
 
-5. The companion's workflows, in a new empty project (the demo song, A/B of the chorus, a change by another client,
-   revert and a render that matches A again, the stdio test; it removes the demo and resets the tempo afterwards):
+5. The companion's read-only connection and workflow checks against running Cubase (HTTP, stdio,
+   change history and blind-decision records; the project is not edited):
 
    ```bash
    scripts/build_companion.sh && build/companion/companion-live-test build/bin/Release/cubase-mcp-stdio

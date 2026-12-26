@@ -3,6 +3,7 @@
 #include <chrono>
 #include <functional>
 #include <stdexcept>
+#include <string>
 #include <mutex>
 
 namespace CubaseMcp::BackgroundRead {
@@ -78,9 +79,9 @@ inline std::function<void ()> guarded (const std::function<void ()>& fn) {
 }
 // Cold binary/layout discovery is pure metadata work. Run it on the caller's
 // worker after releasing host/state locks, never in the UI read that requested it.
-inline void deferPreparation (std::function<void ()> prepare) {
+inline void deferPreparation (std::function<void ()> prepare, const std::string& dependency = "") {
     if (!current) {
-        if (onHostUI) throw std::runtime_error ("native dependency is not prepared; retry after metadata discovery (no UI scan was run)");
+        if (onHostUI) throw std::runtime_error ("native dependency " + (dependency.empty () ? std::string () : "'" + dependency + "' ") + "is not prepared; retry after metadata discovery (no UI scan was run)");
         return;
     }
     current->prepare = std::move (prepare);

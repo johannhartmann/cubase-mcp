@@ -58,7 +58,7 @@ struct ToolContract {
         else if (name == "export_midi") c.files = Files::Midi;
         else if (name == "check_delivery") c.files = Files::Preview;
         // These endpoints consume cached state or perform their own targeted diagnostics.
-        static const std::set<std::string> passive = {"cubase_status", "diagnostics", "get_events", "list_changes", "end_changes"};
+        static const std::set<std::string> passive = {"cubase_status", "diagnostics", "get_events", "wait_for_event", "list_changes", "begin_changes", "end_changes"};
         c.nativePreparation = !passive.count(name);
         c.diagnostic = name == "cubase_status" || name == "diagnostics";
         c.command = name == "run_command";

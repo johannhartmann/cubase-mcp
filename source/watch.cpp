@@ -124,7 +124,7 @@ void setEnabled (bool enabled) {
 }
 json status () {
     return {{"stage", gStage.load ()}, {"enabled", gEnabled.load ()}, {"paused", Tools::paused ()}, {"running", gRunning.load ()},
-            {"passes", gPasses.load ()}, {"ui_jobs", gJobs.load ()}, {"deferred", gDeferred.load ()},
+            {"collection_capture", P::watchCaptureStatus ()}, {"passes", gPasses.load ()}, {"ui_jobs", gJobs.load ()}, {"deferred", gDeferred.load ()},
             {"content_sweeps", gContentSweeps.load ()}, {"snapshot_tracks", gSnapshotTracks.load ()}, {"snapshot_notes", gSnapshotNotes.load ()},
             {"notifications", gNotifications.load ()}, {"content_snapshot_complete", gContentComplete.load ()}, {"mixer_sweeps", gMixerSweeps.load ()}, {"mixer_remaining", gMixerRemaining.load ()}, {"max_ui_job_ms", gMaxUiMs.load ()}, {"ui_budget_ms", 16}};
 }

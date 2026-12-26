@@ -8082,7 +8082,7 @@ static json renderContexts (const json& a)
 		if (r.contains ("file"))
 			try
 			{
-				frames.insert ((long long)Audio::read (r["file"].get<std::string> ()).frames ());
+				frames.insert ((long long)Audio::fileFrames (r["file"].get<std::string> ()));
 			}
 			catch (const std::exception&)
 			{
@@ -11875,6 +11875,59 @@ static const std::vector<Feature>& features ()
 	return f;
 }
 
+/** Metadata preflight only: never execute or replay a host edit to discover its dependencies. */
+static std::vector<std::pair<std::string, json>> recoveryOperations (const json& args);
+static std::vector<std::string> metadataFor (const std::string& tool, const json& args = json::object ()) {
+    if (tool == "revert_changes") {
+        std::set<std::string> ids;
+        for (const auto& operation : recoveryOperations (args)) {
+            if (operation.first == "revert_changes") continue;
+            const auto required = metadataFor (operation.first, operation.second);
+            ids.insert (required.begin (), required.end ());
+        }
+        return {ids.begin (), ids.end ()};
+    }
+    std::set<std::string> groups;
+    for (const auto& f : features ())
+        if (std::find (f.tools.begin (), f.tools.end (), tool) != f.tools.end ()) groups.insert (f.id);
+    static const std::set<std::string> projectReads = {"project_summary", "get_selection", "analyze_midi", "analyze_structure", "get_track_versions"};
+    if (groups.empty () && projectReads.count (tool)) groups.insert ("read_project");
+    // Composite tools can call several native subsystems. Their preflight includes
+    // those subsystems; simple mixer/read/file requests do not pay for them.
+    if (groups.empty () || tool == "create_variations" || tool == "sing_melody")
+        for (const auto& f : features ()) groups.insert (f.id);
+    if (groups.count ("render") || groups.count ("presets") || groups.count ("effects")) {
+        groups.insert ("mixer"); groups.insert ("effects");
+    }
+    if (groups.count ("tracks") || tool == "import_audio" || tool == "import_midi") {
+        groups.insert ("mixer"); groups.insert ("effects"); groups.insert ("recording"); groups.insert ("articulations");
+    }
+    if (groups.count ("edit_midi")) groups.insert ("lyrics");
+    groups.insert ("read_project"); // recovery and validation read the project, too
+    std::set<std::string> ids = {
+        "operator new", "MContext::editTarget", "ProjectEdit::addCommand",
+        "MTrackList::removeCommand", "MTrackList::insertCommand",
+        "TrackVersions::count", "TrackVersions::at", "TrackVersions::active",
+        "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor",
+        "CmAttributes::find", "CmObject::attributes", "ScLyricAttrib::text",
+        "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language"
+    };
+    for (const auto& f : features ())
+        if (groups.count (f.id)) ids.insert (f.internals.begin (), f.internals.end ());
+    if (groups.count ("tracks") || tool == "create_variations")
+        for (auto id : {"MMacroCommand::add", "TrackVersions::activateCommand", "TrackVersions::activateSize", "MSwitchToVariation::apply", "Switch to Version undo name"}) ids.insert (id);
+    if (groups.count ("arrangement"))
+        for (auto id : {"MPlayOrderChangeActiveListCommand::create", "MPlayOrderChangeActiveListCommand::track", "MPlayOrderChangeActiveListCommand::chain"}) ids.insert (id);
+    if (tool == "get_arranger")
+        for (auto id : {"MPlayOrderList::name", "CmLinkedList::at", "MPlayRangeTrackEvent::chains",
+             "MPlayRangeTrackEvent::activeChain", "MPlayRangeListItem::event", "MPlayRangeListItem::repeats",
+             "MPlayRangeListItem::fraction", "MEvent::controller", "IValue2::getInt"}) ids.insert (id);
+    if (groups.count ("presets"))
+        for (auto id : {"VstPresetDropTarget::applyEffect", "VstPresetDropTarget::applyInstrument"}) ids.insert (id);
+    if (groups.count ("articulations")) ids.insert ("ExpressionMapPool::list");
+    return {ids.begin (), ids.end ()};
+}
+
 /** messages that may name the user's tracks or files are not passed on; the resolver's own are */
 static std::string safeReason (const std::string& msg)
 {
@@ -13331,6 +13384,22 @@ static ChangeRecord* findRecord (int seq)
 	return nullptr;
 }
 
+// Copy the operations while holding the history mutex; resolve metadata only
+// after releasing it. Restore-only previews must not prepare unrelated editing APIs.
+static std::vector<std::pair<std::string, json>> recoveryOperations (const json& args) {
+    std::vector<std::pair<std::string, json>> out;
+    std::lock_guard<std::mutex> lock (gHistMutex);
+    if (const auto* set = findSet (args.value ("change_set", ""))) {
+        for (int seq : set->records) if (const auto* r = findRecord (seq); r && !r->reverted) {
+            out.emplace_back (r->tool, r->fullArgs);
+            for (auto key : {"restore", "before_undo"})
+                for (const auto& call : r->recovery.value (key, json::array ()))
+                    if (call.contains ("tool")) out.emplace_back (call.at ("tool"), call.value ("arguments", json::object ()));
+        }
+    }
+    return out;
+}
+
 /** compact, musician-readable arguments: big lists are counted, not copied */
 static json briefArgs (const json& a)
 {
@@ -13483,24 +13552,12 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 	try
 	{
 		r.project = P::projectId ();
-		auto tm = timeMap ();
-		r.fpAfter = P::fingerprint (tm);
+		if (RevertPlan::needsFingerprint (r.undo)) r.fpAfter = P::fingerprint (timeMap ());
 		r.handEdits = Watch::handEdits (false);
-		if (r.ok && t.name == "write_notes" && res.structured.contains ("note_ids"))
-		{ // what was written, so a revert finds the notes after Cubase gave them new ids (undo/redo recreates them)
-			std::set<std::string> ids;
-			for (auto& i : res.structured["note_ids"])
-				ids.insert (i.get<std::string> ());
-			json content = json::array ();
-			json got = P::getNotes ({{"track", a.value ("track", json ())}}, tm);
-			for (auto& p : got.value ("parts", json::array ()))
-				for (auto& n : p.value ("notes", json::array ()))
-					if (ids.count (n.value ("id", "")))
-						content.push_back ({{"id", n["id"]}, {"part", p.value ("id", "")}, {"pitch", n["pitch"]}, {"pos", n["pos"]},
-						                    {"length", n["length"]}, {"velocity", n["velocity"]}, {"channel", n["channel"]}});
-			r.result["notes"] = content;
-			r.result["track"] = got.value ("track_id", "");
-		}
+        if (r.ok && t.name == "write_notes" && res.structured.contains ("written_notes")) {
+            r.result["notes"] = res.structured.at ("written_notes");
+            r.result["track"] = res.structured.value ("track_id", "");
+        }
 	}
 	catch (const std::exception&)
 	{
@@ -14189,7 +14246,7 @@ static json revertChanges (const json& a)
 	const bool confirm = a.value ("confirm", false);
 	auto tm = timeMap ();
 	std::string projectNow = P::projectId ();
-	std::string fpNow = P::fingerprint (tm);
+	std::string fpNow;
 	std::vector<ChangeRecord> recs;
 	bool setOpen = false;
 	size_t missing = 0, recorded = 0; // records of the set the history no longer holds (issue #25)
@@ -14227,10 +14284,10 @@ static json revertChanges (const json& a)
 			all.push_back (plain (r));
 		uc = RevertPlan::undoCheck (id, mine, all, projectNow);
 	}
+	if (RevertPlan::needsFingerprint (uc.undoSteps)) fpNow = P::fingerprint (tm);
 	const bool laterUndo = uc.laterUndo;
 	const std::string laterSet = uc.laterSet;
 	const int firstUndo = uc.firstUndo;
-	int undoSteps = uc.undoSteps;
 	const std::string fpEnd = uc.fpEnd;
 	// an edit by hand since the set's first undo step is in the undo history even when it left the content as it
 	// was (moved and moved back, an undo and a redo in Cubase), also between two of the set's changes (issue #22):
@@ -15595,7 +15652,15 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	}
 	// Pure immutable metadata preparation runs on this request worker, before any edit.
     // Never replay an edit to discover another dependency after a partial mutation.
-    if (it->contract.nativePreparation && Compat::build ().inCubase) Abi::prepareMetadata ();
+    // Validate arguments before any potentially expensive metadata work.
+    try {
+        if (!it->debug) checkArgs (*it, args);
+        const bool fileOnly = (name == "analyze_audio" && args.contains ("file")) || name == "check_delivery";
+        if (it->contract.nativePreparation && !fileOnly && Compat::build ().inCubase)
+            Abi::prepareMetadata (metadataFor (name, args), [&] {
+                if (ctx && ctx->cancelled) throw std::runtime_error ("cancelled before native preparation: nothing was changed");
+            });
+    } catch (const std::exception& e) { r.isError = true; r.text = e.what (); return r; }
     std::unique_lock<std::timed_mutex> changeLock (gChangeMutex, std::defer_lock);
 	if (changes)
 	{

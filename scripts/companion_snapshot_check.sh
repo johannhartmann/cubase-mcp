@@ -14,10 +14,8 @@ fail=0
 need() { grep -qx "$2" "$OUT/$1" || { echo "FAIL $1: VoiceOver does not read '$2'"; fail=1; }; }
 for t in Assistants Permissions References Updates Troubleshooting; do need settings-permissions.ax.txt "AXRadioButton: $t"; done
 for t in Assistenten Berechtigungen Referenzen Updates Fehlersuche; do need settings-permissions-de.ax.txt "AXRadioButton: $t"; done
-need listen.ax.txt "AXRadioButton: Before"; need listen.ax.txt "AXRadioButton: After"
-need listen-de.ax.txt "AXRadioButton: Vorher"; need listen-de.ax.txt "AXRadioButton: Nachher"
 for png in menu-closed menu-inactive menu-failed menu-noproject menu-ready menu-ready-dark menu-paused menu-noassistant \
-           menu-before-kept listen revert setup-start setup-done audition revert-long revert-short menu-ready-de listen-de \
+           revert setup-start setup-done audition revert-long revert-short menu-ready-de \
            settings-assistants settings-permissions settings-references settings-updates settings-troubleshooting settings-permissions-de; do
   [ -s "$OUT/$png.png" ] || { echo "FAIL $png.png was not rendered"; fail=1; }
 done

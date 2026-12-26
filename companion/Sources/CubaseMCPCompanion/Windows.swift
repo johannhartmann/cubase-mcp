@@ -34,7 +34,7 @@ struct SetupWindow: View {
                  detail: L("In Cubase, open the right zone of the project window, go to Project Plug-ins and switch Cubase MCP on. From then on Cubase starts it by itself."),
                  done: active),
             Step(id: 4, title: L("Open a project"),
-                 detail: L("Any project, or a new empty one to try the demo song."), done: model.state == .ready),
+                 detail: L("Open the project you want your assistant to work on."), done: model.state == .ready),
             Step(id: 5, title: L("Connect your assistant"),
                  detail: connected ? L("Connected. Ask it, for example: “%@”", L(Self.firstCheck))
                                    : L("Cubase MCP adds itself to the assistants installed on this Mac."),

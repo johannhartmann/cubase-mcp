@@ -43,6 +43,7 @@ static void logIID (const char* what, const TUID iid)
 
 class CubaseMcpPlugin : public SingleComponentEffect, public IProjectPlugin, public IProjectPlugin2
 {
+    bool logging = false;
 public:
 	explicit CubaseMcpPlugin (bool project) : projectPlugin (project) {}
 	tresult PLUGIN_API initialize (FUnknown* context) override
@@ -50,6 +51,7 @@ public:
 		tresult r = SingleComponentEffect::initialize (context);
 		if (r != kResultOk)
 			return r;
+        startLogging (); logging = true;
 		addAudioInput (STR16 ("Stereo In"), SpeakerArr::kStereo);
 		addAudioOutput (STR16 ("Stereo Out"), SpeakerArr::kStereo);
 		parameters.addParameter (STR16 ("Bypass"), nullptr, 1, 0,
@@ -138,7 +140,9 @@ public:
 			selectHost ();
 			host = nullptr;
 		}
-		return SingleComponentEffect::terminate ();
+        auto result = SingleComponentEffect::terminate ();
+        if (logging) { logging = false; stopLogging (); }
+        return result;
 	}
 
 	tresult PLUGIN_API setBusArrangements (SpeakerArrangement* inputs, int32 numIns, SpeakerArrangement* outputs,

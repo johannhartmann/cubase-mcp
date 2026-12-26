@@ -7,12 +7,21 @@ release.
 ## [Unreleased]
 
 ### Changed
+- Companion on Windows and macOS: focus on connection/pause, setup, permissions, assistant change recovery and
+  pending blind decisions. Remove the demo-song builder, manual before/after capture, comparison archive,
+  waveform/difference player, measurement views and separate export controls, including their unused code.
+  Existing comparison files are left on disk. The MCP tools used by assistants remain available.
 - Windows on Arm: the plug-in finds Cubase's internal functions, methods and object layouts in the running Arm64EC
   program by code patterns and RTTI, as on Windows x64, instead of a table for one Cubase build. A Cubase update that
   only moves them needs no new release. What cannot be found clearly is reported as missing, and only the tools that
   need it are refused. Checked with Cubase Pro 16.0.10.208, the only Arm version tried so far (docs/windows.md).
 
 ### Fixed
+- Shared performance paths: avoid full-project fingerprints for restore-only changes, return only newly written
+  notes for recovery, cache bounded preset searches, count audio frames without decoding, decode in blocks,
+  queue log writes and prepare native metadata by operation. Collection capture has an explicit cooperative
+  limit with no partial snapshots; arbitrarily large native collections still need a validated range API.
+- Companion revision checks run off the UI thread; stale asynchronous results cannot replace a chosen take.
 - Windows: a running render can be cancelled again, and it reports its progress in percent. Since the switch to
   Cubase's native export the cancel had to wait until the render was finished.
 - Windows: `import_audio` with a stereo file no longer waits for the user. It confirms Cubase's question about the

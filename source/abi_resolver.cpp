@@ -403,7 +403,7 @@ void* locatePattern (const char* id)
 		return it->second;
 	if (auto it = gMissCache.find (id); it != gMissCache.end ())
 		throw std::runtime_error (it->second);
-	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::function (key.c_str ()); });
+	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::function (key.c_str ()); }, id);
 	void* p = nullptr;
 	try
 	{
@@ -742,7 +742,7 @@ size_t field (const char* id)
 		throw std::runtime_error (std::string ("internal: no field pattern ") + id);
 	if (auto it = gFieldCache.find (id); it != gFieldCache.end ())
 		return it->second;
-	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::field (key.c_str ()); });
+	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::field (key.c_str ()); }, id);
 	uint32_t w = 0, mask = 0;
 	int64_t v = 0;
 	const PatternCall* call = callOf (id);
@@ -791,16 +791,16 @@ bool plausibleObject (const void* obj, int slots)
 
 bool read (const void* p, void* out, size_t n) { return readMem (p, out, n); }
 
-void prepareMetadata ()
+void prepareMetadata (const std::vector<std::string>& ids, const std::function<void ()>& cancelled)
 {
-    static std::once_flag prepared;
-    std::call_once (prepared, [] {
-        for (const auto& p : kPatterns) {
-            try { if (p.kind == 2) field (p.id); else function (p.id); }
-            catch (const std::exception&) {} // only the missing dependency's operations are unavailable
-        }
-    });
+    // Per-dependency resolver caches already serialize discovery and remember misses.
+    // Do not turn the first tool into a scan of unrelated features.
+    for (const auto& id : ids) {
+        if (cancelled) cancelled ();
+        probe ({id});
+    }
 }
+
 json report ()
 {
 	std::unique_lock<std::mutex> lock (gMutex, std::try_to_lock);

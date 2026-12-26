@@ -113,12 +113,7 @@ namespace CubaseCompanion
                 if (to <= from) break;
                 if (pos < from || pos >= to) pos = from;
                 int count = Math.Min(to - pos, dest.Length / 2 - i);
-                if (take < 0)
-                {
-                    waves[1].Add(mix, i, pos, count, Match ? gains[1] : 1);
-                    waves[0].Add(mix, i, pos, count, Match ? -gains[0] : -1);
-                }
-                else waves[take].Add(mix, i, pos, count, Match ? gains[take] : 1);
+                waves[take].Add(mix, i, pos, count, Match ? gains[take] : 1);
                 Position = pos + count; i += count;
             }
             for (i = 0; i < dest.Length; i++) dest[i] = (short)Math.Round(Math.Min(1, Math.Max(-1, mix[i])) * 32767);

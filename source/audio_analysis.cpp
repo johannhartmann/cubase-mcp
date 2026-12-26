@@ -72,6 +72,21 @@ struct File
 	}
 };
 
+int64_t tellFile (FILE* f) {
+#ifdef _WIN32
+    return _ftelli64 (f);
+#else
+    return ftello (f);
+#endif
+}
+int seekFile (FILE* f, int64_t offset, int origin) {
+#ifdef _WIN32
+    return _fseeki64 (f, offset, origin);
+#else
+    return fseeko (f, offset, origin);
+#endif
+}
+
 Format parseHeader (FILE* f, const std::string& path)
 {
 	unsigned char hdr[12];
@@ -92,7 +107,7 @@ Format parseHeader (FILE* f, const std::string& path)
 	while (fread (ch, 1, 8, f) == 8)
 	{
 		uint32_t size = riff ? le32 (ch + 4) : be32 (ch + 4);
-		long pos = ftell (f);
+		int64_t pos = tellFile (f);
 		if (riff && !memcmp (ch, "ds64", 4))
 		{
 			unsigned char b[16];
@@ -172,7 +187,7 @@ Format parseHeader (FILE* f, const std::string& path)
 			fm.dataSize = size >= 8 + be32 (b) ? size - 8 - be32 (b) : 0;
 			fm.haveData = true;
 		}
-		if (fseek (f, pos + (long)size + (size & 1), SEEK_SET) != 0)
+		if (seekFile (f, pos + (int64_t)size + (size & 1), SEEK_SET) != 0)
 			break;
 	}
 	if (!fm.haveFmt || !fm.haveData)
@@ -181,12 +196,24 @@ Format parseHeader (FILE* f, const std::string& path)
 		throw std::runtime_error ("implausible audio format in " + path);
 	if (fm.enc == Enc::Float ? (fm.bytes != 4 && fm.bytes != 8) : (fm.bytes < 1 || fm.bytes > 4))
 		throw std::runtime_error ("unsupported sample size (" + std::to_string (bits) + " bit) in " + path);
-	if (fm.dataSize > kMaxDataBytes)
-		throw std::runtime_error ("audio file too large to analyze (more than 2 GiB of samples)");
+
 	return fm;
 }
 
+uint64_t availableFrames (FILE* file, const Format& fm) {
+    if (seekFile (file, 0, SEEK_END) != 0) throw std::runtime_error ("cannot determine audio file size");
+    const auto end = tellFile (file);
+    if (end < 0) throw std::runtime_error ("cannot determine audio file size");
+    const uint64_t available = uint64_t (end) > fm.dataOffset ? uint64_t (end) - fm.dataOffset : 0;
+    return std::min (fm.dataSize, available) / (uint64_t (fm.bytes) * fm.channels);
+}
 } // namespace
+
+uint64_t fileFrames (const std::string& path) {
+    File file (path);
+    if (!file.f) throw std::runtime_error ("cannot open " + path);
+    return availableFrames (file.f, parseHeader (file.f, path));
+}
 
 FileFormat fileFormat (const std::string& path)
 {
@@ -215,21 +242,14 @@ Buffer read (const std::string& path)
 	Format fm = parseHeader (file.f, path);
 
 	size_t frame = (size_t)fm.bytes * fm.channels;
-	// the header's data size is a claim: never allocate more than the file holds
-	if (fseek (file.f, 0, SEEK_END) == 0)
-	{
-		long end = ftell (file.f);
-		size_t avail = end > (long)fm.dataOffset ? (size_t)(end - (long)fm.dataOffset) : 0;
-		if (fm.dataSize > avail)
-			fm.dataSize = avail;
-	}
-	size_t frames = fm.dataSize / frame;
-	if (frames * fm.channels > ((size_t)1 << 29)) // 2 GiB of decoded samples
-		throw std::runtime_error ("audio file too long to analyze (more than 2 GiB of decoded samples)");
-	std::vector<unsigned char> raw (frames * frame);
-	if (fseek (file.f, (long)fm.dataOffset, SEEK_SET) != 0)
-		throw std::runtime_error ("cannot read " + path);
-	frames = fread (raw.data (), 1, raw.size (), file.f) / frame; // tolerate truncated files
+    const size_t frames = size_t (availableFrames (file.f, fm));
+    if (uint64_t (frames) * fm.channels > (uint64_t (1) << 29) || uint64_t (frames) * frame > kMaxDataBytes)
+        throw std::runtime_error ("audio file too long to analyze (more than 2 GiB of samples)");
+    if (seekFile (file.f, int64_t (fm.dataOffset), SEEK_SET) != 0)
+        throw std::runtime_error ("cannot read " + path);
+    // Decode in bounded blocks; do not retain another complete encoded copy.
+    const size_t blockFrames = 4096;
+    std::vector<unsigned char> raw (blockFrames * frame);
 
 	Buffer b;
 	b.sampleRate = fm.rate;
@@ -240,40 +260,47 @@ Buffer read (const std::string& path)
 	const double intScale = 1.0 / std::ldexp (1.0, 8 * fm.bytes - 1);
 	if (fm.enc != Enc::Float) // the largest positive integer is one step below 1.0: 32767/32768 is full scale in 16 bit
 		b.clipLevel = 1.0 - 1.5 / std::ldexp (1.0, std::min (8 * fm.bytes, 24) - 1);
-	for (size_t i = 0; i < frames; ++i)
-	{
-		for (int c = 0; c < fm.channels; ++c)
-		{
-			const unsigned char* p = raw.data () + i * frame + (size_t)c * fm.bytes;
-			unsigned char s[8];
-			for (int k = 0; k < fm.bytes; ++k) // to little endian
-				s[k] = fm.bigEndian ? p[fm.bytes - 1 - k] : p[k];
-			double v;
-			if (fm.enc == Enc::UInt8)
-				v = (s[0] - 128) / 128.0;
-			else if (fm.enc == Enc::Float)
-			{
-				if (fm.bytes == 4)
-				{
-					float x;
-					memcpy (&x, s, 4);
-					v = x;
-				}
-				else
-					memcpy (&v, s, 8);
-			}
-			else
-			{
-				int64_t x = 0;
-				for (int k = 0; k < fm.bytes; ++k)
-					x |= (int64_t)s[k] << (8 * k);
-				int shift = 64 - 8 * fm.bytes;
-				x = (int64_t)((uint64_t)x << shift) >> shift; // sign extend
-				v = x * intScale;
-			}
-			b.channels[c][i] = (float)v;
-		}
-	}
+    size_t decoded = 0;
+    for (size_t base = 0; base < frames; base += blockFrames) {
+        const size_t count = fread (raw.data (), frame, std::min (blockFrames, frames - base), file.f);
+        for (size_t j = 0; j < count; ++j) {
+            const size_t i = base + j;
+            for (int c = 0; c < fm.channels; ++c)
+            {
+                const unsigned char* p = raw.data () + j * frame + (size_t)c * fm.bytes;
+                unsigned char s[8];
+                for (int k = 0; k < fm.bytes; ++k) // to little endian
+                    s[k] = fm.bigEndian ? p[fm.bytes - 1 - k] : p[k];
+                double v;
+                if (fm.enc == Enc::UInt8)
+                    v = (s[0] - 128) / 128.0;
+                else if (fm.enc == Enc::Float)
+                {
+                    if (fm.bytes == 4)
+                    {
+                        float x;
+                        memcpy (&x, s, 4);
+                        v = x;
+                    }
+                    else
+                        memcpy (&v, s, 8);
+                }
+                else
+                {
+                    int64_t x = 0;
+                    for (int k = 0; k < fm.bytes; ++k)
+                        x |= (int64_t)s[k] << (8 * k);
+                    int shift = 64 - 8 * fm.bytes;
+                    x = (int64_t)((uint64_t)x << shift) >> shift; // sign extend
+                    v = x * intScale;
+                }
+                b.channels[c][i] = (float)v;
+            }
+        }
+        decoded += count;
+        if (count < std::min (blockFrames, frames - base)) break;
+    }
+    for (auto& channel : b.channels) channel.resize (decoded);
 	return b;
 }
 

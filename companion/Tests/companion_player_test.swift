@@ -17,10 +17,10 @@ func check(_ ok: Bool, _ name: String, _ detail: String = "") {
 func writeTone(_ url: URL, freq: Double, seconds: Double) throws {
     let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
     let n = Int(seconds * 48000)
-    let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AudioFilePreparation.chunk)!
+    let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(16384))!
     let f = try AVAudioFile(forWriting: url, settings: fmt.settings)
-    for start in stride(from: 0, to: n, by: Int(AudioFilePreparation.chunk)) {
-        b.frameLength = AVAudioFrameCount(min(n - start, Int(AudioFilePreparation.chunk)))
+    for start in stride(from: 0, to: n, by: Int(AVAudioFrameCount(16384))) {
+        b.frameLength = AVAudioFrameCount(min(n - start, Int(AVAudioFrameCount(16384))))
         for c in 0..<2 {
             for i in 0..<Int(b.frameLength) { b.floatChannelData![c][i] = Float(0.2 * sin(2 * .pi * freq * Double(start + i) / 48000)) }
         }
@@ -47,15 +47,6 @@ struct PlayerTest {
             do { try writeTone(u, freq: f, seconds: 4) } catch { check(false, "fixture", "\(error)"); exit(1) }
             files.append(u.path)
         }
-        do {
-            let prepared = try ComparisonFiles(a: files[0], b: files[0], differenceAllowed: true)
-            check(prepared.peaksA.count == 400 && (prepared.peaksA.max() ?? 0) > 0.19, "waveform spans multiple bounded chunks")
-            if let difference = prepared.difference {
-                check(difference.length == prepared.a.length, "chunked difference keeps every frame, including the final partial chunk")
-                let residual = try AudioFilePreparation.peaks(difference)
-                check((residual.max() ?? 1) < 0.000001, "identical streams cancel across chunk boundaries")
-            } else { check(false, "difference file created") }
-        } catch { check(false, "chunked preparation", "\(error)") }
         var revs: [String: String] = [:]
         for f in files { revs[f] = renderRevision(f) }
         let record: JSON = ["id": "aud_t", "blind": true, "order": [2, 0, 1], "gain_db": [0.0, 0.0, 0.0],

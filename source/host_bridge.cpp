@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "background_read.h"
+#include "async_log.h"
 #include "host_bridge.h"
 #include "introspect.h"
 
@@ -27,10 +28,8 @@ using namespace Steinberg;
 namespace CubaseMcp {
 
 //------------------------------------------------------------------------
-void log (const char* fmt, ...)
-{
-	static std::mutex m;
-	std::lock_guard<std::mutex> lock (m);
+namespace {
+void writeLogBatch (const std::vector<std::string>& lines) {
 #ifdef _WIN32
 	const wchar_t* temp = _wgetenv (L"TEMP");
 	if (!temp || !*temp) return;
@@ -38,7 +37,7 @@ void log (const char* fmt, ...)
 	FILE* f = _wfopen (path.c_str (), L"a");
 	if (!f)
 		return;
-	if (ftell (f) > (10 << 20))
+	if (fseek (f, 0, SEEK_END) == 0 && ftell (f) > (10 << 20))
 	{
 		fclose (f);
 		_wremove ((path + L".1").c_str ());
@@ -52,7 +51,7 @@ void log (const char* fmt, ...)
 	FILE* f = fopen (path.c_str (), "a");
 	if (!f)
 		return;
-	if (ftell (f) > (10 << 20))
+	if (fseek (f, 0, SEEK_END) == 0 && ftell (f) > (10 << 20))
 	{ // at most two files of 10 MB: the log must not fill the disk over months of sessions
 		fclose (f);
 		rename (path.c_str (), (path + ".1").c_str ());
@@ -61,16 +60,26 @@ void log (const char* fmt, ...)
 			return;
 	}
 #endif
-	time_t t = time (nullptr);
-	char ts[32];
-	strftime (ts, sizeof (ts), "%Y-%m-%d %H:%M:%S", localtime (&t));
-	fprintf (f, "%s [%d] ", ts, getpid ());
-	va_list ap;
-	va_start (ap, fmt);
-	vfprintf (f, fmt, ap);
-	va_end (ap);
-	fputc ('\n', f);
-	fclose (f);
+    for (const auto& line : lines) fprintf (f, "%s\n", line.c_str ());
+    fclose (f);
+}
+AsyncLog& logger () { static AsyncLog value (writeLogBatch); return value; }
+unsigned logUsers = 0; // plugin initialization/termination are on the host's UI thread
+}
+void startLogging () { if (logUsers++ == 0) logger ().start (); }
+void stopLogging () { if (logUsers && --logUsers == 0) logger ().stop (); }
+void log (const char* fmt, ...) {
+    char message[2048];
+    va_list ap; va_start (ap, fmt); vsnprintf (message, sizeof message, fmt, ap); va_end (ap);
+    const auto now = time (nullptr);
+    tm local {};
+#ifdef _WIN32
+    localtime_s (&local, &now);
+#else
+    localtime_r (&now, &local);
+#endif
+    char stamp[32]; strftime (stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", &local);
+    logger ().push (std::string (stamp) + " [" + std::to_string (getpid ()) + "] " + message);
 }
 
 //------------------------------------------------------------------------

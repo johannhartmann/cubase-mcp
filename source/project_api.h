@@ -116,6 +116,7 @@ nlohmann::json getSends (const nlohmann::json& args);
  *  every channel, by track id, in one pass (events). */
 nlohmann::json channelState ();
 /** One channel for a bounded automatic read; no pointers survive the UI turn. */
+nlohmann::json watchCaptureStatus ();
 nlohmann::json watchTracksPage (const nlohmann::json& path, size_t offset);
 nlohmann::json watchChannel (const nlohmann::json& track, int phase);
 nlohmann::json setSend (const nlohmann::json& args);

@@ -9,6 +9,9 @@
 
 namespace RevertPlan {
 
+/** Restore-only changes validate their target snapshots, not the entire project. */
+inline bool needsFingerprint (int undoSteps) { return undoSteps > 0; }
+
 /** What the check needs of one recorded change. */
 struct Rec
 {

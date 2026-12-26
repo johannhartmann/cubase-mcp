@@ -27,7 +27,7 @@ swiftc "${FLAGS[@]}" -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/compan
 swiftc "${FLAGS[@]}" -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/companion-live-test" "$ROOT/companion/Tests/companion_live_test.swift"
 # the Auditions player without a screen, silent; needs an audio output device (not part of CI)
 swiftc "${FLAGS[@]}" -parse-as-library -I "$OUT/mod" -L "$OUT/mod" -lCompanionCore -o "$OUT/companion-player-test" \
-    "$ROOT/companion/Tests/companion_player_test.swift" "$SRC/CubaseMCPCompanion/TakesPlayer.swift" "$SRC/CubaseMCPCompanion/ABPlayer.swift" "$SRC/CubaseMCPCompanion/FilePlayback.swift"
+    "$ROOT/companion/Tests/companion_player_test.swift" "$SRC/CubaseMCPCompanion/TakesPlayer.swift" "$SRC/CubaseMCPCompanion/FilePlayback.swift"
 
 APP="$OUT/Cubase MCP.app"
 rm -rf "$APP"

@@ -9,11 +9,11 @@ import SwiftUI
 
 @MainActor
 enum Snapshots {
-    /** short tones in a temporary folder, so the players show waveforms (nothing of the user's is read or written) */
+    /** short tones in a temporary folder, for the blind player fixture (nothing of the user's is read or written) */
     static let tones: URL = {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cubase-mcp-snapshots", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for (name, gain, hz) in [("A", 0.35, 110.0), ("B", 0.6, 110.0), ("a", 0.4, 110.0), ("b", 0.5, 147.0), ("c", 0.45, 165.0)] {
+        for (name, gain, hz) in [("a", 0.4, 110.0), ("b", 0.5, 147.0), ("c", 0.45, 165.0)] {
             let url = dir.appendingPathComponent("\(name).wav")
             guard !FileManager.default.fileExists(atPath: url.path),
                   let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2),
@@ -53,23 +53,6 @@ enum Snapshots {
         m.handEdits.ingest(["name": "project.edited", "timestamp": "2026-12-15T10:06:40.120Z",
                             "data": ["by": "user", "project": ["id": "prj_1"], "may_conflict_with": ["cs_3"],
                                      "summary": "The user edited \"Demo Song\" in Cubase: Demo Keys (touches change set cs_3)"]])
-        var c = Comparison(id: "cmp-1", created: Date(), projectId: "prj_1", projectName: "Demo Song", from: "9.1.1.0", to: "17.1.1.0", tracks: [], aFile: tones.appendingPathComponent("A.wav").path)
-        c.aMetrics = Metrics(lufs: -14.2, truePeak: -1.1, lra: 4.0, correlation: 0.82, seconds: 20, sampleRate: 48000)
-        c.bMetrics = Metrics(lufs: -12.9, truePeak: -0.4, lra: 3.1, correlation: 0.79, seconds: 20, sampleRate: 48000)
-        c.changeSets = ["cs_3"]
-        c.changeSetNames = ["Punchier chorus"]
-        c.status = .ready
-        c.reviewed = ["cs_3"]
-        c.reviewedNames = ["Punchier chorus"]
-        c.bFile = tones.appendingPathComponent("B.wav").path
-        c.bRevision = 1
-        m.comparisons = [c]
-        m.summary = ["sections": ["known": true, "list": ["count": 3, "items": [
-            ["name": "Intro", "pos": "1.1.1.0", "end": "5.1.1.0"], ["name": "Verse", "pos": "5.1.1.0", "end": "9.1.1.0"],
-            ["name": "Refrain with a long name for the popover", "pos": "9.1.1.0", "end": "17.1.1.0"]]]],
-            "locators": ["left": "9.1.1.0", "right": "17.1.1.0"],
-            "tracks": ["list": ["items": [["name": "Demo Keys"], ["name": "Demo Bass"], ["name": "Demo Drums"]]]]]
-        m.summaryProject = "prj_1"
         m.assistants = [AssistantConnection(id: "codex", label: "Codex and the ChatGPT app", state: .connected),
                         AssistantConnection(id: "claude-code", label: "Claude Code", state: .connected),
                         AssistantConnection(id: "claude-desktop", label: "Claude Desktop", state: .connected),
@@ -115,14 +98,9 @@ enum Snapshots {
             let lonely = model(.ready)
             lonely.assistants = lonely.assistants.map { var a = $0; if a.state != .notInstalled { a.state = .notConnected }; return a }
             lonely.changeSets = []
-            lonely.comparisons = []
             shot(MainView(fixedRoute: .home).environmentObject(lonely), dir.appendingPathComponent("menu-noassistant\(sfx).png"))
-            let waiting = model(.ready)
-            waiting.comparisons[0].status = .waitingForEdit
-            shot(MainView(fixedRoute: .home).environmentObject(waiting), dir.appendingPathComponent("menu-before-kept\(sfx).png"))
             for dark in [false, true] {
                 let d = dark ? "-dark" : ""
-                shot(MainView(fixedRoute: .listen("cmp-1")).environmentObject(model(.ready)), dir.appendingPathComponent("listen\(sfx)\(d).png"), dark: dark)
                 shot(MainView(fixedRoute: .revertSet("cs_3")).environmentObject(model(.ready)), dir.appendingPathComponent("revert\(sfx)\(d).png"), dark: dark)
             }
             for tab in SettingsTab.allCases {

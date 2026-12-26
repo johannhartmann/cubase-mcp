@@ -439,14 +439,7 @@ public struct LoopClock: Equatable {
 /** the playback gain of a take: its matched gain (never above 0 dB, so nothing clips that did not), or unity with
  *  matching off */
 public func playbackGain(db: Double, matching: Bool) -> Float {
-    matching ? dbToGain(min(0, db)) : 1
-}
-
-/** N takes: each turned down to the quietest measurable one (gain <= 0, so matching never clips); silent ones stay. */
-public func matchLevels(_ metrics: [Metrics], enabled: Bool = true) -> [Double] {
-    let measured = metrics.compactMap(\.lufs)
-    guard enabled, measured.count >= 2, let target = measured.min() else { return metrics.map { _ in 0 } }
-    return metrics.map { m in m.lufs.map { (target - $0 * 1.0) } ?? 0 }
+    matching ? Float(pow(10.0, min(0, db) / 20.0)) : 1
 }
 
 /** prepares an audition through the extension (it binds revisions, measures, matches and shuffles) */

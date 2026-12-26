@@ -45,40 +45,19 @@ run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnost
 
 ### Windows companion
 
-Starting with 1.0.2, setup offers **Cubase MCP in the notification area**. Open
-**Cubase MCP** from Start. With the ZIP installer, launch
-`%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe` after installation
-or pass `-NoCompanion` to skip it. Quit the app and Cubase before updating or removing them.
-Closing the companion leaves the project plug-in and assistant connections active.
+The notification-area app shows the MCP connection, open project, **Pause / Resume**, recent assistant changes
+and pending blind decisions. **Take back…** previews recovery before confirmation. Setup, assistant registration,
+permissions, reference approvals, updates and diagnosis are in Settings.
 
-Click the logo to see the open project and recent changes. **Pin** keeps the menu
-visible while you work. **⋯** opens setup, comparisons and the demo song.
-**Settings > Assistants** checks the same profiles as setup. Use **Connect all**
-to add missing connections and skills, then restart those clients. **Permissions**
-edits the local access policy. **References** approves a recording for the current
-project. **Updates** queries GitHub only on request. Install a previous signed
-release manually if you need to go back. **Troubleshooting** checks HTTP and stdio.
+The app is installed at `%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe`.
+The title-bar pin keeps it visible while you work. Closing it leaves assistants connected directly to Cubase.
 
-Use **Keep before** before asking for a change. Choose bars, locators, a selection
-or a cycle marker and optionally select tracks. The companion saves the audio under
-`%LOCALAPPDATA%\cubase-mcp\comparisons`. **Before / after** plays both versions
-on the same timeline. Use A, B and D for the first, second and difference signals.
-Space toggles playback, I and O set loop boundaries and L restores the full loop.
-**Save after** copies the original WAV without applying the playback gain.
-**Take back** previews the changes before asking for confirmation. **Keep** leaves
-the edit in the project and stores the comparison in **Comparisons**. To include
-later edits in an unkept comparison, use **Render after** there.
+For blind comparisons, the extension supplies the take order and loudness-matching gains. Switch takes without
+losing the playback position, choose one and send a ranking or notes to the assistant. The choice is checked
+against the exact render revision. The active window shows the result once Cubase confirms it.
 
-Blind comparisons use the order and level matching from the extension. To pick
-the second take, switch to B, optionally rank it first (for example, `B A` or
-`2 1`) and confirm. The player shows the names, pick, ranking and notes after
-Cubase accepts the choice. It accepts mono or stereo PCM or float WAV files
-at a common sample rate.
-
-The demo song requires an empty project and confirmation. It writes 16 bars
-at 96 BPM and searches MediaBay for a HALion Sonic drum kit, bass and piano.
-If a preset is unavailable, assign an instrument sound to the indicated track
-before comparing renders.
+The manual before/after capture, comparison archive, demo-song generator, difference player, measurement views
+and separate export controls have been removed. See [the shared companion workflow](companion.md).
 
 ### Desktop connections
 

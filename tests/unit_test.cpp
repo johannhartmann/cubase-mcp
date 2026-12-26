@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "tool_contract.h"
+#include "expiring_cache.h"
 #include "resolution_state.h"
 #include "change_scope.h"
 #include "audio_analysis.h"
@@ -35,6 +36,7 @@
 #include "plugin_inventory.h"
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <algorithm>
 #include <functional>
@@ -2564,15 +2566,41 @@ static void audioImport ()
 	probe ("mono AIFF", aiff, 1, 1);
 }
 
+static void audioFileMetadata () {
+    const auto path = std::filesystem::temp_directory_path () / ("cubase-frame-test-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".wav");
+    Audio::Buffer b; b.sampleRate = 48000; b.channels.assign (2, std::vector<float> (10001));
+    for (size_t i = 0; i < b.frames (); ++i) { b.channels[0][i] = float (int (i % 101) - 50) / 100; b.channels[1][i] = -b.channels[0][i]; }
+    Audio::writeFloatWav (path.u8string (), b);
+    auto read = Audio::read (path.u8string ());
+    if (Audio::fileFrames (path.u8string ()) != b.frames () || read.channels != b.channels) ++failures;
+    // A truncated final frame is not counted, even if the header claims more.
+    auto size = std::filesystem::file_size (path);
+    std::filesystem::resize_file (path, size - 11);
+    if (Audio::fileFrames (path.u8string ()) != b.frames () - 2 || Audio::read (path.u8string ()).frames () != b.frames () - 2) ++failures;
+    std::filesystem::remove (path);
+}
+
 int main ()
 {
+    {
+        using Cache = CubaseMcp::ExpiringCache<int>;
+        Cache cache (2, std::chrono::seconds (30));
+        const auto t = Cache::Clock::time_point {};
+        cache.put ("library-v1/query", 7, t);
+        if (cache.get ("library-v1/query", t) != 7 || cache.get ("library-v2/query", t)) ++failures;
+        if (cache.get ("library-v1/query", t + std::chrono::seconds (30))) ++failures;
+        cache.put ("old", 1, t); cache.put ("new", 2, t + std::chrono::seconds (1)); cache.put ("newest", 3, t + std::chrono::seconds (2));
+        if (cache.get ("old", t + std::chrono::seconds (3)) || cache.get ("newest", t + std::chrono::seconds (3)) != 3) ++failures;
+    }
+    audioFileMetadata ();
+    if (RevertPlan::needsFingerprint (0) || !RevertPlan::needsFingerprint (1)) ++failures;
     auto effects = [](const char* name, const json& args) { return CubaseMcp::ToolContract::forTool(name, false, false).evaluate(args); };
     if (effects("transport", {{"action", "play"}}).changesProject || effects("transport", {{"action", "record"}}).consent != "record" ||
         effects("export_midi", {}).changesProject || !effects("export_midi", {}).writesFiles || effects("export_midi", {{"dry_run", true}}).writesFiles ||
         effects("apply_mix_setup", {}).changesProject || !effects("apply_mix_setup", {{"apply", true}}).changesProject ||
         !effects("save_project", {{"path", "test.cpr"}}).saveOver || effects("save_project", {{"copy", true}}).saveOver ||
         effects("revert_changes", {}).changesProject || !effects("revert_changes", {{"confirm", true}}).changesProject) ++failures;
-    for (const char* name : {"cubase_status", "get_events", "list_changes", "end_changes"})
+    for (const char* name : {"cubase_status", "get_events", "wait_for_event", "list_changes", "begin_changes", "end_changes"})
         if (CubaseMcp::ToolContract::forTool(name, true, false).nativePreparation) ++failures;
     if (!CubaseMcp::ToolContract::forTool("import_midi", false, false).nativePreparation) ++failures;
     if (!CubaseMcp::HostImage::matchesMajor("99", "99.12.34.5678") ||

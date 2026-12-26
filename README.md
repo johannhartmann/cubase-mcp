@@ -4,9 +4,8 @@
 
 **Work with an AI assistant in the Cubase project you have open.** Ask in your own words — *"write a bass line
 under the chorus"*, *"why is the vocal hard to understand?"*, *"make the chorus land harder"* — and the assistant
-changes the project live in Cubase. Then listen before and after, and keep the change or take it back with one click.
+changes the project live in Cubase. Review the result in Cubase and use the companion to inspect or take back assistant changes.
 
-<img src="docs/images/companion-menu.png" width="340" alt="The menu bar app: ready, the latest changes by assistants, each to hear before and after and to take back"> <img src="docs/images/companion-listen.png" width="340" alt="Listening to a change: before and after in sync, at the same loudness, then keep or take back">
 
 Cubase MCP is an extension that runs inside Cubase 16. It works with the assistants you already use on your computer:
 Claude, ChatGPT and Codex, Gemini and Antigravity, and any other app that speaks
@@ -21,7 +20,7 @@ Claude, ChatGPT and Codex, Gemini and Antigravity, and any other app that speaks
 - **Listen and compare:** render a passage and judge it, compare with a reference recording, blind-compare takes.
 - **Get files out:** export a mix, stems, MIDI, or release files with a loudness check.
 
-Each change can be heard before and after and taken back. More examples: [First steps](#first-steps).
+Assistant changes are listed with their scope and recovery options. More examples: [First steps](#first-steps).
 
 ## What you need
 
@@ -42,7 +41,6 @@ Quit Cubase first.
 2. The installer connects the assistants it finds on your Mac. Then open **Cubase MCP** from your Applications folder:
    it sits in the menu bar and shows a setup window that walks you through the rest:
 
-   <img src="docs/images/companion-setup.png" width="380" alt="The setup window: five steps, from installed to connecting your assistant">
 
 3. **Switch Cubase MCP on — once.** Start Cubase and open a project. Open the right zone of the project window, go to
    **Project Plug-ins** and switch **Cubase MCP** on. From then on Cubase starts it by itself.
@@ -81,19 +79,8 @@ The assistant should name your project and its tracks. If it knows nothing about
 **Try it on an empty project.** Ask: *"Create a MIDI track called Sketch, write four quarter notes from bar 1, then read
 them back."* Look at the new part in Cubase, then ask: *"Take that back."*
 
-**Try the demo song.** In a new, empty project, choose **⋯ > Build the demo song** in the menu bar app (or the
-companion): a 16-bar song in A minor with Cubase's own instruments ([more](docs/companion.md#the-demo-song)). Then:
-
-1. In the app, click **Keep "before"** (the locators are already on the chorus).
-2. Ask: *"Lower Demo Keys velocities by 25 in the chorus only."*
-3. Click **Listen before/after** on the new change: from bar 9 the chords are softer, the rest is unchanged.
-4. Click **Take back…** if you prefer the original.
-
-Two more to try on the demo: *"Dry run first: let Demo Bass follow the groove of Demo Drums in the chorus. Show the
-timing moves, change nothing yet."* (the bass off-beats would move about 80 ticks later, onto the swung hi-hats), and
-*"Which chords are in the chorus? Put a marker on each bar."* (markers Am, F, C, G).
-
-If the "before" is silent, an instrument is still loading its samples: wait a few seconds and keep it again.
+**Compare alternatives.** Ask your assistant to prepare a blind comparison of a few versions. Open the
+pending decision in the companion, listen at matched loudness and choose a take. The assistant receives your choice.
 
 **In your own songs**, for example:
 
@@ -105,11 +92,11 @@ If the "before" is silent, an instrument is still loading its samples: wait a fe
 
 Save your project before a bigger session, as you would before any larger edit.
 
-## Listen, keep or take back
+## Review or take back changes
 
 Every change an assistant makes shows up in the menu bar app (on Windows: the companion) with who made it and which
-tracks and bars it touched. **Listen before/after** plays both versions in sync and at the same loudness;
-**Take back…** says in plain words what will happen, then undoes it — your own edits made in between are kept.
+tracks and bars it touched. **Take back…** previews what can be restored and what must be kept because it was
+changed again. Review the plan before confirming. Musical editing and listening to the project stay in Cubase.
 
 <img src="docs/images/companion-revert.png" width="340" alt="Taking a change back: what happens to each part of it, said in plain words">
 
@@ -173,7 +160,7 @@ Details: [docs/install.md](docs/install.md#update-and-uninstall).
 ```mermaid
 flowchart LR
     A["Your assistant"] -- "MCP, 127.0.0.1:7720" --> E
-    C["Menu bar app / companion<br/>(listen, take back, settings)"] --> E
+    C["Menu bar app / companion<br/>(decisions, take back, settings)"] --> E
     subgraph Cubase["Cubase 16"]
         E["Cubase MCP extension"] --> P["open project:<br/>tracks, notes, mixer, renders"]
     end

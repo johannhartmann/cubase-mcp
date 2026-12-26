@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// Auditions (#51): the takes an assistant prepared with audition_takes, played blind and in sync like the A/B player
-// on Listen. Letters only until the musician picks; the pick (with an optional ranking and notes) is written where
+// Auditions: takes an assistant prepared with audition_takes, played blind and in sync. Letters only until the musician picks; the pick (with an optional ranking and notes) is written where
 // audition_takes reads it, and only then the page shows which take was which.
 import AppKit
 import CompanionCore
@@ -12,17 +11,19 @@ struct AuditionsPage: View {
     @StateObject private var player = TakesPlayer()
     @StateObject private var uiSelected = Box<String?>(nil)
 
-    /** the chosen one, else the newest waiting for a choice, else the newest */
+    var pending: [Audition] { model.auditions.filter { $0.isPending && $0.isRecent() } }
+
+    /** Keep the active decision visible through confirmation; offer only pending auditions. */
     var current: Audition? {
-        model.auditions.first { $0.id == uiSelected.v } ?? model.auditions.first { $0.isPending } ?? model.auditions.first
+        model.auditions.first { $0.id == uiSelected.v } ?? model.waitingAudition
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let e = model.auditionsError { Label(e, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
-            if model.auditions.count > 1 {
+            if pending.count > 1 {
                 Picker(L("Comparison"), selection: Binding(get: { current?.id ?? "" }, set: { uiSelected.v = $0 })) {
-                    ForEach(model.auditions) { a in Text(Self.title(a)).lineLimit(1).tag(a.id) }
+                    ForEach(pending) { a in Text(Self.title(a)).lineLimit(1).tag(a.id) }
                 }
             }
             if let au = current {
@@ -52,6 +53,7 @@ struct AuditionsPage: View {
             }
             return .handled
         }
+        .onAppear { if uiSelected.v == nil { uiSelected.v = current?.id } }
         .onDisappear { player.stop() }
     }
 
@@ -142,12 +144,14 @@ struct AuditionView: View {
         .textFieldStyle(.roundedBorder)
         HStack {
             Button(L("Take %@…", auditionLetter(pick))) { uiConfirm.v = true }.buttonStyle(.borderedProminent)
-                .disabled(player.unplayable.contains(pick) || player.length == 0)
+                .disabled(model.choosingAudition || player.unplayable.contains(pick) || player.length == 0)
                 .help(L("Picks the take you hear now"))
                 .confirmationDialog(L("Take %@?", auditionLetter(pick)), isPresented: $uiConfirm.v) {
                     Button(L("Take %@", auditionLetter(pick))) {
-                        uiError.v = model.choose(au.id, take: pick, ranking: uiRanking.v, notes: uiNotes.v)
-                        if uiError.v == nil { player.stop() }
+                        Task {
+                            uiError.v = await model.choose(au.id, take: pick, ranking: uiRanking.v, notes: uiNotes.v)
+                            if uiError.v == nil { player.stop() }
+                        }
                     }
                 } message: {
                     Text(L("Your assistant learns your pick and can keep that take. One pick per comparison."))
@@ -163,12 +167,11 @@ struct AuditionView: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else if let c = au.choice {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
-                GridRow { Text(L("Take")).bold(); Text(L("Was")).bold(); Text(L("Loudness")).bold(); Text(L("Place")).bold() }
+                GridRow { Text(L("Take")).bold(); Text(L("Was")).bold(); Text(L("Place")).bold() }
                 ForEach(au.takes, id: \.number) { t in
                     GridRow {
                         Text(t.letter + (t.number == c.take ? " ★" : "")).accessibilityLabel(t.number == c.take ? L("%@, your pick", t.letter) : t.letter)
                         Text((t.label ?? "–") + (t.candidate.map { " (\($0))" } ?? "")).lineLimit(1).truncationMode(.middle)
-                        Text(t.silent ? L("silent") : t.lufs.map { String(format: "%.1f LUFS", $0) } ?? "–")
                         Text(c.ranking.firstIndex(of: t.number).map { "\($0 + 1)" } ?? "–")
                     }
                 }

@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using J = System.Collections.Generic.Dictionary<string, object>;
 using static CubaseCompanion.Core;
 using System.Windows.Input;
-using Microsoft.Win32;
 
 namespace CubaseCompanion
 {
     internal partial class App
     {
-        static string Metric(J values, string key, string format = "0.0") =>
-            values.Get(key) is object value ? Convert.ToDouble(value).ToString(format) : "–";
-
         static string Letter(int number) => ((char)('A' + number - 1)).ToString();
 
         // The companion file uses one-based positions in playback order,
@@ -42,24 +35,22 @@ namespace CubaseCompanion
             return rank;
         }
 
-        void PlayerWindow(string[] paths, double[] gains, J audition, J comparison)
+        void PlayerWindow(string[] paths, double[] gains, J audition)
         {
-            bool blind = audition != null;
-            string title = blind ? T("Blind comparison", "Blindvergleich") : T("Before and after", "Vorher und nachher");
+            string title = T("Blind comparison", "Blindvergleich");
             var player = new Player(paths, gains);
             var w = Shell(title, 548, 556);
             var body = Page(18); w.Content = Scroll(body);
             body.Children.Add(Text(title, 23, true));
             var card = Card(body, true);
             var current = Text("", 19, true, Blue); card.Children.Add(current);
-            string Name(int i) => i < 0 ? T("Difference", "Differenz") : blind ? Letter(i + 1) : i == 0 ? T("Before", "Vorher") : T("After", "Nachher");
+            string Name(int i) => Letter(i + 1);
             var row = Row(); card.Children.Add(row);
             void Pick(int i)
             {
                 player.Take = i; current.Text = Name(i);
                 row.Children.Clear();
                 for (int n = 0; n < paths.Length; n++) { int k = n; row.Children.Add(Btn(Name(k), () => Pick(k), i == k)); }
-                if (!blind) row.Children.Add(Btn(T("Difference", "Differenz"), () => Pick(-1), i == -1));
             }
             Pick(0);
             var bar = new Slider { Maximum = player.Length - 1, Margin = new Thickness(0, 14, 0, 4), IsMoveToPointEnabled = true };
@@ -95,7 +86,6 @@ namespace CubaseCompanion
                 if (k >= 0 && k < paths.Length) Pick(k);
                 else switch (e.Key)
                     {
-                        case Key.D: if (!blind) Pick(-1); break;
                         case Key.I: In(); break;
                         case Key.O: Out(); break;
                         case Key.L: Full(); break;
@@ -107,7 +97,6 @@ namespace CubaseCompanion
                 e.Handled = true;
             };
             var action = Card(body);
-            if (blind)
             {
                 var takes = audition.Arr("order").Select(i => audition.Rows("takes")[(int)i]).ToArray();
                 if (takes.Any(x => x.Obj("metrics").Yes("silent"))) action.Children.Add(Text(T("At least one take is silent.", "Mindestens ein Take ist stumm.")));
@@ -115,7 +104,7 @@ namespace CubaseCompanion
                 var choice = audition.Obj("choice");
                 if (choice.Get("take") is int chosen && chosen > 0 && chosen <= takes.Length && choice.S("by") == "companion")
                 {
-                    for (int i = 0; i < takes.Length; i++) action.Children.Add(Text(Name(i) + "   " + takes[i].S("label") + "   " + Metric(takes[i].Obj("metrics"), "integrated_lufs") + " LUFS"));
+                    for (int i = 0; i < takes.Length; i++) action.Children.Add(Text(Name(i) + "   " + takes[i].S("label")));
                     action.Children.Add(Text(ChoiceText(choice), 15, true, Blue));
                 }
                 else if (File.Exists(Path.Combine(Home, file))) action.Children.Add(Text(T("Waiting for Cubase to confirm.", "Warte auf Bestätigung von Cubase.")));
@@ -129,7 +118,8 @@ namespace CubaseCompanion
                     {
                         int n = player.Take; int[] order = Ranking(rank.Text, takes.Length, n + 1);
                         if (!Confirm(T("Choose take ", "Take wählen  ") + Name(n) + "?")) return;
-                        if (Revision(paths[n]) != takes[n].S("revision")) throw new InvalidDataException();
+                        if (await Task.Run(() => Revision(paths[n])) != takes[n].S("revision")) throw new InvalidDataException();
+                        if (!w.IsVisible) return;
                         Save(file, new { audition = id, take = n + 1, letter = Name(n), revision = takes[n].S("revision"), ranking = order, notes = notes.Text, by = "companion", at = DateTime.Now.ToString("s") }, true);
                         w.Close();
                         if (!running) return;
@@ -139,26 +129,6 @@ namespace CubaseCompanion
                         await Audition(updated);
                     }, true));
                 }
-            }
-            else
-            {
-                foreach (var k in new[] { "A", "B" })
-                {
-                    var m = comparison.Obj(k);
-                    var metrics = m.Yes("silent") ? T("Silent", "Stumm") : $"{Metric(m.Obj("loudness"), "integrated_lufs")} LUFS   ·   {Metric(m.Obj("level"), "true_peak_dbtp")} dBTP   ·   {Metric(m.Obj("loudness"), "range_lu")} LU   ·   ρ {Metric(m.Obj("stereo"), "correlation", "0.00")}";
-                    action.Children.Add(Text(k + "     " + metrics, 13));
-                    if (Convert.ToDouble(m.Obj("level").Get("true_peak_dbtp")) > 0)
-                        action.Children.Add(Text(k + T(" exceeds 0 dBTP. Check for clipping.", " überschreitet 0 dBTP. Auf Übersteuerung prüfen."), 13, true));
-                }
-                var actions = Row(); action.Children.Add(actions);
-                actions.Children.Add(Btn(T("Keep", "Behalten"), () => { comparison["kept"] = true; Save(PathFor(comparison, "record.json"), comparison); lastView = ""; w.Close(); }, true));
-                if (!comparison.Yes("kept") && comparison.Rows("included").Length > 0 && project == comparison.S("project") &&
-                    comparison.Rows("included").All(set => changes.Any(live => SameEdit(live, set))))
-                    actions.Children.Add(AsyncBtn(T("Take back…", "Zurücknehmen…"), async () => { w.Close(); await Revert(comparison.Rows("included")); }));
-                actions.Children.Add(Btn(T("Save after…", "Nachher speichern…"), () =>
-                {
-                    var d = new SaveFileDialog { Filter = "Wave|*.wav", FileName = "After.wav" }; if (d.ShowDialog() == true) File.Copy(paths[1], d.FileName, true);
-                }));
             }
             w.ContentRendered += (_, __) => play.Focus();
             timer.Start(); w.Show();

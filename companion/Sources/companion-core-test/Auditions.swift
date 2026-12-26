@@ -86,12 +86,6 @@ func runAuditionTests() async {
     au.reveal(["takes": [["take": 1, "label": "var 2", "candidate": "var_2"], ["take": 2, "label": "var 1", "candidate": "var_1"],
                          ["take": 3, "label": "original"]]])
     check(au.revealed && au.displayName(3) == "C · original" && au.takes[1].candidate == "var_1", "audition: reveal names every take")
-    // N-take level matching
-    let m = [Metrics(lufs: -14, truePeak: -1, seconds: 8, sampleRate: 48000), Metrics(lufs: -11, truePeak: 0.5, seconds: 8, sampleRate: 48000),
-             Metrics(lufs: nil, truePeak: nil, seconds: 8, sampleRate: 48000), Metrics(lufs: -16.5, truePeak: -3, seconds: 8, sampleRate: 48000)]
-    let g = matchLevels(m)
-    check(g == [-2.5, -5.5, 0, 0], "audition: N takes turned down to the quietest, a silent one unchanged", "\(g)")
-    check(matchLevels(m, enabled: false) == [0, 0, 0, 0] && matchLevels([m[0], m[2]]) == [0, 0], "audition: off, or one measurable take: no matching")
     await runAuditionPlayerTests()
 }
 

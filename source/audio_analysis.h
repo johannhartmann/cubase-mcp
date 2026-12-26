@@ -25,6 +25,8 @@ struct Buffer
 
 /** Reads WAV (PCM 8-32 bit, float 32/64, extensible, RF64) and AIFF/AIFC (PCM, sowt, fl32/fl64). Throws. */
 Buffer read (const std::string& path);
+/** Validated sample count without allocating or decoding sample data. */
+uint64_t fileFrames (const std::string& path);
 struct FileFormat
 {
 	double rate;

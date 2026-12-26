@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -51,7 +51,6 @@ namespace CubaseCompanion
                     var block = new short[1024]; player.Fill(block);
                     if (block[0] != 8000 || player.Position != 512) throw new InvalidDataException();
                     player.Take = 1; player.Fill(block); if (block[0] != 8512) throw new InvalidDataException();
-                    player.Take = -1; player.Fill(block); if (block.Any(v => v != 0)) throw new InvalidDataException();
                 }
                 var a = new J{{"id","aud_test"},{"created",DateTime.Now.ToString("s")},{"order",new object[]{1,0}},
                     {"takes",new object[]{new J{{"file",f}},new J{{"file",f}}}}};
@@ -62,19 +61,16 @@ namespace CubaseCompanion
                 File.Delete(f); if (Waiting(a)) throw new InvalidDataException();
                 log("Synchronized audio, revision, stale and missing takes OK");
                 var choice = Parse(@"{""take"":2,""ranking"":[2,1],""notes"":""Piano""}");
-                var metrics = new J { { "peak", 0.30000000000000004 }, { "rho", 0.9400000000000001 } };
                 if (!ChoiceText(choice).Contains("B › A") || !ChoiceText(choice).Contains("Piano") ||
-                    !Ranking("B A", 2, 2).SequenceEqual(new[] { 2, 1 }) || !Ranking("2 > 1", 2, 2).SequenceEqual(new[] { 2, 1 }) ||
-                    Metric(metrics, "peak") != 0.3.ToString("0.0") || Metric(metrics, "rho", "0.00") != 0.94.ToString("0.00") ||
-                    Metric(metrics, "missing") != "–") throw new InvalidDataException();
+                    !Ranking("B A", 2, 2).SequenceEqual(new[] { 2, 1 }) || !Ranking("2 > 1", 2, 2).SequenceEqual(new[] { 2, 1 })) throw new InvalidDataException();
                 foreach (string invalid in new[] { "B B", "B C", "1 2" })
                 {
                     try { Ranking(invalid, 2, 2); throw new InvalidDataException(); }
                     catch (FormatException) { }
                 }
-                log("Blind choice, ranking and audio metrics OK");
-                CheckComparisons();
-                log("Comparison history, keep and revert scope OK");
+                log("Blind choice and ranking OK");
+                CheckRecoveryIdentity();
+                log("Recovery rejects changed records and projects OK");
                 running = true; status = Parse(Encode(new { version = AppVersion, connected = true, project = new { id = "demo", name = "Demo Song" } }));
                 apps = Parse(Encode(new { desktop = "connected", chatgpt = "connected", antigravity = "available", gemini = "unavailable" }));
                 changes = new[] { Parse(Encode(new { client = "claude-code 2", name = "Chorus", started = "2026-01-01T10:09:00", records = new[] { new { title = "Write notes", summary = "display text", scope = new { tracks = new[] { "Demo Keys from=unparsed 🎹" }, from = "9.1.1.0", to = "17.1.1.0" } } } })) };
@@ -92,24 +88,17 @@ namespace CubaseCompanion
             }
             catch (Exception e) { log(e.ToString()); return 1; }
         }
-        static void CheckComparisons()
+        static void CheckRecoveryIdentity()
         {
             J Edit(int seq, string client = "Test", string state = "finished") => Parse(Encode(new {
                 project = "p", change_set = "cs_" + seq, started = "2026-01-01T10:00:00",
                 status = state, client, records = new[] { new { seq } }
             }));
-            var chorus = Parse(Encode(new { project = "p", created = "2026-01-01T09:00:00" }));
-            var bass = Parse(Encode(new { project = "p", created = "2026-01-01T10:00:00", existing = new[] { "cs_1" } }));
-            var comparisons = new[] { bass, chorus };
-            var edits = new[] { Edit(1), Edit(2), Edit(3), Edit(4, Client), Edit(5, state: "open"), Edit(6, state: "reverted") };
-            var included = Freeze(bass, edits);
-            if (included.Length != 2 || !SameEdit(included[0], Edit(3)) || !SameEdit(included[1], Edit(2)) ||
-                ForChange(comparisons, Edit(1)) != chorus || ForChange(comparisons, Edit(3)) != bass) throw new InvalidDataException();
-            bass["B"] = new J(); bass["included"] = included;
-            if (ForChange(comparisons, Edit(7)) != null || ForChange(comparisons, Edit(3)) != bass ||
-                SameEdit(included[0], Edit(3, state: "reverted"))) throw new InvalidDataException();
-            bass["kept"] = true;
-            if (ForChange(comparisons, Edit(3)) != null) throw new InvalidDataException();
+            var original = Edit(2);
+            var changed = Edit(2); changed["records"] = new object[] { new J { { "seq", 99 } } };
+            var otherProject = Edit(2); otherProject["project"] = "other";
+            if (!SameEdit(original, Edit(2)) || SameEdit(original, changed) || SameEdit(original, otherProject) ||
+                SameEdit(original, Edit(2, state: "open")) || SameEdit(original, Edit(2, state: "reverted"))) throw new InvalidDataException();
         }
         void CaptureImage(FrameworkElement p, int width, int height, string file)
         {

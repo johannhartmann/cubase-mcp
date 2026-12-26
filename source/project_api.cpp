@@ -4,6 +4,7 @@
 #include "project_api.h"
 #include "watch.h"
 #include "read_cursor.h"
+#include "expiring_cache.h"
 #include "background_read.h"
 #include "windows_env.h"
 #include "recording_setup.h"
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <memory>
 #include <chrono>
 #include <thread>
 #include <atomic>
@@ -1482,7 +1484,8 @@ json writeNotes (const json& args, const TimeMap& tm)
 					e.remove (c.ctx, ev);
 			}
 		}
-		json ids = json::array ();
+		json ids = json::array (), written = json::array ();
+        std::vector<std::pair<FUnknown*, FUnknown*>> madeNotes;
 		std::set<FUnknown*> used;
 		int sung = 0;
 		for (size_t i = 0; i < notes.size (); ++i)
@@ -1490,7 +1493,9 @@ json writeNotes (const json& args, const TimeMap& tm)
 			auto c = home[i] == part ? pctx : partCtx (s, home[i], &t);
 			FUnknown* me = makeNote (s, c, notes[i]);
 			e.insert (c.ctx, me);
-			ids.push_back (idOf ("note_", qiNoRef (me, CubaseHost::projectObject2)));
+			auto* po = qiNoRef (me, CubaseHost::projectObject2);
+            ids.push_back (idOf ("note_", po));
+            madeNotes.emplace_back (po, home[i]);
 			used.insert (home[i]);
 			if (!lyrics[i].text.empty ())
 			{
@@ -1499,6 +1504,14 @@ json writeNotes (const json& args, const TimeMap& tm)
 			}
 		}
 		e.commit (mode == "replace" ? "MCP: Noten ersetzen" : "MCP: Noten schreiben");
+        for (auto [note, owner] : madeNotes) {
+            auto ctx = partCtx (s, owner, &t);
+            auto d = readNote (note, ctx);
+            auto n = noteJson (s, note, d, tm, 0);
+            n.erase ("name"); n.erase ("start");
+            n["part"] = idOf ("prt_", owner);
+            written.push_back (std::move (n));
+        }
 		json out {{"track", Session::name (t.po)},
 		             {"part_id", idOf ("prt_", part)},
 		             {"part_created", created},
@@ -1507,6 +1520,8 @@ json writeNotes (const json& args, const TimeMap& tm)
 		             {"added", (int)notes.size ()},
 		             {"removed", removed},
 		             {"note_ids", ids},
+                 {"track_id", idOf ("trk_", t.po)},
+                 {"written_notes", written},
 		             {"undo_steps", created ? 2 : 1}};
 		if (sung)
 			out["lyrics"] = sung;
@@ -5283,8 +5298,15 @@ std::pair<std::string, std::string> presetFileInfo (const std::string& path)
 /** .vstpreset files in the VST3 preset folders (user and system), which the MediaBay may not list. In debug mode
  *  also ~/Library/Caches/cubase-mcp/test-presets: the live suite's preset of a plug-in no Mac has goes there, since
  *  the preset folders may not be writable (an installer can leave ~/Library/Audio/Presets owned by root). */
-std::vector<json> presetFiles ()
+std::shared_ptr<const std::vector<json>> presetFiles ()
 {
+    static std::mutex cacheMutex;
+    static std::string cacheRoots;
+    static std::shared_ptr<const std::vector<json>> cached;
+    static auto expires = std::chrono::steady_clock::time_point::min ();
+    // Worker-only catalogue, shared by searches. A single refresh every 30 seconds
+    // discovers additions/removals/edits without repeated recursive I/O per query.
+    std::lock_guard<std::mutex> lock (cacheMutex);
 	std::vector<json> out;
 #ifdef _WIN32
 	std::vector<std::string> roots;
@@ -5299,6 +5321,9 @@ std::vector<json> presetFiles ()
 			roots.push_back (std::string (home) + "/Library/Caches/cubase-mcp/test-presets");
 	}
 #endif
+    const auto now = std::chrono::steady_clock::now ();
+    const std::string rootsKey = json (roots).dump ();
+    if (cached && rootsKey == cacheRoots && now < expires) return cached;
 	for (auto& r : roots)
 	{
 		std::error_code ec;
@@ -5317,7 +5342,10 @@ std::vector<json> presetFiles ()
 			                {"preset", it->path ().u8string ()}});
 		}
 	}
-	return out;
+    cacheRoots = rootsKey;
+    expires = std::chrono::steady_clock::now () + std::chrono::seconds (30);
+    cached = std::make_shared<const std::vector<json>> (std::move (out));
+    return cached;
 }
 
 bool contains (const std::string& hay, const std::string& needle) { return lower (hay).find (lower (needle)) != std::string::npos; }
@@ -5389,8 +5417,31 @@ json listPresets (const json& args)
 	int limit = std::clamp ((int)num (args.value ("limit", json (50)), 50), 1, 500);
 	if (kind != "any" && kind != "instrument" && kind != "effect")
 		throw std::runtime_error ("kind must be instrument, effect or any");
-	std::vector<json> all;
+    json list = json::array ();
+    size_t total = 0;
+    std::map<std::string, int> plugins, categories;
+    auto accept = [&] (const json& j) {
+        if (kind != "any" && j.value ("kind", "") != kind) return;
+        const std::string url = j.at ("preset");
+        if (url.rfind ("vstsound://", 0) == 0 && j.value ("kind", "") != "other" && !j.value ("kind", "").empty ()) {
+            std::string guid = url.substr (11, url.find ('/', 11) - 11);
+            if (!containerReadable (guid, url)) return;
+        }
+        ++total; ++plugins[j.at ("plugin")];
+        if (j.contains ("category")) ++categories[j.at ("category")];
+        if (int (list.size ()) < limit) list.push_back (j);
+    };
 	std::string path = mediaBayPath ();
+    static ExpiringCache<json> searches (32, std::chrono::seconds (30));
+    auto stamp = [] (const std::string& file) {
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time (std::filesystem::u8path (file), ec);
+        return ec ? std::string ("absent") : std::to_string (time.time_since_epoch ().count ());
+    };
+    const auto files = category.empty () ? presetFiles () : std::shared_ptr<const std::vector<json>> {};
+    const auto key = json ({query, plugin, category, kind, std::to_string (limit), path, stamp (path), stamp (path + "-wal"),
+        std::to_string (reinterpret_cast<uintptr_t> (files.get ()))}).dump ();
+    if (auto result = searches.get (key)) return *result;
 	if (!path.empty () && std::filesystem::exists (path))
 	{
 		Db db (path);
@@ -5419,32 +5470,14 @@ json listPresets (const json& args)
 			if (auto c = col (st, 6); !c.empty ())
 				j["style"] = c;
 			j["preset"] = col (st, 7);
-			all.push_back (std::move (j));
+			accept (j);
 		}
 		sqlite3_finalize (st);
 	}
 	if (category.empty ())
-		for (auto& j : presetFiles ())
+		for (const auto& j : *files)
 			if ((query.empty () || contains (j["name"], query)) && (plugin.empty () || contains (j["plugin"], plugin)))
-				all.push_back (std::move (j));
-	std::vector<json> hits;
-	std::map<std::string, int> plugins, categories;
-	for (auto& j : all)
-	{
-		if (kind != "any" && j.value ("kind", "") != kind)
-			continue;
-		std::string url = j["preset"];
-		if (url.rfind ("vstsound://", 0) == 0 && j.value ("kind", "") != "other" && j.value ("kind", "") != "")
-		{
-			std::string guid = url.substr (11, url.find ('/', 11) - 11);
-			if (!containerReadable (guid, url))
-				continue;
-		}
-		plugins[j["plugin"]]++;
-		if (j.contains ("category"))
-			categories[j["category"]]++;
-		hits.push_back (j);
-	}
+				accept (j);
 	auto top = [] (const std::map<std::string, int>& m) {
 		std::vector<std::pair<std::string, int>> v (m.begin (), m.end ());
 		std::sort (v.begin (), v.end (), [] (auto& a, auto& b) { return a.second > b.second; });
@@ -5453,10 +5486,9 @@ json listPresets (const json& args)
 			o[v[i].first] = v[i].second;
 		return o;
 	};
-	json list = json::array ();
-	for (size_t i = 0; i < hits.size () && (int)i < limit; ++i)
-		list.push_back (hits[i]);
-	return json {{"total", hits.size ()}, {"presets", list}, {"plugins", top (plugins)}, {"categories", top (categories)}};
+	json result {{"total", total}, {"presets", list}, {"plugins", top (plugins)}, {"categories", top (categories)}};
+    searches.put (key, result);
+    return result;
 }
 
 json loadPreset (const json& args)
@@ -6235,27 +6267,59 @@ HostRef keepHost (FUnknown* p) {
     if (p) p->addRef ();
     return HostRef (p, [] (FUnknown* v) { if (v) v->release (); });
 }
+static std::atomic<unsigned long long> gCaptureLimits {0};
+static std::atomic<size_t> gCaptureItems {0};
 struct HostCursor {
-    // Native collection iterators must not survive a UI turn: Cubase edits can
-    // invalidate their internal cursor. Capture only retained object references
-    // in one linear pass; expensive per-record reads then resume over this list.
-    std::vector<HostRef> items;
+    // Never retain an iterator across UI turns. References share one allocation;
+    // current-record pointers alias that owner instead of allocating per event.
+    std::shared_ptr<std::vector<FUnknown*>> items;
     size_t index = 0;
     bool loaded = false, done = false;
+    double retryAfter = 0;
     ReadCursor<HostRef> record;
     FUnknown* peek (FUnknown* parent) {
         if (!loaded) {
+            if (BackgroundRead::clockMs () < retryAfter)
+                throw std::runtime_error ("background collection exceeds UI capture budget; retry deferred");
+            BackgroundRead::checkpoint (true);
             BackgroundRead::Unit unit;
             HostRef iterator (vcall<FUnknown*> (parent, Slot::Children), [] (FUnknown* p) { if (p) p->release (); });
-            std::vector<HostRef> found;
+            auto found = std::shared_ptr<std::vector<FUnknown*>> (new std::vector<FUnknown*>, [] (auto* values) {
+                for (auto* p : *values) p->release ();
+                delete values;
+            });
             if (iterator) {
                 vcall<void> (iterator.get (), Slot::First);
-                while (auto* item = vcall<FUnknown*> (iterator.get (), Slot::Next)) found.push_back (keepHost (item));
+                const void* receiver = iterator.get ();
+#ifdef _WIN32
+                const int nextSlot = Abi::windowsDispatch (receiver, Slot::Next);
+#else
+                const int nextSlot = Abi::slotOf (receiver, Slot::Next);
+#endif
+                // The exact receiver/method was just validated. No edit or UI turn
+                // can interleave until the local iterator has been released.
+                auto next = reinterpret_cast<FUnknown* (*) (const void*)> ((*(void* const* const*)receiver)[nextSlot]);
+                const double started = BackgroundRead::clockMs ();
+                const double limit = BackgroundRead::current ? BackgroundRead::current->limitMs : 16;
+                while (auto* item = next (receiver)) {
+                    found->push_back (item); item->addRef ();
+                    if (found->size () % 64 == 0) {
+                        if (BackgroundRead::clockMs () - started >= limit) {
+                            retryAfter = BackgroundRead::clockMs () + 30000;
+                            ++gCaptureLimits; gCaptureItems = found->size ();
+                            throw std::runtime_error ("background collection exceeds UI capture budget; no partial snapshot published");
+                        }
+                        if (auto* budget = BackgroundRead::current; budget && !budget->allowed ()) {
+                            budget->interrupted = true;
+                            throw std::runtime_error ("background collection capture cancelled");
+                        }
+                    }
+                }
             }
             items = std::move (found); loaded = true;
         }
         auto* value = record.peek ([&] () -> std::optional<HostRef> {
-            return index < items.size () ? std::optional<HostRef> (items[index]) : std::nullopt;
+            return index < items->size () ? std::optional<HostRef> (HostRef (items, (*items)[index])) : std::nullopt;
         });
         done = record.done;
         return value ? value->get () : nullptr;
@@ -6287,6 +6351,11 @@ FUnknown* watchParent (Session& s, const json& path) {
     return path.empty () ? s.rootPO : watchObject (s, path.back ().get<std::string> ());
 }
 } // namespace
+json watchCaptureStatus () {
+    return {{"budget_exceeded", gCaptureLimits.load ()}, {"last_limited_collection_items", gCaptureItems.load ()},
+        {"retry_delay_seconds", 30}, {"partial_snapshots_published", false}};
+}
+
 json watchTracksPage (const json& path, size_t offset)
 {
     return run ([&] {

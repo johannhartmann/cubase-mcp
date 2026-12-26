@@ -40,6 +40,8 @@ private:
 	Impl* impl ();
 };
 
+void startLogging ();
+void stopLogging ();
 void log (const char* fmt, ...);
 
 } // namespace CubaseMcp

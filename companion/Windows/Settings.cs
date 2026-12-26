@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -243,7 +243,6 @@ namespace CubaseCompanion
             box.Children.Add(Btn(T("Copy diagnosis", "Diagnose kopieren"), () => Clipboard.SetText("Companion " + AppVersion + "\n" + diagnostic)));
             box.Children.Add(Btn(T("Copy MCP configuration", "MCP-Konfiguration kopieren"), () => Clipboard.SetText(Encode(new { mcpServers = Read(@"runtime\hosts.json").Obj("mcpServers") }))));
             box.Children.Add(Btn(T("Show setup", "Einrichtung anzeigen"), Setup));
-            box.Children.Add(Btn(T("Demo song", "Demosong"), Demo));
         }
     }
 }

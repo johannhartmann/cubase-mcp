@@ -6,6 +6,7 @@
 
 #include "nlohmann/json.hpp"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,7 @@ float windowsVolume (const void* obj, const Method& m, float value);
 /** Address of a non-virtual Cubase function (CodePattern id). Throws when not found exactly once. */
 void* function (const char* id);
 /** Resolve immutable metadata on the calling worker before foreground host operations. Never calls Cubase. */
-void prepareMetadata ();
+void prepareMetadata (const std::vector<std::string>& ids, const std::function<void ()>& cancelled = {});
 
 /** Address loaded by the adrp/add pair of a data-reference pattern. Throws when not found exactly once. */
 void* dataRef (const char* id);

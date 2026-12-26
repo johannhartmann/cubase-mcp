@@ -215,7 +215,7 @@ uintptr_t resolve (const std::string& id)
 {
 	if (auto it = context.values.find (id); it != context.values.end ()) return it->second;
 	if (auto it = context.misses.find (id); it != context.misses.end ()) missing (id, it->second.c_str ());
-	CubaseMcp::BackgroundRead::deferPreparation ([id] { Abi::function (id.c_str ()); });
+	CubaseMcp::BackgroundRead::deferPreparation ([id] { Abi::function (id.c_str ()); }, id);
 	const auto& patterns = catalog ().at ("patterns");
 	if (!patterns.contains (id)) missing (id, "no code evidence for this architecture");
 	const auto& row = patterns.at (id);
@@ -355,16 +355,16 @@ int slotOf (const void* obj, const Method& m)
 	context.diagnostics.set (m.id, receiver, "code_resolved");
 	return context.slots[key] = slot;
 }
-void prepareMetadata ()
+void prepareMetadata (const std::vector<std::string>& ids, const std::function<void ()>& cancelled)
 {
-    static std::once_flag prepared;
-    std::call_once (prepared, [] {
-        std::vector<std::string> ids;
-        { auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
-          for (const auto& item : catalog ().at ("patterns").items ()) ids.push_back (item.key ()); }
-        for (const auto& id : ids) { try { function (id.c_str ()); } catch (const std::exception&) {} }
-    });
+    // Per-dependency resolver caches already serialize discovery and remember misses.
+    // Do not turn the first tool into a scan of unrelated features.
+    for (const auto& id : ids) {
+        if (cancelled) cancelled ();
+        probe ({id});
+    }
 }
+
 json report ()
 {
 	std::unique_lock<std::recursive_mutex> lock (resolverMutex, std::try_to_lock);
@@ -379,6 +379,10 @@ json probe (const std::vector<std::string>& ids)
 	json result = json::object ();
 	for (const auto& id : ids)
 	{
+        // saveDocument dispatch validates its writer field as well; prepare that
+        // dependency here, before the UI thread reaches the virtual method.
+        if (id == "GApplication::saveDocument")
+            try { resolve ("GApplication::writer"); } catch (const std::exception&) {}
 		if (catalog ().at ("patterns").contains (id))
 			try { resolve (id); } catch (const std::exception&) {}
 		bool method = isInterface (id) || catalog ().at ("methods").contains (id) ||

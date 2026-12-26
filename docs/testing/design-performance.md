@@ -94,3 +94,55 @@ entries and 20,000 notes (14.04 seconds from subscription, including startup; ma
 Two further mixer changes on the final installed build passed and the refreshed snapshot again contained
 155 entries / 20,000 notes. The cold first request took 8.87 seconds; the next took 124 ms. Values were
 returned to their original pan setting. Evidence: `final-smoke.json` and `final-observe.log`.
+
+
+## Second bottleneck pass (2026-12-26)
+
+- Restore-only records and previews no longer fingerprint the whole project or fetch its tempo map merely to record a mixer change. Undo-bearing records retain their full fingerprint and hand-edit checks. `write_notes` captures just the newly written native objects using the existing note serialization.
+- macOS audition polling, choosing takes and reference-file validation hash on workers. A generation prevents an older poll from replacing a newly recorded choice. Windows take selection also hashes on a worker and does not commit after its window was closed.
+- `render_contexts` obtains frame counts from validated file metadata. WAV/AIFF decoding uses bounded encoded blocks; it no longer keeps a second complete encoded file in memory. Header seeking/counting uses 64-bit offsets on Windows and macOS.
+- Preset-file metadata is indexed for 30 seconds; concurrent searches hold a shared snapshot. Search results are bounded by the requested limit during collection, while totals/facets remain exact for the indexed snapshot. A bounded query cache includes the MediaBay and WAL timestamps. New/changed loose presets can take up to 30 seconds to appear.
+- Logging uses a bounded queue and a batching worker. Producers do not wait for disk access; overload produces an explicit dropped-message count. Plugin termination drains and joins the worker before unloading. Rotation checks the actual end position of the file.
+- Metadata preparation uses the operation's feature dependencies and necessary validation/recovery dependencies. Composite operations have broader preflight. Status/event/history-only and explicit file-only calls do not prepare unrelated native features. Invalid requests are rejected first; cancellation is checked between dependencies. Individual runtime validation remains version-open and edits are never replayed to discover a dependency.
+- Collection capture validates `next` once for the exact local iterator, retains references in one shared vector, and avoids one shared-pointer allocation and repeated resolver validation per item. Native iterators still never survive a UI turn.
+
+### Collection capture limit
+
+The validated host interface currently supplies sequential `first/next`, not an indexed or ranged snapshot API. A very large collection therefore cannot safely be resumed halfway through its reference capture. The optimized capture now aborts at its cooperative time limit, publishes **no partial snapshot**, exposes `watcher.collection_capture.budget_exceeded` and delays retry on that cursor for 30 seconds. A revision change creates a new cursor. Cleanup and individual foreign calls remain non-preemptible. This prevents an arbitrarily long automatic scan but is **not** unrestricted background observation of collections of every size. A validated indexed/range API is still needed for that guarantee.
+
+### Validation
+
+The final Windows Release plug-in and companion build succeeded. All 14 CTest groups passed (3.41 s), including
+unknown-build/moved-method checks. Companion offline tests passed for policy round trips, synchronized streamed
+playback, revisions, missing/stale takes, blind ranking, recovery identity and English/German views.
+
+Installed source hash: `27a0dead6e6d`; plug-in SHA-256:
+`84AAECE8A2EFC7E0CB95F01A992B6816DE568EDD31E2A044C6E930F00CECADB7`.
+Live host: Cubase Pro 16.0.10.208, Windows x64, saved `Design-Performance` fixture.
+
+- Full snapshot: 155 entries / 20,000 notes, no collection-budget aborts. Maximum background UI job: 15.93 ms.
+- Warm mixer edits: 7.31–10.83 ms. Restore-only preview: 40.38 ms; apply: 68.23 ms. In the preceding fresh-start
+  pass, narrowing recovery preflight reduced the first preview from 7.83 s to 58.26 ms.
+- Track creation, one-note writing, newly returned note data and undo recovery passed. Test edits were reverted.
+- Preset query: 650.65 ms initially, 3.27 ms repeated. Project summary, arranger reading and project save passed;
+  save reported `modified: false` afterwards.
+- HTTP and stdio both reached the same project and exposed 98 tools.
+- The 45 s WM_NULL window-message sample with the companion running recorded 889 samples: p95 0.691 ms,
+  p99 1.794 ms, maximum 9.783 ms, no timeouts or samples over 100 ms. The sampler made no MCP calls;
+  the companion's normal polling remained active. This measures message dispatch, not audio or frame latency.
+
+An initial attempt immediately after reopening failed with explicit host Tempo/UI-unavailable errors. One mixer
+change had completed; its change set was recovered successfully before the repeated run passed. A project name
+in status is not sufficient proof that Cubase has completed startup. No fallback tempo was used.
+
+The companion was subsequently reduced to connection/pause, setup/access, change recovery and pending blind
+decisions on both platforms. Demo generation, manual A/B capture, archive, waveform/difference playback,
+measurement panels and export controls were removed with their code and obsolete tests. Existing user files
+were not deleted. Live Computer Use verified the cleaned Windows view and a two-take, two-second silent audition:
+play, switch, pause, choose B, rank B>A and send a test note. `audition_takes status` confirmed the exact revision,
+ranking and note, then the pending card disappeared. This tests the decision flow, not audible music quality.
+
+Local evidence: `build/design-performance/second-pass.json`, `second-pass-extra.json`,
+`second-pass-ui-latency.json`, `companion-check.txt`, `companion-live.txt` and `companion-audition-choice.json`.
+Native macOS compilation/playback and native Arm64 validation were not performed on this Windows machine.
+The sequential-collection limitation above remains; this is not an unlimited-size observation guarantee.

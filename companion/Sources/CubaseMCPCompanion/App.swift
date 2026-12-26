@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 // The menu bar companion of Cubase MCP: optional. Quitting it changes nothing for MCP clients; they talk to the
-// extension in Cubase directly. Three places: the menu bar (status, pause, the latest changes to hear and take back),
+// extension in Cubase directly. Three places: the menu bar (status, pause, the latest changes to review and take back),
 // windows when needed (a blind comparison, the setup) and the settings (assistants, permissions, updates,
 // references, troubleshooting).
 import AppKit

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 // Tests of CompanionCore without a screen or Cubase: states from simulated observations, access.json editing,
-// client configurations, loudness matching, comparison records. A plain executable: runs with the Command Line
+// client configurations, blind choices and revision checks. A plain executable: runs with the Command Line
 // Tools alone. Exit code 1 on any failure.
 import CompanionCore
 import Foundation
@@ -96,53 +96,6 @@ check(ClientSetup.snippet(ClientSetup.httpEntry(port: 7720)).contains("\"url\" :
 let probe = StdioProbe.run(bridge: URL(fileURLWithPath: "/nonexistent/bridge"), port: 7720)
 check(probe.error?.contains("not installed") == true, "stdio test explains a missing bridge")
 
-// --- loudness matching ---------------------------------------------------------------------------------------
-let mA = Metrics(lufs: -14, truePeak: -1, seconds: 8, sampleRate: 48000)
-let mB = Metrics(lufs: -11, truePeak: 0.5, seconds: 8, sampleRate: 48000)
-let lm = matchLevels(mA, mB)
-check(lm.matched && abs(lm.gainA) < 1e-9 && abs(lm.gainB + 3) < 1e-9, "a known 3 dB difference: B is turned down by 3 dB", "\(lm)")
-check(lm.gainA <= 0 && lm.gainB <= 0, "matching never adds gain (no clipping)")
-check(lm.note.contains("3.0 dB louder"), "the note says by how much", lm.note)
-let silentB = Metrics(lufs: nil, truePeak: nil, seconds: 8, sampleRate: 48000)
-let ls = matchLevels(mA, silentB)
-check(!ls.matched && ls.gainB == 0 && ls.note.contains("B is silent"), "silence: no matching, said so", ls.note)
-check(!matchLevels(mA, mB, enabled: false).matched, "matching can be switched off")
-check(abs(dbToGain(-6) - 0.501) < 0.001, "dB to gain")
-check(differenceAllowed(mA, mB).0, "difference playback for aligned renders")
-check(!differenceAllowed(mA, Metrics(lufs: -14, truePeak: -1, seconds: 8.5, sampleRate: 48000)).0, "no difference for different lengths")
-check(!differenceAllowed(mA, Metrics(lufs: -14, truePeak: -1, seconds: 8, sampleRate: 44100)).0, "no difference for different sample rates")
-let parsed = Metrics(analysis: ["loudness": ["integrated_lufs": -16.5, "range_lu": 4.2], "level": ["true_peak_dbtp": -0.8],
-                                "stereo": ["correlation": 0.7], "length_s": 4.0, "sample_rate": 48000.0, "silent": false])
-check(parsed.lufs == -16.5 && parsed.truePeak == -0.8 && parsed.lra == 4.2 && parsed.correlation == 0.7 && parsed.seconds == 4, "metrics from analyze_audio")
-check(Metrics(analysis: ["silent": true, "loudness": ["integrated_lufs": NSNull()], "length_s": 2.0]).lufs == nil, "a silent render has no loudness")
-
-// --- comparisons ---------------------------------------------------------------------------------------------
-let f = DateFormatter()
-f.locale = Locale(identifier: "en_US_POSIX")
-f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-let aTime = f.date(from: "2026-12-15T10:00:00")!.addingTimeInterval(0.4)
-let sets: [JSON] = [
-    ["change_set": "cs_1", "name": "old", "started": "2026-12-15T09:59:59", "project": "prj_1", "client": "claude-code"],
-    ["change_set": "cs_2", "name": "Punchier chorus", "started": "2026-12-15T10:00:00", "project": "prj_1", "client": "claude-code"],
-    ["change_set": "cs_3", "name": "other song", "started": "2026-12-15T10:01:00", "project": "prj_2", "client": "claude-code"],
-    ["change_set": "cs_4", "name": "Revert", "started": "2026-12-15T10:02:00", "project": "prj_1", "client": "Cubase MCP companion"],
-    ["change_set": "cs_5", "name": "Fix", "started": "2026-12-15T10:03:00", "project": "prj_1", "client": "claude-code"],
-    ["change_set": "cs_6", "name": "undone", "started": "2026-12-15T10:04:00", "project": "prj_1", "client": "claude-code", "status": "reverted"],
-]
-let since = Comparison.changesSince(sets, project: "prj_1", aTime: aTime)
-check(since.map(\.id) == ["cs_2", "cs_5"], "comparison: the change sets after A in A's project, not the companion's, not reverted ones", "\(since.map(\.id))")
-let store = ComparisonStore(root: tmp.appendingPathComponent("comparisons"))
-var c = Comparison(id: "cmp-1", created: aTime, projectId: "prj_1", projectName: "Song", from: "9.1.1.0", to: "17.1.1.0", tracks: [], aFile: "/a.wav")
-c.changeSets = ["cs_2"]
-c.status = .ready
-try? store.save(c)
-check(store.all().first == c, "comparison record survives a restart (saved and read back)")
-let render = tmp.appendingPathComponent("render.wav")
-try? Data([1, 2, 3]).write(to: render)
-let kept = try? store.keep(render: render.path, as: "A", in: "cmp-1")
-check(kept?.hasSuffix("cmp-1/A.wav") == true && FileManager.default.fileExists(atPath: kept ?? ""), "a render is copied out of the rolling cache")
-try? FileManager.default.removeItem(at: tmp)
-
 // --- installation, rollback, releases --------------------------------------------------------------------------
 let home = FileManager.default.temporaryDirectory.appendingPathComponent("companion-home-\(getpid())")
 let inst = Installation(home: home)
@@ -179,16 +132,6 @@ try? FileManager.default.removeItem(at: home)
 check(isNewer("1.0.1", than: "1.0.0") && isNewer("1.10.0", than: "1.9.9") && !isNewer("1.0.0", than: "1.0.0") && !isNewer("0.9", than: "1.0"), "version comparison")
 let rel = Release(github: ["tag_name": "v1.2.0", "html_url": "https://github.com/x/y/releases/tag/v1.2.0", "body": "notes", "assets": [["name": "a.zip"]]])
 check(rel?.version == "1.2.0" && rel?.assets == ["a.zip"] && rel?.notes == "notes", "release from GitHub's answer")
-
-// --- demo song -----------------------------------------------------------------------------------------------
-let steps = DemoSong.steps()
-let tools = Set(steps.map(\.tool))
-check(tools.isSubset(of: ["set_tempo", "add_track", "#preset", "write_notes", "write_markers", "locators"]), "demo uses only public tools", "\(tools)")
-check(steps.filter { $0.tool == "#preset" }.allSatisfy(\.optional), "a missing instrument does not stop the demo")
-let notes = steps.filter { $0.tool == "write_notes" }.flatMap { ($0.args["notes"] as? [JSON]) ?? [] }
-check(notes.allSatisfy { ($0["pitch"] as? Int).map { (0 ... 127).contains($0) } ?? false }, "demo notes are valid MIDI pitches", "\(notes.count) notes")
-check(steps.allSatisfy { (try? JSONSerialization.data(withJSONObject: $0.args)) != nil }, "demo arguments are JSON")
-check(!DemoSong.prompts.isEmpty && DemoSong.prompts.allSatisfy { !$0.hear.isEmpty && !$0.back.isEmpty && !$0.verify.isEmpty }, "every demo prompt says what to hear, how to check it and how to take it back")
 
 // --- events ----------------------------------------------------------------------------------------------------
 var hand = HandEdits(keep: 3)

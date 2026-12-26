@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "background_read.h"
 #include "read_cursor.h"
+#include "async_log.h"
+#include <future>
 #include <cstdio>
 #include <thread>
 using namespace CubaseMcp::BackgroundRead;
@@ -74,5 +76,23 @@ int main () {
     std::thread foreground ([&] { UIScope ui; check ("foreground UI also never waits for resolver worker", refused ([&] { auto l = lock (resolver); })); });
     foreground.join (); hold.unlock ();
     { UIScope ui; check ("foreground UI cannot scan cold binary metadata", refused ([&] { deferPreparation ([] {}); })); }
+    // A blocked filesystem writer must not block producers; overload is observable.
+    std::promise<void> entered, release;
+    auto resume = release.get_future ().share ();
+    std::vector<std::string> lines;
+    bool first = true;
+    CubaseMcp::AsyncLog logger ([&] (const auto& batch) {
+        if (first) { first = false; entered.set_value (); resume.wait (); }
+        lines.insert (lines.end (), batch.begin (), batch.end ());
+    }, 2);
+    logger.start (); logger.push ("first"); entered.get_future ().wait ();
+    for (int i = 0; i < 100; ++i) logger.push ("queued");
+    release.set_value (); logger.stop ();
+    check ("blocked log sink never holds producer lock", lines.size () <= 4 && !lines.empty ());
+    bool reported = false;
+    for (const auto& line : lines) reported |= line.find ("dropped") != std::string::npos;
+    check ("log overload is bounded and reported", reported);
+    logger.start (); logger.push ("restart"); logger.stop ();
+    check ("log worker drains and restarts across plugin reload", lines.back () == "restart");
     return failed ? 1 : 0;
 }
