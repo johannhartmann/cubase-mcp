@@ -159,3 +159,10 @@ The default dense snapshot regression limit is 10 seconds per scan. Set
 `MCP_SNAPSHOT_DEADLINE_S` explicitly when calibrating on another host and report the limit used.
 These timings include MCP polling and host queue delays. The test measures transport progress and
 response times during playback. It cannot detect hardware buffer underruns or predict plug-in CPU load.
+
+For the instrument variant run `python3 -u tests/live_instrument_scale.py` in the same initial
+conditions with Retrologue installed and the cursor at the start. Each of 150 instrument tracks
+gets a distinct cutoff and 133 or 134 notes. The test reads back every note and parameter,
+renders the parallel passage and checks each instrument in its own bar with MCP audio analysis.
+It mutes instrument 101 for a control render. Each `setup_ms` line separates the five MCP calls
+in track setup. Times include client serialization and server round trips.

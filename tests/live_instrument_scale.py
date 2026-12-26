@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Live Cubase MCP scale regression with 150 Retrologue instances.
+
+Run python3 -u tests/live_instrument_scale.py in a fresh 48 kHz, 120 BPM
+scratch project. Playback is audible. See docs/testing/design-performance.md.
+"""
+import json
+import time
+
+from live_scale import require, snapshot, stats, timed, tool, watch
+from scratch_guard import disposable
+
+
+def cutoff(i):
+    return round(0.68 + 0.002 * i, 4)
+
+
+def pattern(i):
+    """132 or 133 simultaneous-pattern notes plus one isolated bar per instrument."""
+    notes = [dict(pitch=40 + (j * 7 + i * 11) % 42, start=0.5 * j, length=0.375, velocity=65 + i % 25) for j in range(132 + (i < 50))]
+    return notes + [dict(pitch=55 + i % 20, start=76 + 4 * i, length=1, velocity=100)]
+
+
+def probe(ids):
+    o, t = timed('project_overview')
+    ch, u = timed('get_mixer')
+    require(len(set(ids)) == len(ids) and set(ids) <= {x['id'] for x in o['tracks'] if x['type'] == 'instrument'} and (set(ids) <= {x['id'] for x in ch['channels']}), 'instruments', len(ids), 'overview', t, 'mixer', u)
+    for name, args in [('cubase_status', {}), ('get_mixer', {'track': ids[-1]}), ('get_inserts', {'track': ids[-1]}), ('project_summary', {})]:
+        print(len(ids), name, stats([timed(name, args)[1] for _ in range(10)]))
+    lat = []
+    for db in [-43, -44, -45, -42] * 2:
+        lat.append(timed('set_mixer', dict(track=ids[-1], volume_db=db))[1])
+        got = tool('get_mixer', dict(track=ids[-1]))['channels'][0]['volume_db']
+        if abs(db - got) > 0.1:
+            raise RuntimeError((db, got))
+    print(len(ids), 'set_mixer', stats(lat))
+
+
+def export(a, b):
+    s = time.monotonic()
+    out = tool('export_mix', {'from': a, 'to': b}, timeout=360)
+    print('export', a, b, round(time.monotonic() - s, 3), out['file'])
+    r = tool('analyze_audio', dict(file=out['file'], timeline='bars', **{'from': a}))
+    peaks = [x['peak_dbfs'] if x['peak_dbfs'] is not None else -180 for x in r['timeline']]
+    print('MCP peak dBFS', a, b, peaks)
+    require(len(peaks) == b - a and (not r['silent']) and (not r['level']['clipped_samples']), 'audio', a, b)
+    return peaks
+
+
+def check_project(before):
+    if tool("cubase_status")["project"]["id"] != before["project"]:
+        raise RuntimeError("active project changed")
+
+
+def exercise(ids, before):
+    timings = []
+    for i in range(150):
+        if i % 10 == 0:
+            check_project(before)
+            tool("get_events", {"limit": 1})
+        row = {"index": i + 1}
+        start = time.monotonic()
+        track, row["add_track"] = timed("add_track", dict(type="instrument", name=f"LiveVST_{i+1:03}"))
+        tid = track["id"]
+        ids.append(tid)
+        _, row["set_mixer"] = timed("set_mixer", dict(track=tid, volume_db=-42))
+        _, row["set_instrument"] = timed("set_instrument", dict(track=tid, plugin="Retrologue"))
+        params = [dict(name="Filter Cutoff", normalized=cutoff(i))]
+        _, row["set_plugin_params"] = timed("set_plugin_params", dict(track=tid, slot="instrument", params=params))
+        _, row["write_notes"] = timed("write_notes", dict(track=tid, start=1, notes=pattern(i)))
+        row["total"] = round(1000 * (time.monotonic() - start), 2)
+        print("setup_ms", json.dumps(row))
+        timings.append(row["total"])
+        if len(ids) % 10 == 0:
+            print("created", len(ids), stats(timings[-10:]))
+        if len(ids) in (10, 100, 101, 150):
+            if len(ids) == 150:
+                watch(len(before["tracks"]) + 150, 20000)
+            probe(ids)
+            if len(ids) == 100:
+                export(1, 2)
+    watch(len(before["tracks"]) + 150, 20000)
+    verify(ids)
+
+
+def verify(ids):
+    total = 0
+    values = set()
+    for i, tid in enumerate(ids):
+        g = tool('get_plugin_params', dict(track=tid, slot='instrument', filter='Filter Cutoff'))
+        val = next((x['normalized'] for x in g['params'] if x['name'] == 'Filter Cutoff'))
+        if not g['plugin'].startswith('Retrologue') or abs(val - cutoff(i)) > 0.0005:
+            raise RuntimeError((i, g))
+        values.add(val)
+        ns = [n for p in tool('get_notes', dict(track=tid))['parts'] for n in p['notes']]
+        key = lambda n: (n['pitch'], round(n['start'], 3), round(n['length'], 3), n['velocity'])
+        if sorted(map(key, ns)) != sorted(map(key, pattern(i))):
+            raise RuntimeError((i, len(ns), ns[:1], ns[-1:]))
+        total += len(ns)
+        if (i + 1) % 25 == 0:
+            print('read back', i + 1, len(values), total)
+    require(total == 20000 and len(values) == 150, 'independent Retrologue states and notes', len(values), total)
+    tool('transport', dict(action='locate', at=1))
+    try:
+        tool('transport', dict(action='play'))
+        start = time.monotonic()
+        lat = []
+        while time.monotonic() - start < 6:
+            lat.append(timed('cubase_status')[1])
+            time.sleep(0.12)
+        pos = tool('transport', dict(action='position'))['position']
+        require(int(pos.split('.')[0]) >= 3, 'playback', pos, stats(lat))
+    finally:
+        tool('transport', dict(action='stop'))
+    require(min(export(1, 5)) > -70, 'parallel mix')
+    for a in (20, 70, 120):
+        require(min(export(a, a + 50)) > -78, 'individual signals', a - 19, a + 30)
+    tool('set_mixer', dict(track=ids[100], mute=True))
+    muted = export(119, 122)
+    require(muted[0] > -78 and muted[1] < -90 and (muted[2] > -78), 'mute 101')
+    tool('set_mixer', dict(track=ids[100], mute=False))
+    require(min(export(120, 121)) > -78, 'unmute 101')
+    require(min(export(1, 2)) > -70, 'final mix')
+
+
+def main():
+    before = snapshot(tool)
+    ok, reason = disposable({"tracks": before["tracks"]}, [], before["markers"])
+    status = tool("cubase_status")
+    require(ok and not before["markers"] and before["position"] == "1.1.1.0"
+            and status["project"]["sample_rate"] == 48000
+            and before["tempo"] == [{"at": "1.1.1.0", "bpm": 120}]
+            and before["meter"] == [{"bar": 1, "signature": "4/4"}]
+            and all(t["type"] in ("folder", "input", "output") for t in before["tracks"]),
+            "empty project", reason, tool("diagnostics")["source_hash"])
+    ids = []
+    cs = tool("begin_changes", dict(name="150 independent instruments and 20000 notes"))
+    print("change set", cs["change_set"])
+    try:
+        exercise(ids, before)
+    finally:
+        try:
+            check_project(before)
+            tool("transport", dict(action="locate", at=before["position"]))
+            owned = {x["id"] for x in tool("project_overview")["tracks"] if x["name"].startswith("LiveVST_")}
+            for tid in reversed(ids):
+                if tid in owned:
+                    tool("update_track", dict(track=tid, delete=True))
+        finally:
+            tool("end_changes")
+        after = snapshot(tool)
+        require(before == after, "restored", [k for k in before if before[k] != after[k]])
+
+
+if __name__ == "__main__":
+    main()
