@@ -7,9 +7,9 @@
 namespace CubaseMcp::Watch {
 
 // Classify at receipt. A sleeping watcher may consume several windows together.
-inline bool externalEdit (long long received, long long clientUntil, bool rendering)
+inline bool externalEdit (long long received, long long clientUntil, bool rendering, bool clientActive = false)
 {
-    return received >= clientUntil && !rendering;
+    return !clientActive && received >= clientUntil && !rendering;
 }
 
 // Host processing toggles during native export and instrument loading.

@@ -2,7 +2,8 @@
 
 Implemented and verified live in Cubase Pro 16.0.5.174: the event journal, `since_your_last_call` in every tool
 result, `get_events` / `wait_for_event`, the Events extension, and the companion's subscription. The background
-research is at the end.
+research is at the end. The Windows follow-up, including live attribution and actual UI edits, is recorded in
+[windows-pull-fixes.md](testing/windows-pull-fixes.md).
 
 ## What a client gets
 
@@ -10,7 +11,7 @@ research is at the end.
 
 | Type | When | Data |
 |---|---|---|
-| `project.edited` | an undoable edit of the project. `by: "user"` for an edit in Cubase's window (detected from Cubase's change notification, then compared with the last known state of tracks, notes, markers and tempo), otherwise the client label of the MCP client that made it | `tracks` changed / added / removed / renamed, `markers_changed`, `tempo_changed`, `may_conflict_with` (change sets whose tracks the user touched), or `tool`, `change_set` for a client's edit; always `summary` |
+| `project.edited` | an undoable edit of the project. `by: "user"` for an edit in Cubase's window (detected from Cubase's change notification, then compared with the last known state of tracks, notes, markers and tempo), the client label for an MCP edit, or `by: "unknown"` when a root notification cannot be attributed while the baseline is incomplete | `tracks` changed / added / removed / renamed, `markers_changed`, `tempo_changed`, `may_conflict_with` (change sets whose tracks the user touched), or `tool`, `change_set` for a client's edit; always `summary` |
 | `project.opened`, `project.closed` | the active project changed (checked once a second) | `project {id, name, tracks?}` (count only after a complete scan) |
 | `selection.changed` | the user selected other parts or notes; only while some client listens (a call to `wait_for_event`, `get_events`, `events/poll` or an open `events/stream` in the last 60 s), confirmed by two complete snapshots | `empty`, `parts` (at most 20, with ids), `note_count` |
 | `mixer.changed` | the user moved a fader or pan, switched mute or solo, loaded, removed, replaced or bypassed an insert, added, removed, rerouted or changed a send (level, on, pre/post), changed the channel EQ (band on, type, frequency, gain, Q, inversion, bypass), or loaded, removed, replaced or bypassed a channel strip module (gate, compressor, tools, saturation, limiter) or changed one of its parameters (not in Cubase's undo history, so Cubase sends no notification: the mixer is scanned incrementally while some client listens; a tool edit invalidates the baseline); reported once the value stopped moving | `channels` with `changes`: `volume_db`, `pan`, `mute`, `solo` as `{from, to}`; `inserts`, `sends` as `[{slot, what, from, to}]` (`what`: `added`, `removed` or the field); `eq` as `[{band, what, from, to}]`; `strip` as `[{slot, module, what, name, from, to}]` (`what`: `added`, `removed`, `module`, `bypass` or `param`; meters are left out); `may_conflict_with` |
@@ -38,7 +39,7 @@ plain summary.
 3. **Events extension** (`io.modelcontextprotocol/events`, SEP-3415) on the 2026-07-28 endpoint, also through
    `cubase-mcp-stdio`: `events/list`, `events/poll` (`nextPollMs` 2000) and `events/stream` (SSE: `active`, then
    `event` with a cursor, `heartbeat`; `terminated` when access is paused). Parameters: `include_own`, and `by`
-   (`user`, `client`, `any`) for `project.edited`. A client that supports the extension subscribes, e.g. to
+   (`user`, `client`, `unknown`, `any`) for `project.edited`. A client that supports the extension subscribes, e.g. to
    `project.edited` with `by: "user"`; which clients did in 2026-12 is listed below.
 
 The journal keeps the last 2000 events in memory. A cursor is `<epoch>-<seq>`; a cursor from before a restart of
@@ -72,14 +73,20 @@ between jobs, and a revision/project change invalidates them. Detailed content a
 inside a track (parts and notes), so a dense single track can complete across many passes. Mixer channels are
 read in phases. Only complete snapshots are compared. Large projects therefore take longer to report changes;
 a mixer change needs two complete sweeps. Cold native dependency discovery runs on a request/background worker;
-foreground and background UI calls never wait for its resolver lock. A native call or a collection-reference
+a shared worker-side reservation serializes metadata preparation with synchronous UI dispatch before a host
+job is enqueued. Foreground and background UI calls never wait for the resolver lock. Background dispatch
+yields when the reservation is busy; dialog-response jobs use a separate lane. A native call or a collection-reference
 capture cannot be preempted, so 16 ms is a cooperative budget, not a hard latency guarantee.
 
 Tool mutation hooks invalidate and coalesce background snapshots instead of synchronously scanning the whole
 project and mixer before and after each edit. Notifications still count immediately for undo protection.
 During an incomplete post-edit baseline, an otherwise unattributed notification produces
-`project.edited` with `observation_gap: true` and conservative change-set conflicts, rather than a fabricated
-track-level diff. The existing late-client-notification window remains one second. Mixer changes made before
+`project.edited` with `by: "unknown"`, `attribution: "unknown"`, `observation_gap: true`
+and conservative change-set conflicts. A root notification has no author; for example, automation recording
+can continue after its initiating tool has returned. Unknown-origin events match the `unknown` and `any`
+filters, not `user` or `client`. Passage review checks their content and reports uncertain provenance; the
+undo conflict counter remains conservative. Active client operations are classified for their full duration,
+with the existing one-second late-notification window after completion. Mixer changes made before
 its new baseline is complete cannot be attributed precisely. Explicit recovery fingerprints remain full reads;
 this optimization does not replace undo safety with an incomplete background snapshot.
 

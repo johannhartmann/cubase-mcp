@@ -21,6 +21,7 @@
 #include "revert_plan.h"
 #include "recovery_snapshot.h"
 #include "watch.h"
+#include "events.h"
 #include "revoice.h"
 #include "takes.h"
 #include "time_batch.h"
@@ -1348,6 +1349,17 @@ static void review ()
 	p = provenance (diff (before, {{"prt_a", a}, {"prt_b", b}}), gap);
 	check ("review: missed events make the origin uncertain", gap.state (99999) == "ready" && p["kind"] == "uncertain", p.dump ());
 
+    Tracker uncertain;
+    uncertain.feed (Event {1, "project.edited", false, 30000, true, false, true});
+    p = provenance (diff (before, {{"prt_a", a2}}), uncertain);
+    check ("review: unknown-source content is not swallowed as a client edit",
+           uncertain.clientEdits == 0 && !uncertain.userChanged () && uncertain.state (32000) == "ready" && p["kind"] == "uncertain");
+    check ("events: unknown author matches neither user nor client subscriptions",
+           !Events::originMatches ("unknown", "user") && !Events::originMatches ("unknown", "client") &&
+           Events::originMatches ("unknown", "unknown") && Events::originMatches ("unknown", "any"));
+    check ("events: named clients and real user edits retain their subscriptions",
+           Events::originMatches ("assistant A", "client") && Events::originMatches ("user", "user") &&
+           !Events::originMatches ("assistant A", "unknown"));
 	Tracker sw;
 	sw.feed (ev (1, "project.opened", 1000));
 	check ("review: a project switch stops watching", sw.state (2000) == "stopped");
@@ -2612,6 +2624,8 @@ int main ()
            !lostObservation (true, true) && lostObservation (true, false));
     check ("watch: delayed client notification stays attributed on late poll", !externalEdit (1999, 2000, false));
     check ("watch: manual edit at expiry protects undo", externalEdit (2000, 2000, false));
+    check ("watch: long active client edit does not become a hand edit", !externalEdit (20000, 2000, false, true));
+    check ("watch: real hand edit after completion remains external", externalEdit (20000, 2000, false, false));
     check ("watch: render notification stays attributed on late poll", !externalEdit (3100, 2000, true));
     unsigned pending = 0;
     for (auto received : {1200, 1900, 2200})

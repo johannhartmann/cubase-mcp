@@ -130,7 +130,10 @@ bool syncOn (JobLane& lane, UINT message, std::function<void ()> fn, int timeout
 }
 }
 
-bool sync (std::function<void ()> fn, int timeoutMs) { return syncOn (calls, wake, std::move (fn), timeoutMs); }
+bool sync (std::function<void ()> fn, int timeoutMs) {
+    auto preparation = BackgroundRead::dispatchLock (onUIThread ());
+    return syncOn (calls, wake, std::move (fn), timeoutMs);
+}
 bool syncAnyMode (std::function<void ()> fn, int timeoutMs) { return syncOn (anyMode, wakeAnyMode, std::move (fn), timeoutMs); }
 }
 

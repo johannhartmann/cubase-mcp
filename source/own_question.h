@@ -7,6 +7,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -25,8 +27,9 @@ private:
 	int sent = 0;
 };
 
-/** Confirms the question that Cubase asks while one host call runs. Only for a call that changes nothing but an object
- *  this extension has just created: a question about the user's own work is the user's to answer.
+/** Confirms the question that Cubase asks while one host call runs. Only for an object
+ *  this extension just created, or an exact replacement explicitly authorized with discard:true.
+ *  Unrelated questions and existing windows are never answered.
  *
  *  The call holds the main thread, and Cubase shows the question in a message loop of its own. So the windows are
  *  noted right before the call, and what opens until it returns was opened by it. Create it before the main-thread
@@ -37,7 +40,8 @@ public:
 	OwnQuestion () : thread ([this] { watch (); }) {}
 	~OwnQuestion ()
 	{
-		stop = true;
+		{ std::lock_guard<std::mutex> lock (sleepMutex); stop = true; }
+		wake.notify_all ();
 		thread.join ();
 	}
 	OwnQuestion (const OwnQuestion&) = delete;
@@ -65,7 +69,10 @@ private:
 	{
 		while (!stop)
 		{
-			std::this_thread::sleep_for (std::chrono::milliseconds (150));
+            {
+                std::unique_lock<std::mutex> lock (sleepMutex);
+                if (wake.wait_for (lock, std::chrono::milliseconds (150), [this] { return stop.load (); })) break;
+            }
 			if (!open || plan.next () == AnswerPlan::Step::Leave)
 				continue;
 			try
@@ -87,6 +94,8 @@ private:
 	std::vector<long> before; // main thread only
 	AnswerPlan plan;          // written by the main thread while watch () waits for it
 	std::atomic<bool> open {false}, stop {false}, refusal {false};
+	std::mutex sleepMutex;
+	std::condition_variable wake;
 	std::thread thread; // last: it uses the others
 };
 

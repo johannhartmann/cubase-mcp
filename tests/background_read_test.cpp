@@ -76,6 +76,40 @@ int main () {
     std::thread foreground ([&] { UIScope ui; check ("foreground UI also never waits for resolver worker", refused ([&] { auto l = lock (resolver); })); });
     foreground.join (); hold.unlock ();
     { UIScope ui; check ("foreground UI cannot scan cold binary metadata", refused ([&] { deferPreparation ([] {}); })); }
+    // A dispatched mutation owns the worker gate across all its UI reads. A
+    // competing metadata scan must wait before it takes the resolver mutex.
+    std::promise<void> dispatched, releaseDispatch, metadataAttempted;
+    auto resumeDispatch = releaseDispatch.get_future ().share ();
+    std::thread dispatching ([&] {
+        auto reservation = dispatchLock ();
+        dispatched.set_value ();
+        resumeDispatch.wait ();
+    });
+    dispatched.get_future ().wait ();
+    auto metadata = std::async (std::launch::async, [&] {
+        metadataAttempted.set_value ();
+        auto l = lock (resolver);
+        return true;
+    });
+    metadataAttempted.get_future ().wait ();
+    check ("metadata waits outside UI dispatch", metadata.wait_for (std::chrono::milliseconds (25)) == std::future_status::timeout);
+    { UIScope ui;
+      check ("active UI mutation can resolve all its fields", !refused ([&] { auto l = lock (resolver); })); }
+    { Budget poll; poll.allowed = [] { return true; }; Scope scope (&poll);
+      check ("background dispatch yields before enqueue while reservation busy", refused ([] { auto l = dispatchLock (); }) && poll.interrupted); }
+    check ("diagnostics remains nonblocking while UI job owns reservation", !tryPreparation ().owns_lock ());
+    releaseDispatch.set_value (); dispatching.join ();
+    check ("metadata resumes after completed UI job", metadata.get ());
+    // Conversely, preparation must finish before the UI job can be enqueued.
+    std::promise<void> preparing, releasePreparation;
+    auto resumePreparation = releasePreparation.get_future ().share ();
+    std::thread preparer ([&] { auto l = lock (resolver); preparing.set_value (); resumePreparation.wait (); });
+    preparing.get_future ().wait ();
+    auto nextDispatch = std::async (std::launch::async, [] { auto l = dispatchLock (); return true; });
+    check ("foreground waits on worker before enqueue, never halfway through mutation",
+           nextDispatch.wait_for (std::chrono::milliseconds (25)) == std::future_status::timeout);
+    releasePreparation.set_value (); preparer.join ();
+    check ("foreground dispatch proceeds after preparation", nextDispatch.get ());
     // A blocked filesystem writer must not block producers; overload is observable.
     std::promise<void> entered, release;
     auto resume = release.get_future ().share ();

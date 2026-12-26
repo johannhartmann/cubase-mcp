@@ -8206,7 +8206,7 @@ static Review::Snapshot reviewSnapshot (const std::string& trackId, const std::s
 
 static Review::Event reviewEvent (const Events::Event& e, const std::string& trackId)
 {
-	Review::Event r {e.seq, e.name, e.origin == "user", e.ms, false, false};
+	Review::Event r {e.seq, e.name, e.origin == "user", e.ms, false, false, e.origin == "unknown"};
 	if (e.name == "project.edited" && !e.data.contains ("tracks"))
 		r.touchesTrack = true; // a client's edit does not name its tracks: it may have touched this one (the content decides later)
 	else if (e.name == "project.edited")
@@ -15456,7 +15456,7 @@ static std::string accessRefusal (const Tool& t, const CallEffects& effects)
 static json eventBrief (const Events::Event& e)
 {
 	json j = {{"type", e.name}, {"time", e.time}, {"by", e.origin}, {"summary", e.data.value ("summary", "")}};
-	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "files", "from", "to", "client", "tool"})
+	for (const char* k : {"tracks", "channels", "may_conflict_with", "change_set", "project", "empty", "parts", "note_count", "file", "files", "from", "to", "client", "tool", "observation_gap", "attribution"})
 		if (e.data.contains (k))
 			j[k] = e.data[k];
 	return j;
@@ -15736,6 +15736,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
             });
     } catch (const std::exception& e) { r.isError = true; r.text = e.what (); return r; }
     std::unique_lock<std::timed_mutex> changeLock (gChangeMutex, std::defer_lock);
+    std::optional<Events::ClientChange> clientChange;
 	if (changes)
 	{
 		// one change at a time; but never waiting without end behind a call that hangs in a blocked Cubase
@@ -15750,7 +15751,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			return r;
 		}
 		if (!RecoverySnapshot::Notes::supported (name)) gExpectedNotes = {};
-        Events::beforeClientChange (); // an edit the user made just before is recorded as theirs
+		clientChange.emplace (); // pending user edits are recorded first; completion also runs on exceptions
 	}
 	int stepsBefore = P::undoStepsRecorded ();
 	std::string setAtStart; // the client's open change set when the call began: the call belongs to it even if
@@ -15855,7 +15856,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		}
 	}
 	if (changes)
-		Events::afterClientChange (); // what Cubase reports about this change is the client's, not the user's
+		clientChange.reset (); // finish attribution before transport events and response delivery
 	if (transport && !r.isError)
 	{ // play, stop, record: a transport event that is still to come is this client's (reading the cursor is no reason)
 		int lead = 0;

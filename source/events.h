@@ -21,10 +21,17 @@ struct Event
 	std::string name;     // project.edited, project.opened, project.closed, selection.changed, render.finished
 	std::string time;     // ISO 8601 UTC
 	long long ms = 0;     // milliseconds since the epoch
-	std::string origin;   // "user" (in Cubase) or the client label that caused it
+	std::string origin;   // "user", "unknown" (observation gap), or the client label that caused it
 	std::string instance; // which connection of that client caused it ("" for the user): a client is not told its own
 	nlohmann::json data;  // payload; always has "summary"
 };
+
+// Unknown source is neither a proven user edit nor a named client's edit.
+inline bool originMatches (const std::string& origin, const std::string& filter) {
+    if (filter == "any") return true;
+    if (filter == "client") return origin != "user" && origin != "unknown";
+    return origin == filter;
+}
 
 /** Record an event (thread-safe, never blocks for long). 'instance' tells two connections of the same client apart
  *  (issue #33); it defaults to the origin. */
@@ -78,5 +85,11 @@ struct ListenScope
 void setHooks (std::function<void ()> before, std::function<void ()> after);
 void beforeClientChange ();
 void afterClientChange ();
+struct ClientChange {
+    ClientChange () { beforeClientChange (); }
+    ~ClientChange () { afterClientChange (); }
+    ClientChange (const ClientChange&) = delete;
+    ClientChange& operator= (const ClientChange&) = delete;
+};
 
 } // namespace CubaseMcp::Events

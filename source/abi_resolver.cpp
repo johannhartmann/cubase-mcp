@@ -803,6 +803,9 @@ void prepareMetadata (const std::vector<std::string>& ids, const std::function<v
 
 json report ()
 {
+    auto preparation = CubaseMcp::BackgroundRead::tryPreparation ();
+    if (!CubaseMcp::BackgroundRead::onHostUI && !preparation.owns_lock ())
+        return {{"resolved", json::object ()}, {"preparing", true}};
 	std::unique_lock<std::mutex> lock (gMutex, std::try_to_lock);
 	if (!lock.owns_lock ()) return {{"resolved", json::object ()}, {"preparing", true}};
 	return json {{"fingerprints_from_build", kFpSourceBuild}, {"resolved", gLog}};

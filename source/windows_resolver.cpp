@@ -367,6 +367,9 @@ void prepareMetadata (const std::vector<std::string>& ids, const std::function<v
 
 json report ()
 {
+    auto preparation = CubaseMcp::BackgroundRead::tryPreparation ();
+    if (!CubaseMcp::BackgroundRead::onHostUI && !preparation.owns_lock ())
+        return {{"resolved", json::object ()}, {"preparing", true}};
 	std::unique_lock<std::recursive_mutex> lock (resolverMutex, std::try_to_lock);
 	if (!lock.owns_lock ()) return {{"resolved", json::object ()}, {"preparing", true}};
 	json records = json::object ();

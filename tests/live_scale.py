@@ -12,7 +12,8 @@ import os
 from pathlib import Path
 import statistics
 import struct
-import tempfile
+import sys
+from tmpdirs import mkdtemp
 import time
 
 from live_test import tool
@@ -158,19 +159,32 @@ def main():
             and all(t["type"] in ("folder", "input", "output") for t in before["tracks"]),
             "empty project at 120 BPM", reason, tool("diagnostics")["source_hash"])
     ids = []
-    with tempfile.TemporaryDirectory() as folder:
+    # Cubase may retain source handles until this project closes on Windows.
+    # Best-effort temp cleanup must never replace a failed host assertion.
+    folder = Path(mkdtemp(prefix="cubase-mcp-live-scale-"))
+    print("fixture directory", folder, flush=True)
+    try:
+        exercise(folder, ids, len(before["tracks"]))
+    finally:
+        original = sys.exc_info()[1]
         try:
-            exercise(Path(folder), ids, len(before["tracks"]))
-        finally:
-            if tool("cubase_status")["project"]["id"] != before["project"]:
-                raise RuntimeError("project changed, refusing cleanup")
+            if tool("cubase_status").get("project", {}).get("id") != before["project"]:
+                raise RuntimeError("project identity unavailable or changed, refusing cleanup")
             tool("transport", {"action": "locate", "at": before["position"]})
-            owned = {t["id"] for t in tool("project_overview")["tracks"] if t["name"].startswith("LiveScale_")}
-            for track in reversed(ids):
-                if track in owned:
-                    tool("update_track", {"track": track, "delete": True})
+            # Include a partially imported track whose call failed before returning
+            # its id. The precondition required an empty project without this prefix.
+            previous = {t["id"] for t in before["tracks"]}
+            owned = [t["id"] for t in tool("project_overview")["tracks"]
+                     if t["id"] not in previous and t["name"].startswith("LiveScale_")]
+            for track in reversed(owned):
+                tool("update_track", {"track": track, "delete": True})
             after = snapshot(tool)
             require(before == after, "project restored", [k for k in before if before[k] != after[k]])
+        except Exception as cleanup_error:
+            if original is None:
+                raise
+            print("FAIL cleanup (original failure preserved):", cleanup_error, flush=True)
+
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ static std::atomic<long long> gLastUpdateMs {0};
 static std::atomic<unsigned long long> gNotifications {0}, gReadRevision {0};
 static std::atomic<unsigned long long> gExternalNotifications {0};
 static std::atomic<long long> gClientUntilMs {0};
+static std::atomic<bool> gClientActive {false};
 unsigned long long revision () { return gReadRevision.load (); }
 
 static long long steadyMs ()
@@ -75,7 +76,7 @@ struct Dependent final : CubaseMcp::StaticDependent
 		{
 			++gNotifications; ++gReadRevision;
 			const auto received = steadyMs ();
-            if (externalEdit (received, gClientUntilMs.load (), Tools::rendering (1500)))
+            if (externalEdit (received, gClientUntilMs.load (), Tools::rendering (1500), gClientActive.load ()))
                 ++gExternalNotifications;
             gLastUpdateMs = received;
 			gDirty = true;
@@ -818,9 +819,13 @@ static void accountNotifications () {
     gHandEdits += seen - gAccountedNotifications;
     if (gClientBaselinePending && !gProjectId.empty ()) {
         auto conflicts = Tools::mayConflict ({}, {}, gProjectId);
-        Events::emit ("project.edited", {{"by", "user"}, {"project", projectRef ()},
-            {"observation_gap", true}, {"may_conflict_with", conflicts},
-            {"summary", "The project changed while its baseline was being rebuilt; detailed attribution is unavailable."}}, "user");
+        // A root notification has no author. Automation recording can continue
+        // after the initiating tool returned. Without a completed baseline we
+        // cannot distinguish that from a manual edit; keep undo protection,
+        // but do not claim a user action (or silently attribute it to a client).
+        Events::emit ("project.edited", {{"by", "unknown"}, {"project", projectRef ()},
+            {"observation_gap", true}, {"attribution", "unknown"}, {"may_conflict_with", conflicts},
+            {"summary", "The project changed while its baseline was being rebuilt; the source of the change is unknown."}}, "unknown");
     }
     gAccountedNotifications = seen;
 }
@@ -972,6 +977,9 @@ void start ()
 		return;
     Events::setHooks (
         [] {
+            // Notifications during a long operation belong to that operation even
+            // when the previous change's settling window has already expired.
+            gClientActive = true;
             std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
             if (!lockStateForTool (l)) return;
             accountNotifications ();
@@ -980,12 +988,13 @@ void start ()
             gContentScan.reset (); gSelectionScan.reset (); resetMixerScan ();
         },
         [] {
+            const auto completed = steadyMs ();
+            gClientUntilMs = completed + 1000;
+            gClientActive = false; // clear even if the state lock is unavailable
             std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
             if (!lockStateForTool (l)) return;
             ++gReadRevision;
-            gClientChangedMs = steadyMs ();
-            gClientUntilMs = gClientChangedMs + 1000;
-            gAccountedNotifications = gExternalNotifications.load ();
+            gClientChangedMs = completed;
             gBaseline = gMixer = gMixerPending = nullptr;
             gContentScan.reset (); gSelectionScan.reset (); resetMixerScan ();
             gClientChanged = gClientBaselinePending = true;

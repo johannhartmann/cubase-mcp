@@ -88,7 +88,35 @@ inline void deferPreparation (std::function<void ()> prepare, const std::string&
     current->interrupted = true;
     throw std::runtime_error ("background dependency discovery deferred to worker");
 }
-template<class Mutex> std::unique_lock<Mutex> lock (Mutex& mutex) {
+// Reserve before enqueueing a synchronous UI job. Metadata workers use the same
+// gate, so they cannot take a resolver mutex halfway through a host mutation.
+// The reservation stays on the dispatching worker; UI callbacks never wait for it.
+inline std::recursive_timed_mutex preparationGate;
+inline std::unique_lock<std::recursive_timed_mutex> dispatchLock (bool nativeUI = false) {
+    std::unique_lock<std::recursive_timed_mutex> gate (preparationGate, std::defer_lock);
+    if (nativeUI || onHostUI) return gate;
+    if (current) {
+        if (!gate.try_lock ()) {
+            current->interrupted = true;
+            throw std::runtime_error ("background read deferred: native preparation busy");
+        }
+        checkpoint (true);
+    } else if (!gate.try_lock_for (std::chrono::seconds (30))) {
+        throw std::runtime_error ("native preparation busy before UI dispatch: no host call was started");
+    }
+    return gate;
+}
+inline std::unique_lock<std::recursive_timed_mutex> tryPreparation () {
+    std::unique_lock<std::recursive_timed_mutex> gate (preparationGate, std::defer_lock);
+    if (!onHostUI) (void)gate.try_lock ();
+    return gate;
+}
+template<class Mutex> struct ResolverLock {
+    std::unique_lock<std::recursive_timed_mutex> preparation;
+    std::unique_lock<Mutex> resolver;
+};
+template<class Mutex> ResolverLock<Mutex> lock (Mutex& mutex) {
+    auto preparation = dispatchLock ();
     std::unique_lock<Mutex> result (mutex, std::defer_lock);
     if (current || onHostUI) {
         if (!result.try_lock ()) {
@@ -97,7 +125,7 @@ template<class Mutex> std::unique_lock<Mutex> lock (Mutex& mutex) {
         }
         checkpoint ();
     } else result.lock ();
-    return result;
+    return {std::move (preparation), std::move (result)};
 }
 inline bool interrupted () { return current && current->interrupted; }
 inline bool paused (bool flag, bool defaultPaused) { return flag || defaultPaused; }

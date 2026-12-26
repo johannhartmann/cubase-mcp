@@ -268,12 +268,19 @@ bool onMain (void (*fn) (void*), void* ctx)
 {
 	if (pthread_main_np ())
 	{
+        BackgroundRead::UIScope ui;
 		fn (ctx);
 		return true;
 	}
 	if (!mainThreadRefusal ().empty ())
 		return false;
-	dispatch_sync_f (dispatch_get_main_queue (), ctx, fn);
+    auto preparation = BackgroundRead::dispatchLock ();
+    struct Call { void (*fn) (void*); void* ctx; } call {fn, ctx};
+    dispatch_sync_f (dispatch_get_main_queue (), &call, [] (void* p) {
+        BackgroundRead::UIScope ui;
+        auto& call = *static_cast<Call*> (p);
+        call.fn (call.ctx);
+    });
 	return true;
 }
 

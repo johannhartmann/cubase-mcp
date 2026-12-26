@@ -5614,6 +5614,7 @@ json loadPreset (const json& args)
 
 json setInsert (const json& args)
 {
+    OwnQuestion question;
 	return run ([&] {
 		Session s;
 		Node* t = nullptr;
@@ -5653,7 +5654,9 @@ json setInsert (const json& args)
 			{
 				if (current > 0)
 					requireDiscard (args, valueString (et) + " in insert slot " + std::to_string (slot));
-				vcall<void> (iface (et, "Steinberg::IValue2"), FxSlot::SetInt, (int32)value);
+                auto replace = [&] { vcall<void> (iface (et, "Steinberg::IValue2"), FxSlot::SetInt, (int32)value); };
+                if (current > 0) question.during (replace); // requireDiscard above authorizes this exact replacement
+                else replace ();
 				if (vcall<int32> (et, MixSlot::GetValue) != value)
 					throw std::runtime_error ("Cubase did not accept the plug-in for this slot");
 			}

@@ -33,6 +33,7 @@ struct Event
 	long long ms = 0;        // when it happened
 	bool touchesTrack = false; // project.edited: the armed track changed
 	bool trackRemoved = false; // project.edited: the armed track was deleted
+    bool unknownSource = false;
 };
 
 /** Follows the journal from the moment the review was armed (or last delivered). */
@@ -50,6 +51,7 @@ struct Tracker
 	int clientEdits = 0;           // an assistant changed the track (its own edits are not reviewed)
 	int ignored = 0;               // renders, other tracks, mixer, selection, a client's transport
 	bool truncated = false;        // events were missed (the journal moved on, Cubase restarted)
+    bool unknownSource = false;    // content changed without reliable author information
 	std::string stop;              // why watching ends ("" = still watching)
 	bool editInRun = false;        // the current run has edited the track
 
@@ -96,6 +98,11 @@ struct Tracker
 				++ignored;
 				return;
 			}
+            if (e.unknownSource) {
+                unknownSource = true;
+                lastChangeMs = e.ms;
+                return;
+            }
 			if (!e.byUser)
 			{
 				++clientEdits;
@@ -126,7 +133,7 @@ struct Tracker
 			return "stopped";
 		if (running && (editsDuringRun || editInRun))
 			return "recording";
-		if (!userChanged () && !truncated)
+		if (!userChanged () && !truncated && !unknownSource)
 			return "idle";
 		if (running)
 			return "settling";
@@ -166,6 +173,8 @@ inline nlohmann::json provenance (const Diff& d, const Tracker& t)
 	bool recordedish = t.editsDuringRun > 0 || t.editsWithStop > 0;
 	if (t.truncated)
 		why = "events were missed (the journal moved on or Cubase restarted): judged by content only";
+	else if (t.unknownSource)
+        why = "a project notification has an unknown source: judged by content only";
 	else if (t.clientEdits > 0 && t.userChanged ())
 		why = "an assistant also changed this track since the review was armed: its edits and the user's cannot be told apart";
 	else if (onlyFresh && recordedish && t.editsWhileStopped == 0)

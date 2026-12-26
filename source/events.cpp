@@ -133,13 +133,16 @@ static const json& types ()
 		     {"title", "Project edited"},
 		     {"description", "The open project changed: by the user in Cubase (by: user; an edit in Cubase's undo history: "
 		                     "tracks, parts, notes, markers, tempo) or by another MCP client (by: client, with its tool and change set). "
+		                     "When a baseline is incomplete, a root notification has by: unknown rather than a guessed author. "
 		                     "may_conflict_with lists change sets that touched the same tracks (revert_changes keeps the user's edits)."},
 		     {"delivery", {"poll", "push"}},
-		     {"inputSchema", withOwn ({{"by", {{"enum", {"user", "client", "any"}}, {"default", "any"}, {"description", "Only edits by the user, only by MCP clients, or both"}}}})},
+		     {"inputSchema", withOwn ({{"by", {{"enum", {"user", "client", "unknown", "any"}}, {"default", "any"}, {"description", "Filter proven user edits, MCP client edits, unknown-source notifications, or all"}}}})},
 		     {"payloadSchema",
 		      {{"type", "object"},
 		       {"properties",
-		        {{"by", {{"enum", {"user", "client"}}}},
+		        {{"by", {{"enum", {"user", "client", "unknown"}}}},
+                 {"observation_gap", {{"type", "boolean"}}},
+                 {"attribution", {{"enum", {"unknown"}}}},
 		         {"client", {{"type", "string"}}},
 		         {"tool", {{"type", "string"}}},
 		         {"change_set", {{"type", "string"}}},
@@ -255,8 +258,8 @@ std::string checkArguments (const std::string& name, const json& args)
 		}
 		else if (k == "by" && name == "project.edited")
 		{
-			if (!v.is_string () || (v != "user" && v != "client" && v != "any"))
-				return "by must be user, client or any";
+			if (!v.is_string () || (v != "user" && v != "client" && v != "unknown" && v != "any"))
+				return "by must be user, client, unknown or any";
 		}
 		else
 			return "unknown argument '" + k + "' for " + name;
@@ -274,10 +277,7 @@ bool matches (const Event& e, const std::string& name, const json& args, const s
 	if (e.name == "project.edited" && args.is_object ())
 	{
 		std::string by = args.value ("by", "any");
-		if (by == "user" && e.origin != "user")
-			return false;
-		if (by == "client" && e.origin == "user")
-			return false;
+        if (!originMatches (e.origin, by)) return false;
 	}
 	return true;
 }
