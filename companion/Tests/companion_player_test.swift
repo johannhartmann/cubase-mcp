@@ -16,14 +16,16 @@ func check(_ ok: Bool, _ name: String, _ detail: String = "") {
 
 func writeTone(_ url: URL, freq: Double, seconds: Double) throws {
     let fmt = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
-    let n = AVAudioFrameCount(seconds * 48000)
-    let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n)!
-    b.frameLength = n
-    for c in 0..<2 {
-        for i in 0..<Int(n) { b.floatChannelData![c][i] = Float(0.2 * sin(2 * .pi * freq * Double(i) / 48000)) }
-    }
+    let n = Int(seconds * 48000)
+    let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AudioFilePreparation.chunk)!
     let f = try AVAudioFile(forWriting: url, settings: fmt.settings)
-    try f.write(from: b)
+    for start in stride(from: 0, to: n, by: Int(AudioFilePreparation.chunk)) {
+        b.frameLength = AVAudioFrameCount(min(n - start, Int(AudioFilePreparation.chunk)))
+        for c in 0..<2 {
+            for i in 0..<Int(b.frameLength) { b.floatChannelData![c][i] = Float(0.2 * sin(2 * .pi * freq * Double(start + i) / 48000)) }
+        }
+        try f.write(from: b)
+    }
 }
 
 func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
@@ -45,6 +47,15 @@ struct PlayerTest {
             do { try writeTone(u, freq: f, seconds: 4) } catch { check(false, "fixture", "\(error)"); exit(1) }
             files.append(u.path)
         }
+        do {
+            let prepared = try ComparisonFiles(a: files[0], b: files[0], differenceAllowed: true)
+            check(prepared.peaksA.count == 400 && (prepared.peaksA.max() ?? 0) > 0.19, "waveform spans multiple bounded chunks")
+            if let difference = prepared.difference {
+                check(difference.length == prepared.a.length, "chunked difference keeps every frame, including the final partial chunk")
+                let residual = try AudioFilePreparation.peaks(difference)
+                check((residual.max() ?? 1) < 0.000001, "identical streams cancel across chunk boundaries")
+            } else { check(false, "difference file created") }
+        } catch { check(false, "chunked preparation", "\(error)") }
         var revs: [String: String] = [:]
         for f in files { revs[f] = renderRevision(f) }
         let record: JSON = ["id": "aud_t", "blind": true, "order": [2, 0, 1], "gain_db": [0.0, 0.0, 0.0],
@@ -52,6 +63,10 @@ struct PlayerTest {
         guard let au = try? Audition(record: record) else { check(false, "audition from a record"); exit(1) }
         let p = TakesPlayer()
         p.load(au, revisions: revs, key: "k")
+        p.deviceChanged() // a device change during preparation must not discard the load
+        let loadDeadline = Date().addingTimeInterval(10)
+        while p.loading && Date() < loadDeadline { spin(0.02) }
+        check(!p.loading, "asynchronous file preparation completes")
         p.silenceOutput()
         check(p.error == nil && p.length > 3.9 && p.unplayable.isEmpty, "three takes loaded on one clock", "\(p.error ?? "") length \(p.length)")
         p.play()
@@ -71,6 +86,10 @@ struct PlayerTest {
         p.deviceChanged()
         spin(0.3)
         check(!p.playing && abs(p.position - stopped) < 0.01, "a device change while stopped does not start playback", "\(stopped) -> \(p.position)")
+        p.load(au, revisions: revs, key: "cancelled")
+        p.stop()
+        spin(0.1)
+        check(!p.loading && !p.playing && p.length == 0, "cancelled preparation cannot publish a stale result")
         print("\(failures) failure(s)")
         exit(failures == 0 ? 0 : 1)
     }

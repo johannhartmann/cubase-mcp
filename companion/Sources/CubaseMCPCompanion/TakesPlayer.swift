@@ -24,7 +24,11 @@ final class TakesPlayer: ObservableObject {
 
     private let engine = AVAudioEngine()
     private var nodes: [AVAudioPlayerNode] = []
-    private var buffers: [AVAudioPCMBuffer?] = []
+    private var files: [AVAudioFile?] = []
+    private var streams: [FilePlayback?] = []
+    private var loadGeneration = 0
+    private var loadTask: Task<TakeFiles, Error>?
+    @Published var loading = false
     private var gains: [Double] = []
     private var clock: LoopClock?
     private var startPosition: Double = 0 // where the running playback started
@@ -40,6 +44,7 @@ final class TakesPlayer: ObservableObject {
 
     /** the output device changed (the engine stopped): reconnect and, if it was playing, go on where it was */
     func deviceChanged() {
+        guard !loading else { return } // preparation connects to the current device when it completes
         let was = playing
         stop()
         connect()
@@ -55,50 +60,43 @@ final class TakesPlayer: ObservableObject {
         loadedKey = key
         for n in nodes { engine.detach(n) }
         nodes = []
-        buffers = []
+        files = []; streams = []; clock = nil; length = 0
         gains = au.takes.map(\.gainDb)
-        error = nil
-        problems = []
-        unplayable = []
-        loop = nil
-        position = 0
-        var lengths: [Double] = []
-        for t in au.takes {
-            let n = AVAudioPlayerNode()
-            engine.attach(n)
-            nodes.append(n)
-            var b: AVAudioPCMBuffer?
-            let now = revisions[t.file] ?? renderRevision(t.file)
-            if now.isEmpty || !FileManager.default.fileExists(atPath: t.file) {
-                problems.append("Take \(t.letter): the render is missing. Ask your assistant to render it again and prepare a new audition.")
-            } else if now != t.revision {
-                problems.append("Take \(t.letter) was re-rendered since the audition was prepared, so it is not played: it is not the audio that was measured and matched. Ask for a new audition.")
-            } else if let f = try? AVAudioFile(forReading: URL(fileURLWithPath: t.file)), let r = ABPlayer.read(f), r.frameLength > 0 {
-                b = r
-                lengths.append(Double(r.frameLength) / r.format.sampleRate)
-                if t.silent { problems.append("Take \(t.letter) is silent: it plays nothing and is not level matched.") }
-            } else {
-                problems.append("Take \(t.letter): the render cannot be read.")
+        error = nil; problems = []; unplayable = []; loop = nil; position = 0
+        loadTask?.cancel(); loadGeneration += 1
+        let token = loadGeneration
+        loading = true
+        let task = Task.detached(priority: .userInitiated) { try TakeFiles(au, revisions: revisions) }
+        loadTask = task
+        Task { [weak self] in
+            do {
+                let ready = try await task.value
+                guard let self, self.loadGeneration == token else { return }
+                self.files = ready.files; self.problems = ready.problems; self.unplayable = ready.unplayable
+                self.nodes = ready.files.map { _ in AVAudioPlayerNode() }
+                for node in self.nodes { self.engine.attach(node) }
+                self.streams = ready.files.map { _ in nil }
+                self.clock = LoopClock(lengths: ready.lengths)
+                self.length = self.clock?.length ?? 0
+                if self.clock == nil { self.error = "No take can be played." }
+                else if let lo = ready.lengths.min(), let hi = ready.lengths.max(), hi - lo > 0.05 {
+                    self.problems.append(String(format: "The takes differ in length: all loop over the shortest (%.1f s).", lo))
+                }
+                self.current = au.takes.first { !ready.unplayable.contains($0.number) }?.number ?? 1
+                self.connect(); self.applyGains(); self.loading = false
+            } catch {
+                guard let self, self.loadGeneration == token else { return }
+                self.error = "The renders could not be opened: \(error.localizedDescription)"; self.loading = false
             }
-            if b == nil { unplayable.insert(t.number) }
-            buffers.append(b)
         }
-        clock = LoopClock(lengths: lengths)
-        length = clock?.length ?? 0
-        if clock == nil { error = "No take can be played." }
-        else if let lo = lengths.min(), let hi = lengths.max(), hi - lo > 0.05 {
-            problems.append(String(format: "The takes differ in length: all loop over the shortest (%.1f s).", lo))
-        }
-        current = au.takes.first { !unplayable.contains($0.number) }?.number ?? 1
-        connect()
-        applyGains()
     }
 
     private func connect() {
-        guard let fmt = buffers.compactMap({ $0 }).first?.format else { return }
+        guard let fmt = files.compactMap({ $0 }).first?.processingFormat else { return }
         for (i, n) in nodes.enumerated() {
             engine.disconnectNodeOutput(n)
-            engine.connect(n, to: engine.mainMixerNode, format: buffers[i]?.format ?? fmt)
+            engine.connect(n, to: engine.mainMixerNode, format: files[i]?.processingFormat ?? fmt)
+            streams[i] = files[i].map { FilePlayback(node: n, file: $0) }
         }
     }
 
@@ -124,17 +122,11 @@ final class TakesPlayer: ObservableObject {
             self.error = "No audio output: \(error.localizedDescription)"
             return
         }
-        for n in nodes { n.stop() }
+        for stream in streams.compactMap({ $0 }) { stream.stop() }
         let s = clock.carry(p ?? position, into: loop)
         let ls = loop?.start ?? 0, le = loop?.end ?? clock.length
         let start = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.1))
-        for (i, n) in nodes.enumerated() {
-            guard let b = buffers[i] else { continue }
-            let sr = b.format.sampleRate
-            if let first = Self.slice(b, from: s * sr, to: le * sr), first.frameLength > 0 { n.scheduleBuffer(first, at: nil) }
-            if let looped = Self.slice(b, from: ls * sr, to: le * sr) { n.scheduleBuffer(looped, at: nil, options: [.loops]) }
-            n.play(at: start)
-        }
+        for stream in streams.compactMap({ $0 }) { stream.play(from: s, loopStart: ls, loopEnd: le, at: start) }
         startPosition = s
         position = s
         playing = true
@@ -147,7 +139,8 @@ final class TakesPlayer: ObservableObject {
 
     /** stops and keeps the position: Play goes on from there */
     func stop() {
-        for n in nodes { n.stop() }
+        loadTask?.cancel(); loadGeneration += 1; loading = false
+        for stream in streams.compactMap({ $0 }) { stream.stop() }
         timer?.invalidate()
         timer = nil
         playing = false
@@ -169,20 +162,9 @@ final class TakesPlayer: ObservableObject {
     }
 
     private func tick() {
-        guard let clock, let ref = nodes.indices.first(where: { buffers[$0] != nil }).map({ nodes[$0] }),
+        guard let clock, let ref = nodes.indices.first(where: { files[$0] != nil }).map({ nodes[$0] }),
               let t = ref.lastRenderTime, let p = ref.playerTime(forNodeTime: t), p.sampleTime >= 0 else { return }
         position = clock.position(elapsed: Double(p.sampleTime) / p.sampleRate, start: startPosition, loop: loop)
     }
 
-    /** frames [from, to) of a buffer, as a buffer of its own */
-    static func slice(_ b: AVAudioPCMBuffer, from: Double, to: Double) -> AVAudioPCMBuffer? {
-        let s = max(0, min(Int(b.frameLength), Int(from.rounded()))), e = max(s, min(Int(b.frameLength), Int(to.rounded())))
-        guard let out = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: AVAudioFrameCount(max(1, e - s))),
-              let src = b.floatChannelData, let dst = out.floatChannelData else { return nil }
-        out.frameLength = AVAudioFrameCount(e - s)
-        for ch in 0 ..< Int(b.format.channelCount) {
-            dst[ch].update(from: src[ch].advanced(by: s), count: e - s)
-        }
-        return out
-    }
 }

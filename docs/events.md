@@ -11,9 +11,9 @@ research is at the end.
 | Type | When | Data |
 |---|---|---|
 | `project.edited` | an undoable edit of the project. `by: "user"` for an edit in Cubase's window (detected from Cubase's change notification, then compared with the last known state of tracks, notes, markers and tempo), otherwise the client label of the MCP client that made it | `tracks` changed / added / removed / renamed, `markers_changed`, `tempo_changed`, `may_conflict_with` (change sets whose tracks the user touched), or `tool`, `change_set` for a client's edit; always `summary` |
-| `project.opened`, `project.closed` | the active project changed (checked once a second) | `project {id, name, tracks}` |
+| `project.opened`, `project.closed` | the active project changed (checked once a second) | `project {id, name, tracks?}` (count only after a complete scan) |
 | `selection.changed` | the user selected other parts or notes; only while some client listens (a call to `wait_for_event`, `get_events`, `events/poll` or an open `events/stream` in the last 60 s), confirmed by two complete snapshots | `empty`, `parts` (at most 20, with ids), `note_count` |
-| `mixer.changed` | the user moved a fader or pan, switched mute or solo, loaded, removed, replaced or bypassed an insert, added, removed, rerouted or changed a send (level, on, pre/post), changed the channel EQ (band on, type, frequency, gain, Q, inversion, bypass), or loaded, removed, replaced or bypassed a channel strip module (gate, compressor, tools, saturation, limiter) or changed one of its parameters (not in Cubase's undo history, so Cubase sends no notification: the mixer is scanned incrementally while some client listens, and before an explicit tool changes the project); reported once the value stopped moving | `channels` with `changes`: `volume_db`, `pan`, `mute`, `solo` as `{from, to}`; `inserts`, `sends` as `[{slot, what, from, to}]` (`what`: `added`, `removed` or the field); `eq` as `[{band, what, from, to}]`; `strip` as `[{slot, module, what, name, from, to}]` (`what`: `added`, `removed`, `module`, `bypass` or `param`; meters are left out); `may_conflict_with` |
+| `mixer.changed` | the user moved a fader or pan, switched mute or solo, loaded, removed, replaced or bypassed an insert, added, removed, rerouted or changed a send (level, on, pre/post), changed the channel EQ (band on, type, frequency, gain, Q, inversion, bypass), or loaded, removed, replaced or bypassed a channel strip module (gate, compressor, tools, saturation, limiter) or changed one of its parameters (not in Cubase's undo history, so Cubase sends no notification: the mixer is scanned incrementally while some client listens; a tool edit invalidates the baseline); reported once the value stopped moving | `channels` with `changes`: `volume_db`, `pan`, `mute`, `solo` as `{from, to}`; `inserts`, `sends` as `[{slot, what, from, to}]` (`what`: `added`, `removed` or the field); `eq` as `[{band, what, from, to}]`; `strip` as `[{slot, module, what, name, from, to}]` (`what`: `added`, `removed`, `module`, `bypass` or `param`; meters are left out); `may_conflict_with` |
 | `transport.started`, `transport.stopped` | playback or recording started or stopped (read four times a second through `ITransportDevice3::isRunning`, [internals.md](internals.md#6b-change-notifications--verified)); `by` the user, or the client whose `transport` call did it | `summary` |
 | `render.finished` | a client's tool call rendered a file (`export_mix` and every tool that renders; not a tool that only reads existing files) | `file` (`files` when there are several), `tool`, `from`/`to` when known, `summary` |
 
@@ -62,12 +62,27 @@ automatic project, selection, mixer and transport reads stop. Ordinary tool call
 this event-listener lease. Explicit tool requests still read the state they need.
 
 Each background pass has a cooperative 16 ms UI execution budget. Queue waiting does not consume that budget.
-Track enumeration is paged, content and selection are read per track, and mixer channels are read in phases.
-Incomplete snapshots resume using project/track IDs; no host iterator or track pointer is retained across UI
-jobs. Only complete snapshots are compared. Large projects therefore take longer to report changes; a mixer
-change needs two complete sweeps. Cold native dependency discovery runs on the worker, and a background UI
-read yields instead of waiting for a busy resolver lock. A single native host call cannot be preempted, so
-16 ms is a cooperative budget, not a hard maximum latency guarantee.
+Track metadata is indexed once per observed revision and reused by content, selection and mixer readers.
+A native collection iterator is consumed and released within one UI job; only retained COM references survive
+between jobs, and a revision/project change invalidates them. Detailed content and selection reads resume
+inside a track (parts and notes), so a dense single track can complete across many passes. Mixer channels are
+read in phases. Only complete snapshots are compared. Large projects therefore take longer to report changes;
+a mixer change needs two complete sweeps. Cold native dependency discovery runs on a request/background worker;
+foreground and background UI calls never wait for its resolver lock. A native call or a collection-reference
+capture cannot be preempted, so 16 ms is a cooperative budget, not a hard latency guarantee.
+
+Tool mutation hooks invalidate and coalesce background snapshots instead of synchronously scanning the whole
+project and mixer before and after each edit. Notifications still count immediately for undo protection.
+During an incomplete post-edit baseline, an otherwise unattributed notification produces
+`project.edited` with `observation_gap: true` and conservative change-set conflicts, rather than a fabricated
+track-level diff. The existing late-client-notification window remains one second. Mixer changes made before
+its new baseline is complete cannot be attributed precisely. Explicit recovery fingerprints remain full reads;
+this optimization does not replace undo safety with an incomplete background snapshot.
+
+`cubase_status` reads basic project metadata and cached feature results. It neither enumerates all tracks nor
+runs active feature probes. Use `diagnostics` when those checks are needed. Track/note counts from the last
+complete content scan appear as `watcher.snapshot_tracks` and `watcher.snapshot_notes`; use
+`content_snapshot_complete` to determine whether that scan is current.
 
 Both the global `paused` flag and `default: "paused"` suspend automatic reads. Queued work checks the current
 policy again before touching Cubase. VST `setActive(false)`, `setProcessing(false)` and standard bypass also
@@ -82,7 +97,8 @@ deactivation or bypass. Use the companion's Pause control to suspend MCP access,
 completion, background UI jobs, deferred passes and the maximum observed UI-job duration. Reading these
 counters does not itself start the watcher. Windows latency sampling is available in
 [`tests/windows_ui_latency.py`](../tests/windows_ui_latency.py); it measures main-window message dispatch,
-not rendered frames or audio latency. See [the Windows polling validation](testing/windows-polling.md).
+not rendered frames or audio latency. See [the Windows polling validation](testing/windows-polling.md) and
+[large-project and dense-track validation](testing/design-performance.md).
 
 ## Reviewing a recording or an edit (issue #63)
 

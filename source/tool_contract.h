@@ -15,7 +15,7 @@ struct ToolContract {
     enum class Files { None, Delivery, Midi, Preview };
     Mutation mutation = Mutation::Default;
     Files files = Files::None;
-    bool diagnostic = false, command = false, save = false, canonicalTrack = false;
+    bool diagnostic = false, command = false, save = false, canonicalTrack = false, nativePreparation = true;
     static bool flag(const nlohmann::json& a, const char* k) {
         return a.contains(k) && a[k].is_boolean() && a[k].get<bool>();
     }
@@ -57,6 +57,9 @@ struct ToolContract {
         if (name == "export_delivery") c.files = Files::Delivery;
         else if (name == "export_midi") c.files = Files::Midi;
         else if (name == "check_delivery") c.files = Files::Preview;
+        // These endpoints consume cached state or perform their own targeted diagnostics.
+        static const std::set<std::string> passive = {"cubase_status", "diagnostics", "get_events", "list_changes", "end_changes"};
+        c.nativePreparation = !passive.count(name);
         c.diagnostic = name == "cubase_status" || name == "diagnostics";
         c.command = name == "run_command";
         c.save = name == "save_project";

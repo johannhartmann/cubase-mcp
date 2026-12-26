@@ -192,3 +192,15 @@ manifest does not link with them, and SwiftUI's `@State` macro plugin is missing
 `ObservableObject` box). Outputs: `build/companion/Cubase MCP.app`, `companion-core-test` (CI), `companion-live-test` (against Cubase) and
 `companion-player-test` (the Auditions player, silent; needs an audio output, not in CI). `"Cubase MCP" --snapshot DIR` renders the menu, the windows and the settings in
 simulated states, light and dark, English and German, to PNG files (`scripts/companion_snapshot_check.sh` checks them in CI).
+
+## Background work and large renders
+
+The macOS companion permits one status poll at a time. Timer ticks during a running poll are dropped;
+explicit refresh requests coalesce into one follow-up. Assistant-activity diagnostics run at most once every
+two minutes. Status polling uses cached server feature information.
+
+A/B and audition playback streams bounded file segments instead of loading whole renders into PCM buffers.
+Waveforms and the optional B-minus-A file are prepared on a worker in chunks of at most 65,536 frames.
+Loading another comparison or stopping cancels preparation, and stale results cannot replace the current one.
+The difference file is temporary and is removed when its comparison is released. Native macOS playback tests
+are built by `scripts/build_companion.sh`; run `companion-player-test` on a Mac with an audio output.

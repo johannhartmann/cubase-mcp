@@ -8689,7 +8689,7 @@ static json projectSummary (const json& a)
 }
 
 static json diagnostics ();
-static json featureReport ();
+static json featureReport (bool discover = true);
 static json editionInfo ();
 static json correctStretchedAttacks (const json& args, const P::TimeMap& tm, const std::vector<std::pair<double, double>>& hits,
                                      const json& renderArgs, double sensitivity, json& out);
@@ -11368,7 +11368,7 @@ t.push_back ({"list_presets",
 		              r["cubase"]["limits"] = editionLimitsJson ();
 		              r["parameter_names"] = ProjectApi::parameterNameSources ();
 		              json feats = json::object ();
-		              for (auto& f : featureReport ())
+		              for (auto& f : featureReport (false))
 			              feats[f["id"].get<std::string> ()] = f["status"];
 		              r["features"] = feats;
 		              r["access"] = accessJson ();
@@ -11916,7 +11916,7 @@ static json editionInfo ()
 	return {{"edition", "unknown"}, {"why", why}};
 }
 
-static json featureReport ()
+static json featureReport (bool discover)
 {
 	const json ed = editionInfo ().value ("edition", json ());
 	const std::string edition = ed.is_string () ? ed.get<std::string> () : "";
@@ -11924,6 +11924,7 @@ static json featureReport ()
 	const auto& b = Compat::build ();
 	json out = json::array ();
 	const auto lacks = Edition::lacks (edition);
+    const auto resolved = discover ? json::object () : Abi::report ().value ("resolved", json::object ());
 	for (auto& f : features ())
 	{
 		json e = {{"id", f.id}, {"title", f.title}, {"tools", f.tools}};
@@ -11934,13 +11935,20 @@ static json featureReport ()
 			out.push_back (e);
 			continue;
 		}
-		json states = Abi::probe (f.internals);
+		json states = json::object ();
+        if (discover) states = Abi::probe (f.internals);
+        else {
+            for (const auto& id : f.internals) {
+                auto entry = resolved.find (id);
+                states[id] = entry != resolved.end () ? entry->value ("state", "not_used_yet") : "not_used_yet";
+            }
+        }
 		std::vector<std::string> missing;
 		for (auto& [id, st] : states.items ())
 			if (st == "missing")
 				missing.push_back (id);
 		std::string probeError;
-		if (f.probe)
+		if (discover && f.probe)
 		{
 			std::string err;
 			try
@@ -11988,6 +11996,11 @@ static json featureReport ()
 			e["evidence"] = std::string (verified->suite) + " (cubase-mcp " + verified->extension + " at " + verified->commit + ", " +
 			                verified->date + ")";
 		}
+        else if (!discover)
+        {
+            e["status"] = "untested";
+            e["reason"] = "Passive status: cached dependency results only; run diagnostics for active feature checks.";
+        }
 		else if (const Compat::Verified* other = Compat::verifiedOtherVersion (edition))
 		{ // the same Cubase build, checked with another version of the extension (issue #43) or in another edition
 			e["status"] = "untested";
@@ -15481,7 +15494,7 @@ json mayConflict (const std::vector<std::string>& trackIds, const std::vector<st
 		auto& c = *it;
 		if (c.status.rfind ("reverted", 0) == 0 || (!project.empty () && !c.project.empty () && c.project != project))
 			continue;
-		bool hit = false;
+		bool hit = trackIds.empty () && trackNames.empty (); // an observation gap can affect any change in this project
 		for (int seq : c.records)
 			if (auto r = findRecord (seq))
 			{
@@ -15580,7 +15593,10 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 		log ("tool %s refused: access mode", name.c_str ());
 		return r;
 	}
-	std::unique_lock<std::timed_mutex> changeLock (gChangeMutex, std::defer_lock);
+	// Pure immutable metadata preparation runs on this request worker, before any edit.
+    // Never replay an edit to discover another dependency after a partial mutation.
+    if (it->contract.nativePreparation && Compat::build ().inCubase) Abi::prepareMetadata ();
+    std::unique_lock<std::timed_mutex> changeLock (gChangeMutex, std::defer_lock);
 	if (changes)
 	{
 		// one change at a time; but never waiting without end behind a call that hangs in a blocked Cubase

@@ -21,6 +21,16 @@ struct Budget {
 };
 inline thread_local Budget* current = nullptr;
 inline thread_local double started = -1;
+inline thread_local unsigned unitDepth = 0;
+inline thread_local bool onHostUI = false;
+struct UIScope {
+    bool previous = onHostUI;
+    UIScope () { onHostUI = true; }
+    ~UIScope () { onHostUI = previous; }
+};
+// One small native record is transactional: save its cursor only after every field was read.
+// Time/cancellation is checked between records, never halfway through a committed record.
+struct Unit { Unit () { ++unitDepth; } ~Unit () { --unitDepth; } };
 class Scope {
     Budget* previous;
 public:
@@ -30,7 +40,7 @@ public:
 };
 inline void checkpoint (bool forcePolicy = false) {
     auto* b = current;
-    if (!b) return;
+    if (!b || (unitDepth && !forcePolicy)) return;
     const double now = b->clock ();
     const double elapsed = started < 0 ? 0 : now - started;
     bool allowed = true;
@@ -46,6 +56,7 @@ inline void checkpoint (bool forcePolicy = false) {
 inline std::function<void ()> guarded (const std::function<void ()>& fn) {
     auto* budget = current;
     return [fn, budget] {
+        UIScope ui;
         Scope scope (budget);
         const double previous = started;
         struct Finish {
@@ -68,16 +79,19 @@ inline std::function<void ()> guarded (const std::function<void ()>& fn) {
 // Cold binary/layout discovery is pure metadata work. Run it on the caller's
 // worker after releasing host/state locks, never in the UI read that requested it.
 inline void deferPreparation (std::function<void ()> prepare) {
-    if (!current) return;
+    if (!current) {
+        if (onHostUI) throw std::runtime_error ("native dependency is not prepared; retry after metadata discovery (no UI scan was run)");
+        return;
+    }
     current->prepare = std::move (prepare);
     current->interrupted = true;
     throw std::runtime_error ("background dependency discovery deferred to worker");
 }
 template<class Mutex> std::unique_lock<Mutex> lock (Mutex& mutex) {
     std::unique_lock<Mutex> result (mutex, std::defer_lock);
-    if (current) {
+    if (current || onHostUI) {
         if (!result.try_lock ()) {
-            current->interrupted = true;
+            if (current) current->interrupted = true;
             throw std::runtime_error ("background read deferred: resolver busy");
         }
         checkpoint ();

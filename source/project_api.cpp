@@ -2,6 +2,8 @@
 // Copyright 2026 Johann-Peter Hartmann
 #include "host_classes.h"
 #include "project_api.h"
+#include "watch.h"
+#include "read_cursor.h"
 #include "background_read.h"
 #include "windows_env.h"
 #include "recording_setup.h"
@@ -240,6 +242,8 @@ struct Node
 	std::string type; // track type
 	Node* parent = nullptr;
 	std::vector<Node> kids;
+	bool loaded = false;
+	std::vector<Node>& children ();
 };
 
 std::string utf8 (const char16_t* s)
@@ -307,7 +311,7 @@ struct Session
 
 	enum class Tree { None, Tracks, Full };
 	Tree tree;
-	explicit Session (Tree mode = Tree::Full) : tree (mode)
+	explicit Session (Tree mode = Tree::Tracks) : tree (mode)
 	{
 		try
 		{
@@ -442,6 +446,7 @@ struct Session
 	{
 		if (depth > 6)
 			return;
+		if (n.loaded) return;
 		for (auto c : children (n.po))
 		{
 			Node k;
@@ -453,6 +458,7 @@ struct Session
 			k.parent = &n;
 			n.kids.push_back (std::move (k));
 		}
+		n.loaded = true;
 		for (auto& k : n.kids)
 		{
 			k.parent = &n;
@@ -539,6 +545,22 @@ struct Session
 	static double start (FUnknown* po, FUnknown* ctx) { return vcall<double> (po, Slot::Start, ctx); }
 	static double end (FUnknown* po, FUnknown* ctx) { return vcall<double> (po, Slot::End, ctx); }
 };
+
+// A track's parts are materialized only by operations that actually inspect them.
+std::vector<Node>& Node::children ()
+{
+    if (!loaded) {
+        std::vector<Node> found;
+        for (auto c : Session::children (po)) {
+            Node n; n.po = c; n.cls = Introspect::className (c);
+            n.kind = Session::kindOf (n.cls, n.type);
+            if (n.type == "device") n.type = Session::deviceType (c);
+            n.parent = this; found.push_back (std::move (n));
+        }
+        kids = std::move (found); loaded = true;
+    }
+    return kids;
+}
 
 void* objectTop (FUnknown* iface); // most derived object of an interface pointer (below)
 
@@ -852,7 +874,7 @@ json run (const std::function<json ()>& fn)
 Node* findPart (Session& s, const std::string& id, Node** trackOut)
 {
 	for (auto t : s.tracks ())
-		for (auto& p : t->kids)
+		for (auto& p : t->children ())
 			if (idOf ("prt_", p.po) == id)
 			{
 				if (trackOut)
@@ -876,7 +898,7 @@ std::vector<Probe> takeProbes (Session& s)
 {
 	std::vector<Probe> v;
 	for (auto t : s.tracks ())
-		for (auto& p : t->kids)
+		for (auto& p : t->children ())
 			if (p.kind == Kind::MidiPart)
 			{
 				auto kids = Session::children (p.po);
@@ -892,7 +914,7 @@ bool probesSettled (Session& s, const std::vector<Probe>& probes)
 {
 	for (auto& pr : probes)
 		for (auto t : s.tracks ())
-			for (auto& p : t->kids)
+			for (auto& p : t->children ())
 			{
 				if (p.po != pr.part)
 					continue;
@@ -927,7 +949,7 @@ void settle (const std::vector<Probe>& probes, json& result)
 std::vector<Node*> midiParts (Node& t)
 {
 	std::vector<Node*> v;
-	for (auto& p : t.kids)
+	for (auto& p : t.children ())
 		if (p.kind == Kind::MidiPart)
 			v.push_back (&p);
 	return v;
@@ -997,7 +1019,7 @@ std::map<std::string, std::pair<double, double>> eventSpans ()
 			if (t->kind == Kind::Track)
 			{
 				auto ctx = s.context (t->po);
-				for (auto& p : t->kids)
+				for (auto& p : t->children ())
 					if (p.kind == Kind::MidiPart || p.kind == Kind::AudioPart)
 						m[idOf ("prt_", p.po)] = {Session::start (p.po, ctx), Session::end (p.po, ctx)};
 			}
@@ -1087,7 +1109,7 @@ json overview (const TimeMap& tm)
 			{
 				auto ctx = s.context (t->po);
 				json parts = json::array ();
-				for (auto& p : t->kids)
+				for (auto& p : t->children ())
 					if (p.kind == Kind::MidiPart || p.kind == Kind::AudioPart)
 						parts.push_back (partJson (s, p, ctx, tm));
 				tj["parts"] = parts;
@@ -1120,7 +1142,7 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 			if (t->kind != Kind::Track)
 				continue;
 			auto tctx = s.context (t->po);
-			for (auto& p : t->kids)
+			for (auto& p : t->children ())
 			{
 				if (p.kind != Kind::MidiPart && p.kind != Kind::AudioPart)
 					continue;
@@ -1854,7 +1876,7 @@ json addTrack (const json& args)
 			Node* folder = nullptr;
 			for (auto& k : s.root.kids)
 				if (k.kind == Kind::Folder)
-					for (auto& c : k.kids)
+					for (auto& c : k.children ())
 						if (!folder && isGroupTrack (c))
 							folder = &k;
 			int steps = 1;
@@ -1997,7 +2019,7 @@ json updateTrack (const json& args)
 		Edit e (s);
 		if (args.value ("delete", false))
 		{
-			if (args.value ("_empty_folder", false) && (t.kind != Kind::Folder || !t.kids.empty ()))
+			if (args.value ("_empty_folder", false) && (t.kind != Kind::Folder || !t.children ().empty ()))
 				throw std::runtime_error ("the created folder is no longer empty");
 			FUnknown* pctx = (t.parent && t.parent != &s.root) ? s.context (t.parent->po) : s.context (nullptr);
 			e.remove (pctx, t.po);
@@ -2087,23 +2109,23 @@ json duplicateTrack (const json& args)
 				made = k;
 		if (!made)
 			throw std::runtime_error ("Cubase did not insert the copied track");
-		if (made->kids.size () != t.kids.size ())
-			throw std::runtime_error ("the copy has " + std::to_string (made->kids.size ()) + " parts instead of " + std::to_string (t.kids.size ()) + " (undo to restore)");
-		if (!args.value ("parts", true) && !made->kids.empty ())
+		if (made->children ().size () != t.children ().size ())
+			throw std::runtime_error ("the copy has " + std::to_string (made->children ().size ()) + " parts instead of " + std::to_string (t.children ().size ()) + " (undo to restore)");
+		if (!args.value ("parts", true) && !made->children ().empty ())
 		{
 			Edit e (s2);
-			for (auto& k : made->kids)
+			for (auto& k : made->children ())
 				e.remove (s2.context (po), k.po);
 			e.commit ("MCP: Spur duplizieren (ohne Parts)");
 			++steps;
 			Session s3;
 			for (auto k : s3.tracks ())
-				if (k->po == po && !k->kids.empty ())
+				if (k->po == po && !k->children ().empty ())
 					throw std::runtime_error ("Cubase did not remove the parts of the copy (undo to restore)");
 		}
 		json parts = json::array ();
 		if (steps == 1)
-			for (auto& k : made->kids)
+			for (auto& k : made->children ())
 				parts.push_back (idOf ("prt_", k.po));
 		json out = {{"id", idOf ("trk_", po)}, {"name", Session::name (po)}, {"type", t.type}, {"source", idOf ("trk_", t.po)}, {"parts", parts}, {"undo_steps", steps}};
 		int index = 0;
@@ -2783,7 +2805,7 @@ json copyParts (const json& copies, const json& target, bool move, const TimeMap
 		{
 			json over = json::array ();
 			auto tctx = s.context (onto->po);
-			for (auto& k : onto->kids)
+			for (auto& k : onto->children ())
 			{
 				if (k.kind != Kind::MidiPart && k.kind != Kind::AudioPart)
 					continue;
@@ -3606,7 +3628,7 @@ std::vector<Node*> audioEventsOf (Node& t, int* containers = nullptr)
 	if (t.kind != Kind::Track || t.type != "audio")
 		throw std::runtime_error ("track '" + Session::name (t.po) + "' is not an audio track");
 	std::vector<Node*> v;
-	for (auto& p : t.kids)
+	for (auto& p : t.children ())
 		if (qiNoRef (p.po, CubaseHost::kAudioEvent2IID))
 			v.push_back (&p);
 		else if (p.kind == Kind::AudioPart && containers)
@@ -6205,52 +6227,92 @@ json channelState ()
     });
 }
 namespace {
-// Re-resolve every path from the current root. No host object is kept between UI jobs.
-FUnknown* watchChild (FUnknown* parent, const std::string& id)
-{
-    auto* it = vcall<FUnknown*> (parent, Slot::Children);
-    if (!it) throw std::runtime_error ("background track path is unavailable");
-    struct Release { FUnknown* p; ~Release () { p->release (); } } release {it};
-    vcall<void> (it, Slot::First);
-    for (int n = 0; n < 200000; ++n) {
-        auto* child = vcall<FUnknown*> (it, Slot::Next);
-        if (!child) break;
-        if (idOf ("trk_", child) == id) return child;
-    }
-    throw std::runtime_error ("background track path changed");
+// These COM references are used/released only on the host UI thread.
+// A notification or tool edit invalidates them BEFORE the next native read. Holding
+// references prevents address reuse; the epoch check prevents using a changed collection.
+using HostRef = std::shared_ptr<FUnknown>;
+HostRef keepHost (FUnknown* p) {
+    if (p) p->addRef ();
+    return HostRef (p, [] (FUnknown* v) { if (v) v->release (); });
 }
-FUnknown* watchParent (Session& s, const json& path)
-{
-    auto* parent = s.rootPO;
-    for (const auto& id : path) parent = watchChild (parent, id.get<std::string> ());
-    return parent;
+struct HostCursor {
+    // Native collection iterators must not survive a UI turn: Cubase edits can
+    // invalidate their internal cursor. Capture only retained object references
+    // in one linear pass; expensive per-record reads then resume over this list.
+    std::vector<HostRef> items;
+    size_t index = 0;
+    bool loaded = false, done = false;
+    ReadCursor<HostRef> record;
+    FUnknown* peek (FUnknown* parent) {
+        if (!loaded) {
+            BackgroundRead::Unit unit;
+            HostRef iterator (vcall<FUnknown*> (parent, Slot::Children), [] (FUnknown* p) { if (p) p->release (); });
+            std::vector<HostRef> found;
+            if (iterator) {
+                vcall<void> (iterator.get (), Slot::First);
+                while (auto* item = vcall<FUnknown*> (iterator.get (), Slot::Next)) found.push_back (keepHost (item));
+            }
+            items = std::move (found); loaded = true;
+        }
+        auto* value = record.peek ([&] () -> std::optional<HostRef> {
+            return index < items.size () ? std::optional<HostRef> (items[index]) : std::nullopt;
+        });
+        done = record.done;
+        return value ? value->get () : nullptr;
+    }
+    void advance () { record.advance (); ++index; }
+};
+
+struct WatchTree {
+    HostRef root;
+    unsigned long long epoch;
+    struct Page { HostCursor cursor; json rows = json::array (); };
+    std::map<std::string, Page> pages;
+    std::map<std::string, HostRef> objects;
+    explicit WatchTree (FUnknown* r) : root (keepHost (r)), epoch (Watch::revision ()) {}
+};
+static std::unique_ptr<WatchTree> gReadTree;
+WatchTree& readTree (Session& s) {
+    if (!gReadTree || gReadTree->root.get () != s.rootPO || gReadTree->epoch != Watch::revision ())
+        gReadTree = std::make_unique<WatchTree> (s.rootPO);
+    return *gReadTree;
+}
+FUnknown* watchObject (Session& s, const std::string& id) {
+    auto& tree = readTree (s);
+    auto it = tree.objects.find (id);
+    if (it == tree.objects.end ()) throw std::runtime_error ("background manifest invalidated");
+    return it->second.get ();
+}
+FUnknown* watchParent (Session& s, const json& path) {
+    return path.empty () ? s.rootPO : watchObject (s, path.back ().get<std::string> ());
 }
 } // namespace
 json watchTracksPage (const json& path, size_t offset)
 {
     return run ([&] {
         Session s (Session::Tree::None);
-        const auto project = idOf ("prj_", s.project);
+        auto& tree = readTree (s);
+        auto& page = tree.pages[path.dump ()];
         auto* parent = watchParent (s, path);
-        auto* it = vcall<FUnknown*> (parent, Slot::Children);
-        json tracks = json::array ();
-        if (!it) return json {{"project", project}, {"tracks", tracks}, {"done", true}, {"next", offset}};
-        struct Release { FUnknown* p; ~Release () { p->release (); } } release {it};
-        vcall<void> (it, Slot::First);
-        size_t cursor = 0;
-        for (; cursor < offset; ++cursor)
-            if (!vcall<FUnknown*> (it, Slot::Next)) throw std::runtime_error ("background track list changed");
-        bool done = false;
-        for (int n = 0; n < 16; ++n) {
-            auto* child = vcall<FUnknown*> (it, Slot::Next);
-            if (!child) { done = true; break; }
-            ++cursor;
+        // Already enumerated prefixes are reused by all readers and mixer phases.
+        for (int n = 0; n < 16 && !page.cursor.done && page.rows.size () < offset + 16; ++n) {
+            BackgroundRead::checkpoint ();
+            auto* child = page.cursor.peek (parent);
+            if (!child) break;
+            BackgroundRead::Unit unit;
             std::string type;
             auto kind = Session::kindOf (Introspect::className (child), type);
-            if (kind == Kind::Track || kind == Kind::Folder)
-                tracks.push_back ({{"project", project}, {"id", idOf ("trk_", child)}, {"path", path}, {"folder", kind == Kind::Folder}});
+            if (kind == Kind::Track || kind == Kind::Folder) {
+                auto id = idOf ("trk_", child);
+                tree.objects[id] = keepHost (child);
+                page.rows.push_back ({{"project", idOf ("prj_", s.project)}, {"id", id}, {"path", path}, {"folder", kind == Kind::Folder}});
+            }
+            page.cursor.advance ();
         }
-        return json {{"project", project}, {"tracks", tracks}, {"done", done}, {"next", cursor}};
+        json rows = json::array ();
+        size_t next = offset;
+        while (next < page.rows.size () && rows.size () < 16) rows.push_back (page.rows.at (next++));
+        return json {{"project", idOf ("prj_", s.project)}, {"tracks", rows}, {"done", page.cursor.done && next == page.rows.size ()}, {"next", next}};
     });
 }
 json watchChannel (const json& track, int phase)
@@ -6260,7 +6322,7 @@ json watchChannel (const json& track, int phase)
         if (track.at ("project") != idOf ("prj_", s.project))
             throw std::runtime_error ("background project changed");
         Node t;
-        t.po = watchChild (watchParent (s, track.at ("path")), track.at ("id").get<std::string> ());
+        t.po = watchObject (s, track.at ("id").get<std::string> ());
         t.cls = Introspect::className (t.po);
         t.kind = Session::kindOf (t.cls, t.type);
         if (phase == 0) {
@@ -8825,10 +8887,10 @@ json projectBrief ()
 {
 	json r = run ([&] {
 		// Watcher metadata must not enumerate tracks; its paged scan supplies the count.
-		Session s (BackgroundRead::current ? Session::Tree::None : Session::Tree::Tracks);
+		Session s (Session::Tree::None);
 		std::string name = Session::name (s.rootPO);
 		json brief = {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}};
-		if (!BackgroundRead::current) brief["tracks"] = s.tracks ().size ();
+		// Track counts belong to the completed watcher snapshot, never the status heartbeat.
 		try
 		{
 			double rate = vcall<float> (s.project, Slot::ProjectRate);
@@ -8884,7 +8946,7 @@ std::string fingerprint (const TimeMap& tm, bool stable)
 			if (t->kind != Kind::Track)
 				continue;
 			auto tctx = s.context (t->po);
-			for (auto& p : t->kids)
+			for (auto& p : t->children ())
 			{
 				if (p.kind != Kind::MidiPart && p.kind != Kind::AudioPart)
 					continue;
@@ -8955,7 +9017,7 @@ static json digestOf (Session& s, const TimeMap& tm)
 			if (t->kind == Kind::Track)
 			{
 				auto tctx = s.context (t->po);
-				for (auto& p : t->kids)
+				for (auto& p : t->children ())
 				{
 					if (p.kind != Kind::MidiPart && p.kind != Kind::AudioPart)
 						continue;
@@ -9014,30 +9076,121 @@ json digest (const TimeMap& tm)
 	return r;
 }
 
-// One track per UI job. The same readers and hashes serve explicit tools and the watcher.
-// A missing/moved path fails the slice; no raw host object survives this call.
+namespace {
+struct SnapshotRead {
+    HostRef track;
+    unsigned long long epoch;
+    std::string id, name, type;
+    Kind kind;
+    HostCursor parts, notes;
+    bool partActive = false, midi = false;
+    uint64_t hash = 1469598103934665603ull, markersHash = 1469598103934665603ull;
+    int partCount = 0, noteCount = 0, markerCount = 0;
+    json selectedParts = json::array (), selectedNotes = json::array ();
+    static void mix (uint64_t& h, const void* p, size_t n) {
+        auto bytes = static_cast<const unsigned char*> (p);
+        for (size_t i = 0; i < n; ++i) h = (h ^ bytes[i]) * 1099511628211ull;
+    }
+    static void text (uint64_t& h, const std::string& str) { mix (h, str.data (), str.size ()); }
+    static void number (uint64_t& h, double v) { long long q = std::llround (v * 100000.0); mix (h, &q, sizeof q); }
+    static std::string hex (uint64_t h) { char b[24]; snprintf (b, sizeof b, "%016llx", (unsigned long long)h); return b; }
+    SnapshotRead (Session& s, const json& key) : epoch (Watch::revision ()), id (key.at ("id")) {
+        BackgroundRead::Unit unit;
+        track = keepHost (watchObject (s, id)); name = Session::name (track.get ());
+        kind = Session::kindOf (Introspect::className (track.get ()), type);
+        if (type == "device") type = Session::deviceType (track.get ());
+        text (hash, idOf ("trk_", watchParent (s, key.at ("path"))));
+    }
+    bool read (Session& s, const TimeMap& tm, bool selection) {
+        if (kind != Kind::Track) return true;
+        for (int batch = 0; batch < 256; ++batch) {
+            BackgroundRead::checkpoint ();
+            auto* p = parts.peek (track.get ());
+            if (!p) return true;
+            if (!partActive) {
+                BackgroundRead::Unit unit;
+                const auto cls = Introspect::className (p);
+                std::string pt; const auto pk = Session::kindOf (cls, pt);
+                if (!selection && type == "marker" && (endsWith (cls, "MMarkerEvent") || endsWith (cls, "MRangeMarkerEvent"))) {
+                    auto ctx = s.context (track.get ());
+                    const auto name = Session::name (p); const auto a = Session::start (p, ctx), b = Session::end (p, ctx);
+                    text (markersHash, name); number (markersHash, a); number (markersHash, b); ++markerCount;
+                    parts.advance (); continue;
+                }
+                if (pk != Kind::MidiPart && pk != Kind::AudioPart) { parts.advance (); continue; }
+                midi = pk == Kind::MidiPart;
+                auto ctx = s.context (track.get ());
+                const auto pname = Session::name (p);
+                const auto a = Session::start (p, ctx), b = Session::end (p, ctx);
+                if (selection) {
+                    if (vcall<int32> (p, Slot::IsSelected) & 1) {
+                        json brief = {{"id", idOf ("prt_", p)}, {"type", midi ? "midi" : "audio"}, {"track", id}, {"track_name", name},
+                                      {"start", tm.format (a)}, {"end", tm.format (b)}};
+                        if (!pname.empty ()) brief["name"] = pname;
+                        selectedParts.push_back (std::move (brief));
+                    }
+                } else {
+                    auto mute = vcall<int32> (p, Slot::IsMuted) & 1;
+                    text (hash, idOf ("", p)); text (hash, pname);
+                    number (hash, a); number (hash, b); number (hash, mute);
+                }
+                ++partCount; partActive = true;
+            }
+            if (midi) {
+                auto* n = notes.peek (p);
+                if (n) {
+                    BackgroundRead::Unit unit;
+                    if (evType (n) == Ev::Note && (!selection || (vcall<int32> (n, Slot::IsSelected) & 1))) {
+                        if (!selection || noteCount < 2000) {
+                            const auto d = readNote (n, partCtx (s, p));
+                            if (selection) {
+                                auto j = noteJson (s, n, d, tm, 0); j.erase ("start");
+                                j["track"] = id; j["track_name"] = name; j["part"] = idOf ("prt_", p);
+                                selectedNotes.push_back (std::move (j));
+                            } else {
+                                number (hash, d.pitch); number (hash, d.start); number (hash, d.end); number (hash, d.velocity); number (hash, d.channel);
+                            }
+                        }
+                        ++noteCount;
+                    }
+                    notes.advance (); continue;
+                }
+            }
+            notes = HostCursor {}; parts.advance (); partActive = false;
+        }
+        return false;
+    }
+};
+static std::unique_ptr<SnapshotRead> gSnapshotReads[2];
+} // namespace
+// Retained records are discarded on every revision change; no native iterator survives a UI turn.
+// A completed note/part is committed once. Budget exhaustion never restarts its track.
 json watchSnapshot (const json& track, const TimeMap& tm, bool selection)
 {
     return run ([&] {
         Session s (Session::Tree::None);
-        if (!track.is_null ()) {
-            if (track.at ("project") != idOf ("prj_", s.project))
-                throw std::runtime_error ("background project changed");
-            s.root.po = watchParent (s, track.at ("path"));
-            Node t;
-            t.po = watchChild (s.root.po, track.at ("id").get<std::string> ());
-            t.cls = Introspect::className (t.po);
-            t.kind = Session::kindOf (t.cls, t.type);
-            if (t.type == "device") t.type = Session::deviceType (t.po);
-            s.root.kids.push_back (std::move (t));
-            auto& target = s.root.kids.back ();
-            target.parent = &s.root;
-            if (target.kind == Kind::Track) s.build (target, 1);
+        auto& pending = gSnapshotReads[selection ? 1 : 0];
+        if (track.is_null ()) {
+            pending.reset ();
+            auto header = selection ? selectionOf (s, {{"max_notes", 2000}}, tm) : digestOf (s, tm);
+            header["project"] = idOf ("prj_", s.project); return header;
         }
-        auto result = selection ? selectionOf (s, {{"max_notes", 2000}}, tm) : digestOf (s, tm);
+        if (track.at ("project") != idOf ("prj_", s.project)) throw std::runtime_error ("background project changed");
+        if (!pending || pending->epoch != Watch::revision () || pending->id != track.at ("id"))
+            pending = std::make_unique<SnapshotRead> (s, track);
+        if (!pending->read (s, tm, selection)) return json ();
+        auto& state = *pending;
+        json result;
+        if (selection) result = {{"parts", state.selectedParts}, {"notes", state.selectedNotes}, {"note_count", state.noteCount}};
+        else result = {{"tracks", json::array ({ {{"id", state.id}, {"name", state.name}, {"type", state.type}, {"index", 0},
+                         {"parts", state.partCount}, {"notes", state.noteCount}, {"h", SnapshotRead::hex (state.hash)}} })},
+                       {"markers", SnapshotRead::hex (state.markersHash)}, {"marker_count", state.markerCount}};
         result["project"] = idOf ("prj_", s.project);
-        return result;
+        pending.reset (); return result;
     });
+}
+void clearWatchReads () {
+    run ([] { gSnapshotReads[0].reset (); gSnapshotReads[1].reset (); gReadTree.reset (); return json (); });
 }
 
 namespace {

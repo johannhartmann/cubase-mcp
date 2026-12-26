@@ -791,9 +791,20 @@ bool plausibleObject (const void* obj, int slots)
 
 bool read (const void* p, void* out, size_t n) { return readMem (p, out, n); }
 
+void prepareMetadata ()
+{
+    static std::once_flag prepared;
+    std::call_once (prepared, [] {
+        for (const auto& p : kPatterns) {
+            try { if (p.kind == 2) field (p.id); else function (p.id); }
+            catch (const std::exception&) {} // only the missing dependency's operations are unavailable
+        }
+    });
+}
 json report ()
 {
-	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
+	std::unique_lock<std::mutex> lock (gMutex, std::try_to_lock);
+	if (!lock.owns_lock ()) return {{"resolved", json::object ()}, {"preparing", true}};
 	return json {{"fingerprints_from_build", kFpSourceBuild}, {"resolved", gLog}};
 }
 

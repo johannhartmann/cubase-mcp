@@ -102,7 +102,7 @@ void pump ()
 namespace {
 bool syncOn (JobLane& lane, UINT message, std::function<void ()> fn, int timeoutMs)
 {
-	if (onUIThread ()) { fn (); return true; }
+	if (onUIThread ()) { BackgroundRead::UIScope ui; fn (); return true; }
 	struct Task
 	{
 		std::mutex mutex;
@@ -114,7 +114,7 @@ bool syncOn (JobLane& lane, UINT message, std::function<void ()> fn, int timeout
 	if (!post (lane, message, [t, fn = std::move (fn)] {
 		std::lock_guard<std::mutex> lock (t->mutex);
 		if (t->cancelled) return;
-		try { fn (); } catch (...) { t->error = std::current_exception (); }
+		try { BackgroundRead::UIScope ui; fn (); } catch (...) { t->error = std::current_exception (); }
 		t->done = true;
 		t->cv.notify_all ();
 	})) return false;

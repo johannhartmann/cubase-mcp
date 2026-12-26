@@ -113,7 +113,7 @@ final class AppModel: ObservableObject {
         comparisons = store.all()
         loadAuditions()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.poll() }
+            Task { @MainActor in await self?.poll(coalesce: false) }
         }
         Task { await poll() }
         // what changes the change history or what you hear: refresh at once instead of at the next poll
@@ -142,8 +142,20 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.runningApplications.contains { isCubaseBundle($0.bundleIdentifier) }
     }
 
-    func poll() async {
+    private var lastDiagnosticPoll = Date.distantPast
+    private var polling = false
+    private var pollPending = false
+    func poll(coalesce: Bool = true) async {
         guard !simulated else { return }
+        if polling { if coalesce { pollPending = true }; return }
+        polling = true
+        defer {
+            polling = false
+            if pollPending {
+                pollPending = false
+                Task { @MainActor [weak self] in await self?.poll() }
+            }
+        }
         lastPoll = Date()
         loadAuditions() // files only: also while Cubase is closed
         if Date().timeIntervalSince(lastAssistantCheck) > 120 { refreshAssistants() }
@@ -156,7 +168,10 @@ final class AppModel: ObservableObject {
             if state.isReady || state == .noProject {
                 // comparisons need every set since A: the extension keeps 100
                 changeSets = (try? await mcp.call("list_changes", ["limit": comparing ? 100 : 20], timeout: 5))?["change_sets"] as? [JSON] ?? changeSets
-                await observeAssistants()
+                if Date().timeIntervalSince(lastDiagnosticPoll) >= 120 {
+                    lastDiagnosticPoll = Date()
+                    await observeAssistants()
+                }
                 await advanceComparisons()
                 if state.isReady && summaryProject != projectId { await refreshRange() }
             }

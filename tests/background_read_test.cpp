@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "background_read.h"
+#include "read_cursor.h"
 #include <cstdio>
 #include <thread>
 using namespace CubaseMcp::BackgroundRead;
@@ -43,5 +44,35 @@ int main () {
     { Scope s (&b); check ("cold metadata is deferred", refused ([&] { deferPreparation ([&] { prepared = true; }); }) && !prepared); }
     b.prepare ();
     check ("metadata preparation runs without UI budget context", prepared && current == nullptr);
+    // A dense single collection must finish across many UI slices, reading each item once.
+    CubaseMcp::ReadCursor<int> cursor;
+    int fetched = 0, committed = 0, passes = 0;
+    long long total = 0;
+    auto fetch = [&] () -> std::optional<int> { if (fetched == 50000) return {}; return fetched++; };
+    while (!cursor.done && passes++ < 10000) {
+        Budget slice; slice.allowed = [] { return true; }; slice.clock = [&] { return now; }; slice.limitMs = 16;
+        Scope scope (&slice);
+        auto work = guarded ([&] {
+            while (auto* item = cursor.peek (fetch)) {
+                checkpoint ();
+                // A short record completes even when the time boundary falls between its fields.
+                { Unit unit; now += 0.6; checkpoint (); total += *item; ++committed; cursor.advance (); }
+            }
+        });
+        refused (work);
+    }
+    check ("dense collection makes progress with no skipped/duplicated records", cursor.done && fetched == 50000 && committed == 50000 && total == 1249975000LL);
+    check ("large collection remains split into bounded UI slices", passes > 1000 && passes < 2000);
+    CubaseMcp::ReadCursor<int> retry;
+    int reads = 0;
+    auto next = [&] () -> std::optional<int> { return ++reads; };
+    retry.peek (next); // consumer fails before commit
+    check ("interrupted record is retried without advancing native iterator", *retry.peek (next) == 1 && reads == 1);
+    retry.advance ();
+    check ("committed record advances exactly once", *retry.peek (next) == 2 && reads == 2);
+    std::unique_lock<std::mutex> hold (resolver);
+    std::thread foreground ([&] { UIScope ui; check ("foreground UI also never waits for resolver worker", refused ([&] { auto l = lock (resolver); })); });
+    foreground.join (); hold.unlock ();
+    { UIScope ui; check ("foreground UI cannot scan cold binary metadata", refused ([&] { deferPreparation ([] {}); })); }
     return failed ? 1 : 0;
 }

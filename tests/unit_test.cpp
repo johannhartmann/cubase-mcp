@@ -2572,6 +2572,9 @@ int main ()
         effects("apply_mix_setup", {}).changesProject || !effects("apply_mix_setup", {{"apply", true}}).changesProject ||
         !effects("save_project", {{"path", "test.cpr"}}).saveOver || effects("save_project", {{"copy", true}}).saveOver ||
         effects("revert_changes", {}).changesProject || !effects("revert_changes", {{"confirm", true}}).changesProject) ++failures;
+    for (const char* name : {"cubase_status", "get_events", "list_changes", "end_changes"})
+        if (CubaseMcp::ToolContract::forTool(name, true, false).nativePreparation) ++failures;
+    if (!CubaseMcp::ToolContract::forTool("import_midi", false, false).nativePreparation) ++failures;
     if (!CubaseMcp::HostImage::matchesMajor("99", "99.12.34.5678") ||
         CubaseMcp::HostImage::matchesMajor("99", "16.0.10.208") ||
         CubaseMcp::HostImage::matchesMajor("invalid", "16.0") ||

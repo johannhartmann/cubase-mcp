@@ -10,6 +10,8 @@ namespace CubaseMcp::Watch {
 void start ();
 /** Main-thread host activation; queued reads recheck this before touching Cubase. */
 void setEnabled (bool enabled);
+/** Invalidates UI-owned read cursors on notifications, edits and activation changes. */
+unsigned long long revision ();
 /** Lock-free counters: does not wake the host UI. */
 nlohmann::json status ();
 /** Stops it and removes the change notification of the open project. */

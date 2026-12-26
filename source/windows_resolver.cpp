@@ -355,9 +355,20 @@ int slotOf (const void* obj, const Method& m)
 	context.diagnostics.set (m.id, receiver, "code_resolved");
 	return context.slots[key] = slot;
 }
+void prepareMetadata ()
+{
+    static std::once_flag prepared;
+    std::call_once (prepared, [] {
+        std::vector<std::string> ids;
+        { auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
+          for (const auto& item : catalog ().at ("patterns").items ()) ids.push_back (item.key ()); }
+        for (const auto& id : ids) { try { function (id.c_str ()); } catch (const std::exception&) {} }
+    });
+}
 json report ()
 {
-	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
+	std::unique_lock<std::recursive_mutex> lock (resolverMutex, std::try_to_lock);
+	if (!lock.owns_lock ()) return {{"resolved", json::object ()}, {"preparing", true}};
 	json records = json::object ();
 	for (const auto& [id, variants] : context.diagnostics.entries) records[id] = context.diagnostics.record (id);
 	return {{"resolved", records}, {"platform", Compat::build ().platform}, {"resolver", "runtime_code"}};
