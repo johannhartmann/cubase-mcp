@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "background_read.h"
 #include "host_classes.h"
 #include "sdk_dependency.h"
 #include "introspect.h"
@@ -917,7 +918,7 @@ void* subobject (const void* iface, const std::string& baseName)
 bool runGuarded (const std::function<void ()>& fn, std::string& error)
 {
 	bool ok = true;
-	std::string refused = mainSyncRaw ([&] {
+	auto work = BackgroundRead::guarded ([&] {
 		std::optional<GuardScope> guard (std::in_place);
 		int sig = sigsetjmp (gJmp, 1);
 		if (sig == 0)
@@ -949,6 +950,12 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 			log ("project api: signal %d recovered (address %p, at %s+0x%llx)", sig, gFaultAddr,
 			     known ? (img ? img + 1 : di.dli_fname) : "?", known ? (unsigned long long)((char*)gFaultPc - (char*)di.dli_fbase) : 0ULL);
 		}
+	});
+	// The budget scope surrounds the signal guard: siglongjmp must not skip its cleanup.
+	std::string refused = mainSyncRaw ([&] {
+		try { work (); }
+		catch (const std::exception& e) { ok = false; error = e.what (); }
+		catch (...) { ok = false; error = "unknown exception"; }
 	});
 	if (!refused.empty ())
 	{

@@ -2,6 +2,7 @@
 // Copyright 2026 Johann-Peter Hartmann
 #include "host_classes.h"
 #include "project_api.h"
+#include "background_read.h"
 #include "windows_env.h"
 #include "recording_setup.h"
 #include "introspect.h"
@@ -179,6 +180,7 @@ using MidiFile::kPositionSlackS;
 template <typename R, typename... A>
 R vcall (const void* obj, int slot, A... a)
 {
+	BackgroundRead::checkpoint ();
 	if (!obj)
 		throw std::runtime_error ("internal: null object");
 	using Fn = R (*) (const void*, A...);
@@ -189,6 +191,7 @@ R vcall (const void* obj, int slot, A... a)
 template <typename R, typename... A>
 R vcall (const void* obj, const Abi::Method& m, A... a)
 {
+	BackgroundRead::checkpoint ();
 	if (!obj)
 		throw std::runtime_error ("internal: null object");
 #ifdef _WIN32
@@ -302,8 +305,12 @@ struct Session
 	FUnknown* rootPO = nullptr;
 	Node root;
 
-	Session ()
+	enum class Tree { None, Tracks, Full };
+	Tree tree;
+	explicit Session (Tree mode = Tree::Full) : tree (mode)
 	{
+		try
+		{
 		auto ctx = Introspect::lookup ("context");
 		if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 			throw std::runtime_error ("Cubase host interfaces not available (is the extension active?)");
@@ -319,7 +326,9 @@ struct Session
 			throw std::runtime_error ("internal: project object interface missing");
 		root.po = rootPO;
 		root.cls = "MRoot";
-		build (root, 0);
+		if (tree != Tree::None) build (root, 0);
+		}
+		catch (...) { if (hc) hc->release (); throw; }
 	}
 	~Session ()
 	{
@@ -398,6 +407,7 @@ struct Session
 		auto it = vcall<FUnknown*> (po, Slot::Children);
 		if (!it)
 			return out;
+		struct Release { FUnknown* p; ~Release () { p->release (); } } release {it};
 		vcall<void> (it, Slot::First);
 		for (int i = 0; i < 200000; ++i)
 		{
@@ -406,7 +416,6 @@ struct Session
 				break;
 			out.push_back (c);
 		}
-		it->release ();
 		return out;
 	}
 
@@ -448,7 +457,7 @@ struct Session
 		{
 			k.parent = &n;
 			// descend into folders and tracks (parts); parts' notes are read on demand
-			if (k.kind == Kind::Folder || k.kind == Kind::Track)
+			if (k.kind == Kind::Folder || (tree == Tree::Full && k.kind == Kind::Track))
 				build (k, depth + 1);
 		}
 	}
@@ -1094,10 +1103,8 @@ json overview (const TimeMap& tm)
 	});
 }
 
-json getSelection (const json& args, const TimeMap& tm)
+static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 {
-	return run ([&] {
-		Session s;
 		const int maxNotes = std::clamp (args.value ("max_notes", 500), 0, 5000);
 		auto sel = [] (FUnknown* po) { return (vcall<int32> (po, Slot::IsSelected) & 1) != 0; };
 		// tracks: the event flag is not where Cubase keeps the track selection (checked live), so tracks are not read
@@ -1161,7 +1168,11 @@ json getSelection (const json& args, const TimeMap& tm)
 			j["duplicate_track_names"] = dup; // address these tracks by id
 		j["empty"] = parts.empty () && noteCount == 0;
 		return j;
-	});
+}
+
+json getSelection (const json& args, const TimeMap& tm)
+{
+    return run ([&] { Session s; return selectionOf (s, args, tm); });
 }
 
 namespace {
@@ -4098,7 +4109,7 @@ json getMixer (const json& args)
 {
 	return run ([&] {
 		ExactScope exact (args);
-		Session s;
+		Session s (Session::Tree::Tracks);
 		std::vector<Node*> sel;
 		if (args.contains ("track"))
 			sel.push_back (&s.track (args["track"]));
@@ -6134,51 +6145,131 @@ json sendJson (void* ctl, int slot, void* bus)
 
 } // namespace
 
+namespace {
+json channelDetail (Node* t, int phase = -1)
+{
+	void* ctl = channelController (*t);
+	if (!ctl)
+		return json ();
+	json sends = json::array ();
+	for (int n = 1; (phase < 0 || phase == 1) && n <= sendSlots (); ++n)
+	{
+		void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
+		if (!bus)
+			break;
+		if (vcall<int32> (bus, MixSlot::GetValue) != 0)
+			sends.push_back (sendJson (ctl, n, bus));
+	}
+	// channel strip: loaded modules with bypass and their parameter values as text (meters left out: they move)
+	json strip = json::array ();
+	for (int n = 1; n <= kStripSlots; ++n)
+	{
+		if (phase >= 0 && phase != n + 3) continue;
+		void* et = effectType (ctl, n, "strips");
+		if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
+			continue;
+		if (menuEntries (et).empty ())
+			continue; // the fixed EQ position: the channel EQ, reported once under "eq" (its "Show Spectrum" is display only)
+		json m = {{"slot", n}, {"module", valueString (et)}};
+		if (void* b = lookupValue (ctl, slotValue ("strips", n, "bypass"), nullptr))
+			m["bypass"] = switchedOn (b);
+		json ps = json::object ();
+		for (auto& p : paramsOf (ctl, n, "strips"))
+			if (!p.readOnly && !p.title.empty () && !displayOnly (p.title)) // a display switch is no mix change
+		ps[p.title] = valueString (p.value);
+		m["params"] = ps;
+		strip.push_back (m);
+	}
+	json c = json::object ();
+	if (phase < 0) c["track"] = Session::name (t->po);
+	if (phase < 0 || phase == 1) c["sends"] = sends;
+	if (phase < 0 || phase == 2) c["eq"] = eqJson (ctl);
+	if (phase < 0 || phase == 3) c["inserts"] = insertsJson (ctl);
+	if (phase < 0 || (phase >= 4 && phase <= 9)) c["strip"] = strip;
+	if (phase < 0 || phase == 10)
+	if (void* b = lookupValue (ctl, "strips:bypass", nullptr))
+		c["strip_bypass"] = switchedOn (b);
+    return c;
+}
+} // namespace
 json channelState ()
 {
-	return run ([&] {
-		Session s;
-		json out = json::object ();
-		for (auto t : s.tracks ())
-		{
-			void* ctl = channelController (*t);
-			if (!ctl)
-				continue;
-			json sends = json::array ();
-			for (int n = 1; n <= sendSlots (); ++n)
-			{
-				void* bus = lookupValue (ctl, sendName (n, "outputBus"), "VSTBusValue");
-				if (!bus)
-					break;
-				if (vcall<int32> (bus, MixSlot::GetValue) != 0)
-					sends.push_back (sendJson (ctl, n, bus));
-			}
-			// channel strip: loaded modules with bypass and their parameter values as text (meters left out: they move)
-			json strip = json::array ();
-			for (int n = 1; n <= kStripSlots; ++n)
-			{
-				void* et = effectType (ctl, n, "strips");
-				if (!et || vcall<int32> (et, MixSlot::GetValue) <= 0)
-					continue;
-				if (menuEntries (et).empty ())
-					continue; // the fixed EQ position: the channel EQ, reported once under "eq" (its "Show Spectrum" is display only)
-				json m = {{"slot", n}, {"module", valueString (et)}};
-				if (void* b = lookupValue (ctl, slotValue ("strips", n, "bypass"), nullptr))
-					m["bypass"] = switchedOn (b);
-				json ps = json::object ();
-				for (auto& p : paramsOf (ctl, n, "strips"))
-					if (!p.readOnly && !p.title.empty () && !displayOnly (p.title)) // a display switch is no mix change
-						ps[p.title] = valueString (p.value);
-				m["params"] = ps;
-				strip.push_back (m);
-			}
-			json c = {{"track", Session::name (t->po)}, {"inserts", insertsJson (ctl)}, {"sends", sends}, {"eq", eqJson (ctl)}, {"strip", strip}};
-			if (void* b = lookupValue (ctl, "strips:bypass", nullptr))
-				c["strip_bypass"] = switchedOn (b);
-			out[idOf ("trk_", t->po)] = c;
-		}
-		return out;
-	});
+    return run ([&] {
+        Session s (Session::Tree::Tracks);
+        json out = json::object ();
+        for (auto t : s.tracks ()) {
+            auto c = channelDetail (t);
+            if (!c.is_null ()) out[idOf ("trk_", t->po)] = std::move (c);
+        }
+        return out;
+    });
+}
+namespace {
+// Re-resolve every path from the current root. No host object is kept between UI jobs.
+FUnknown* watchChild (FUnknown* parent, const std::string& id)
+{
+    auto* it = vcall<FUnknown*> (parent, Slot::Children);
+    if (!it) throw std::runtime_error ("background track path is unavailable");
+    struct Release { FUnknown* p; ~Release () { p->release (); } } release {it};
+    vcall<void> (it, Slot::First);
+    for (int n = 0; n < 200000; ++n) {
+        auto* child = vcall<FUnknown*> (it, Slot::Next);
+        if (!child) break;
+        if (idOf ("trk_", child) == id) return child;
+    }
+    throw std::runtime_error ("background track path changed");
+}
+FUnknown* watchParent (Session& s, const json& path)
+{
+    auto* parent = s.rootPO;
+    for (const auto& id : path) parent = watchChild (parent, id.get<std::string> ());
+    return parent;
+}
+} // namespace
+json watchTracksPage (const json& path, size_t offset)
+{
+    return run ([&] {
+        Session s (Session::Tree::None);
+        const auto project = idOf ("prj_", s.project);
+        auto* parent = watchParent (s, path);
+        auto* it = vcall<FUnknown*> (parent, Slot::Children);
+        json tracks = json::array ();
+        if (!it) return json {{"project", project}, {"tracks", tracks}, {"done", true}, {"next", offset}};
+        struct Release { FUnknown* p; ~Release () { p->release (); } } release {it};
+        vcall<void> (it, Slot::First);
+        size_t cursor = 0;
+        for (; cursor < offset; ++cursor)
+            if (!vcall<FUnknown*> (it, Slot::Next)) throw std::runtime_error ("background track list changed");
+        bool done = false;
+        for (int n = 0; n < 16; ++n) {
+            auto* child = vcall<FUnknown*> (it, Slot::Next);
+            if (!child) { done = true; break; }
+            ++cursor;
+            std::string type;
+            auto kind = Session::kindOf (Introspect::className (child), type);
+            if (kind == Kind::Track || kind == Kind::Folder)
+                tracks.push_back ({{"project", project}, {"id", idOf ("trk_", child)}, {"path", path}, {"folder", kind == Kind::Folder}});
+        }
+        return json {{"project", project}, {"tracks", tracks}, {"done", done}, {"next", cursor}};
+    });
+}
+json watchChannel (const json& track, int phase)
+{
+    return run ([&] {
+        Session s (Session::Tree::None);
+        if (track.at ("project") != idOf ("prj_", s.project))
+            throw std::runtime_error ("background project changed");
+        Node t;
+        t.po = watchChild (watchParent (s, track.at ("path")), track.at ("id").get<std::string> ());
+        t.cls = Introspect::className (t.po);
+        t.kind = Session::kindOf (t.cls, t.type);
+        if (phase == 0) {
+            Strip st;
+            if (!stripOf (t, st)) return json ();
+            return stripJson (t, st);
+        }
+        return channelDetail (&t, phase);
+    });
 }
 
 json getSends (const json& args)
@@ -8469,7 +8560,7 @@ std::vector<double> tempoRampTimes ()
 {
 	std::vector<double> out;
 	auto result = run ([&] {
-		Session s;
+		Session s (Session::Tree::None);
 		auto mt = musicalTrack (s, MusicSlot::TempoTrack);
 		for (auto& e : tempoEvents (mt))
 			if ((vcall<int32> (e.to, MusicSlot::Type) & 0xff) == 1)
@@ -8485,7 +8576,7 @@ std::optional<double> fixedTempo ()
 {
 	std::optional<double> r;
 	auto result = run ([&] {
-		Session s;
+		Session s (Session::Tree::None);
 		auto t = vcall<FUnknown*> (s.project, MusicSlot::TempoTrack);
 		if (!t) throw std::runtime_error ("project has no tempo track");
 		if (tempoTrackOff (t))
@@ -8722,7 +8813,7 @@ std::string trackId (const json& selector)
 json trackIds ()
 {
 	return run ([&] {
-		Session s;
+		Session s (Session::Tree::Tracks);
 		json ids = json::array ();
 		for (auto t : s.tracks ())
 			ids.push_back (idOf ("trk_", t->po));
@@ -8733,9 +8824,11 @@ json trackIds ()
 json projectBrief ()
 {
 	json r = run ([&] {
-		Session s;
+		// Watcher metadata must not enumerate tracks; its paged scan supplies the count.
+		Session s (BackgroundRead::current ? Session::Tree::None : Session::Tree::Tracks);
 		std::string name = Session::name (s.rootPO);
-		json brief = {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}, {"tracks", s.tracks ().size ()}};
+		json brief = {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}};
+		if (!BackgroundRead::current) brief["tracks"] = s.tracks ().size ();
 		try
 		{
 			double rate = vcall<float> (s.project, Slot::ProjectRate);
@@ -8758,7 +8851,7 @@ json projectBrief ()
 std::string projectId ()
 {
 	return runString ([&] {
-		Session s;
+		Session s (Session::Tree::None);
 		return json (idOf ("prj_", s.project));
 	});
 }
@@ -8834,10 +8927,8 @@ std::string fingerprint (const TimeMap& tm, bool stable)
 }
 
 /** Like fingerprint, per track: which tracks, markers or the tempo map changed between two digests. */
-json digest (const TimeMap& tm)
+static json digestOf (Session& s, const TimeMap& tm)
 {
-	json r = run ([&] {
-		Session s;
 		auto fnv = [] (uint64_t& h, const void* p, size_t n) {
 			auto b = (const unsigned char*)p;
 			for (size_t i = 0; i < n; ++i)
@@ -8913,10 +9004,40 @@ json digest (const TimeMap& tm)
 		fnv (th, tempo.data (), tempo.size ());
 		return json {{"project", idOf ("prj_", s.project)}, {"name", Session::name (s.rootPO)}, {"tracks", tracks},
 		             {"markers", hexOf (mh)}, {"marker_count", markers}, {"tempo", hexOf (th)}};
-	});
+}
+
+json digest (const TimeMap& tm)
+{
+    json r = run ([&] { Session s; return digestOf (s, tm); });
 	if (r.is_object () && r.contains ("error"))
 		throw std::runtime_error (r["error"].get<std::string> ());
 	return r;
+}
+
+// One track per UI job. The same readers and hashes serve explicit tools and the watcher.
+// A missing/moved path fails the slice; no raw host object survives this call.
+json watchSnapshot (const json& track, const TimeMap& tm, bool selection)
+{
+    return run ([&] {
+        Session s (Session::Tree::None);
+        if (!track.is_null ()) {
+            if (track.at ("project") != idOf ("prj_", s.project))
+                throw std::runtime_error ("background project changed");
+            s.root.po = watchParent (s, track.at ("path"));
+            Node t;
+            t.po = watchChild (s.root.po, track.at ("id").get<std::string> ());
+            t.cls = Introspect::className (t.po);
+            t.kind = Session::kindOf (t.cls, t.type);
+            if (t.type == "device") t.type = Session::deviceType (t.po);
+            s.root.kids.push_back (std::move (t));
+            auto& target = s.root.kids.back ();
+            target.parent = &s.root;
+            if (target.kind == Kind::Track) s.build (target, 1);
+        }
+        auto result = selection ? selectionOf (s, {{"max_notes", 2000}}, tm) : digestOf (s, tm);
+        result["project"] = idOf ("prj_", s.project);
+        return result;
+    });
 }
 
 namespace {
@@ -9193,7 +9314,7 @@ FUnknown* projectIdentity (std::string* id, bool retain)
 {
 	FUnknown* out = nullptr;
 	json r = run ([&] {
-		Session s;
+		Session s (Session::Tree::None);
 		FUnknown* ident = nullptr;
 		if (s.project->queryInterface (FUnknown::iid, (void**)&ident) == kResultOk && ident)
 		{
@@ -9210,13 +9331,17 @@ FUnknown* projectIdentity (std::string* id, bool retain)
 			*id = idOf ("prj_", s.project);
 		return json (true);
 	});
-	if (r.is_object () && r.contains ("error"))
+	if (r.is_object () && r.contains ("error")) {
+		if (BackgroundRead::current && r["error"].get<std::string> ().find ("no active project") == std::string::npos)
+			throw std::runtime_error (r["error"].get<std::string> ());
 		return nullptr;
+	}
 	return out;
 }
 
 uint32_t releaseIdentity (FUnknown* ident)
 {
+	BackgroundRead::Scope cleanup (nullptr);
 	uint32_t left = 0;
 	run ([&] {
 		left = ident->release ();

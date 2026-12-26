@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "background_read.h"
 #include "host_bridge.h"
 #include "introspect.h"
 
@@ -193,8 +194,10 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 		PendingRequest* pending;
 		std::string json;
 		tresult result = kResultFalse;
+		std::function<bool ()> allowed;
 	};
 	auto* ctx = new Ctx {host, pending, json};
+	if (BackgroundRead::current) ctx->allowed = BackgroundRead::current->allowed;
 
 	log ("request -> %.500s", json.c_str ());
 	// Cubase's object model is single-threaded: issue the request on the main thread.
@@ -202,7 +205,8 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 		auto* c = static_cast<Ctx*> (p);
 		{
 			std::lock_guard<std::mutex> lock (c->pending->m);
-			c->pending->started = !c->pending->abandoned;
+			c->pending->started = !c->pending->abandoned && (!c->allowed || c->allowed ());
+			if (!c->pending->started) { c->pending->done = true; c->pending->cv.notify_all (); }
 		}
 		if (!c->pending->started)
 		{ // the caller timed out while the main thread was busy: a request reported as failed must not happen later

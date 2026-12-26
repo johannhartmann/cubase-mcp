@@ -1,0 +1,157 @@
+{
+  "date": "2026-12-26",
+  "cubase": "16.0.10.208 x64",
+  "baseline_source_hash": "f22865071aae",
+  "fixed_source_hash": "0479bdeaba7a",
+  "fixture": "100 empty mono audio tracks + 50 empty mono group channels; no clips, instruments or effects",
+  "measurements": [
+    {
+      "state": "Previous installed build; no listener",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 366,
+      "timeouts": 0,
+      "p50_ms": 0.19189994782209396,
+      "p95_ms": 153.7834000773728,
+      "p99_ms": 2006.9670998491347,
+      "max_ms": 3009.529599919915,
+      "over_100ms": 35,
+      "over_1000ms": 9
+    },
+    {
+      "state": "Fixed; no listener",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 890,
+      "timeouts": 0,
+      "p50_ms": 0.1408001407980919,
+      "p95_ms": 0.5970001220703125,
+      "p99_ms": 1.2221001088619232,
+      "max_ms": 2.9174997471272945,
+      "over_100ms": 0,
+      "over_1000ms": 0
+    },
+    {
+      "state": "Fixed; active listener",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 889,
+      "timeouts": 0,
+      "p50_ms": 0.15330035239458084,
+      "p95_ms": 0.7321001030504704,
+      "p99_ms": 1.4073997735977173,
+      "max_ms": 3.2375999726355076,
+      "over_100ms": 0,
+      "over_1000ms": 0
+    },
+    {
+      "state": "Fixed; global pause",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 890,
+      "timeouts": 0,
+      "p50_ms": 0.14160014688968658,
+      "p95_ms": 0.440400093793869,
+      "p99_ms": 1.3413000851869583,
+      "max_ms": 2.1945000626146793,
+      "over_100ms": 0,
+      "over_1000ms": 0
+    },
+    {
+      "state": "Fixed; default paused",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 889,
+      "timeouts": 0,
+      "p50_ms": 0.15199976041913033,
+      "p95_ms": 0.6224000826478004,
+      "p99_ms": 1.4362996444106102,
+      "max_ms": 2.633200027048588,
+      "over_100ms": 0,
+      "over_1000ms": 0
+    },
+    {
+      "state": "Fixed; extension removed",
+      "method": "WM_NULL main-window roundtrip; no MCP calls during sampling",
+      "seconds": 45.0,
+      "samples": 889,
+      "timeouts": 0,
+      "p50_ms": 0.157100148499012,
+      "p95_ms": 0.7434003055095673,
+      "p99_ms": 1.7705000936985016,
+      "max_ms": 3.327100072056055,
+      "over_100ms": 0,
+      "over_1000ms": 0
+    }
+  ],
+  "pause_counters": {
+    "global": {
+      "mode": "global",
+      "before": {
+        "content_snapshot_complete": true,
+        "deferred": 314,
+        "enabled": true,
+        "max_ui_job_ms": 18.025100231170654,
+        "mixer_remaining": 0,
+        "mixer_sweeps": 25,
+        "notifications": 0,
+        "passes": 1179,
+        "paused": true,
+        "running": true,
+        "stage": "suspended",
+        "ui_budget_ms": 16,
+        "ui_jobs": 61212
+      },
+      "after": {
+        "content_snapshot_complete": true,
+        "deferred": 314,
+        "enabled": true,
+        "max_ui_job_ms": 18.025100231170654,
+        "mixer_remaining": 0,
+        "mixer_sweeps": 25,
+        "notifications": 0,
+        "passes": 1179,
+        "paused": true,
+        "running": true,
+        "stage": "suspended",
+        "ui_budget_ms": 16,
+        "ui_jobs": 61212
+      },
+      "stopped": true
+    },
+    "default": {
+      "mode": "default",
+      "before": {
+        "content_snapshot_complete": true,
+        "deferred": 341,
+        "enabled": true,
+        "max_ui_job_ms": 18.025100231170654,
+        "mixer_remaining": 90,
+        "mixer_sweeps": 28,
+        "notifications": 0,
+        "passes": 1329,
+        "paused": true,
+        "running": true,
+        "stage": "suspended",
+        "ui_budget_ms": 16,
+        "ui_jobs": 69537
+      },
+      "after": {
+        "content_snapshot_complete": true,
+        "deferred": 341,
+        "enabled": true,
+        "max_ui_job_ms": 18.025100231170654,
+        "mixer_remaining": 90,
+        "mixer_sweeps": 28,
+        "notifications": 0,
+        "passes": 1329,
+        "paused": true,
+        "running": true,
+        "stage": "suspended",
+        "ui_budget_ms": 16,
+        "ui_jobs": 69537
+      },
+      "stopped": true
+    }
+  }
+}

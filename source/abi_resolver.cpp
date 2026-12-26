@@ -1,4 +1,5 @@
 // Locating Cubase internals by normalized code fingerprints (see abi_resolver.h, scripts/gen_abi_fingerprints.py).
+#include "background_read.h"
 #include "abi_resolver.h"
 
 #include <algorithm>
@@ -402,6 +403,7 @@ void* locatePattern (const char* id)
 		return it->second;
 	if (auto it = gMissCache.find (id); it != gMissCache.end ())
 		throw std::runtime_error (it->second);
+	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::function (key.c_str ()); });
 	void* p = nullptr;
 	try
 	{
@@ -686,7 +688,7 @@ void* resolvePattern (const char* id)
 
 int slotOf (const void* obj, const Method& m)
 {
-	std::lock_guard<std::mutex> lock (gMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 	const void* vt = nullptr;
 	if (!readMem (obj, &vt, sizeof (vt)))
 		throw std::runtime_error (std::string ("internal: unreadable object for ") + m.id);
@@ -726,7 +728,7 @@ int slotOf (const void* obj, const Method& m)
 
 void* function (const char* id)
 {
-	std::lock_guard<std::mutex> lock (gMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 	return locatePattern (id);
 }
 
@@ -734,12 +736,13 @@ void* dataRef (const char* id) { return function (id); }
 
 size_t field (const char* id)
 {
-	std::lock_guard<std::mutex> lock (gMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 	const CodePattern* p = pattern (id);
 	if (!p || p->kind != 2)
 		throw std::runtime_error (std::string ("internal: no field pattern ") + id);
 	if (auto it = gFieldCache.find (id); it != gFieldCache.end ())
 		return it->second;
+	CubaseMcp::BackgroundRead::deferPreparation ([key = std::string (id)] { Abi::field (key.c_str ()); });
 	uint32_t w = 0, mask = 0;
 	int64_t v = 0;
 	const PatternCall* call = callOf (id);
@@ -790,7 +793,7 @@ bool read (const void* p, void* out, size_t n) { return readMem (p, out, n); }
 
 json report ()
 {
-	std::lock_guard<std::mutex> lock (gMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 	return json {{"fingerprints_from_build", kFpSourceBuild}, {"resolved", gLog}};
 }
 
@@ -801,7 +804,7 @@ json probe (const std::vector<std::string>& ids)
 	{
 		const CodePattern* p = nullptr;
 		{
-			std::lock_guard<std::mutex> lock (gMutex);
+			auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 			p = pattern (id.c_str ());
 		}
 		if (p)
@@ -817,7 +820,7 @@ json probe (const std::vector<std::string>& ids)
 			{
 			}
 		}
-		std::lock_guard<std::mutex> lock (gMutex);
+		auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 		if (!gLog.contains (id))
 		{
 			out[id] = p ? "missing" : "not_used_yet";
@@ -845,7 +848,7 @@ json probe (const std::vector<std::string>& ids)
 
 void setCodeRangeForTests (const void* base, size_t size)
 {
-	std::lock_guard<std::mutex> lock (gMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (gMutex);
 	gTestBase = (const uint8_t*)base;
 	gTestSize = size;
 	gSlotCache.clear ();

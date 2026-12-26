@@ -4,6 +4,7 @@
 #include "projectplugin_iface.h"
 #include "pluginterfaces/base/ipluginbase.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
@@ -91,6 +92,20 @@ static bool checkHost (Vst::IComponent* component, bool plugin, bool project)
 		host.state = state;
 		if (component->initialize (static_cast<CubaseHost::IHostClasses*> (&host)) != kResultOk)
 			return false;
+        if (plugin) {
+            Vst::IEditController* rawController = nullptr;
+            component->queryInterface (INLINE_UID_OF (Vst::IEditController), (void**)&rawController);
+            auto controller = owned (rawController);
+            Vst::ParameterInfo bypass {};
+            if (!controller || controller->getParameterCount () != 1 ||
+                controller->getParameterInfo (0, bypass) != kResultOk ||
+                !(bypass.flags & Vst::ParameterInfo::kIsBypass) ||
+                controller->setParamNormalized (bypass.id, 1) != kResultOk ||
+                controller->getParamNormalized (bypass.id) != 1 ||
+                controller->setParamNormalized (bypass.id, 0) != kResultOk ||
+                component->setActive (false) != kResultOk || component->setActive (true) != kResultOk)
+                return false;
+        }
 		auto hwnd = localEndpoint ();
 		bool ok = hwnd != nullptr;
 		if (plugin && hwnd)

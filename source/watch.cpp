@@ -8,14 +8,18 @@
 // - the active project (opened, closed, switched): compared once a second; Cubase sends no notification for it.
 // - the selection: read twice a second while somebody listens (a stream, a wait, a recent poll); Cubase sends
 //   no notification for it either.
-// - the mixer (volume, pan, mute, solo; not in the undo history, so no notification): read every second while
-//   somebody listens, every five seconds otherwise, and before a tool changes the project.
+// - the mixer: incremental sweeps while somebody listens, and before explicit tool edits.
+// All automatic reads suspend without an event audience, on pause or host deactivation.
+// The shared cooperative UI budget yields between native calls; snapshots resume by stable IDs.
 // - the transport (playing or not): ITransportDevice3::isRunning, four times a second.
 // Renders switch solo buttons and may run the engine: mixer and transport are left alone while one runs.
 // All Cubase access runs through ProjectApi (on Cubase's main thread); update() itself only sets a flag.
 #include "host_classes.h"
 #include "sdk_dependency.h"
 #include "watch.h"
+#include "background_read.h"
+#include "background_snapshot.h"
+#include <optional>
 #include "events.h"
 #include "host_bridge.h"
 #include "introspect.h"
@@ -50,8 +54,9 @@ namespace CubaseMcp::Watch {
 
 namespace P = ProjectApi;
 
-static std::atomic<bool> gDirty {false};
+static std::atomic<bool> gDirty {false}, gContentComplete {false};
 static std::atomic<long long> gLastUpdateMs {0};
+static std::atomic<unsigned long long> gNotifications {0};
 
 static long long steadyMs ()
 {
@@ -65,8 +70,10 @@ struct Dependent final : CubaseMcp::StaticDependent
 	{
 		if (message == IDependent::kChanged)
 		{
+			++gNotifications;
 			gLastUpdateMs = steadyMs ();
 			gDirty = true;
+			gContentComplete = false;
 		}
 	}
 };
@@ -81,6 +88,7 @@ static FUnknown* gWatched = nullptr; // project root we are a dependent of; we h
 static json gBaseline;               // digest of the project as the clients left it
 static unsigned long long gHandEdits = 0; // change notifications taken as the user's (under gStateMutex)
 static bool gClientChanged = false;  // a tool changed the project since the baseline
+static long long gNextContent = 0;
 static long long gClientChangedMs = 0; // when (the late notifications Cubase sends for it come within a second)
 static std::string gSelection;       // selection digest last reported
 static std::string gSelectionPending;
@@ -94,10 +102,107 @@ static bool gTransportWarned = false;
 static std::atomic<bool> gRunning {false};
 static std::atomic<bool> gLoopDone {true};
 static std::thread gThread;
+static std::atomic<bool> gEnabled {false};
+static std::atomic<unsigned long long> gGeneration {0}, gPasses {0}, gJobs {0}, gDeferred {0}, gMixerSweeps {0};
+static std::atomic<double> gMaxUiMs {0};
+static std::atomic<const char*> gStage {"idle"};
+static json gMixerIds, gMixerBuilding;
+static size_t gMixerCursor = 0, gTreePage = 0;
+static json gTreePaths, gMixerChannel;
+static size_t gTreeOffset = 0;
+static int gMixerPhase = 0;
+static bool gTreeComplete = false;
+static std::atomic<size_t> gMixerRemaining {0};
+static bool allowed () { return gRunning && gEnabled && !Tools::paused (); }
+void setEnabled (bool enabled) {
+    if (gEnabled.exchange (enabled) != enabled) ++gGeneration;
+}
+json status () {
+    return {{"stage", gStage.load ()}, {"enabled", gEnabled.load ()}, {"paused", Tools::paused ()}, {"running", gRunning.load ()},
+            {"passes", gPasses.load ()}, {"ui_jobs", gJobs.load ()}, {"deferred", gDeferred.load ()},
+            {"notifications", gNotifications.load ()}, {"content_snapshot_complete", gContentComplete.load ()}, {"mixer_sweeps", gMixerSweeps.load ()}, {"mixer_remaining", gMixerRemaining.load ()}, {"max_ui_job_ms", gMaxUiMs.load ()}, {"ui_budget_ms", 16}};
+}
+static void resetMixerScan () {
+    gMixerIds = nullptr; gMixerBuilding = nullptr; gMixerChannel = nullptr;
+    gMixerCursor = gMixerRemaining = gTreePage = gTreeOffset = 0;
+    gMixerPhase = 0; gTreeComplete = false; gTreePaths = nullptr;
+}
+static json checkedRead (json value) {
+    if (value.is_object () && value.contains ("error")) throw std::runtime_error (value["error"].get<std::string> ());
+    if (auto* b = BackgroundRead::current; b && (b->interrupted || !b->allowed ()))
+        throw std::runtime_error ("background read interrupted");
+    return value;
+}
+
+// The manifest is paged without retaining live iterators or project-object pointers.
+static void advanceTracks (json& ids, json& paths, size_t& pageIndex, size_t& offset, bool& complete)
+{
+    auto page = checkedRead (P::watchTracksPage (paths.at (pageIndex), offset));
+    if (page.at ("project") != gProjectId) throw std::runtime_error ("background project changed");
+    for (auto& t : page.at ("tracks")) {
+        ids.push_back (t);
+        if (t.at ("folder").get<bool> () && t.at ("path").size () < 7) {
+            auto path = t.at ("path"); path.push_back (t.at ("id")); paths.push_back (path);
+        }
+    }
+    offset = page.at ("next").get<size_t> ();
+    if (page.at ("done").get<bool> ()) { ++pageIndex; offset = 0; }
+    complete = pageIndex == paths.size ();
+}
+struct SnapshotScan {
+    json ids, paths, result;
+    size_t page = 0, offset = 0, cursor = 0;
+    bool complete = false;
+    unsigned long long revision = 0;
+    std::optional<P::TimeMap> timing;
+    bool active () const { return !ids.is_null (); }
+    void reset () { ids = paths = result = nullptr; page = offset = cursor = 0; complete = false; timing.reset (); }
+    json read (bool selection) {
+        if (active () && revision != gNotifications.load ()) reset ();
+        if (!active ()) {
+            revision = gNotifications.load ();
+            ids = json::array (); paths = json::array ({json::array ()});
+        }
+        if (!timing) { gStage = "timing"; timing = Tools::watchTimeMap (); }
+        for (int n = 0; n < 64; ++n) {
+            BackgroundRead::checkpoint ();
+            if (!complete) { gStage = "snapshot tracks"; advanceTracks (ids, paths, page, offset, complete); continue; }
+            if (result.is_null ()) {
+                result = checkedRead (P::watchSnapshot (nullptr, *timing, selection));
+                if (result.at ("project") != gProjectId) throw std::runtime_error ("background project changed");
+            }
+            if (cursor == ids.size ()) {
+                if (selection) {
+                    result["empty"] = result["parts"].empty () && result.value ("note_count", 0) == 0;
+                    if (result.value ("note_count", 0) > result["notes"].size ()) result["notes_truncated"] = true;
+                }
+                auto out = std::move (result); reset (); return out;
+            }
+            gStage = "snapshot track content";
+            auto part = checkedRead (P::watchSnapshot (ids.at (cursor), *timing, selection));
+            if (selection) {
+                for (auto& p : part.at ("parts")) result["parts"].push_back (p);
+                for (auto& p : part.at ("notes")) if (result["notes"].size () < 2000) result["notes"].push_back (p);
+                result["note_count"] = result.value ("note_count", 0) + part.value ("note_count", 0);
+            } else {
+                for (auto& t : part.at ("tracks")) {
+                    t["index"] = cursor + 1; result["tracks"].push_back (t);
+                    if (t.value ("type", "") == "marker") {
+                        result["markers"] = part["markers"]; result["marker_count"] = part["marker_count"];
+                    }
+                }
+            }
+            ++cursor;
+        }
+        return json ();
+    }
+};
+static SnapshotScan gContentScan, gSelectionScan;
 
 /** addDependent / removeDependent through Cubase's update handler (main thread) */
 static bool dependency (FUnknown* object, bool on)
 {
+	BackgroundRead::Scope cleanup (on ? BackgroundRead::current : nullptr);
 	bool ok = false;
 	std::string err;
 	Introspect::runGuarded (
@@ -122,24 +227,34 @@ static bool dependency (FUnknown* object, bool on)
 	return ok;
 }
 
-static json projectRef () { return {{"id", gProjectId}, {"name", gProjectName}, {"tracks", gProjectTracks}}; }
+static json projectRef () { json r = {{"id", gProjectId}, {"name", gProjectName}}; if (gProjectTracks >= 0) r["tracks"] = gProjectTracks; return r; }
 
 static std::string label (const std::string& name) { return name.empty () ? "the project" : "\"" + name + "\""; }
 
 /** Compare the project with the baseline; an edit nobody's tool made is the user's. Caller holds gStateMutex. */
 static void checkContent (bool clientsChange)
 {
+	if (BackgroundRead::current && !gContentScan.active () && steadyMs () < gNextContent) { gDirty = true; return; }
+
 	json now;
 	try
 	{
-		now = Tools::digestNow ();
+		if (BackgroundRead::current) {
+            now = gContentScan.read (false);
+            if (now.is_null ()) { gDirty = true; return; }
+            gNextContent = steadyMs () + 2000;
+        } else { gContentScan.reset (); now = checkedRead (Tools::digestNow ()); }
 	}
-	catch (const std::exception&)
+	catch (const std::exception& e)
 	{
+        if (!BackgroundRead::interrupted ()) log ("watch content: %s", e.what ());
+        if (BackgroundRead::interrupted ()) { gDirty = true; return; }
+        gContentScan.reset ();
 		if (!clientsChange)
 			++gHandEdits;
 		return; // no project (the project check handles that)
 	}
+	gContentComplete = true;
 	// a notification nobody's tool caused is counted even if the content is as before (mixer, automation, plug-in
 	// values are not in the digest), except while a render runs: an export marks the project changed by itself
 	if (!clientsChange && !(Tools::rendering (1500) && !gBaseline.is_null () && now == gBaseline))
@@ -208,29 +323,69 @@ static void checkContent (bool clientsChange)
 	Events::emit ("project.edited", ev, "user");
 }
 
+static json mixerChannel (const json& c)
+{
+    auto rounded = [] (const json& v, double step) { return v.is_number () ? std::round (v.get<double> () / step) * step : 0.0; };
+    json out = {{"track", c.value ("track", "")},
+                {"volume_db", c.contains ("volume_db") && c["volume_db"].is_string () ? c["volume_db"] : json (rounded (c.value ("volume_db", json (0.0)), 0.1))},
+                {"pan", rounded (c.value ("pan", json (0.0)), 0.01)}, {"mute", c.value ("mute", false)},
+                {"solo", c.value ("solo", false)}, {"follows_automation", c.value ("follows_automation", json::array ())}};
+    for (const char* k : {"inserts", "sends", "eq", "strip", "strip_bypass"}) out[k] = c.value (k, json ());
+    return out;
+}
 static json mixerNow ()
 {
-	json m = json::object ();
-	json r = P::getMixer (json::object ());
-	for (auto& c : r.value ("channels", json::array ()))
-	{
-		if (!c.contains ("id"))
-			continue;
-		auto r1 = [] (const json& v, double step) { return v.is_number () ? std::round (v.get<double> () / step) * step : 0.0; };
-		m[c["id"].get<std::string> ()] = {{"track", c.value ("track", "")},
-		                                  // silence is "-inf" (a string): kept as it is, so a fader pulled down is reported
-		                                  {"volume_db", c.contains ("volume_db") && c["volume_db"].is_string () ? c["volume_db"] : json (r1 (c.value ("volume_db", json (0.0)), 0.1))},
-		                                  {"pan", r1 (c.value ("pan", json (0.0)), 0.01)},
-		                                  {"mute", c.value ("mute", false)},
-		                                  {"solo", c.value ("solo", false)},
-		                                  {"follows_automation", c.value ("follows_automation", json::array ())}};
-	}
-	json more = P::channelState (); // inserts, sends, channel EQ
-	for (auto& [id, c] : more.items ())
-		if (m.contains (id))
-			for (const char* k : {"inserts", "sends", "eq", "strip", "strip_bypass"})
-				m[id][k] = c.value (k, json ());
-	return m;
+    if (BackgroundRead::current) {
+        if (gMixerIds.is_null ()) {
+            gMixerIds = json::array (); gMixerBuilding = json::object ();
+            gTreePaths = json::array ({json::array ()});
+        }
+        for (int n = 0; n < 64; ++n) {
+            BackgroundRead::checkpoint ();
+            if (!gTreeComplete) {
+                gStage = "mixer tracks";
+                advanceTracks (gMixerIds, gTreePaths, gTreePage, gTreeOffset, gTreeComplete);
+                gMixerRemaining = gMixerIds.size ();
+                continue;
+            }
+            if (gMixerCursor == gMixerIds.size ()) {
+                gProjectTracks = int (gMixerIds.size ());
+                auto out = std::move (gMixerBuilding);
+                resetMixerScan (); ++gMixerSweeps;
+                return out;
+            }
+            const auto& track = gMixerIds.at (gMixerCursor);
+            gStage = "mixer channel";
+            auto c = checkedRead (P::watchChannel (track, gMixerPhase));
+            if (gMixerPhase == 0 && c.is_null ()) { ++gMixerCursor; continue; }
+            if (gMixerPhase == 0) gMixerChannel = c;
+            else {
+                if (c.contains ("strip")) {
+                    if (!gMixerChannel.contains ("strip")) gMixerChannel["strip"] = json::array ();
+                    for (auto& module : c["strip"]) gMixerChannel["strip"].push_back (module);
+                    c.erase ("strip");
+                }
+                gMixerChannel.update (c);
+            }
+            if (++gMixerPhase > 10) {
+                gMixerBuilding[track.at ("id").get<std::string> ()] = mixerChannel (gMixerChannel);
+                gMixerPhase = 0; ++gMixerCursor;
+            }
+            gMixerRemaining = gMixerIds.size () - gMixerCursor;
+        }
+        return json ();
+    }
+    resetMixerScan (); // explicit changes invalidate an in-progress background sweep
+    json m = json::object ();
+    auto r = checkedRead (P::getMixer (json::object ()));
+    auto more = checkedRead (P::channelState ());
+    for (auto c : r.value ("channels", json::array ())) {
+        if (!c.contains ("id")) continue;
+        const std::string id = c["id"];
+        if (more.contains (id)) c.update (more[id]);
+        m[id] = mixerChannel (c);
+    }
+    return m;
 }
 
 /** What changed in a list of slots (inserts, sends) or EQ bands, as {slot|band, what, from, to}. */
@@ -306,8 +461,10 @@ static void checkMixer (bool rebase, bool immediate)
 	}
 	catch (const std::exception&)
 	{
+		if (!BackgroundRead::interrupted ()) resetMixerScan ();
 		return;
 	}
+	if (now.is_null ()) return; // incremental sweep is not a complete snapshot yet
 	if (rebase || gMixer.is_null ())
 	{
 		gMixer = now;
@@ -478,6 +635,7 @@ static long long gTransportReadMs = -1; // when the transport state was last rea
 /** Playing or not. Caller holds gStateMutex. */
 static void checkTransport ()
 {
+	if (steadyMs () - gTransportReadMs < 250) return;
 	const long long previousRead = gTransportReadMs;
 	gTransportReadMs = Tools::steadyMs ();
 	if (Tools::rendering (1500))
@@ -526,20 +684,25 @@ static void checkProject ()
 	FUnknown* ident = P::projectIdentity (&id, true);
 	if (id == gProjectId)
 	{
-		if (ident)
-			P::releaseIdentity (ident);
+		if (ident && !gWatched && dependency (ident, true)) gWatched = ident;
+		else if (ident) P::releaseIdentity (ident);
 		return;
 	}
+	json brief;
+	try { if (ident) brief = checkedRead (P::projectBrief ()); }
+	catch (...) { if (ident) P::releaseIdentity (ident); throw; }
 	if (!gProjectId.empty ())
 		Events::emit ("project.closed", {{"project", projectRef ()}, {"summary", label (gProjectName) + " was closed"}}, "user");
 	// Closed, or another project in front (the old one may stay open): our reference kept the old root alive, so the
 	// dependent can be removed from it in either case, then the reference goes
 	unwatch ();
 	Introspect::forgetHandles (); // debug handles that borrowed objects of the old project
+	gContentScan.reset (); gSelectionScan.reset ();
 	gProjectId = id;
 	gBaseline = nullptr;
 	gMixer = nullptr;
 	gMixerPending = nullptr;
+	resetMixerScan ();
 	gSelectionKnown = false;
 	if (!ident)
 	{
@@ -547,9 +710,8 @@ static void checkProject ()
 		gProjectTracks = 0;
 		return;
 	}
-	json brief = P::projectBrief ();
 	gProjectName = brief.value ("name", "");
-	gProjectTracks = brief.value ("tracks", 0);
+	gProjectTracks = brief.value ("tracks", -1);
 	if (dependency (ident, true))
 		gWatched = ident; // keeps the reference
 	else
@@ -557,8 +719,8 @@ static void checkProject ()
 		log ("watch: cannot register for change notifications of %s", id.c_str ());
 		P::releaseIdentity (ident);
 	}
-	checkContent (true);
-	checkMixer (true, false);
+	// Baselines are read on demand in later bounded passes.
+	gDirty = true;
 	Events::emit ("project.opened", {{"project", projectRef ()}, {"summary", label (gProjectName) + " is now the open project"}}, "user");
 }
 
@@ -573,13 +735,14 @@ static void checkSelection ()
 	json sel;
 	try
 	{
-		sel = Tools::selectionNow (2000);
+		sel = BackgroundRead::current ? gSelectionScan.read (true) : Tools::selectionNow (2000);
 	}
-	catch (const std::exception&)
+	catch (const std::exception& e)
 	{
+        if (!BackgroundRead::interrupted ()) { log ("watch selection: %s", e.what ()); gSelectionScan.reset (); }
 		return;
 	}
-	if (sel.contains ("error"))
+	if (sel.is_null () || sel.contains ("error"))
 		return;
 	std::string key;
 	for (auto& p : sel.value ("parts", json::array ()))
@@ -645,51 +808,66 @@ static void step (long long now, long long& lastProject, long long& lastSelectio
 
 static void loop ()
 {
-	struct Done
-	{
-		~Done () { gLoopDone = true; }
-	} done;
-	long long lastProject = 0, lastSelection = 0, nextMixer = 0;
-	while (gRunning)
-	{
-		std::this_thread::sleep_for (std::chrono::milliseconds (250));
-		if (Tools::paused ())
-			continue;
-		long long now = steadyMs ();
-		// while Cubase renders or its main thread is busy, the reads below would wait for it holding both locks, and
-		// every tool call behind them would wait too: skip the pass (the next one compares with the same baseline)
-		if (Tools::rendering (0) || Introspect::mainThreadState ().silentMs > 1000)
-			continue;
-		std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::try_to_lock);
-		if (!change.owns_lock ())
-			continue; // a tool is changing the project: its own changes are not the user's
-		std::lock_guard<std::timed_mutex> l (gStateMutex);
-		if (!gRunning)
-			break; // stop() runs on the main thread: no more calls that need it
-		try
-		{ // the watcher's own thread: an exception leaving it would end Cubase
-			step (now, lastProject, lastSelection, nextMixer);
-		}
-		catch (const std::exception& e)
-		{
-			log ("watch: %s", e.what ());
-		}
-		catch (...)
-		{
-			log ("watch: unknown exception");
-		}
-	}
+    struct Done { ~Done () { gLoopDone = true; } } done;
+    long long lastProject = 0, lastSelection = 0, nextMixer = 0;
+    unsigned long long generation = gGeneration.load ();
+    bool suspended = true;
+    while (gRunning) {
+        std::this_thread::sleep_for (std::chrono::milliseconds (50));
+        if (!allowed () || !Events::interested ()) { suspended = true; gStage = "suspended"; continue; }
+        const auto now = steadyMs ();
+        if (Tools::rendering (0) || Introspect::mainThreadState ().silentMs > 1000) continue;
+        std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::try_to_lock);
+        if (!change.owns_lock ()) continue;
+        std::unique_lock<std::timed_mutex> l (gStateMutex);
+        if (!allowed ()) continue;
+        if (suspended || generation != gGeneration.load ()) {
+            generation = gGeneration.load ();
+            suspended = false;
+            // Changes during suspension were not observed: do not claim a precise diff or safe undo.
+            if (!gProjectId.empty ()) ++gHandEdits;
+            gBaseline = gMixer = gMixerPending = nullptr;
+            gContentScan.reset (); gSelectionScan.reset ();
+            gSelectionKnown = false; gTransport = -1; gClientChanged = false;
+            resetMixerScan ();
+            gDirty = true; gContentComplete = false;
+            lastProject = lastSelection = nextMixer = 0;
+        }
+        BackgroundRead::Budget budget;
+        budget.allowed = [generation] { return allowed () && generation == gGeneration.load () && Events::interested (); };
+        BackgroundRead::Scope scope (&budget);
+        ++gPasses;
+        try { step (now, lastProject, lastSelection, nextMixer); }
+        catch (const std::exception& e) { if (!budget.interrupted) log ("watch: %s", e.what ()); }
+        catch (...) { log ("watch: unknown exception"); }
+        gJobs += budget.jobs;
+        if (budget.interrupted) ++gDeferred;
+        if (budget.maxJobMs > gMaxUiMs.load ()) gMaxUiMs = budget.maxJobMs;
+        l.unlock (); change.unlock ();
+        if (budget.prepare && budget.allowed ()) {
+            BackgroundRead::Scope metadataOnly (nullptr);
+            try { budget.prepare (); }
+            catch (const std::exception& e) { log ("watch: dependency discovery: %s", e.what ()); }
+        }
+    }
 }
 
 /** one pass of the watcher; caller holds the change lock and gStateMutex */
 static void step (long long now, long long& lastProject, long long& lastSelection, long long& nextMixer)
 {
+	static unsigned nextKind = 0;
+	const unsigned first = nextKind++ % 3;
 	{
 		if (now - lastProject >= 1000)
 		{
 			lastProject = now;
 			checkProject ();
 		}
+		if (!gProjectId.empty ()) checkTransport ();
+		for (unsigned n = 0; n < 3; ++n) {
+		BackgroundRead::checkpoint ();
+		switch ((first + n) % 3) {
+		case 0:
 		if (gClientChanged && now - gClientChangedMs < 1000)
 		{ // the notifications Cubase sends for the tool's change afterwards (the baseline was taken when it ended).
 		  // The window stays open its whole second: Cubase posts some of them later than the next pass, and one
@@ -711,17 +889,22 @@ static void step (long long now, long long& lastProject, long long& lastSelectio
 			gDirty = false;
 			checkContent (false);
 		}
-		if (now - lastSelection >= 500)
+		break;
+		case 1:
+		if (gSelectionScan.active () || now - lastSelection >= 500)
 		{
 			lastSelection = now;
 			checkSelection ();
 		}
-		if (!gProjectId.empty ())
-			checkTransport ();
+		break;
+		case 2:
 		if (now >= nextMixer && !Tools::rendering (1500))
 		{
 			checkMixer (false, false);
-			nextMixer = now + (!gMixerPending.is_null () || Events::interested () ? 1000 : 5000);
+			nextMixer = BackgroundRead::nextPoll (steadyMs (), gMixerIds.is_null () ? 1000 : 0);
+		}
+		break;
+		}
 		}
 	}
 }
@@ -783,7 +966,7 @@ void start ()
 		    std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
 		    if (!lockStateForTool (l))
 			    return; // Cubase is blocked: the next pass takes the baseline
-		    if (!gRunning)
+		    if (!allowed ())
 			    return; // stopping: no more reads that need the main thread
 		    if (gClientChanged)
 		    { // the previous tool's change, not yet taken as the new baseline. Its window stays open: a tool that
@@ -813,7 +996,7 @@ void start ()
 		    std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
 		    if (!lockStateForTool (l))
 			    return; // Cubase is blocked: the next pass takes the baseline
-		    if (!gRunning)
+		    if (!allowed ())
 			    return;
 		    gDirty = false;
 		    checkContent (true);

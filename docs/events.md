@@ -12,8 +12,8 @@ research is at the end.
 |---|---|---|
 | `project.edited` | an undoable edit of the project. `by: "user"` for an edit in Cubase's window (detected from Cubase's change notification, then compared with the last known state of tracks, notes, markers and tempo), otherwise the client label of the MCP client that made it | `tracks` changed / added / removed / renamed, `markers_changed`, `tempo_changed`, `may_conflict_with` (change sets whose tracks the user touched), or `tool`, `change_set` for a client's edit; always `summary` |
 | `project.opened`, `project.closed` | the active project changed (checked once a second) | `project {id, name, tracks}` |
-| `selection.changed` | the user selected other parts or notes; only while some client listens (a call to `wait_for_event`, `get_events`, `events/poll` or an open `events/stream` in the last 60 s), stable for one second | `empty`, `parts` (at most 20, with ids), `note_count` |
-| `mixer.changed` | the user moved a fader or pan, switched mute or solo, loaded, removed, replaced or bypassed an insert, added, removed, rerouted or changed a send (level, on, pre/post), changed the channel EQ (band on, type, frequency, gain, Q, inversion, bypass), or loaded, removed, replaced or bypassed a channel strip module (gate, compressor, tools, saturation, limiter) or changed one of its parameters (not in Cubase's undo history, so Cubase sends no notification: the mixer is read every second while some client listens, every five seconds otherwise, and before a tool changes the project); reported once the value stopped moving | `channels` with `changes`: `volume_db`, `pan`, `mute`, `solo` as `{from, to}`; `inserts`, `sends` as `[{slot, what, from, to}]` (`what`: `added`, `removed` or the field); `eq` as `[{band, what, from, to}]`; `strip` as `[{slot, module, what, name, from, to}]` (`what`: `added`, `removed`, `module`, `bypass` or `param`; meters are left out); `may_conflict_with` |
+| `selection.changed` | the user selected other parts or notes; only while some client listens (a call to `wait_for_event`, `get_events`, `events/poll` or an open `events/stream` in the last 60 s), confirmed by two complete snapshots | `empty`, `parts` (at most 20, with ids), `note_count` |
+| `mixer.changed` | the user moved a fader or pan, switched mute or solo, loaded, removed, replaced or bypassed an insert, added, removed, rerouted or changed a send (level, on, pre/post), changed the channel EQ (band on, type, frequency, gain, Q, inversion, bypass), or loaded, removed, replaced or bypassed a channel strip module (gate, compressor, tools, saturation, limiter) or changed one of its parameters (not in Cubase's undo history, so Cubase sends no notification: the mixer is scanned incrementally while some client listens, and before an explicit tool changes the project); reported once the value stopped moving | `channels` with `changes`: `volume_db`, `pan`, `mute`, `solo` as `{from, to}`; `inserts`, `sends` as `[{slot, what, from, to}]` (`what`: `added`, `removed` or the field); `eq` as `[{band, what, from, to}]`; `strip` as `[{slot, module, what, name, from, to}]` (`what`: `added`, `removed`, `module`, `bypass` or `param`; meters are left out); `may_conflict_with` |
 | `transport.started`, `transport.stopped` | playback or recording started or stopped (read four times a second through `ITransportDevice3::isRunning`, [internals.md](internals.md#6b-change-notifications--verified)); `by` the user, or the client whose `transport` call did it | `summary` |
 | `render.finished` | a client's tool call rendered a file (`export_mix` and every tool that renders; not a tool that only reads existing files) | `file` (`files` when there are several), `tool`, `from`/`to` when known, `summary` |
 
@@ -54,6 +54,35 @@ are never taken for the user's. Tests: `tests/events_test.py` (test host) and th
 `tests/live_test.py` (in Cubase: another client's edits, no edit taken for the user's across the whole suite,
 renders, timeouts). The companion ([companion.md](companion.md)) subscribes to `project.edited` and `mixer.changed` through
 `events/stream` and refreshes the menu bar app at once.
+
+## Background reads, pause and deactivation
+
+Windows and macOS use the same incremental watcher. Without an event listener or a poll in the last 60 seconds,
+automatic project, selection, mixer and transport reads stop. Ordinary tool calls and diagnostics do not renew
+this event-listener lease. Explicit tool requests still read the state they need.
+
+Each background pass has a cooperative 16 ms UI execution budget. Queue waiting does not consume that budget.
+Track enumeration is paged, content and selection are read per track, and mixer channels are read in phases.
+Incomplete snapshots resume using project/track IDs; no host iterator or track pointer is retained across UI
+jobs. Only complete snapshots are compared. Large projects therefore take longer to report changes; a mixer
+change needs two complete sweeps. Cold native dependency discovery runs on the worker, and a background UI
+read yields instead of waiting for a busy resolver lock. A single native host call cannot be preempted, so
+16 ms is a cooperative budget, not a hard maximum latency guarantee.
+
+Both the global `paused` flag and `default: "paused"` suspend automatic reads. Queued work checks the current
+policy again before touching Cubase. VST `setActive(false)`, `setProcessing(false)` and standard bypass also
+cancel background reads; removing the last extension stops its watcher. Resuming establishes fresh baselines
+instead of reporting changes from an unobserved interval as a precise user edit.
+
+**The toggle beside the extension name in Cubase's right zone is not a power switch.** In the installed Cubase
+16.0.10.208 UI resource, `FlowRackSlot` binds it to `ShowEditor`; it shows/hides the editor. It does not call VST
+deactivation or bypass. Use the companion's Pause control to suspend MCP access, or remove the extension.
+
+`cubase_status` and `diagnostics` expose `watcher` counters, including completed mixer sweeps, content-snapshot
+completion, background UI jobs, deferred passes and the maximum observed UI-job duration. Reading these
+counters does not itself start the watcher. Windows latency sampling is available in
+[`tests/windows_ui_latency.py`](../tests/windows_ui_latency.py); it measures main-window message dispatch,
+not rendered frames or audio latency. See [the Windows polling validation](testing/windows-polling.md).
 
 ## Reviewing a recording or an edit (issue #63)
 

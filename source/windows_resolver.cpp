@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Resolve each Windows dependency from code and RTTI in the running image.
 // No build identity, timestamp, image size or reference RVA selects a target.
+#include "background_read.h"
 #include "abi_resolver.h"
 #include "arm64_operands.h"
 #include "code_evidence.h"
@@ -23,6 +24,7 @@ struct ResolverContext {
     std::map<std::string, uintptr_t> values;
     std::map<std::string, std::string> misses;
     std::map<std::pair<const void*, std::string>, int> slots;
+    std::map<std::pair<const void*, std::string>, const void*> interfaceTargets;
     std::map<std::pair<const void*, std::string>, std::string> slotMisses;
     std::optional<std::vector<uintptr_t>> tables;
 #ifdef CUBASE_MCP_ABI_TEST
@@ -213,6 +215,7 @@ uintptr_t resolve (const std::string& id)
 {
 	if (auto it = context.values.find (id); it != context.values.end ()) return it->second;
 	if (auto it = context.misses.find (id); it != context.misses.end ()) missing (id, it->second.c_str ());
+	CubaseMcp::BackgroundRead::deferPreparation ([id] { Abi::function (id.c_str ()); });
 	const auto& patterns = catalog ().at ("patterns");
 	if (!patterns.contains (id)) missing (id, "no code evidence for this architecture");
 	const auto& row = patterns.at (id);
@@ -296,25 +299,37 @@ bool isInterface (std::string_view id) { return !id.empty () && id.front () == '
 
 void* function (const char* id)
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	return reinterpret_cast<void*> (resolve (id));
 }
 void* dataRef (const char* id) { return function (id); }
 size_t field (const char* id)
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	return resolve (id);
 }
 int slotOf (const void* obj, const Method& m)
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	const void* const* table = nullptr;
 	if (!read (obj, &table, sizeof table) || !table)
 		throw std::runtime_error (std::string ("Windows runtime dependency ") + m.id + ": invalid object");
 	auto receiver = reinterpret_cast<uintptr_t> (table);
 	if (isInterface (m.id))
 	{
+        const auto key = std::make_pair (static_cast<const void*> (table), std::string (m.id));
+        const void* target = nullptr;
+        if (m.slot < 0 || m.slot > 1024 || !read (table + m.slot, &target, sizeof target)) {
+            context.interfaceTargets.erase (key);
+            missing (m.id, "invalid interface target", receiver);
+        }
+        auto cached = context.interfaceTargets.find (key);
+        if (cached != context.interfaceTargets.end () && target == cached->second) return m.slot;
+        // Validate an interface target once per vtable/code pointer, not once per iterator step.
+        // A replaced table entry is revalidated; invalid targets never become cache hits.
+        context.interfaceTargets.erase (key);
 		if (!entry (table, m.slot)) missing (m.id, "invalid interface target", receiver);
+        context.interfaceTargets[key] = target;
 		context.diagnostics.set (m.id, receiver, "interface");
 		return m.slot;
 	}
@@ -342,14 +357,14 @@ int slotOf (const void* obj, const Method& m)
 }
 json report ()
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	json records = json::object ();
 	for (const auto& [id, variants] : context.diagnostics.entries) records[id] = context.diagnostics.record (id);
 	return {{"resolved", records}, {"platform", Compat::build ().platform}, {"resolver", "runtime_code"}};
 }
 json probe (const std::vector<std::string>& ids)
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	json result = json::object ();
 	for (const auto& id : ids)
 	{
@@ -392,7 +407,7 @@ std::vector<uintptr_t> tablesForTests (const std::string& type)
 }
 void setCodeRangeForTests (const void* base, size_t size)
 {
-	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	auto lock = CubaseMcp::BackgroundRead::lock (resolverMutex);
 	context = ResolverContext {};
 	if (!base) { testImage.reset (); return; }
 	testImage.emplace ();

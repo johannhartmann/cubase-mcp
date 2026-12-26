@@ -33,3 +33,7 @@ add_test(NAME time-map COMMAND cubase-mcp-time-map-test)
     if(Python3_Interpreter_FOUND)
         add_test(NAME live-fixture COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/live_fixture_test.py)
     endif()
+
+add_executable(cubase-mcp-background-read-test ${ROOT}/tests/background_read_test.cpp)
+target_include_directories(cubase-mcp-background-read-test PRIVATE ${ROOT}/source)
+add_test(NAME background-read COMMAND cubase-mcp-background-read-test)

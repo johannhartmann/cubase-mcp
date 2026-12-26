@@ -2,11 +2,16 @@
 // Copyright 2026 Johann-Peter Hartmann
 // Cubase watcher: turns what happens in Cubase into events (see watch.cpp, events.h).
 #pragma once
+#include "nlohmann/json.hpp"
 
 namespace CubaseMcp::Watch {
 
 /** Starts the watcher thread (once the host context is registered). */
 void start ();
+/** Main-thread host activation; queued reads recheck this before touching Cubase. */
+void setEnabled (bool enabled);
+/** Lock-free counters: does not wake the host UI. */
+nlohmann::json status ();
 /** Stops it and removes the change notification of the open project. */
 void stop ();
 /** How many times the project's undo history changed without a tool changing it (a hand edit, an undo in Cubase),

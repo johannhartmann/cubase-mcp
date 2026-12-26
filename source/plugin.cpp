@@ -19,6 +19,8 @@
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "pluginterfaces/vst/ivstparameterchanges.h"
+#include <atomic>
 
 #include <algorithm>
 #include <cstdlib>
@@ -50,6 +52,8 @@ public:
 			return r;
 		addAudioInput (STR16 ("Stereo In"), SpeakerArr::kStereo);
 		addAudioOutput (STR16 ("Stereo Out"), SpeakerArr::kStereo);
+		parameters.addParameter (STR16 ("Bypass"), nullptr, 1, 0,
+		                         ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypass);
 
 #ifdef _WIN32
 		provider.start (context, projectPlugin);
@@ -76,6 +80,35 @@ public:
 		Watch::start ();
 		return kResultOk;
 	}
+
+    tresult PLUGIN_API setActive (TBool state) override
+    {
+        const auto result = SingleComponentEffect::setActive (state);
+        if (result == kResultOk) {
+            active = state != 0;
+            updateWatcher ();
+            log ("watch: host activation %s", active.load () ? "on" : "off");
+        }
+        return result;
+    }
+
+    tresult PLUGIN_API setProcessing (TBool state) override
+    {
+        processing = state != 0;
+        updateWatcher ();
+        log ("watch: host processing %s", processing.load () ? "on" : "off");
+        return kResultOk;
+    }
+
+    tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override
+    {
+        const auto result = SingleComponentEffect::setParamNormalized (id, value);
+        if (result == kResultOk && id == kBypass) {
+            bypassed = value >= 0.5; updateWatcher ();
+            log ("watch: host bypass %s", bypassed.load () ? "on" : "off");
+        }
+        return result;
+    }
 
 	tresult PLUGIN_API setComponentHandler (IComponentHandler* handler) override
 	{
@@ -123,6 +156,17 @@ public:
 
 	tresult PLUGIN_API process (ProcessData& data) override
 	{
+        // Hosts can send standard bypass changes through a parameter flush.
+        // Flush calls may contain the change without any audio buffers.
+        if (data.inputParameterChanges)
+            for (int32 i = 0; i < data.inputParameterChanges->getParameterCount (); ++i) {
+                auto* queue = data.inputParameterChanges->getParameterData (i);
+                if (!queue || queue->getPointCount () <= 0) continue;
+                int32 offset = 0; ParamValue value = 0;
+                if (queue->getPoint (queue->getPointCount () - 1, offset, value) == kResultOk) {
+                    if (queue->getParameterId () == kBypass) { bypassed = value >= 0.5; updateWatcher (); }
+                }
+            }
 		// pass-through
 		if (data.numInputs < 1 || data.numOutputs < 1 || data.numSamples <= 0 || !data.inputs || !data.outputs)
 			return kResultOk; // also a flush call without buffers
@@ -187,6 +231,11 @@ private:
 #endif
 	IPtr<IProjectPluginHost> host;
 	bool hasClasses = false;
+    static constexpr ParamID kBypass = 0;
+    std::atomic<bool> active {true}, processing {true}, bypassed {false}, watchSelected {false};
+    void updateWatcher () {
+        if (watchSelected.load ()) Watch::setEnabled (active.load () && processing.load () && !bypassed.load ());
+    }
 	static inline std::vector<CubaseMcpPlugin*> instances;
 	static inline CubaseMcpPlugin* selected = nullptr;
 	static void setRoot (const char* key, FUnknown* value)
@@ -198,6 +247,8 @@ private:
 	// supplied by different instances. Rebind both when an insert is removed.
 	static void selectHost ()
 	{
+		Watch::setEnabled (false); // Cancel queued reads before rebinding their host roots.
+		for (auto* p : instances) p->watchSelected = false;
 		selected = nullptr;
 		IProjectPluginHost* jsonHost = nullptr;
 		for (auto* p : instances)
@@ -214,6 +265,8 @@ private:
 		setRoot ("context", selected ? selected->getHostContext () : nullptr);
 		setRoot ("plugin", selected ? static_cast<IAudioProcessor*> (selected) : nullptr);
 		setRoot ("handler", selected ? selected->getComponentHandler () : nullptr);
+		if (selected) { selected->watchSelected = true; selected->updateWatcher (); }
+		else Watch::setEnabled (false);
 	}
 };
 
@@ -226,7 +279,7 @@ BEGIN_FACTORY_DEF (CUBASE_MCP_VENDOR, "https://github.com/johannhartmann/cubase-
 	            PClassInfo::kManyInstances,
 	            CUBASE_PROJECT_PLUGIN_CLASS,
 	            CUBASE_MCP_NAME,
-	            Vst::kDistributable,
+	            0, // SingleComponentEffect is non-distributable (VST3 SDK contract).
 	            "Fx",
 	            CUBASE_MCP_VERSION_STR,
 	            kVstVersionString,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "background_read.h"
 #include "windows_ui.h"
 #include "introspect.h"
 #include "job_lane.h"
@@ -185,9 +186,9 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 	{
 		DWORD fault = 0;
 		uintptr_t address = 0;
-		auto guarded = [&fn, &fault, &address] {
+		auto guarded = BackgroundRead::guarded ([&fn, &fault, &address] {
 			if (!runFaultGuarded (&fn, &fault, &address) && !fault) fault = 1;
-		};
+		});
 		if (Windows::sync (guarded, int (kMainStalledMs)))
 		{
 			if (!fault) return true;

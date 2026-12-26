@@ -11358,6 +11358,7 @@ t.push_back ({"list_presets",
 			                                        "analyze_audio of a render) still work."}};
 		              auto& bridge = HostBridge::instance ();
 		              json r = {{"version", CUBASE_MCP_VERSION_STR}, {"connected", bridge.connected ()}, {"debug_tools", debugEnabled ()}, {"main_thread", main}};
+		              r["watcher"] = Watch::status ();
 		              r["host_interfaces"] = {{"IHostClasses", bridge.hasHostClasses ()}, {"IProjectPluginHost", bridge.hasHost ()}};
 		              r.update (Compat::report ());
 #ifdef _WIN32
@@ -12169,7 +12170,7 @@ static json diagnostics ()
 	json summary = json::object ();
 	for (auto& f : feats)
 		summary[f["id"].get<std::string> ()] = f["status"];
-	return {{"cubase_mcp", CUBASE_MCP_VERSION_STR},
+	return {{"watcher", Watch::status ()}, {"cubase_mcp", CUBASE_MCP_VERSION_STR},
 	        {"source_hash", Compat::sourceHash ()},
 	        {"cubase", {{"version", b.inCubase ? json (b.version) : json (nullptr)}, {"build_uuid", b.uuid}, {"arch", b.arch}, {"edition", editionInfo ()["edition"]}, {"verified_build", v != nullptr},
 	                      {"verified_with", v ? json ({{"edition", v->edition}, {"extension", v->extension}, {"commit", v->commit}, {"source", v->source}, {"date", v->date}, {"suite", v->suite}}) : json (nullptr)}}},
@@ -15240,7 +15241,7 @@ static Access accessFor (const AccessConfig& c, const std::string& client, const
 	return c.fallback;
 }
 
-static bool accessPaused () { return accessConfig ().paused; }
+static bool accessPaused () { const auto c = accessConfig (); return c.paused || c.fallback == Access::Paused; }
 bool paused () { return accessPaused (); }
 bool pausedFor (const std::string& client) { return accessFor (accessConfig (), client, client == tClient ? tClientKey : "") == Access::Paused; }
 
@@ -15464,6 +15465,8 @@ private:
 	unsigned long long id = 0;
 };
 } // namespace
+
+P::TimeMap watchTimeMap () { return timeMap (); }
 
 json digestNow () { return P::digest (timeMap ()); }
 
