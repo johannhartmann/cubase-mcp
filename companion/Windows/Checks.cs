@@ -39,6 +39,12 @@ namespace CubaseCompanion
                 p["paused"] = true; Save("access.json", p);
                 if (!Policy().Yes("other") || !Policy().Yes("paused") || Policy().Obj("keys").S(Client) != key) throw new InvalidDataException();
                 log("Policy round trip OK");
+                var framework = (System.Runtime.Versioning.TargetFrameworkAttribute)Attribute.GetCustomAttribute(
+                    typeof(Core).Assembly, typeof(System.Runtime.Versioning.TargetFrameworkAttribute));
+                if (framework?.FrameworkName != ".NETFramework,Version=v4.8" ||
+                    System.Net.ServicePointManager.SecurityProtocol != System.Net.SecurityProtocolType.SystemDefault)
+                    throw new InvalidDataException("Companion must use .NET 4.8 and OS-selected TLS protocols.");
+                log("Runtime target and OS-selected TLS protocols OK");
                 var f = Path.Combine(path, "test.wav");
                 using (var b = new BinaryWriter(File.Create(f)))
                 {

@@ -17,6 +17,8 @@ release.
   need it are refused. Checked with Cubase Pro 16.0.10.208, the only Arm version tried so far (docs/windows.md).
 
 ### Fixed
+- Windows companion: declare the .NET 4.8 runtime target so update checks use the operating system's TLS defaults
+  instead of legacy protocols rejected by GitHub. Show connection errors and timeouts in the Updates page.
 - Shared performance paths: avoid full-project fingerprints for restore-only changes, return only newly written
   notes for recovery, cache bounded preset searches, count audio frames without decoding, decode in blocks,
   queue log writes and prepare native metadata by operation. Collection capture has an explicit cooperative

@@ -13,6 +13,9 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using J = System.Collections.Generic.Dictionary<string, object>;
 
+// Direct csc builds need this too: otherwise .NET selects legacy TLS compatibility defaults.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
+
 namespace CubaseCompanion
 {
     internal static class Core

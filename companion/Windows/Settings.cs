@@ -212,11 +212,25 @@ namespace CubaseCompanion
             var output = Text("");
             c.Children.Add(AsyncBtn(T("Check for updates", "Nach Updates suchen"), async () =>
             {
-                using (var http = new HttpClient())
+                output.Text = T("Checking for updates…", "Suche nach Updates…");
+                try
                 {
-                    http.DefaultRequestHeaders.UserAgent.ParseAdd("CubaseMCP/" + AppVersion);
-                    var j = Parse(await http.GetStringAsync("https://api.github.com/repos/johannhartmann/cubase-mcp/releases/latest"));
-                    output.Text = T("Latest release  ", "Neueste AppVersion  ") + j.S("tag_name") + "\n\n" + j.S("body");
+                    using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) })
+                    {
+                        http.DefaultRequestHeaders.UserAgent.ParseAdd("CubaseMCP/" + AppVersion);
+                        http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+                        var j = Parse(await http.GetStringAsync("https://api.github.com/repos/johannhartmann/cubase-mcp/releases/latest"));
+                        if (string.IsNullOrWhiteSpace(j.S("tag_name"))) throw new InvalidDataException(T("No release information received.", "Keine Versionsinformationen erhalten."));
+                        output.Text = T("Latest release  ", "Neueste Version  ") + j.S("tag_name") + "\n\n" + j.S("body");
+                    }
+                }
+                catch (TaskCanceledException)
+                {
+                    output.Text = T("The update check timed out. Try again or open the releases page.", "Zeitüberschreitung bei der Update-Suche. Versuche es erneut oder öffne die Veröffentlichungen.");
+                }
+                catch (Exception e)
+                {
+                    output.Text = T("Could not check for updates: ", "Update-Suche fehlgeschlagen: ") + e.GetBaseException().Message;
                 }
             }, true));
             c.Children.Add(Btn(T("View releases", "Veröffentlichungen öffnen"), () => Process.Start("https://github.com/johannhartmann/cubase-mcp/releases")));
