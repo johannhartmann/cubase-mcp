@@ -216,10 +216,8 @@ On the current state (`IAudioExport` on Windows, `ResolverContext`):
   `arranger_chains`, `tempo`, `cursor`, `change_sets` and `measure_render_variation`. `robustness_test.py --attach`
   passed its 20 checks.
 - `export_mix` returned a 48 kHz float32 WAV without resampling in the 48 kHz project.
-- `long renders` failed: a cancelled render ends only when Cubase has finished it. The export runs as a job on the
-  Windows main-thread queue, which runs one job at a time, so the job that presses Cancel waits for it. A
-  120 s render sent only one progress message. With the project service, which was used before, cancelling worked.
-  The queue is shared with Windows x64, where this was not measured.
+- `long renders` failed in that run: a cancelled render ended only when Cubase had finished it, and there was hardly any
+  progress. This is corrected, see below.
 - `rollback_scope` failed now and then, only after other revert groups: `revert_changes` took the freshly loaded strip
   module for changed again and kept it. The saved state differs from the one read later; the reason is not known.
 - `quantize_audio` passed without its check "intersecting a fade is refused without edits". That check expects an error
@@ -230,9 +228,25 @@ project. They passed, `record_take` and `save_project` included. `review_passage
 singing was not tested. In the 44.1 kHz project `quantize_audio` reported one of 16 attacks 28 ms off the grid after
 stretching, although the render had it on the grid; at 48 kHz the measurement was right.
 
-With stereo files, `import_audio` kept left and right apart. Cubase asks at each import whether to change the channel
-configuration, and the server does not answer until the question is closed. It asks while its preference
-"VST - Warn on Channel Configuration Change" is on.
+With stereo files, `import_audio` kept left and right apart, but the server waited until the user had answered
+Cubase's question about the channel configuration. This is corrected as well.
+
+**Cancelling a render and importing stereo files (2026-12-26, same Cubase, native on Arm).** Work for Cubase's main
+thread now has two lanes (`source/job_lane.h`). Calls run one at a time as before. A look at the windows or an answer
+to a dialog also runs while a call is inside a message loop of Cubase's.
+
+- A cancelled render stops: the server answered again after at most 2.6 s. Checked right at the start, in the middle,
+  at 90 and 95 %, through a closed stream, `notifications/cancelled` and the pause switch, with a plug-in window open
+  and with Cubase minimized. No file was left behind and the next render worked. Progress is read from the growing file.
+- Cubase asks before it changes a channel's format while its preference "VST - Warn on Channel Configuration Change"
+  is on. `import_audio` confirms that question for the track it has just created (`source/own_question.h`), in about
+  0.1 s, also with Cubase minimized. The preference stays as it is. A question the user caused stayed open, even while
+  an import ran beside it. If the question has to be refused, the result says that the track is mono.
+- The dialog is recognised without its title: exactly one new window, and every other window of Cubase takes no input.
+  Only the German interface was tried.
+- 385 live checks and the 20 checks of `robustness_test.py --attach` passed on this state. `shared_delivery` ran only
+  in part, because Omnivocal does not exist for Arm. The other groups were not repeated. The x64 build passes its
+  build tests; it was not run in Cubase.
 
 The results below are from the fixed table before it.
 

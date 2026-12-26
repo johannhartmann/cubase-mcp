@@ -86,10 +86,18 @@ During a render Cubase's main thread runs the export loop, which pumps its progr
 dispatch queue. Run loop timers in the common modes do fire there, so `macui.cpp` reaches the main thread through
 such a timer (`runOnMainAnyMode`). A `RenderWatch` thread beside each render reports progress from the growing WAV
 file (Cubase writes the header first, then the samples in order: fraction = data bytes / (seconds × byte rate); the
-file is the `audiopreview*` file among the process's open files, since Cubase names its path only at the end) and,
+file is the one in the folder reserved for a native export, otherwise the `audiopreview*` file among the process's
+open files, since the project service names its path only at the end) and,
 once the call is cancelled, presses the cancel button of the export dialog: the one window that became visible
 after the render started, with exactly one button in its accessibility tree (`accessibilityPerformPress`, in
 process, so no accessibility permission and no dependence on the button's language).
+
+On Windows a posted message wakes the main thread, also inside Cubase's own message loops. `windows_ui.cpp` keeps two
+lanes there (`job_lane.h`): calls, which run one at a time and never inside each other, and `runOnMainAnyMode`, which
+also runs inside a call. The second is only for a look at the windows and an answer to a dialog. The export dialog is
+the one new window while Cubase has disabled all its others, and gets a posted Escape. `import_audio` uses the same
+way to confirm the question Cubase asks when the track it has just created becomes stereo (`own_question.h`); on macOS
+that question is still the user's to answer.
 
 ## Edits and recovery
 

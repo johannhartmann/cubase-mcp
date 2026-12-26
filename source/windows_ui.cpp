@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "windows_ui.h"
 #include "introspect.h"
+#include "job_lane.h"
 #include "macui.h"
 #include "window_choice.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <condition_variable>
-#include <deque>
 #include <mutex>
 #include <memory>
 #include <atomic>
@@ -16,52 +16,39 @@
 
 namespace CubaseMcp::Windows {
 namespace {
-constexpr UINT wake = WM_APP + 0x346;
+constexpr UINT wake = WM_APP + 0x346, wakeAnyMode = WM_APP + 0x347;
 std::mutex queueMutex;
-std::deque<std::function<void ()>> jobs;
 HWND window = nullptr;
 std::atomic<DWORD> threadId {0};
 void (*heartbeat) () = nullptr;
 
-// One job at a time, as on the macOS main queue: a job that enters a message loop of Cubase's (an export, a dialog)
-// sees the wakeups of later jobs, which wait until it is done instead of running inside it. UI thread only.
-bool running = false;
-int deferred = 0;
+JobLane calls (queueMutex);   // the work of the tools
+JobLane anyMode (queueMutex); // also runs while a call is inside a message loop of Cubase's: looks at windows, answers a dialog
 
-void runNext ()
+void answer (JobLane& lane, UINT message)
 {
-	if (running)
-	{
-		++deferred;
-		return;
-	}
-	std::function<void ()> job;
+	for (int again = lane.runNext (); again > 0; --again)
 	{
 		std::lock_guard<std::mutex> lock (queueMutex);
-		if (jobs.empty ()) return;
-		job = std::move (jobs.front ());
-		jobs.pop_front ();
-	}
-	running = true;
-	try { job (); } catch (...) {} // the jobs report their own errors; this one must not stop the queue
-	running = false;
-	for (; deferred > 0; --deferred)
-	{
-		std::lock_guard<std::mutex> lock (queueMutex);
-		if (!window || !PostMessageW (window, wake, 0, 0)) break;
+		if (!window || !PostMessageW (window, message, 0, 0)) break;
 	}
 }
 
-bool queueEmpty ()
+bool post (JobLane& lane, UINT message, std::function<void ()> fn)
 {
 	std::lock_guard<std::mutex> lock (queueMutex);
-	return jobs.empty ();
+	if (!window) return false;
+	lane.push (std::move (fn));
+	if (PostMessageW (window, message, 0, 0)) return true;
+	lane.dropLast ();
+	return false;
 }
 
 LRESULT CALLBACK dispatch (HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
 {
 	// A posted message is only a wakeup. Never accept addresses from the sender.
-	if (m == wake) { runNext (); return 0; }
+	if (m == wake) { answer (calls, wake); return 0; }
+	if (m == wakeAnyMode) { answer (anyMode, wakeAnyMode); return 0; }
 	if (m == WM_TIMER && heartbeat) { heartbeat (); return 0; }
 	return DefSubclassProc (h, m, w, l);
 }
@@ -96,21 +83,13 @@ void setHeartbeat (void (*tick) ())
 		RemoveWindowSubclass (old, dispatch, 1);
 		DestroyWindow (old);
 	}
-	// the window is gone, so no wakeup is coming: what is still queued runs now (a caller is waiting for it)
-	deferred = 0;
-	while (!running && !queueEmpty ()) runNext ();
+	// the window is gone, so no wakeup is coming
+	calls.drain ();
+	anyMode.drain ();
 	threadId = 0;
 }
 
-bool post (std::function<void ()> fn)
-{
-	std::lock_guard<std::mutex> lock (queueMutex);
-	if (!window) return false;
-	jobs.push_back (std::move (fn));
-	if (PostMessageW (window, wake, 0, 0)) return true;
-	jobs.pop_back ();
-	return false;
-}
+bool post (std::function<void ()> fn) { return post (calls, wake, std::move (fn)); }
 
 void pump ()
 {
@@ -119,7 +98,8 @@ void pump ()
 	else Sleep (10);
 }
 
-bool sync (std::function<void ()> fn, int timeoutMs)
+namespace {
+bool syncOn (JobLane& lane, UINT message, std::function<void ()> fn, int timeoutMs)
 {
 	if (onUIThread ()) { fn (); return true; }
 	struct Task
@@ -130,7 +110,7 @@ bool sync (std::function<void ()> fn, int timeoutMs)
 		std::exception_ptr error;
 	};
 	auto t = std::make_shared<Task> ();
-	if (!post ([t, fn = std::move (fn)] {
+	if (!post (lane, message, [t, fn = std::move (fn)] {
 		std::lock_guard<std::mutex> lock (t->mutex);
 		if (t->cancelled) return;
 		try { fn (); } catch (...) { t->error = std::current_exception (); }
@@ -147,6 +127,10 @@ bool sync (std::function<void ()> fn, int timeoutMs)
 	if (t->error) std::rethrow_exception (t->error);
 	return true;
 }
+}
+
+bool sync (std::function<void ()> fn, int timeoutMs) { return syncOn (calls, wake, std::move (fn), timeoutMs); }
+bool syncAnyMode (std::function<void ()> fn, int timeoutMs) { return syncOn (anyMode, wakeAnyMode, std::move (fn), timeoutMs); }
 }
 
 namespace {
@@ -232,7 +216,7 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 }
 
 namespace CubaseMcp::MacUI {
-bool runOnMainAnyMode (const std::function<void ()>& fn, int timeoutMs) { return Windows::sync (fn, timeoutMs); }
+bool runOnMainAnyMode (const std::function<void ()>& fn, int timeoutMs) { return Windows::syncAnyMode (fn, timeoutMs); }
 
 static std::string text (HWND h, bool cls = false)
 {
@@ -287,30 +271,52 @@ std::vector<long> visibleWindows ()
 	for (auto& w : windows ()) numbers.push_back (w.number);
 	return numbers;
 }
-bool pressSoleButtonOfNewWindow (const std::vector<long>& before)
+/** The dialog that opened since 'before' was taken: exactly one new window, and Cubase takes input in no other one.
+ *  Its title is not looked at, so it works in every language, and no window of the user's work can be meant. */
+static HWND newDialog (const std::vector<long>& before)
 {
-	HWND dialog = nullptr;
-	bool exportProgress = false;
+	HWND found = nullptr;
 	for (auto& w : windows ())
 	{
-		if (std::find (before.begin (), before.end (), w.number) != before.end ()) continue;
-		if (dialog) return false;
-		dialog = (HWND)LongToHandle (w.number);
-		// Cubase draws its own Cancel control in the export progress window.
-		// Never send a keystroke to the desktop or to the project window.
-		exportProgress = w.title == "Audio-Export durchführen" || w.title == "Export Audio Mixdown";
-		if (!exportProgress && w.cls != "#32770") return false;
+		HWND h = (HWND)LongToHandle (w.number);
+		if (std::find (before.begin (), before.end (), w.number) != before.end ())
+		{
+			if (IsWindowEnabled (h)) return nullptr; // not modal, or not yet: Cubase shows it first
+			continue;
+		}
+		if (found) return nullptr;
+		found = h;
 	}
-	if (!dialog || !IsWindowEnabled (dialog)) return false;
-	if (exportProgress)
-	{
-		if (dialog != GetActiveWindow ()) return false;
-		return PostMessageW (dialog, WM_KEYDOWN, VK_ESCAPE, 0x00010001) &&
-		       PostMessageW (dialog, WM_KEYUP, VK_ESCAPE, 0xc0010001);
-	}
-	HWND button = GetDlgItem (dialog, IDCANCEL);
-	if (!button || text (button, true) != "Button" || !IsWindowEnabled (button)) return false;
-	SendMessageW (button, BM_CLICK, 0, 0);
-	return true;
+	return found && IsWindowEnabled (found) ? found : nullptr;
+}
+
+/** a key for this window alone: never a keystroke to the desktop or to the project window */
+static bool postKey (HWND h, WPARAM key)
+{
+	const LPARAM scan = LPARAM (MapVirtualKeyW (UINT (key), MAPVK_VK_TO_VSC)) << 16;
+	return PostMessageW (h, WM_KEYDOWN, key, scan | 1) && PostMessageW (h, WM_KEYUP, key, scan | LPARAM (0xc0000001));
+}
+
+static bool pressButton (HWND dialog, int id)
+{
+	HWND button = GetDlgItem (dialog, id);
+	return button && text (button, true) == "Button" && IsWindowEnabled (button) && PostMessageW (button, BM_CLICK, 0, 0);
+}
+
+bool pressSoleButtonOfNewWindow (const std::vector<long>& before)
+{
+	HWND dialog = newDialog (before);
+	if (!dialog) return false;
+	if (text (dialog, true) == "#32770") return pressButton (dialog, IDCANCEL);
+	return postKey (dialog, VK_ESCAPE); // Cubase draws the Cancel control of its export progress window itself
+}
+
+bool answerNewWindow (const std::vector<long>& before, bool confirm)
+{
+	HWND dialog = newDialog (before);
+	if (!dialog) return false;
+	if (text (dialog, true) == "#32770")
+		return confirm ? pressButton (dialog, IDOK) || pressButton (dialog, IDYES) : pressButton (dialog, IDCANCEL) || pressButton (dialog, IDNO);
+	return postKey (dialog, confirm ? VK_RETURN : VK_ESCAPE); // drawn by Cubase
 }
 }

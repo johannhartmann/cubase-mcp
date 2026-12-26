@@ -5,6 +5,7 @@
 #include "change_scope.h"
 #include "tools.h"
 #include "windows_env.h"
+#include "windows_ui.h"
 #include "events.h"
 #include "compat.h"
 #include "abi_resolver.h"
@@ -677,7 +678,7 @@ static std::string openRenderDir ()
 }
 
 /** How far a render is: Cubase writes the WAV header first, then the samples in order. -1 if unknown. */
-static double renderFraction (const std::string& dir, std::filesystem::file_time_type since, double seconds)
+static double renderFraction (const std::filesystem::path& dir, std::filesystem::file_time_type since, double seconds)
 {
 	namespace fs = std::filesystem;
 	std::error_code ec;
@@ -703,6 +704,11 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 		return -1;
 	unsigned char h[512];
 	size_t n = fread (h, 1, sizeof (h), f);
+#ifdef _WIN32 // the directory shows the size of an open file late, the file itself does not
+	const long long length = _fseeki64 (f, 0, SEEK_END) == 0 ? _ftelli64 (f) : -1;
+#else
+	const long long length = fseeko (f, 0, SEEK_END) == 0 ? (long long)ftello (f) : -1;
+#endif
 	fclose (f);
 	if (n < 12 || memcmp (h, "RIFF", 4) != 0 || memcmp (h + 8, "WAVE", 4) != 0)
 		return -1;
@@ -723,10 +729,9 @@ static double renderFraction (const std::string& dir, std::filesystem::file_time
 	}
 	if (!byteRate || !dataAt)
 		return -1;
-	auto size = fs::file_size (best, ec);
-	if (ec || size < dataAt)
+	if (length < (long long)dataAt)
 		return -1;
-	return std::clamp ((double)(size - dataAt) / (seconds * byteRate), 0.0, 1.0);
+	return std::clamp ((double)(length - (long long)dataAt) / (seconds * byteRate), 0.0, 1.0);
 }
 
 static std::atomic<int> gRendering {0};
@@ -756,11 +761,13 @@ struct RenderingScope
 class RenderWatch
 {
 public:
-	RenderWatch (double seconds) : ctx (tCall), stage (tStage), stages (tStages), seconds (seconds)
+	/** target: the folder the render is written to, when it is known beforehand */
+	RenderWatch (double seconds, std::filesystem::path target) : ctx (tCall), stage (tStage), stages (tStages), seconds (seconds), dir (std::move (target))
 	{
 		if (!ctx)
 			return;
-		{
+		if (dir.empty ())
+		{ // Cubase writes to its own MixDown folder
 			std::lock_guard<std::mutex> l (gMixdownMutex);
 			dir = gMixdownDir;
 		}
@@ -805,8 +812,9 @@ private:
 				break;
 			if (!ctx->cancelled && accessPaused ())
 				ctx->cancelled = true; // the user paused cubase-mcp: stop the render (Cubase removes the partial file)
-			if (ctx->cancelled && !pressed && ++attempts <= 40)
-				MacUI::runOnMainAnyMode ([this] { pressed = MacUI::pressSoleButtonOfNewWindow (before); }, 1000);
+			// again every 2 s while the dialog is still there: a press while it is just opening can be lost
+			if (ctx->cancelled && (!pressed || sincePress++ % 8 == 7) && ++attempts <= 40)
+				MacUI::runOnMainAnyMode ([this] { pressed = MacUI::pressSoleButtonOfNewWindow (before) || pressed; }, 1000);
 			if (!ctx->progress || ctx->cancelled)
 				continue;
 			if (dir.empty ())
@@ -831,12 +839,12 @@ private:
 	CallContext* ctx;
 	int stage, stages;
 	double seconds;
-	std::string dir;
+	std::filesystem::path dir;
 	std::filesystem::file_time_type since;
 	std::vector<long> before;
 	std::thread thread;
 	std::atomic<bool> stop {false}, pressed {false};
-	int attempts = 0;
+	int attempts = 0, sincePress = 0;
 };
 
 //------------------------------------------------------------------------
@@ -1005,14 +1013,18 @@ static Render renderMix (const json& a, const P::TimeMap& tm, const std::string&
 	bool cancelled = false;
 	try
 	{
-		RenderWatch watch (r.to - r.from);
+		namespace fs = std::filesystem;
+		fs::path dir; // of a direct render: known before it starts, so its progress can be read from the file
 		if (direct)
 		{
-			namespace fs = std::filesystem;
 			fs::create_directories (renderCache ());
-			auto dir = renderCache () / ("native-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+			dir = renderCache () / ("native-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
 			if (!fs::create_directory (dir))
 				throw std::runtime_error ("cannot reserve a native render folder");
+		}
+		RenderWatch watch (r.to - r.from, dir);
+		if (direct)
+		{
 			auto target = dir / "audiopreview.wav";
 			try
 			{
@@ -11364,7 +11376,7 @@ t.push_back ({"list_presets",
 			              r["project"] = P::projectBrief ();
 #ifdef _WIN32
 		              Steinberg::CubaseHost::ProjectStatus status;
-		              if (MacUI::runOnMainAnyMode ([&] {
+		              if (Windows::sync ([&] {
 			              status = Steinberg::CubaseHost::readProject (Introspect::lookup ("context"), [] (auto, auto) {});
 		              }, 1500))
 		              {

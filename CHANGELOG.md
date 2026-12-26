@@ -12,6 +12,12 @@ release.
   only moves them needs no new release. What cannot be found clearly is reported as missing, and only the tools that
   need it are refused. Checked with Cubase Pro 16.0.10.208, the only Arm version tried so far (docs/windows.md).
 
+### Fixed
+- Windows: a running render can be cancelled again, and it reports its progress in percent. Since the switch to
+  Cubase's native export the cancel had to wait until the render was finished.
+- Windows: `import_audio` with a stereo file no longer waits for the user. It confirms Cubase's question about the
+  channel configuration for the track it has just created; the user's own tracks and the preference stay as they are.
+
 ## [1.0.3] - 2026-12-23
 
 ### Added

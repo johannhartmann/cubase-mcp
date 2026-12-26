@@ -746,6 +746,35 @@ def main():
         finally:
             tool("update_track", {"track": name, "delete": True})
             created.remove(name)
+
+        # Cubase asks before it changes a channel's format (unless the user has turned the question off). The import
+        # answers it for its own track: it comes back by itself, each time, and the track really is stereo.
+        with open(wav, "rb") as f:
+            both = f.read()
+        rate, = struct.unpack("<I", both[24:28])
+        mono_data = b"".join(both[i:i + 2] for i in range(44, len(both), 4))
+        mono = wav[:-4] + "-mono.wav"
+        with open(mono, "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", 36 + len(mono_data)) + b"WAVEfmt " +
+                    struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(mono_data)) + mono_data)
+        tracks = {t["id"] for t in tool("project_overview")["tracks"]}
+        for i, (path, channels) in enumerate(((files[0]["path"], 2), (files[1]["path"], 2), (mono, 1))):
+            name = f"{A} Row{i}"
+            t0 = time.time()
+            r = tool("import_audio", {"track_name": name, "files": [{"path": path, "pos": 1}]}, timeout=30)
+            took = time.time() - t0
+            created.append(name)
+            report(r["format"].get("channels") == channels and r["format"]["verified"] and took < 10,
+                   f"import_audio: {'stereo' if channels == 2 else 'mono'} import {i + 1} in a row needs no answer from the user",
+                   f"{took:.1f} s, {r['format']}")
+            if channels == 2:
+                st = tool("analyze_audio", {"from": 1, "to": 2, "tracks": [r["track"]["id"]], "timeline": "none"})["stereo"]
+                active, muted = ("left", "right") if i == 0 else ("right", "left")
+                report(isolated(st["rms_dbfs_" + active], st["rms_dbfs_" + muted]), f"import_audio: import {i + 1} plays {active} only", str(st))
+            tool("undo", {"steps": r["recovery"]["undo_steps"]})
+            left = {t["id"] for t in tool("project_overview")["tracks"]}
+            if report(left == tracks, f"import_audio: undo takes import {i + 1} back"):
+                created.remove(name)
     step("stereo_import", stereo_import)
     if A not in created:
         return
@@ -3964,12 +3993,28 @@ def main():
         _, plain = stream_call("export_mix", {"from": "0s", "to": "1s"})
         report(isinstance(plain, dict) and "result" in plain, "without a progress token the answer stays plain JSON")
 
-        t0 = time.time()
-        events, final = stream_call("export_mix", {"from": "0s", "to": "6000s"}, token="lt-cancel", close_after=3)
-        t1 = time.time()
-        tool("get_markers")
-        report(final == "closed" and bool(events), "closing the stream (2026-07-28) cancels the render",
-               f"Cubase answered again {time.time() - t1:.1f} s after the close")
+        cache = os.path.dirname(plain["result"]["structuredContent"]["file"])
+
+        def cancelled(what, **how):
+            """closes the stream, waits for the next answer; a render that goes on would block it for a minute"""
+            before = set(os.listdir(cache))
+            events, final = stream_call("export_mix", {"from": "0s", "to": "6000s"}, token="lt-cancel", **how)
+            t1 = time.time()
+            tool("get_markers")
+            took = time.time() - t1
+            time.sleep(.5)
+            left = sorted(set(os.listdir(cache)) - before)
+            report(final == "closed" and bool(events) and took < 10 and not left, what,
+                   f"Cubase answered again {took:.1f} s after the close, left behind: {left}")
+            return events
+
+        events = cancelled("closing the stream (2026-07-28) cancels the render", close_after=3)
+        report(any("%" in e.get("message", "") and e["progress"] > 0 for e in events), "the progress is read from the growing file",
+               str([e.get("message") for e in events[-2:]]))
+        cancelled("a render cancelled right at its start", close_after_events=1)
+        cancelled("a render cancelled near its end", close_at=90)
+        _, again = stream_call("export_mix", {"from": "0s", "to": "1s"})
+        report(again.get("result", {}).get("structuredContent", {}).get("length_s") == 1.0, "the next render after the cancelled ones works")
 
         tool("add_track", {"type": "instrument", "name": PREFIX + "Cancel"})
         created.append(PREFIX + "Cancel")

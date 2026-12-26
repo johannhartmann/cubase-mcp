@@ -29,6 +29,8 @@
 #include "edition.h"
 #include "host_code.h"
 #include "host_image.h"
+#include "job_lane.h"
+#include "own_question.h"
 #include "transport_claims.h"
 #include "plugin_inventory.h"
 
@@ -87,6 +89,48 @@ static void hostImage ()
 	       archOf (0x8664, true) == Arch::Arm64EC && archName (Arch::Arm64EC) == "arm64ec" && platformName (Arch::Arm64EC) == "windows-arm64ec");
 	check ("host image: Arm64, with or without hybrid metadata", archOf (0xAA64, false) == Arch::Arm64 && archOf (0xAA64, true) == Arch::Arm64);
 	check ("host image: anything else is unknown", archOf (0x14C, false) == Arch::Unknown && archName (Arch::Unknown) == "other");
+}
+
+static void jobLanes ()
+{
+	std::mutex mutex;
+	JobLane calls (mutex), anyMode (mutex);
+	std::string order;
+	calls.push ([&] {
+		order += "export(";
+		check ("job lane: a later call waits for the running one", calls.runNext () == 0 && order == "export(");
+		anyMode.push ([&] {
+			order += "cancel";
+			anyMode.push ([&] { order += "+look"; });
+			anyMode.runNext (); // a job that enters a message loop itself: the next one of its lane waits too
+		});
+		check ("job lane: the other lane runs inside it and asks for the wakeup it put off", anyMode.runNext () == 1);
+		anyMode.runNext ();
+		order += ")";
+	});
+	calls.push ([&] { order += " next"; });
+	check ("job lane: the wakeup that came too early is sent again", calls.runNext () == 1);
+	check ("job lane: a cancel runs while an export does, a call after it", order == "export(cancel+look)" && !calls.empty ());
+	calls.runNext ();
+	check ("job lane: in order", order == "export(cancel+look) next" && calls.empty () && calls.runNext () == 0);
+
+	calls.push ([] { throw std::runtime_error ("x"); });
+	calls.push ([&] { order = "drained"; });
+	calls.push ([&] { order = "dropped"; });
+	calls.dropLast ();
+	calls.drain ();
+	check ("job lane: a failed job does not stop the lane, and draining runs what is queued", order == "drained" && calls.empty () && !calls.running ());
+}
+
+static void answerPlan ()
+{
+	using Step = AnswerPlan::Step;
+	AnswerPlan plan;
+	std::vector<Step> steps;
+	for (int i = 0; i < 7; ++i, plan.answered ())
+		steps.push_back (plan.next ());
+	check ("answer plan: confirms, then refuses, then leaves the question to the user",
+	       steps == std::vector<Step> {Step::Confirm, Step::Confirm, Step::Confirm, Step::Refuse, Step::Refuse, Step::Refuse, Step::Leave});
 }
 
 static void transportClaims ()
@@ -2568,6 +2612,8 @@ int main ()
 	editionFromTitles ();
 	hostImage ();
 	hostCode ();
+	jobLanes ();
+	answerPlan ();
 	transportClaims ();
 	noteSelection ();
 	trackRefs ();

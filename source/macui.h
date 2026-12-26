@@ -22,6 +22,11 @@ std::vector<long> visibleWindows ();
  *  button's title is not looked at, so it works in every language. Main thread only. Returns true if pressed. */
 bool pressSoleButtonOfNewWindow (const std::vector<long>& before);
 
+/** Answers the question that opened since 'before' was taken, if it is exactly one new visible window: confirm is its
+ *  default button, otherwise its cancel. Only for a question that a host call of our own asks (see OwnQuestion).
+ *  Main thread only. Returns true if an answer was sent. Windows only so far: false on macOS. */
+bool answerNewWindow (const std::vector<long>& before, bool confirm);
+
 /** A window of the application, front to back (main thread only). */
 struct Window
 {

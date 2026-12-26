@@ -9,6 +9,7 @@
 #include "abi_resolver.h"
 #include "compat.h"
 #include "edition.h"
+#include "own_question.h"
 #include "automation_shapes.h"
 #include "tools.h"
 
@@ -4130,8 +4131,11 @@ json getMixer (const json& args)
 
 // CreateTracks defaults to mono even for a stereo event. Use the channel's
 // explicit format command, never a blind toggle on an existing user track.
+// Cubase asks before it changes a channel's format, even of an empty one. The track was created by the same
+// import, so the question is confirmed here; the user's preference for that question stays as it is.
 json configureImportedAudio (const json& track, int channels)
 {
+	OwnQuestion question;
 	return run ([&] {
 		Session s;
 		Node& t = s.track (track);
@@ -4148,14 +4152,17 @@ json configureImportedAudio (const json& track, int channels)
 			auto* cmd = lookupValue (ctl, channels == 2 ? "stereoChannelArrangementValue" : "monoChannelArrangementValue", nullptr);
 			if (!cmd)
 				throw std::runtime_error ("imported track has no channel format control");
-			editValue (cmd, MixSlot::SetValue, (int32)1);
+			question.during ([&] { editValue (cmd, MixSlot::SetValue, (int32)1); });
 		}
-		int after = state ();
+		// after a refusal the control still shows the format asked for, the channel keeps the one it had
+		int after = question.refused () ? before : state ();
 		json result = {{"requested_channels", channels}, {"verified", after == channels - 1}};
 		if (after == 0 || after == 1)
 			result["channels"] = after + 1;
 		if (after != channels - 1)
-			result["warning"] = "Could not verify the imported channel format. Check the track before mixing.";
+			result["warning"] = after == 0 && channels == 2
+			                        ? "Cubase kept the new track mono, so left and right are mixed together. Set its channel to stereo in Cubase, or undo the import."
+			                        : "Could not verify the imported channel format. Check the track before mixing.";
 		return result;
 	});
 }

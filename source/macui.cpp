@@ -300,4 +300,6 @@ bool pressSoleButtonOfNewWindow (const std::vector<long>& before)
 	return send<bool> (buttons[0], "accessibilityPerformPress");
 }
 
+bool answerNewWindow (const std::vector<long>&, bool) { return false; } // not checked in a Cubase on macOS yet
+
 } // namespace CubaseMcp::MacUI
