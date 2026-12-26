@@ -19,6 +19,8 @@ def plan(source, only, opt_in):
     if unknown or not only:
         raise ValueError(f"unknown live scenarios: {sorted(unknown)}")
     selected = set(only) | {"import_audio"}
+    if selected & {"gestures", "automation_write_switch", "send_plugin_lanes"}:
+        selected.add("automation_targets")
     if "automation_targets" in selected:
         selected.add("automation_cleanup")
     return selected
@@ -30,6 +32,16 @@ def snapshot(tool):
             "mixer": tool("get_mixer")["channels"], "locators": tool("locators"),
             "position": tool("transport", {"action": "position"})["position"],
             "markers": tool("get_markers")["markers"]}
+
+
+def assistant_edit_ignored(result, status):
+    # A late notification with no content delta can produce nothing_confirmed.
+    # Require positive attribution, the new baseline, and zero delivered reviews.
+    events = result["events"]
+    return (result["state"] in {"idle", "nothing_confirmed"} and result.get("baseline_updated")
+            and events["assistant_edits_ignored"] >= 1 and not events.get("events_missed")
+            and status["armed"] is True and status["reviews_delivered"] == 0
+            and not any(result.get(k) for k in ("passage", "analyses", "fresh_parts", "changed_parts", "removed_parts")))
 
 
 def conflict(result, change_set):
@@ -79,8 +91,10 @@ def input_matches(want, got, choices, tracks):
     # A selected channel may be shown by its bare name. Never strip hardware port labels.
     if want == got:
         return True
-    if not got or not want or not want.startswith(got + " - "):
+    def decorated(c):
+        return c and (c.startswith(got + " - ") or c.endswith(" - " + got))
+    if not got or not want or not decorated(want):
         return False
     matches = [t for t in tracks if t["name"] == got]
     return (len(matches) == 1 and matches[0]["type"] in {"fx", "group"}
-            and [c for c in choices if c and (c == got or c.startswith(got + " - "))] == [want])
+            and [c for c in choices if c == got or decorated(c)] == [want])

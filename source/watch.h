@@ -6,6 +6,23 @@
 
 namespace CubaseMcp::Watch {
 
+// Classify at receipt. A sleeping watcher may consume several windows together.
+inline bool externalEdit (long long received, long long clientUntil, bool rendering)
+{
+    return received >= clientUntil && !rendering;
+}
+
+// Host processing toggles during native export and instrument loading.
+// A generation change invalidates cursors, but a registered root observer
+// continues to receive edit notifications even with processing stopped.
+inline bool lostObservation (bool changedGeneration, bool observed)
+{
+    return changedGeneration && !observed;
+}
+
+// Keep idle polling cheap. Resume an incomplete snapshot on the next short interval.
+inline int pollDelayMs (bool scanning) { return scanning ? 12 : 50; }
+
 /** Starts the watcher thread (once the host context is registered). */
 void start ();
 /** Main-thread host activation; queued reads recheck this before touching Cubase. */

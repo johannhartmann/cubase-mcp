@@ -12,6 +12,18 @@ import live_test as live
 
 
 class Checks(unittest.TestCase):
+    def test_assistant_review_requires_no_delivery_or_content_change(self):
+        status = {"armed": True, "reviews_delivered": 0}
+        r = {"state": "idle", "events": {"assistant_edits_ignored": 1}, "baseline_updated": "updated"}
+        self.assertTrue(c.assistant_edit_ignored(r, status))
+        r.update(state="nothing_confirmed", fresh_parts=[], changed_parts=[])
+        self.assertTrue(c.assistant_edit_ignored(r, status))
+        for change in ({"state": "ready"}, {"state": "recording"}, {"events": {"assistant_edits_ignored": 0}},
+                       {"removed_parts": ["x"]}, {"fresh_parts": ["x"]}, {"changed_parts": ["x"]},
+                       {"analyses": {"harmony": {}}}, {"baseline_updated": None}):
+            self.assertFalse(c.assistant_edit_ignored(dict(r, **change), status))
+        self.assertFalse(c.assistant_edit_ignored(r, dict(status, reviews_delivered=1)))
+
     def test_select(self):
         with patch.object(live, "ONLY", ["typo"]), patch.object(live, "tool") as call:
             with self.assertRaises(ValueError):
@@ -19,6 +31,11 @@ class Checks(unittest.TestCase):
             call.assert_not_called()
         self.assertEqual(c.plan(live.__file__, ["revoice"], set()), {"import_audio", "revoice"})
         self.assertFalse(c.plan(live.__file__, None, live.ON_REQUEST) & live.ON_REQUEST)
+
+    def test_automation_subset_has_its_own_effects_and_cleanup(self):
+        for name in ("gestures", "automation_write_switch", "send_plugin_lanes"):
+            self.assertEqual(c.plan(live.__file__, [name], set()),
+                             {"import_audio", "automation_targets", name, "automation_cleanup"})
 
     def test_step_failure_keeps_accounting_and_stops_dependents(self):
         def fail():
@@ -96,6 +113,10 @@ class Checks(unittest.TestCase):
 
     def test_input_choice(self):
         tracks = [{"type": "fx", "name": "Room"}]
+        label = "Effekt - Room"
+        self.assertTrue(c.input_matches(label, "Room", [label], tracks))
+        self.assertFalse(c.input_matches(label, "Room", [label, "Room - Bus"], tracks))
+        self.assertFalse(c.input_matches(label, "Room", [label], [{"type":"input", "name":"Room"}]))
         want = "Room - Effekt"
         self.assertTrue(c.input_matches(want, "Room", [want], tracks))
         self.assertFalse(c.input_matches(want, "Room", [want, "Room - Bus"], tracks))

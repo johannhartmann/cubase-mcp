@@ -813,7 +813,7 @@ std::pair<int, int> pitchOf (FUnknown* ae)
 	return {semi, cents};
 }
 
-json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm)
+json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm, int* selectedNotes = nullptr)
 {
 	double a = Session::start (p.po, trackCtx), b = Session::end (p.po, trackCtx);
 	json j = {{"id", idOf ("prt_", p.po)},
@@ -829,6 +829,8 @@ json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm)
 			{
 			auto kind = evType (c);
 			notes += kind == Ev::Note;
+            if (selectedNotes && kind == Ev::Note && (vcall<int32> (c, Slot::IsSelected) & 1))
+                ++*selectedNotes;
 			controllers += kind != Ev::Note && kind != Ev::Other;
 		}
 		j["notes"] = notes;
@@ -1095,12 +1097,12 @@ json trackVersions (void* track)
 	return out;
 }
 
-json overview (const TimeMap& tm)
+json overview (const TimeMap& tm, bool includeSelection)
 {
 	return run ([&] {
 		Session s;
-		json tracks = json::array ();
-		int idx = 0;
+		json tracks = json::array (), selected = json::array ();
+		int idx = 0, selectedNotes = 0;
 		for (auto t : s.tracks ())
 		{
 			++idx;
@@ -1113,7 +1115,12 @@ json overview (const TimeMap& tm)
 				json parts = json::array ();
 				for (auto& p : t->children ())
 					if (p.kind == Kind::MidiPart || p.kind == Kind::AudioPart)
-						parts.push_back (partJson (s, p, ctx, tm));
+					{
+						auto part = partJson (s, p, ctx, tm, includeSelection ? &selectedNotes : nullptr);
+						if (includeSelection && (vcall<int32> (p.po, Slot::IsSelected) & 1))
+							selected.push_back ({{"id", part.at ("id")}, {"start", part.at ("start")}});
+						parts.push_back (std::move (part));
+					}
 				tj["parts"] = parts;
 				json versions = trackVersions (topOf (t->po));
 				if (!versions.empty ())
@@ -1122,7 +1129,9 @@ json overview (const TimeMap& tm)
 			tracks.push_back (tj);
 		}
 		json j = tm.describe ();
-		j["tracks"] = tracks;
+		if (includeSelection)
+			j["selection"] = {{"parts", selected}, {"note_count", selectedNotes}, {"empty", selected.empty () && !selectedNotes}};
+		j["tracks"] = std::move (tracks);
 		return j;
 	});
 }
@@ -4217,7 +4226,7 @@ json configureImportedAudio (const json& track, int channels)
 
 json setMixer (const json& args)
 {
-	return run ([&] {
+    auto result = run ([&] {
 		Session s;
 		Node& t = s.track (args.value ("track", json ()));
 		Strip st;
@@ -4262,6 +4271,31 @@ json setMixer (const json& args)
 			}
 		return stripJson (t, st);
 	});
+    // A transport stop can leave Cubase flushing its write pass. If W is
+    // still armed, finish disarming just that switch on a fresh UI turn.
+    // Never replay other mixer changes or re-arm a track automatically.
+    if (args.contains ("automation_write") && !result.contains ("error")) {
+        const bool wanted = args.at ("automation_write").get<bool> ();
+        for (int attempt = 0; !wanted && result.value ("automation_write", true) && attempt < 4; ++attempt) {
+            const auto id = result.at ("id");
+            std::this_thread::sleep_for (std::chrono::milliseconds (15));
+            result = run ([&] {
+                Session s;
+                Node& t = s.track (id);
+                Strip st;
+                if (!stripOf (t, st)) throw std::runtime_error ("automation write: channel disappeared");
+                auto* w = lookupValue (channelController (t), "writeEnable", nullptr);
+                if (!w) throw std::runtime_error ("automation write: switch unavailable");
+                if (vcall<int32> (w, MixSlot::GetValue))
+                    editValue (w, MixSlot::SetValue, (int32)0);
+                return stripJson (t, st);
+            });
+            if (result.contains ("error")) return result;
+        }
+        if (!result.contains ("automation_write") || result.at ("automation_write") != wanted)
+            return json {{"error", wanted ? "Cubase did not enable automation write" : "Automation write is still enabled after the disarm request"}};
+    }
+    return result;
 }
 
 json soloOnly (const json& tracks)
@@ -5436,7 +5470,7 @@ json listPresets (const json& args)
     auto stamp = [] (const std::string& file) {
         std::error_code ec;
         const auto time = std::filesystem::last_write_time (std::filesystem::u8path (file), ec);
-        return ec ? std::string ("absent") : std::to_string (time.time_since_epoch ().count ());
+        return ec ? std::string ("absent") : std::to_string (static_cast<long long> (time.time_since_epoch ().count ()));
     };
     const auto files = category.empty () ? presetFiles () : std::shared_ptr<const std::vector<json>> {};
     const auto key = json ({query, plugin, category, kind, std::to_string (limit), path, stamp (path), stamp (path + "-wal"),
@@ -9172,7 +9206,10 @@ struct SnapshotRead {
     }
     bool read (Session& s, const TimeMap& tm, bool selection) {
         if (kind != Kind::Track) return true;
-        for (int batch = 0; batch < 256; ++batch) {
+        // The cooperative UI budget is checked before each record. Do not
+        // force another polling interval after each 256 cheap notes.
+        PartCtx ctxForPart;
+        for (;;) {
             BackgroundRead::checkpoint ();
             auto* p = parts.peek (track.get ());
             if (!p) return true;
@@ -9211,7 +9248,8 @@ struct SnapshotRead {
                     BackgroundRead::Unit unit;
                     if (evType (n) == Ev::Note && (!selection || (vcall<int32> (n, Slot::IsSelected) & 1))) {
                         if (!selection || noteCount < 2000) {
-                            const auto d = readNote (n, partCtx (s, p));
+                            if (!ctxForPart.ctx) ctxForPart = partCtx (s, p);
+                            const auto d = readNote (n, ctxForPart);
                             if (selection) {
                                 auto j = noteJson (s, n, d, tm, 0); j.erase ("start");
                                 j["track"] = id; j["track_name"] = name; j["part"] = idOf ("prt_", p);
@@ -9226,8 +9264,8 @@ struct SnapshotRead {
                 }
             }
             notes = HostCursor {}; parts.advance (); partActive = false;
+            ctxForPart = {};
         }
-        return false;
     }
 };
 static std::unique_ptr<SnapshotRead> gSnapshotReads[2];

@@ -24,7 +24,7 @@ int undoStepsRecorded ();
  *  each call: its slot and track limits (edition.h) bound the insert slots, sends and add_track. */
 void setEdition (const std::string& edition);
 
-nlohmann::json overview (const TimeMap& tm);
+nlohmann::json overview (const TimeMap& tm, bool includeSelection = false);
 /** start and end (seconds, not rounded) of every part and audio event by id */
 std::map<std::string, std::pair<double, double>> eventSpans ();
 nlohmann::json getNotes (const nlohmann::json& args, const TimeMap& tm);

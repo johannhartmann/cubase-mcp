@@ -29,7 +29,7 @@ for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from live_checks import input_matches, isolated, tone_hz, manifest_ok, plan, roundtrip, reverted, conflict, snapshot  # noqa: E402
+from live_checks import assistant_edit_ignored, input_matches, isolated, tone_hz, manifest_ok, plan, roundtrip, reverted, conflict, snapshot  # noqa: E402
 from live_fixture import GroupFixture  # noqa: E402
 from scratch_guard import disposable  # noqa: E402
 import tmpdirs  # noqa: E402
@@ -653,14 +653,33 @@ def main():
 
     def locator_ramp():
         before = tool("locators")
-        cs = tool("begin_changes", {"name": "tempo after locators"})["change_set"]
-        tool("locators", {"left": 3, "right": 8})
-        tool("set_tempo", {"at": 9, "bpm": 90, "ramp": True})
-        tool("end_changes")
-        result = tool("revert_changes", {"change_set": cs, "confirm": True})
-        after = tool("locators")
-        report(result["complete"] and all(after[k] == before[k] for k in ("left", "right")),
-               "tempo ramp alone is not a locator conflict", str(result)[:320])
+        # No intervening read or delay. The new tempo map can arrive before
+        # Cubase has recalculated the locators in seconds.
+        for attempt in range(8):
+            cs = tool("begin_changes", {"name": "tempo after locators"})["change_set"]
+            try:
+                tool("locators", {"left": 3, "right": 8})
+                tool("set_tempo", {"at": 9, "bpm": 90, "ramp": True})
+            finally:
+                tool("end_changes")
+            result = tool("revert_changes", {"change_set": cs, "confirm": True})
+            after = tool("locators")
+            if not report(result["complete"] and all(after[k] == before[k] for k in ("left", "right")),
+                          f"tempo ramp rollback {attempt + 1} preserves locators", str(result)[:600]):
+                return
+        cs = tool("begin_changes", {"name": "protect later locator change"})["change_set"]
+        try:
+            tool("locators", {"left": 3, "right": 8})
+        finally:
+            tool("end_changes")
+        try:
+            later = tool("locators", {"left": 4, "right": 7})
+            preview = tool("revert_changes", {"change_set": cs})
+            after = tool("locators")
+            report(conflict(preview, cs) and all(after[k] == later[k] for k in ("left", "right")),
+                   "a subsequent locator edit remains a conflict", str(preview)[:350])
+        finally:
+            tool("locators", {k: before[k] for k in ("left", "right")})
     step("locator_ramp", locator_ramp)
 
     # --- issue #25: changes the history no longer holds (it keeps 500) -----------------------------
@@ -1250,6 +1269,10 @@ def main():
         l0 = tool("locators")
         tool("locators", {"left": 6, "right": 8})
         s = tool("project_summary", {"max_tracks": 5})
+        selection = tool("get_selection", {"max_notes": 0})
+        report(s["selection"]["notes"] == selection["note_count"] and s["selection"]["empty"] == selection["empty"]
+               and s["selection"]["parts"]["items"] == [p["id"] for p in selection["parts"][:20]],
+               "summary selection agrees with an independent selection read")
         names = [m["name"] for m in s["sections"]["list"]["items"]] if s["sections"]["known"] else []
         act = s["active_section"] or {}
         # "here" is the first selected part if there is a selection (new parts come selected), else the left locator
@@ -1307,7 +1330,8 @@ def main():
                and h["key"]["segments"][-1]["key"] == "A minor", "harmony: C major, then A minor (modulation)", json.dumps(h["key"])[:200])
         report(h["authored"]["chords"] == [], "harmony: estimates kept apart from the (empty) chord track")
         e = tool("analyze_harmony", {"tracks": [D]})
-        report(e["status"] == "insufficient_evidence", "harmony: drums alone are insufficient evidence", e.get("why", ""))
+        report(e["status"] == "insufficient_evidence" and e["authored"] == {"chords": [], "keys": []},
+               "harmony: drums alone have an empty inferred range", e.get("why", ""))
 
         t = tool("analyze_timing", {"track": D, "pitches": [42], "to": 3})
         sl = {x["slot"]: x for x in t["groove"]["slots"]}
@@ -1986,7 +2010,8 @@ def main():
             time.sleep(0.5)
         finally:
             tool("transport", {"action": "stop"})
-            tool(undo_w["tool"], undo_w["arguments"])
+            restored = tool(undo_w["tool"], undo_w["arguments"])
+            report(restored.get("automation_write") is False, "disarm response confirms W off", str(restored)[:200])
         off = tool("get_mixer", {"track": A})["channels"][0]
         report(off.get("automation_write") is False, "the recovery switched W off again", json.dumps(off)[:200])
         rs = tool("get_automation", {"track": A, "target": {"kind": "send", "slot": 3, "destination": D}})
@@ -3870,8 +3895,9 @@ def main():
                "quantize still refuses destructive edits across authored fades")
         zero = tool("quantize_audio", {"track": Q, "strength": 0})
         report(not zero["changed"] and events() == faded, "zero strength preserves the event and fades")
-        bad, msg = tool_error("quantize_audio", {"track": Q, "grid": "1/8", "dry_run": True})
-        report(bad and "fade" in msg.lower() and events() == faded, "intersecting a fade is refused without edits", msg[:120])
+        eighth = tool("quantize_audio", {"track": Q, "grid": "1/8", "dry_run": True})
+        report(not eighth["changed"] and eighth["hits"] and "fade" in eighth.get("cannot_apply", "").lower()
+               and events() == faded, "eighth-note preview flags the fade without edits", str(eighth)[:120])
         tool("undo", {"steps": fade["recovery"]["undo_steps"]})
         for tracks in ([], [Q]):
             result = tool("export_mix", {"from": 21, "to": 22, "format": "aiff", **({"tracks": tracks} if tracks else {})})
@@ -4438,7 +4464,14 @@ def main():
             tool("end_changes")
         plan = tool("revert_changes", {"change_set": cs})
         undo = tool("revert_changes", {"change_set": cs, "plan_id": plan["plan_id"], "confirm": True})
-        report(undo["complete"] and tool("project_overview") == snapshot, "fresh tempo map between undo blocks")
+        restored = tool("project_overview")
+        report(undo["complete"] and restored == snapshot, "fresh tempo map between undo blocks", str(undo)[:700])
+        if not undo["complete"] or restored != snapshot:
+            if any(t["id"] == track for t in restored["tracks"]):
+                tool("update_track", {"track": track, "delete": True})
+            if restored["tempo"] != snapshot["tempo"] and len(snapshot["tempo"]) == 1:
+                tool("set_tempo", {"bpm": snapshot["tempo"][0]["bpm"]})
+            return
         cs = tool("begin_changes", {"name": "instrument import"})["change_set"]
         try:
             tid = tool("import_midi", {"path": path, "type": "instrument"})["tracks"][0]["track_id"]
@@ -4495,10 +4528,9 @@ def main():
         time.sleep(1.0)
         tool("transport", {"action": "stop"})
         r = tool("review_passage", {"action": "check", "wait_s": 4}, timeout=60)
-        report(r["state"] == "idle" and r["events"]["assistant_edits_ignored"] >= 1 and "baseline_updated" in r,
-               "review_passage: the assistant's own edit and playback start no review; its edit becomes the baseline", json.dumps(r)[:300])
         st = tool("review_passage", {"action": "status"})
-        report(st.get("armed") is True, "review_passage status: still armed", json.dumps(st))
+        report(assistant_edit_ignored(r, st), "review_passage: the assistant edit becomes the baseline with zero reviews",
+               json.dumps({"state": r["state"], "status": st, "check": r})[:1000])
         r2 = tool("review_passage", {"action": "check"})
         report(r2["state"] == "idle" and not r2.get("fresh_parts"), "review_passage: nothing to review twice", json.dumps(r2)[:200])
         report(tool("review_passage", {"action": "disarm"}).get("armed") is False and
@@ -4847,7 +4879,7 @@ def main():
         cur = page["cursor"]
         if not page.get("more"):
             break
-    report(not user_edits, "no edit, mixer change or playback of the suite was taken for the user's", json.dumps([x["summary"] for x in user_edits])[:400])
+    report(not user_edits, "no edit, mixer change or playback of the suite was taken for the user's", json.dumps([[x.get("time"), x["type"], x["summary"]] for x in user_edits])[:400])
     report(not states.get("missing"), "every internal located (none missing)", ", ".join(states.get("missing", [])))
     names = tool("cubase_status").get("parameter_names", {})
     requires_parameters = "instrument params" in executed or "inserts" in executed

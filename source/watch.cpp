@@ -57,6 +57,8 @@ namespace P = ProjectApi;
 static std::atomic<bool> gDirty {false}, gContentComplete {false};
 static std::atomic<long long> gLastUpdateMs {0};
 static std::atomic<unsigned long long> gNotifications {0}, gReadRevision {0};
+static std::atomic<unsigned long long> gExternalNotifications {0};
+static std::atomic<long long> gClientUntilMs {0};
 unsigned long long revision () { return gReadRevision.load (); }
 
 static long long steadyMs ()
@@ -72,7 +74,10 @@ struct Dependent final : CubaseMcp::StaticDependent
 		if (message == IDependent::kChanged)
 		{
 			++gNotifications; ++gReadRevision;
-			gLastUpdateMs = steadyMs ();
+			const auto received = steadyMs ();
+            if (externalEdit (received, gClientUntilMs.load (), Tools::rendering (1500)))
+                ++gExternalNotifications;
+            gLastUpdateMs = received;
 			gDirty = true;
 			gContentComplete = false;
 		}
@@ -808,19 +813,14 @@ static void checkSelection ()
 // Root notifications count immediately, independently of completion of a potentially
 // dense snapshot. Never silently absorb a hand edit into an asynchronous client baseline.
 static void accountNotifications () {
-    const auto seen = gNotifications.load ();
+    const auto seen = gExternalNotifications.load ();
     if (seen == gAccountedNotifications) return;
-    if (gClientChanged && steadyMs () - gClientChangedMs < 1000) {
-        gAccountedNotifications = seen; return;
-    }
-    if (!Tools::rendering (1500)) {
-        gHandEdits += seen - gAccountedNotifications;
-        if (gClientBaselinePending && !gProjectId.empty ()) {
-            auto conflicts = Tools::mayConflict ({}, {}, gProjectId);
-            Events::emit ("project.edited", {{"by", "user"}, {"project", projectRef ()},
-                {"observation_gap", true}, {"may_conflict_with", conflicts},
-                {"summary", "The project changed while its baseline was being rebuilt; detailed attribution is unavailable."}}, "user");
-        }
+    gHandEdits += seen - gAccountedNotifications;
+    if (gClientBaselinePending && !gProjectId.empty ()) {
+        auto conflicts = Tools::mayConflict ({}, {}, gProjectId);
+        Events::emit ("project.edited", {{"by", "user"}, {"project", projectRef ()},
+            {"observation_gap", true}, {"may_conflict_with", conflicts},
+            {"summary", "The project changed while its baseline was being rebuilt; detailed attribution is unavailable."}}, "user");
     }
     gAccountedNotifications = seen;
 }
@@ -832,9 +832,10 @@ static void loop ()
     struct Done { ~Done () { gLoopDone = true; } } done;
     long long lastProject = 0, lastSelection = 0, nextMixer = 0;
     unsigned long long generation = gGeneration.load ();
-    bool suspended = true;
+    bool suspended = true, scanning = false;
     while (gRunning) {
-        std::this_thread::sleep_for (std::chrono::milliseconds (50));
+        std::this_thread::sleep_for (std::chrono::milliseconds (pollDelayMs (scanning)));
+        scanning = false;
         if (!allowed () || !Events::interested ()) { suspended = true; gStage = "suspended"; continue; }
         const auto now = steadyMs ();
         if (Tools::rendering (0) || Introspect::mainThreadState ().silentMs > 1000) continue;
@@ -844,13 +845,14 @@ static void loop ()
         if (!allowed ()) continue;
         accountNotifications ();
         if (suspended || generation != gGeneration.load ()) {
-            generation = gGeneration.load ();
+            const auto currentGeneration = gGeneration.load ();
+            if (!gProjectId.empty () && lostObservation (generation != currentGeneration, gWatched != nullptr))
+                ++gHandEdits;
+            generation = currentGeneration;
             suspended = false;
-            // Changes during suspension were not observed: do not claim a precise diff or safe undo.
-            if (!gProjectId.empty ()) ++gHandEdits;
             gBaseline = gMixer = gMixerPending = nullptr;
             gContentScan.reset (); gSelectionScan.reset ();
-            gSelectionKnown = false; gTransport = -1; gClientChanged = false;
+            gSelectionKnown = false; gTransport = -1;
             resetMixerScan ();
             gDirty = true; gContentComplete = false;
             lastProject = lastSelection = nextMixer = 0;
@@ -862,6 +864,7 @@ static void loop ()
         try { step (now, lastProject, lastSelection, nextMixer); }
         catch (const std::exception& e) { if (!budget.interrupted) log ("watch: %s", e.what ()); }
         catch (...) { log ("watch: unknown exception"); }
+        scanning = gContentScan.active ();
         gJobs += budget.jobs;
         if (budget.interrupted) ++gDeferred;
         if (budget.maxJobMs > gMaxUiMs.load ()) gMaxUiMs = budget.maxJobMs;
@@ -956,10 +959,8 @@ unsigned long long handEdits (bool withPending)
 	std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
 	if (std::string why; !lockStateForTool (l, &why))
 		throw std::runtime_error (why);
-	// a notification not yet compared: the user's, unless it is a tool's (its window) or a render's (an export marks
-	// the project changed by itself; the comparison right after it counts it if the content changed)
-	bool pending = withPending && gDirty && !gProjectId.empty () && !(gClientChanged && steadyMs () - gClientChangedMs < 1000) &&
-	               !Tools::rendering (1500);
+    bool pending = withPending && !gProjectId.empty () &&
+                   gExternalNotifications.load () != gAccountedNotifications;
 	return gHandEdits + (pending ? 1 : 0);
 }
 
@@ -982,11 +983,12 @@ void start ()
             std::unique_lock<std::timed_mutex> l (gStateMutex, std::defer_lock);
             if (!lockStateForTool (l)) return;
             ++gReadRevision;
-            gAccountedNotifications = gNotifications.load ();
+            gClientChangedMs = steadyMs ();
+            gClientUntilMs = gClientChangedMs + 1000;
+            gAccountedNotifications = gExternalNotifications.load ();
             gBaseline = gMixer = gMixerPending = nullptr;
             gContentScan.reset (); gSelectionScan.reset (); resetMixerScan ();
             gClientChanged = gClientBaselinePending = true;
-            gClientChangedMs = steadyMs ();
             gContentComplete = false; gDirty = true; gNextContent = 0;
         });
 	gLoopDone = false;

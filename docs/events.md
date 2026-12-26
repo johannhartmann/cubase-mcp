@@ -62,6 +62,10 @@ automatic project, selection, mixer and transport reads stop. Ordinary tool call
 this event-listener lease. Explicit tool requests still read the state they need.
 
 Each background pass has a cooperative 16 ms UI execution budget. Queue waiting does not consume that budget.
+An unfinished content scan resumes after a 12 ms polling delay. Idle passes use 50 ms.
+The watcher checks the time budget between records, including inside large MIDI parts.
+Only the current UI job can reuse the part's edit context. A partial scan alone does not count
+as a hand edit. Host processing can cycle during a render while the project root still observes edits.
 Track metadata is indexed once per observed revision and reused by content, selection and mixer readers.
 A native collection iterator is consumed and released within one UI job; only retained COM references survive
 between jobs, and a revision/project change invalidates them. Detailed content and selection reads resume

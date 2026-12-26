@@ -123,6 +123,15 @@ static json musicalTrack (const char* type, double from = 0, double duration = 3
 /** With the tempo track switched off Cubase plays one fixed tempo, whatever the tempo track holds. */
 static P::TimeMap timeMap ()
 {
+#ifdef CUBASE_MCP_TESTHOST
+    // A disconnected test server has no native project. Supply the test fixture's
+    // explicit timing to exercise validation and file-only baselines, never the plug-in.
+    if (auto refusal = Introspect::mainThreadRefusal (); !refusal.empty ())
+        throw std::runtime_error (refusal);
+    return P::TimeMap::fromCubase (
+        json::parse (R"({"response":{"track":[{"events":[{"start_time":0,"tempo":120}]}]}})"),
+        json::parse (R"({"response":{"track":[{"events":[{"start_time":0,"numerator":4,"denominator":4}]}]}})"));
+#else
 	json tempo = musicalTrack ("Tempo");
 	if (auto f = P::fixedTempo ())
 		tempo = {{"response", {{"track", {{{"events", {{{"start_time", 0.0}, {"tempo", *f}}}}}}}}}};
@@ -138,6 +147,7 @@ static P::TimeMap timeMap ()
 								e["ramp"] = true;
 	}
 	return P::TimeMap::fromCubase (tempo, musicalTrack ("Bar Signature"));
+#endif
 }
 
 /** tempo and signature lists as project_overview shows them, read after an edit */
@@ -3480,7 +3490,10 @@ static std::vector<TrackNotes> midiNotes (const json& a, const P::TimeMap& tm)
 static json authoredEvents (const char* type, double from, double to, const P::TimeMap& tm)
 {
 	json out = json::array ();
-	auto r = musicalTrack (type, from, std::max (0.0, to - from));
+	// With no pitched notes and no explicit end, the inferred range
+	// is empty. The host rejects a zero-duration GetMusicalTrack call.
+	if (to <= from) return out;
+	auto r = musicalTrack (type, from, to - from);
 	if (r.contains ("response") && r["response"].contains ("track"))
 		for (auto& trk : r["response"]["track"])
 			for (auto e : trk.value ("events", json::array ()))
@@ -8578,7 +8591,8 @@ static json projectSummary (const json& a)
 {
 	const size_t maxTracks = (size_t)std::clamp (a.value ("max_tracks", 40), 1, 500);
 	auto tm = timeMap ();
-	json ov = P::overview (tm);
+	// Collect selection while counting notes. Avoid a second traversal of every part.
+	json ov = checked (P::overview (tm, true));
 	json out;
 
 	// length: the end of the last part or event
@@ -8659,7 +8673,7 @@ static json projectSummary (const json& a)
 		out["position_markers"] = firstN (points, 16, "more markers: get_markers");
 
 	// selection and where the user is (the left locator: the play cursor cannot be read without moving it)
-	json sel = P::getSelection ({{"max_notes", 0}}, tm);
+	const json& sel = ov.at ("selection");
 	json selParts = json::array ();
 	for (auto& p : sel["parts"])
 		selParts.push_back (p["id"]);
@@ -14231,7 +14245,19 @@ static bool stillAsLeft (const ChangeRecord& r)
 			}
 			return state;
 		};
-		return comparable (scope (f->second.before (r.fullArgs))) == comparable (scope (r.afterSnap));
+		const auto expected = comparable (scope (r.afterSnap));
+		// After changing or undoing a tempo ramp, Cubase publishes the
+		// new map before converting locator seconds on its next idle turn.
+		// Re-read on the worker, never set either locator to force a match.
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (250);
+		for (;;)
+		{
+			if (comparable (scope (f->second.before (r.fullArgs))) == expected)
+				return true;
+			if (r.tool != "locators" || std::chrono::steady_clock::now () >= deadline)
+				return false;
+			std::this_thread::sleep_for (std::chrono::milliseconds (10));
+		}
 	}
 	catch (const std::exception&)
 	{
@@ -14485,7 +14511,11 @@ static json revertChanges (const json& a)
 				}
 			}
 			else
+			{
 				same = stillAsLeft (r);
+				// Earlier undo blocks can change the tempo map between planning and execution.
+				item.recheck = same && r.tool == "locators";
+			}
 			targetStatus.emplace (key, same ? "will do" : "conflict");
 			if (!same)
 			{

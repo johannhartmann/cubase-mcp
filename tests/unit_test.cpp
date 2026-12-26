@@ -19,6 +19,7 @@
 #include "note_selection.h"
 #include "review.h"
 #include "revert_plan.h"
+#include "watch.h"
 #include "revoice.h"
 #include "takes.h"
 #include "time_batch.h"
@@ -2582,6 +2583,17 @@ static void audioFileMetadata () {
 
 int main ()
 {
+    using namespace CubaseMcp::Watch;
+    check ("watch: processing toggles with an attached observer do not invalidate undo",
+           !lostObservation (true, true) && lostObservation (true, false));
+    check ("watch: delayed client notification stays attributed on late poll", !externalEdit (1999, 2000, false));
+    check ("watch: manual edit at expiry protects undo", externalEdit (2000, 2000, false));
+    check ("watch: render notification stays attributed on late poll", !externalEdit (3100, 2000, true));
+    unsigned pending = 0;
+    for (auto received : {1200, 1900, 2200})
+        pending += externalEdit (received, 2000, false);
+    check ("watch: suspended poll preserves intervening user edit", pending == 1);
+    check ("watch: pending work resumes faster than idle polling", pollDelayMs (true) > 0 && pollDelayMs (true) < pollDelayMs (false));
     {
         using Cache = CubaseMcp::ExpiringCache<int>;
         Cache cache (2, std::chrono::seconds (30));

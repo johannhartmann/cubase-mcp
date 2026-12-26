@@ -146,3 +146,16 @@ Local evidence: `build/design-performance/second-pass.json`, `second-pass-extra.
 `second-pass-ui-latency.json`, `companion-check.txt`, `companion-live.txt` and `companion-audition-choice.json`.
 Native macOS compilation/playback and native Arm64 validation were not performed on this Windows machine.
 The sequential-collection limitation above remains; this is not an unlimited-size observation guarantee.
+
+## Repeating the live scale regression
+
+Run `python3 -u tests/live_scale.py` with Cubase MCP connected to a new, empty, unsaved project
+at 48 kHz, 4/4, 120 BPM. Use a disposable project directory. Allow six seconds of audible playback.
+The test uses the same MCP client as the live suite and restores the tracked project state.
+It creates 150 simultaneous stereo audio events with separate frequencies and one MIDI part with
+20,000 notes. It checks exported channel contributions, including a mute control on track 101,
+and measures project and mixer reads, edits and two complete post-mutation watcher snapshots.
+The default dense snapshot regression limit is 10 seconds per scan. Set
+`MCP_SNAPSHOT_DEADLINE_S` explicitly when calibrating on another host and report the limit used.
+These timings include MCP polling and host queue delays. The test measures transport progress and
+response times during playback. It cannot detect hardware buffer underruns or predict plug-in CPU load.
