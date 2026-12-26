@@ -8,15 +8,6 @@ set -eo pipefail
 [ "${CUBASE_MCP_SKIP_PREPUSH:-}" = 1 ] && { echo "prepush: skipped (CUBASE_MCP_SKIP_PREPUSH=1)"; exit 0; }
 cd "$(git rev-parse --show-toplevel)"
 scripts/precommit.sh --all
-[ -f build/CMakeCache.txt ] || cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build build --config Release -j 4 >/dev/null
-out=$(mktemp -d "${TMPDIR:-/tmp}/cubase-mcp-prepush.XXXXXX")
-port=${CUBASE_MCP_PREPUSH_PORT:-7761}
-if scripts/ci_tests.sh build "$out" "$port" >"$out/ci.log" 2>&1; then
-    echo "prepush: offline tests passed"
-    rm -rf "$out"
-else
-    grep -E 'FAIL|failed' "$out/ci.log" | tail -20 >&2 || true
-    echo "prepush: offline tests failed; the log is $out/ci.log" >&2
-    exit 1
-fi
+# The regression profile always builds and only reuses an identical complete
+# local offline run. CI and full-profile runs always run fresh.
+exec python3 scripts/test_profile.py regression --port "${CUBASE_MCP_PREPUSH_PORT:-7761}"

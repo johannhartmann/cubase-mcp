@@ -154,12 +154,22 @@ def fixtures(out, seed=1):
     os.makedirs(os.path.join(out, "keys"), exist_ok=True)
     ref = song(seed)
     made = {}
-    loudest = 1.0  # every file at the original's scale; one with a higher peak (more parts) is lowered as a whole
-    for kind in ("drum_break", "bass_dropout", "added_arpeggio", "dense"):
-        loudest = max(loudest, 1 / norm(synth(variant(ref, kind)[0], scale=1.0)) * 10 ** (-3 / 20))
-    scale = min(norm(synth(ref, scale=1.0)), 10 ** (-1 / 20) / loudest)
+    # Compute unscaled waveforms once. Use the same float operations before
+    # quantizing so comparison clips and answer keys remain byte-identical.
+    variations = {k: variant(ref, k) for k in ("drum_break", "bass_dropout", "added_arpeggio", "dense")}
+    raw = {"original": synth(ref, scale=1.0)}
+    loudest = 1.0
+    for kind, (spec, _) in variations.items():
+        raw[kind] = synth(spec, scale=1.0)
+        loudest = max(loudest, 1 / norm(raw[kind]) * 10 ** (-3 / 20))
+    scale = min(norm(raw["original"]), 10 ** (-1 / 20) / loudest)
+
     def add(name, spec, change=None, **kw):
-        x = synth(spec, scale=scale, **kw)
+        if name in raw or name in ("gain_only", "aa_copy"):
+            gain = scale * 10 ** (kw.get("gain_db", 0.0) / 20)
+            x = [v * gain for v in raw.get(name, raw["original"])]
+        else:
+            x = synth(spec, scale=scale, **kw)
         p = os.path.join(out, "audio", name + ".wav")
         write(p, x)
         made[name] = hashlib.sha256(open(p, "rb").read()).hexdigest()[:16]
@@ -168,8 +178,7 @@ def fixtures(out, seed=1):
         with open(os.path.join(out, "keys", name + ".json"), "w") as f:
             json.dump(key, f)
     add("original", ref)
-    for kind in ("drum_break", "bass_dropout", "added_arpeggio", "dense"):
-        v, ch = variant(ref, kind)
+    for kind, (v, ch) in variations.items():
         add(kind, v, ch)
     add("melody", melody_only(ref))
     add("gain_only", ref, {"what": "gain", "db": -6.0}, gain_db=-6.0)
@@ -293,8 +302,23 @@ def helper_notes(path):
             for n in j.get("notes", []) if n.get("midi_candidates")]
 
 
-def baseline(out):
-    fixtures(out, 1)
+def prepare_fixtures(out, seed, template):
+    if template is None:
+        fixtures(out, seed)
+        return
+    with open(os.path.join(template, "manifest.json")) as f:
+        manifest = json.load(f)
+    if manifest["seed"] != seed or manifest["rate"] != RATE:
+        raise ValueError("fixture seed or sample rate mismatch")
+    shutil.copytree(template, out)
+    for name, digest in manifest["files"].items():
+        with open(os.path.join(out, "audio", name + ".wav"), "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest()[:16] != digest:
+                raise ValueError("fixture audio changed: " + name)
+
+
+def baseline(out, template=None):
+    prepare_fixtures(out, 1, template)
     reps = []
     for name in ("melody", "silent"):
         key = json.load(open(os.path.join(out, "keys", name + ".json")))
@@ -362,9 +386,9 @@ def run_case(case, condition, fixtures_dir, agent_cmd, timeout_s, work_root):
             shutil.copyfile(os.path.join(fixtures_dir, "audio", fixture + ".wav"), os.path.join(work, name))
     which = ("\n\nfirst.wav is the original (your song as it is), second.wav the other version." if case.get("compare_with") else "")
     measured = "".join(f"\n\nMeasurements of {name}:\n" + _measurements(os.path.join(fixtures_dir, "audio", fixture + ".wav"))
-                       for name, fixture in clips)
+                       for name, fixture in clips) if condition in ("measurements", "both") else ""
     prompt = (case["prompt"] + which + "\n\n" + CONDITIONS[condition] +
-              (measured if condition in ("measurements", "both") else "") +
+              measured +
               "\n\nWrite your answer as JSON to answer.json in the current folder, with the fields " +
               ", ".join(case["answer_fields"]) + ". Set condition to \"" + condition + "\" and audio_received to whether "
               "you actually heard audio. Notes are {t, len, pitch} in seconds of the clip and MIDI numbers.")
@@ -395,7 +419,7 @@ def run_case(case, condition, fixtures_dir, agent_cmd, timeout_s, work_root):
     return rep
 
 
-def live(cases, budget, seed=1, conditions=None, only=None, out=None):
+def live(cases, budget, seed=1, conditions=None, only=None, out=None, template=None):
     """Opt-in: runs the cases through an agent client (CUBASE_MCP_EVAL_AGENT, a command template with {dir} and
     {prompt}) under each condition, within a run budget, and writes one report."""
     if os.environ.get("CUBASE_MCP_EVAL_LIVE") != "1":
@@ -416,7 +440,7 @@ def live(cases, budget, seed=1, conditions=None, only=None, out=None):
     max_runs = int(budget // per_run) if per_run > 0 else len(plan) * len(conds)
     root = tempfile.mkdtemp(prefix="listening-eval-live-")
     fx = os.path.join(root, "fixtures")
-    fixtures(fx, seed)
+    prepare_fixtures(fx, seed, template)
     results, skipped = [], []
     for c in plan:
         for cond in conds:
@@ -446,6 +470,7 @@ def main():
     b = sub.add_parser("baseline")
     b.add_argument("out")
     lv = sub.add_parser("live")
+    lv.add_argument("--fixture-template", help="reuse a generated fixture directory in an isolated copy")
     lv.add_argument("--cases", default=os.path.join(ROOT, "tests", "listening_eval_cases.json"))
     lv.add_argument("--budget-usd", type=float, default=2.0)
     lv.add_argument("--conditions", help="comma-separated: measurements,audio,both,helper (default all)")
@@ -460,7 +485,7 @@ def main():
         print(json.dumps(baseline(a.out), indent=1))
     else:
         return live(a.cases, a.budget_usd, conditions=a.conditions.split(",") if a.conditions else None,
-                    only=a.only.split(",") if a.only else None, out=a.out)
+                    only=a.only.split(",") if a.only else None, out=a.out, template=a.fixture_template)
     return 0
 
 

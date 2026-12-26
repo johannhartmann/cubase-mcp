@@ -40,7 +40,8 @@ This points Git at `.githooks` (no extra tools needed; YAML is checked with the 
   markers, YAML (workflows need `runs-on` and steps that run something), shell and Python syntax, JSON and
   plists, Agent Skills front matter, the compatibility table, and files that never belong in the repository
   (keys and certificates, Cubase projects, anything over 2 MB). CI runs the same checks over every file.
-- **pre-push** runs `scripts/prepush.sh`: the build and the offline tests of `scripts/ci_tests.sh`, a few minutes.
+- **pre-push** runs `scripts/prepush.sh`. It builds and checks the regression profile offline.
+  Only a successful matching local run of all offline groups can be reused.
   Packaging and the installer test stay in CI.
 
 Skip a hook once with `--no-verify`, the pre-push tests with `CUBASE_MCP_SKIP_PREPUSH=1`.
@@ -61,6 +62,36 @@ cmake -S tests/portable -B build-portable && cmake --build build-portable && cte
 
 CI runs them on Linux and Windows. New regressions of logic that does not need Cubase belong there: put the logic in a header or
 source file without Cubase or Apple dependencies (like `source/note_selection.h`) and test it in `tests/unit_test.cpp`.
+
+## Local test profiles on macOS
+
+Run from the repository root. Without a live flag no profile edits a project.
+
+| Command | Offline | With `--live` |
+| --- | --- | --- |
+| `python3 scripts/test_profile.py fast` | 12 quick groups | Scratch import, stereo, tempo rollback, multi-track rollback and build identity |
+| `python3 scripts/test_profile.py regression` | All offline groups, with exact local reuse | Core scenarios and affected areas since `origin/main`, then protocol and companion |
+| `python3 scripts/test_profile.py full` | All offline groups, always fresh | Standard live suite, audio and instrument load tests, protocol and companion |
+
+For live testing, start Cubase with the current source build and a new empty 48 kHz, 120 BPM,
+4/4 project at bar 1 in a disposable folder. Prepare the companion once with
+`scripts/build_companion.sh` or pass `--companion PATH` to an existing companion-live-test.
+The load tests use Retrologue and briefly play audio. All project operations use Cubase MCP.
+Saving and microphone recording remain opt-in. The full run includes the focused tests once.
+A live failure stops later phases. Use `--live-only` for prebuilt clients after offline testing.
+Use `--base REV` to select the comparison revision for regression. Unmapped changes and central
+project or watcher changes select full live coverage. Pass `--fresh` to force fresh offline tests.
+CI always runs its existing independent groups. Local receipts are never used for live results.
+
+Logs go into a new directory below the selected build directory. `seconds.json` holds wall time
+per command. `timings.json` holds live phase times, request counts and elapsed seconds per tool.
+Concurrent requests overlap. Do not sum tool times to estimate wall time.
+A new receipt requires matching inputs before and after the entire offline suite, including
+sources, fixtures, SDK files, native binaries, build configuration, environment and toolchain.
+A mismatch or missing evidence requires a fresh run. The repository hooks still run syntax
+and compatibility checks. If Ninja reports a truncated dependency log and keeps recompiling,
+back up its metadata, run `ninja -C build -t recompact` with no build in progress, then compare
+two consecutive builds. A fresh build directory is a useful independent baseline.
 
 ## Tests that need no Cubase
 

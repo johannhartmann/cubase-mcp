@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Local macOS profiles. Live runs are explicit and use the Cubase MCP clients."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+FAST = {"incremental_rollback", "locator_ramp", "stereo_import", "verified_status"}
+CORE = FAST | {"change_sets", "rollback_scope", "rollback_identity", "midi", "project_summary", "events"}
+AREAS = {
+    "audio": {"audio events", "render_contexts", "export_delivery", "long renders"},
+    "midi": {"midi_file", "export_midi", "lyrics", "tempo"},
+    "mix": {"routing", "set_mixer volume", "set_mixer mute", "set_mixer pan", "sends", "automation"},
+    "preset": {"presets", "sound audition", "instrument params"},
+}
+
+
+def changed(base):
+    # Include staged, unstaged and untracked inputs, even after committing locally.
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).splitlines()
+    try:
+        return set(git("diff", "--name-only", base, "--")) | set(git("ls-files", "--others", "--exclude-standard"))
+    except subprocess.CalledProcessError:
+        return {"unknown"}
+
+
+def selection(profile, paths):
+    """None means the complete standard suite, including both load tests."""
+    if profile == "full":
+        return None
+    if profile == "fast":
+        return FAST.copy()
+    selected = CORE.copy()
+    for path in paths:
+        if path.startswith(("docs/", ".claude/")) or path.endswith(".md"):
+            continue
+        if path.startswith("companion/"):
+            continue
+        # Central host paths, test infrastructure and unknown changes fail open to full coverage.
+        if not path.startswith(("source/", "tests/")) or path in {
+                "source/project_api.cpp", "source/tools.cpp", "source/watch.cpp", "tests/live_test.py"}:
+            return None
+        areas = [v for k, v in AREAS.items() if k in Path(path).stem]
+        if not areas:
+            return None
+        selected.update(*areas)
+    return selected
+
+
+def live_commands(profile, paths, build, companion):
+    subset = selection(profile, paths)
+    py = [sys.executable, "-u"]
+    main = py + ["tests/live_test.py"]
+    if subset is not None:
+        main.append("--only=" + ",".join(sorted(subset)))
+    yield "live", main
+    if subset is None:
+        yield "scale", py + ["tests/live_scale.py"]
+        yield "instrument", py + ["tests/live_instrument_scale.py"]
+    if profile != "fast":
+        yield "protocol", py + ["tests/protocol_test.py", "http://127.0.0.1:7720/mcp"]
+        yield "companion", [str(companion), str(build / "bin/Release/cubase-mcp-stdio")]
+
+
+def fingerprint(paths, metadata):
+    h = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode())
+    for path in sorted(paths):
+        # Include file identity, mode and content, never filesystem timestamps.
+        h.update(json.dumps([str(path), path.stat().st_mode]).encode())
+        h.update(hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def inputs(build, port):
+    files = set()
+    def scan_failure(error):
+        raise error
+    for folder in ("source", "tests", "scripts", "third_party", "cmake", "interfaces",
+                   "packaging", "companion", ".agents", ".github", "docs", ".githooks"):
+        for base, dirs, names in os.walk(folder, onerror=scan_failure):
+            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+            for name in names:
+                if name != ".git" and not name.endswith((".pyc", ".DS_Store")):
+                    files.add(Path(base) / name)
+    files.update(x for x in Path(".").iterdir() if x.is_file() and x.name != ".DS_Store")
+    for folder in ("bin/Release", "generated", "VST3/Release"):
+        files.update(p for p in (build / folder).rglob("*") if p.is_file())
+    files.add(build / "CMakeCache.txt")
+    for item in (build / "CMakeCache.txt").read_text().splitlines():
+        if item.startswith(("CMAKE_C_COMPILER:FILEPATH=", "CMAKE_CXX_COMPILER:FILEPATH=",
+                            "CMAKE_OBJCXX_COMPILER:FILEPATH=", "CMAKE_MAKE_PROGRAM:FILEPATH=")):
+            files.add(Path(item.split("=", 1)[1]).resolve())
+    versions = [subprocess.check_output(cmd, text=True).strip() for cmd in
+                (["cmake", "--version"], ["cc", "--version"], ["xcrun", "--show-sdk-path"],
+                 ["xcrun", "--show-sdk-build-version"], ["git", "--version"], ["bash", "--version"])]
+    for name in ("cmake", "cc", "bash", "git", "python3"):
+        files.add(Path(shutil.which(name)).resolve())
+    # Hash environment locally. Do not write environment variables to the receipt.
+    env = {k: v for k, v in os.environ.items() if k not in
+           ("_", "SHLVL", "OLDPWD", "GIT_PREFIX", "GIT_EXEC_PATH", "GIT_DIR", "GIT_INDEX_FILE")}
+    return fingerprint(files, [platform.platform(), platform.machine(), sys.version, versions, env, port, "all"])
+
+
+def reusable(profile, stamp, key, ci):
+    if not key or profile != "regression" or ci:
+        return False
+    try:
+        return stamp.read_text().strip() == key
+    except (OSError, UnicodeError):
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", choices=["fast", "regression", "full"])
+    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--build", type=Path, default=Path("build"))
+    parser.add_argument("--companion", type=Path)
+    parser.add_argument("--port", type=int, default=7761)
+    parser.add_argument("--live", action="store_true", help="also exercise an empty Cubase scratch project")
+    parser.add_argument("--live-only", action="store_true", help="use built clients and the installed extension")
+    parser.add_argument("--fresh", action="store_true", help="ignore previous offline results")
+    args = parser.parse_args()
+    if args.live and args.live_only:
+        parser.error("choose either --live or --live-only")
+    os.chdir(ROOT)
+    build = args.build.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix=args.profile + "-", dir=build))
+    print("Logs", out, flush=True)
+    elapsed = {}
+
+    def run(name, cmd):
+        start = time.monotonic()
+        log = out / (name + ".log")
+        with log.open("w") as stream:
+            code = subprocess.call(cmd, stdout=stream, stderr=subprocess.STDOUT)
+        elapsed[name] = round(time.monotonic() - start, 3)
+        print(name, elapsed[name], "s", "FAILED" if code else "passed", flush=True)
+        (out / "seconds.json").write_text(json.dumps(elapsed, indent=2))
+        if code:
+            print(log.read_text(errors="replace")[-2000:], file=sys.stderr)
+            raise SystemExit(code)
+
+    if not args.live_only:
+        if not (build / "CMakeCache.txt").exists():
+            run("configure", ["cmake", "-S", ".", "-B", build, "-DCMAKE_BUILD_TYPE=Release"])
+        run("build", ["cmake", "--build", build, "--config", "Release", "-j", "4"])
+        stamp = build / ".offline-all.sha256"
+        cacheable = args.profile != "fast" and not os.getenv("CI")
+        def key():
+            if cacheable:
+                try:
+                    return inputs(build, args.port)
+                except (OSError, TypeError, subprocess.CalledProcessError) as error:
+                    print("Cannot validate prior run, testing fresh:", error)
+            return None
+        before = key()
+        if not args.fresh and reusable(args.profile, stamp, before, os.getenv("CI")):
+            print("Reused matching local offline suite (all groups)")
+        else:
+            if cacheable:
+                stamp.unlink(missing_ok=True)
+            group = "fast" if args.profile == "fast" else "all"
+            run("offline", ["scripts/ci_tests.sh", build, out / "offline", str(args.port), group])
+            if before and before == key():
+                tmp = out / "receipt"
+                tmp.write_text(before + "\n")
+                tmp.replace(stamp)
+    if args.live or args.live_only:
+        companion = args.companion or build / "companion/companion-live-test"
+        commands = list(live_commands(args.profile, changed(args.base) if args.profile == "regression" else [],
+                                      build, companion))
+        if any(name == "companion" for name, _ in commands) and not companion.is_file():
+            parser.error("build the companion with scripts/build_companion.sh or specify --companion")
+        # Refuse stale installed code before editing the project.
+        sys.path.insert(0, str(ROOT / "tests"))
+        import live_test
+        live_test.URL = "http://127.0.0.1:7720/mcp"
+        expected = subprocess.check_output([sys.executable, "scripts/source_hash.py"], text=True).strip()
+        active = live_test.tool("diagnostics", client="cubase-mcp profile", args={})["source_hash"]
+        if active != expected:
+            parser.error(f"installed MCP build {active} differs from source {expected}")
+        for name, cmd in commands:
+            run(name, cmd)
+            if name == "live":
+                lines = (out / "live.log").read_text().splitlines()
+                for line in lines:
+                    if line.startswith(("TOTALS ", "OPTIONAL GAPS ")):
+                        print(line)
+                phases = [json.loads(line[7:]) for line in lines if line.startswith("TIMING ")]
+                (out / "timings.json").write_text(json.dumps(phases, indent=2))
+                for phase in sorted(phases, key=lambda x: -x["seconds"])[:8]:
+                    print("slowest", phase["phase"], phase["seconds"], "s")
+
+
+if __name__ == "__main__":
+    main()

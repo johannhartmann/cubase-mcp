@@ -3,7 +3,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 #
 # Runs every test that needs no Cubase against a build and writes one log per suite:
-#   scripts/ci_tests.sh [build-dir] [results-dir] [port] [all|product|inventory|evaluation]
+#   scripts/ci_tests.sh [build-dir] [results-dir] [port] [all|product|inventory|evaluation|fast]
 # ABI resolver, the scratch-project guard, music analysis, then protocol, audio, stdio bridge, access-mode, events and
 # robustness (hostile input) tests, and the media, render-variation and audition tests
 # against the test host (the access and media tests start their own hosts on port+1 and port+5 with a temporary HOME).
@@ -14,16 +14,24 @@ mkdir -p "$OUT"
 FAILED=()
 GROUP=product
 PROFILE="${4:-all}"
-case "$PROFILE" in all|product|evaluation|inventory) ;; *) echo "Unknown test profile: $PROFILE" >&2; exit 2 ;; esac
+case "$PROFILE" in all|product|evaluation|inventory|fast) ;; *) echo "Unknown test profile: $PROFILE" >&2; exit 2 ;; esac
 printf 'group\tsuite\tresult\n' >"$OUT/results.tsv"
 run() { # run name command...
     local name="$1"; shift
-    if [ "$PROFILE" != all ] && [ "$PROFILE" != "$GROUP" ]; then return 0; fi
+    if [ "$PROFILE" = fast ]; then
+        case "$name" in
+            live_checks|profile_checks|sdk_test|abi_test|scratch_guard_test|music_test|unit_test|compat_table|windows_adapter_test|protocol_test|time_map|background_read) ;;
+            *) return 0 ;;
+        esac
+    elif [ "$PROFILE" != all ] && [ "$PROFILE" != "$GROUP" ]; then return 0; fi
     echo "== $name"
     if "$@" 2>&1 | tee "$OUT/$name.log"; then status=pass; else status=fail; FAILED+=("$name"); fi
     printf '%s\t%s\t%s\n' "$GROUP" "$name" "$status" >>"$OUT/results.tsv"
 }
 run live_checks python3 tests/live_checks_test.py
+run profile_checks python3 tests/profile_test.py
+run time_map "$BIN/cubase-mcp-time-map-test"
+run background_read "$BIN/cubase-mcp-background-read-test"
 run sdk_test "$BIN/cubase-mcp-sdk-test"
 run abi_test "$BIN/cubase-mcp-abi-test"
 run scratch_guard_test python3 tests/scratch_guard_test.py
@@ -33,12 +41,14 @@ run unit_test "$BIN/cubase-mcp-unit-test"
 GROUP=inventory
 run compat_table python3 scripts/check_compat_table.py
 run windows_adapter_test python3 tests/windows/adapter_test.py
+if [ "$PROFILE" != evaluation ] && [ "$PROFILE" != inventory ]; then
 "$BIN/cubase-mcp-testhost" "$PORT" >"$OUT/testhost.log" 2>&1 &
 HOST=$!
 trap 'kill $HOST 2>/dev/null' EXIT
 for _ in $(seq 50); do nc -z 127.0.0.1 "$PORT" 2>/dev/null && break; sleep 0.1; done
 sleep 0.2
 kill -0 $HOST 2>/dev/null || { echo "test host did not start:"; cat "$OUT/testhost.log"; exit 1; }
+fi
 # The checked-in reference includes debug tools; use a separate test host so
 # the protocol suite can still verify those tools are hidden by default.
 check_tool_docs() (

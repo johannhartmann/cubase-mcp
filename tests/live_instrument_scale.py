@@ -9,7 +9,7 @@ import json
 import time
 import statistics
 
-from live_scale import require, snapshot, stats, timed, tool, watch
+from live_scale import probe, require, snapshot, stats, timed, tool, watch
 from scratch_guard import disposable
 
 
@@ -21,21 +21,6 @@ def pattern(i):
     """132 or 133 simultaneous-pattern notes plus one isolated bar per instrument."""
     notes = [dict(pitch=40 + (j * 7 + i * 11) % 42, start=0.5 * j, length=0.375, velocity=65 + i % 25) for j in range(132 + (i < 50))]
     return notes + [dict(pitch=55 + i % 20, start=76 + 4 * i, length=1, velocity=100)]
-
-
-def probe(ids):
-    o, t = timed('project_overview')
-    ch, u = timed('get_mixer')
-    require(len(set(ids)) == len(ids) and set(ids) <= {x['id'] for x in o['tracks'] if x['type'] == 'instrument'} and (set(ids) <= {x['id'] for x in ch['channels']}), 'instruments', len(ids), 'overview', t, 'mixer', u)
-    for name, args in [('cubase_status', {}), ('get_mixer', {'track': ids[-1]}), ('get_inserts', {'track': ids[-1]}), ('project_summary', {})]:
-        print(len(ids), name, stats([timed(name, args)[1] for _ in range(10)]))
-    lat = []
-    for db in [-43, -44, -45, -42] * 2:
-        lat.append(timed('set_mixer', dict(track=ids[-1], volume_db=db))[1])
-        got = tool('get_mixer', dict(track=ids[-1]))['channels'][0]['volume_db']
-        if abs(db - got) > 0.1:
-            raise RuntimeError((db, got))
-    print(len(ids), 'set_mixer', stats(lat))
 
 
 def export(a, b):
@@ -84,7 +69,7 @@ def exercise(ids, before, close_times):
         if len(ids) in (10, 100, 101, 150):
             if len(ids) == 150:
                 watch(len(before["tracks"]) + 150, 20000)
-            probe(ids)
+            probe(ids, instrument=True)
             if len(ids) == 100:
                 export(1, 2)
     watch(len(before["tracks"]) + 150, 20000)

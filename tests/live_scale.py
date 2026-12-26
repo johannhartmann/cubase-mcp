@@ -84,19 +84,21 @@ def export(count, muted=None):
     require(not bad, "spectral contributions", count, "muted index", muted, "unexpected channels", bad)
 
 
-def probe(ids):
+def probe(ids, *, instrument=False):
     overview, ms = timed("project_overview")
     mixer, mm = timed("get_mixer")
-    require(len(set(ids)) == len(ids) and set(ids) <= {t["id"] for t in overview["tracks"]}
+    kind = "instrument" if instrument else "audio"
+    require(len(set(ids)) == len(ids) and set(ids) <= {t["id"] for t in overview["tracks"] if t["type"] == kind}
             and set(ids) <= {t["id"] for t in mixer["channels"]}, "tracks", len(ids), "overview ms", ms, "mixer ms", mm)
     target = {"track": ids[-1]}
     for name, args in [("cubase_status", {}), ("get_mixer", target), ("get_inserts", target), ("project_summary", {})]:
         print(len(ids), name, stats([timed(name, args)[1] for _ in range(10)]))
     edits = []
-    for db in [-2, -4, -1, 0] * 2:
+    levels = [-43, -44, -45, -42] if instrument else [-2, -4, -1, 0]
+    for db in levels * 2:
         edits.append(timed("set_mixer", dict(target, volume_db=db))[1])
         actual = tool("get_mixer", target)["channels"][0]
-        if abs(actual["volume_db"] - db) >= .05:
+        if abs(actual["volume_db"] - db) >= (.1 if instrument else .05):
             raise RuntimeError("mixer readback mismatch")
     print(len(ids), "set_mixer", stats(edits))
 

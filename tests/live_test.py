@@ -12,6 +12,7 @@ It also prints how each Cubase internal was located (cubase_status). Run it afte
 Standard library only.
 """
 import functools
+import threading
 import hashlib
 import json
 import math
@@ -61,6 +62,38 @@ class ToolError(RuntimeError):
     pass
 
 
+# Per-phase wall time is independent of the sum of concurrent MCP requests.
+_phase = "setup"
+_since = time.monotonic()
+_calls = {}
+_lock = threading.Lock()
+
+
+def phase(next_name):
+    global _since, _phase
+    with _lock:
+        now = time.monotonic()
+        print("TIMING", json.dumps(dict(phase=_phase, seconds=round(now - _since, 4), tools=_calls)), flush=True)
+        _calls.clear()
+        _phase, _since = next_name, now
+
+
+def measure(fn):
+    @functools.wraps(fn)
+    def measured(name, *args, **kwargs):
+        start = time.monotonic()
+        try:
+            return fn(name, *args, **kwargs)
+        finally:
+            elapsed = time.monotonic() - start
+            with _lock:
+                row = _calls.setdefault(name, dict(calls=0, seconds=0.0))
+                row["calls"] += 1
+                row["seconds"] = round(row["seconds"] + elapsed, 5)
+    return measured
+
+
+@measure
 def tool(name, args=None, timeout=180, client=None):
     global marker_track
     first_markers = (name == "write_markers" and (args or {}).get("add") and marker_track is None and initial
@@ -119,6 +152,7 @@ def step(name, fn):
     """Keep scenario accounting; a failed shared fixture stops dependent scenarios."""
     if name not in planned:
         return
+    phase(name)
     before = failures, len(optional)
     failed = False
     fixture = GroupFixture(created,
@@ -3786,7 +3820,12 @@ def main():
                                                               [{"pitch": 48, "start": 4, "length": 1}]})  # on 'to': not the phrase
         tool("write_controllers", {"track": S, "start": 41, "events": [{"type": "cc", "controller": 64, "start": 0, "value": 127},
                                                                      {"type": "cc", "controller": 64, "start": 3.5, "value": 0}]})
-        time.sleep(15)  # the source's samples
+        # Verify the actual phrase, including samples that finish loading asynchronously.
+        deadline = time.monotonic() + 15
+        while tool("analyze_audio", {"tracks": [S], "from": 41, "to": 42, "timeline": "none"})["silent"]:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("audition source still silent after 15 s")
+            time.sleep(.25)
         before_tracks = {t["id"] for t in tool("project_overview")["tracks"]}
         before_inst = tool("get_inserts", {"track": S}).get("instrument")
         picks = [p["preset"] for p in lst["presets"][1:3]] + ["/nonexistent/x.vstpreset"]
@@ -3988,6 +4027,7 @@ def main():
     step("edit_time", edit_time)
 
     # --- long renders: progress over SSE, cancellation -----------------------------------------------
+    @measure
     def stream_call(name, args, modern=True, token=None, close_after=None, req_id=1, close_after_events=None, close_at=None):
         """tools/call that accepts SSE; returns (progress events, final message or 'closed')"""
         import http.client
@@ -4048,7 +4088,9 @@ def main():
         def cancelled(what, **how):
             """closes the stream, waits for the next answer; a render that goes on would block it for a minute"""
             before = set(os.listdir(cache))
-            events, final = stream_call("export_mix", {"from": "0s", "to": "6000s"}, token="lt-cancel", **how)
+            # The late cancellation tests a progress boundary, not a 100-minute file.
+            length = "1200s" if "close_at" in how else "6000s"
+            events, final = stream_call("export_mix", {"from": "0s", "to": length}, token="lt-cancel", **how)
             t1 = time.time()
             tool("get_markers")
             took = time.time() - t1
@@ -4062,7 +4104,9 @@ def main():
         report(any("%" in e.get("message", "") and e["progress"] > 0 for e in events), "the progress is read from the growing file",
                str([e.get("message") for e in events[-2:]]))
         cancelled("a render cancelled right at its start", close_after_events=1)
-        cancelled("a render cancelled near its end", close_at=90)
+        late = cancelled("a render cancelled near its end", close_at=90)
+        report(bool(late) and 90 <= late[-1]["progress"] < 100, "cancel before completion at >=90%",
+               str([x["progress"] for x in late[-3:]]))
         _, again = stream_call("export_mix", {"from": "0s", "to": "1s"})
         report(again.get("result", {}).get("structuredContent", {}).get("length_s") == 1.0, "the next render after the cancelled ones works")
 
@@ -4602,11 +4646,6 @@ def main():
     def delivery():
         import glob
         import shutil
-        # "Without A" needs at least one other playable track. A focused
-        # --only=export_delivery run has no tracks from earlier steps.
-        if not any(t["type"] in ("audio", "instrument") and t["name"] != A
-                   for t in tool("project_overview")["tracks"]):
-            created.append(tool("add_track", {"type": "audio", "name": PREFIX + "DeliverySilent"})["id"])
         folder = tmpdirs.mkdtemp(prefix="cubase-mcp-delivery-")
         O = PREFIX + "DelOther"  # something is left to play without A, whichever steps ran before; it makes no sound
         tool("add_track", {"type": "instrument", "name": O})
@@ -4886,6 +4925,7 @@ def main():
     step("verified_status", verified_status)
 
 
+    phase("event_audit")
     # --- how each internal was located (internals resolve on first use, so this comes last) -------
     internals = tool("cubase_status").get("internals", {})
     states = {}
@@ -4946,6 +4986,7 @@ if __name__ == "__main__":
     except Exception as e:  # noqa: BLE001
         report(False, "suite aborted", f"{type(e).__name__}: {e}")
     finally:
+        phase("cleanup")
         try:
             cleanup()
             if initial and not KEEP:
@@ -4958,6 +4999,7 @@ if __name__ == "__main__":
                     report(v == after[k], "cleanup " + k, "" if v == after[k] else str(after[k])[:800])
         except Exception as exc:
             report(False, "cleanup verification", str(exc))
+    phase("finished")
     missing = planned - executed.keys()
     if missing:
         report(False, "missing scenarios", sorted(missing))

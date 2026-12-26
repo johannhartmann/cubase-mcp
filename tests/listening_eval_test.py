@@ -25,6 +25,19 @@ def report(ok, name, detail=""):
 tmp = tempfile.mkdtemp(prefix="listening-eval-")
 try:
     m1 = le.fixtures(os.path.join(tmp, "a"), 1)
+    with tempfile.TemporaryDirectory() as isolated:
+        copy = os.path.join(isolated, "reused")
+        le.prepare_fixtures(copy, 1, os.path.join(tmp, "a"))
+        with open(os.path.join(copy, "audio", "melody.wav"), "ab") as stream:
+            stream.write(b"changed")
+        try:
+            le.prepare_fixtures(os.path.join(isolated, "bad"), 1, copy)
+        except ValueError:
+            report(True, "modified fixture is rejected")
+        else:
+            report(False, "modified fixture is rejected")
+        report(os.path.getsize(os.path.join(copy, "audio", "melody.wav")) >
+               os.path.getsize(os.path.join(tmp, "a", "audio", "melody.wav")), "fixture copies are isolated")
     m1b = le.fixtures(os.path.join(tmp, "b"), 1)
     m2 = le.fixtures(os.path.join(tmp, "c"), 2)
     report(m1["files"] == m1b["files"] and m1["files"] != m2["files"], "fixtures are reproducible by seed and differ between seeds")
@@ -119,7 +132,7 @@ try:
                                    "allowed_changes": ["Bass: notes"]})
     report(r["unintended_changes"] == ["Master: volume"], "an unintended project change is listed")
 
-    base = le.baseline(os.path.join(tmp, "base"))
+    base = le.baseline(os.path.join(tmp, "base"), os.path.join(tmp, "a"))
     mel_rep = base["results"][0]["transcription"]
     report(mel_rep["f1"] >= 0.85 and base["results"][1]["abstention"].startswith("correct"),
            "helper-only baseline: the isolated melody is recovered, silence abstained", json.dumps(base)[:300])
@@ -226,7 +239,7 @@ try:
     env = dict(os.environ, CUBASE_MCP_EVAL_LIVE="1",
                CUBASE_MCP_EVAL_AGENT=json.dumps([sys.executable, "-I", fake, "{dir}", le.HELPER, "{prompt}"]))
     rep_path = os.path.join(tmp, "live.json")
-    r = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody,listen-silence",
+    r = subprocess.run([sys.executable, EVAL, "live", "--fixture-template", os.path.join(tmp, "a"), "--only", "listen-melody,listen-silence",
                         "--conditions", "audio,measurements", "--out", rep_path], env=env, capture_output=True, text=True, timeout=900)
     live_rep = json.load(open(rep_path)) if os.path.exists(rep_path) else {}
     runs = {(x["case"], x["condition"]): x for x in live_rep.get("results", [])}
@@ -250,7 +263,7 @@ try:
            rep.get("score", {}).get("preference") == "correct: no preference",
            "live runner: a comparison case gets the original and the other version", json.dumps([listed, rep])[:400])
     env2 = dict(env, CUBASE_MCP_EVAL_USD_PER_RUN="1")
-    r2 = subprocess.run([sys.executable, EVAL, "live", "--only", "listen-melody", "--budget-usd", "2"], env=env2,
+    r2 = subprocess.run([sys.executable, EVAL, "live", "--fixture-template", os.path.join(tmp, "a"), "--only", "listen-melody", "--budget-usd", "2"], env=env2,
                         capture_output=True, text=True, timeout=900)
     b = json.loads(r2.stdout) if r2.returncode == 0 else {}
     report(b.get("runs") == 2 and len(b.get("skipped_for_budget", [])) == 2, "live runner: stops at the budget", r2.stdout[-300:])
