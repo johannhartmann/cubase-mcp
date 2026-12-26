@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the real Windows resolver against a host with no registered build profile.
 #include "abi_resolver.h"
+#include "arm64_operands.h"
 #include "compat.h"
 #include <cstdio>
 #include <stdexcept>
@@ -12,10 +13,17 @@ nlohmann::json evidenceForTests (const char*);
 int methodForTests (const void* const*, const nlohmann::json&);
 }
 
+// The catalog of the architecture this test was built for
+#if defined(_M_ARM64EC) || defined(_M_ARM64)
+static constexpr bool arm = true;
+#else
+static constexpr bool arm = false;
+#endif
+
 namespace Compat {
 const Build& build ()
 {
-	static const Build unknown {true, "99.12.34.5678", "future-build", "x86_64", "windows-x64"};
+	static const Build unknown {true, "99.12.34.5678", "future-build", arm ? "arm64ec" : "x86_64", arm ? "windows-arm64" : "windows-x64"};
 	return unknown;
 }
 }
@@ -31,6 +39,23 @@ static bool refuses (const Abi::Method& method, const void* obj)
 	try { Abi::slotOf (obj, method); }
 	catch (const std::runtime_error&) { return true; }
 	return false;
+}
+static bool refusesField (const char* id)
+{
+	try { Abi::field (id); }
+	catch (const std::runtime_error&) { return true; }
+	return false;
+}
+/** Write another layout operand into the witness that starts at 'code' */
+static void setOperand (uint8_t* code, const nlohmann::json& row, uint32_t value)
+{
+	if (!row.contains ("decode")) { memcpy (code + row.at ("capture").get<size_t> (), &value, sizeof value); return; }
+	uint32_t word = 0;
+	code += row.at ("at").get<size_t> ();
+	memcpy (&word, code, sizeof word);
+	const unsigned size = word >> 30; // a scaled load of a general register
+	word = (word & ~uint32_t (0xFFF << 10)) | (value >> size) << 10;
+	memcpy (code, &word, sizeof word);
 }
 static unsigned char running (const void*) { return 1; }
 static unsigned char stopped (const void*) { return 0; }
@@ -64,7 +89,7 @@ int main ()
 	std::vector<uint8_t> code (4096, 0xCC);
 	std::copy (bytes.begin (), bytes.end (), code.begin () + 128);
 	uint32_t changed = 0xD4;
-	memcpy (code.data () + 128 + row.at ("capture").get<size_t> (), &changed, sizeof changed);
+	setOperand (code.data () + 128, row, changed);
 	Abi::setCodeRangeForTests (code.data (), code.size ());
 	check ("real resolver reads a changed layout on an unknown build", Abi::field ("VstParamValue::index") == changed);
 	std::copy_n (code.begin () + 128, bytes.size (), code.begin () + 1024);
@@ -73,7 +98,7 @@ int main ()
 	check ("real resolver follows a moved field witness", Abi::field ("VstParamValue::index") == changed);
 	std::copy_n (code.begin () + 1024, bytes.size (), code.begin () + 128);
 	changed += 8;
-	memcpy (code.data () + 128 + row.at ("capture").get<size_t> (), &changed, sizeof changed);
+	setOperand (code.data () + 128, row, changed);
 	Abi::setCodeRangeForTests (code.data (), code.size ());
 	try { Abi::field ("VstParamValue::index"); check ("conflicting layout evidence is refused", false); }
 	catch (const std::runtime_error&) { check ("conflicting layout evidence is refused", true); }
@@ -81,7 +106,22 @@ int main ()
     try { Abi::field ("VstParamValue::index"); } catch (const std::runtime_error&) {}
     check ("cached failures preserve their diagnostic reason", !firstFailure["reason"].get<std::string>().empty () &&
            Abi::report ()["resolved"]["VstParamValue::index"] == firstFailure);
-    Abi::setCodeRangeForTests (nullptr, 0);
+	std::fill_n (code.begin () + 1024, bytes.size (), 0xCC);
+	Abi::setCodeRangeForTests (code.data (), code.size ());
+	check ("real resolver recovers when one witness is left", Abi::field ("VstParamValue::index") == changed);
+	if (arm)
+	{
+		// The same bytes, but not where an instruction can start
+		std::fill_n (code.begin () + 128, bytes.size (), 0xCC);
+		std::copy (bytes.begin (), bytes.end (), code.begin () + 130);
+		Abi::setCodeRangeForTests (code.data (), code.size ());
+		check ("A64 evidence counts only at instruction boundaries", refusesField ("VstParamValue::index"));
+		std::fill_n (code.begin () + 130, bytes.size (), 0xCC);
+	}
+	std::fill_n (code.begin () + 128, bytes.size (), 0xCC);
+	Abi::setCodeRangeForTests (code.data (), code.size ());
+	check ("a field without its witness is refused", refusesField ("VstParamValue::index"));
+	Abi::setCodeRangeForTests (nullptr, 0);
 
 	// Real executable targets, with a synthetic vtable and no known host identity.
 	const void* methods[12] {};

@@ -30,5 +30,6 @@ The same native export path is now used on Windows when the project rate is know
 its dependencies are resolved individually at runtime. Windows paths are normalized
 before constructing the host IPath and compared after the host reads them back.
 Cubase 16.0.10.208 x64 was checked live at 48,000 Hz / float32 without resampling.
+So was the Arm64EC build of the same version.
 If the project rate is unavailable, project-rate export fails explicitly. Only calls
 that do not require a project-rate match can use the legacy project service.

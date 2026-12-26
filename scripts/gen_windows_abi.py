@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 """Generate relocation-independent Windows code evidence from a local reference PE.
 
-This generator decodes x64 only. The reference manifest is offline input,
-never a runtime lookup table. A pattern must be unique in the reference image.
+The architecture of the image selects the catalog. This file decodes x64 and needs
+Capstone; gen_windows_abi_arm64ec.py decodes Arm64EC with the standard library.
+The reference manifest is offline input, never a runtime lookup table. A pattern
+must be unique in the reference image.
 """
 import argparse
 import hashlib
 import json
 import sys
 from pathlib import Path
-from windows_abi import Image, mangled, decoded
-from capstone import x86_const as x86
+from windows_abi_arm64ec import is_arm64ec
+try:
+    from windows_abi import Image, mangled, decoded
+    from capstone import x86_const as x86
+except ModuleNotFoundError as error:
+    if error.name != 'capstone': raise
+    Image=None
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -180,11 +187,16 @@ def verify_fields(image, manifest, patterns):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('image'); ap.add_argument('--output',default='source/windows_x64_fingerprints.inc')
-    ap.add_argument('--only',choices=['code','methods','fields','all'],default='all')
+    ap.add_argument('image'); ap.add_argument('--output',help='default: source/windows_<architecture>_fingerprints.inc')
+    ap.add_argument('--only',choices=['code','methods','fields','all'],default='all',help='x64 only')
     args=ap.parse_args()
-    image=Image(args.image)
     manifest=json.loads((ROOT/'scripts/windows_abi_reference.json').read_text())
+    if is_arm64ec(Path(args.image).read_bytes()):
+        from gen_windows_abi_arm64ec import generate
+        return generate(args.image,manifest,Path(args.output or ROOT/'source/windows_arm64ec_fingerprints.inc'))
+    if not Image: raise SystemExit('Capstone is required for an x64 image: python -m pip install capstone')
+    args.output=args.output or 'source/windows_x64_fingerprints.inc'
+    image=Image(args.image)
     ref={**manifest['x64'],'binding':manifest['binding']}
     output=Path(args.output)
     cache=ROOT/'build/windows-abi-generated.json'

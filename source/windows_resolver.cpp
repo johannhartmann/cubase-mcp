@@ -2,6 +2,7 @@
 // Resolve each Windows dependency from code and RTTI in the running image.
 // No build identity, timestamp, image size or reference RVA selects a target.
 #include "abi_resolver.h"
+#include "arm64_operands.h"
 #include "code_evidence.h"
 #include "resolution_state.h"
 #include "compat.h"
@@ -24,6 +25,9 @@ struct ResolverContext {
     std::map<std::pair<const void*, std::string>, int> slots;
     std::map<std::pair<const void*, std::string>, std::string> slotMisses;
     std::optional<std::vector<uintptr_t>> tables;
+#ifdef CUBASE_MCP_ABI_TEST
+    std::map<std::string, uintptr_t> witnesses;
+#endif
 } context;
 
 json parseCatalog (std::initializer_list<std::string_view> chunks)
@@ -39,11 +43,9 @@ const json& catalog ()
 		if (Compat::build ().arch == "x86_64") return parseCatalog (
 #include "windows_x64_fingerprints.inc"
 		);
-#if __has_include("windows_arm64ec_fingerprints.inc")
 		if (Compat::build ().arch == "arm64ec") return parseCatalog (
 #include "windows_arm64ec_fingerprints.inc"
 		);
-#endif
 		return json {{"patterns", json::object ()}, {"methods", json::object ()}, {"fingerprints", json::array ()}};
 	} ();
 	return data;
@@ -61,9 +63,9 @@ E::Pattern pattern (const json& j) { return {unhex (j.at ("bytes")), unhex (j.at
 struct Image
 {
 	std::vector<E::Range> code, data;
-	uintptr_t base = reinterpret_cast<uintptr_t> (GetModuleHandleW (nullptr));
+	uintptr_t base;
 	size_t size = 0;
-	Image ()
+	explicit Image (uintptr_t module = reinterpret_cast<uintptr_t> (GetModuleHandleW (nullptr))) : base (module)
 	{
 		IMAGE_DOS_HEADER dos {}; IMAGE_NT_HEADERS64 nt {};
 		if (!read ((void*)base, &dos, sizeof dos) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0 ||
@@ -169,6 +171,44 @@ std::optional<int> method (const void* const* table, const json& row, bool poole
 	throw std::runtime_error ("Windows runtime dependency " + id + ": " + reason);
 }
 
+/** The operand that a catalog row or reference describes, read from the running code at 'at': an address for a
+ *  relative row or a page, a number otherwise. Nothing if the code there does not have the described form. */
+std::optional<int64_t> operand (const json& row, uintptr_t at)
+{
+	if (row.contains ("decode"))
+	{
+		const std::string form = row.at ("decode");
+		uint32_t first = 0, second = 0;
+		const uintptr_t word = at + row.at ("at").get<size_t> ();
+		if (!read ((void*)word, &first, sizeof first)) return {};
+		if (form != "a64.page") return CubaseMcp::Arm64::operand (form, first, word, row.value ("second", false));
+		if (!read ((void*)(at + row.at ("low").get<size_t> ()), &second, sizeof second)) return {};
+		if (auto address = CubaseMcp::Arm64::page (first, second, word)) return int64_t (*address);
+		return {};
+	}
+	const bool relative = row.at ("kind") == "relative";
+	uint8_t bytes[8] {};
+	const size_t width = row.at ("width");
+	if (width > sizeof bytes || !read ((void*)(at + row.at ("capture").get<size_t> ()), bytes, width)) return {};
+	auto value = E::integer (bytes, sizeof bytes, 0, width, relative || row.value ("signed", true));
+	if (value && relative) *value += int64_t (at + row.at ("relative").get<size_t> ());
+	return value;
+}
+
+/** Whether the code at 'at' names the vtable that a reference describes */
+bool refersTo (const json& ref, uintptr_t at)
+{
+	std::optional<int64_t> table;
+	if (ref.contains ("decode")) table = operand (ref, at);
+	else
+	{
+		int32_t disp = 0;
+		if (read ((void*)(at + ref.at ("at").get<size_t> ()), &disp, sizeof disp))
+			table = int64_t (at + ref.at ("relative").get<size_t> () + disp);
+	}
+	return table && tableMatches (uintptr_t (*table), ref.at ("type"), ref.at ("base"));
+}
+
 uintptr_t resolve (const std::string& id)
 {
 	if (auto it = context.values.find (id); it != context.values.end ()) return it->second;
@@ -198,34 +238,27 @@ uintptr_t resolve (const std::string& id)
 		std::set<int64_t> operands;
 		uintptr_t firstMatch = 0;
 		auto found = E::locate (image ().code, fp, [&] (uintptr_t at) {
-			if (row.contains ("refs")) for (const auto& ref : row.at ("refs"))
-			{
-				int32_t disp = 0;
-				if (!read ((void*)(at + ref.at ("at").get<size_t> ()), &disp, sizeof disp) ||
-				    !tableMatches (at + ref.at ("relative").get<size_t> () + disp, ref.at ("type"), ref.at ("base"))) return false;
-			}
+			if (row.contains ("refs"))
+				for (const auto& ref : row.at ("refs")) if (!refersTo (ref, at)) return false;
 			if (row.value ("consensus", false) && row.at ("result") == "field")
 			{
-				std::vector<uint8_t> bytes (fp.bytes.size ());
-				if (!read ((void*)at, bytes.data (), bytes.size ())) return false;
-				auto value = E::integer (bytes.data (), bytes.size (), row.at ("capture"), row.at ("width"), row.value ("signed", true));
-				if (value) { operands.insert (*value); firstMatch = at; }
+				if (auto value = operand (row, at)) { operands.insert (*value); firstMatch = at; }
 				return false; // inspect every occurrence, even after a disagreement
 			}
 			return true;
-		});
+		}, Compat::build ().arch == "arm64ec" ? 4 : 1);
 		if (firstMatch) found = operands.size () == 1 ? E::Match {E::Match::Unique, firstMatch} : E::Match {E::Match::Ambiguous, 0};
 		if (found.state != E::Match::Unique) missing (id, found.state == E::Match::Ambiguous ? "ambiguous code" : "code not found");
+#ifdef CUBASE_MCP_ABI_TEST
+		context.witnesses[id] = found.address;
+#endif
 		if (row.at ("kind") == "address") result = found.address + row.value ("add", 0);
 		else
 		{
-			std::vector<uint8_t> bytes (fp.bytes.size ());
-			if (!read ((void*)found.address, bytes.data (), bytes.size ())) missing (id);
-			auto n = E::integer (bytes.data (), bytes.size (), row.at ("capture"), row.at ("width"),
-			                     row.at ("kind") == "relative" || row.value ("signed", true));
-			if (!n) missing (id);
+			auto n = operand (row, found.address);
+			if (!n) missing (id, "operand not found");
 			int64_t value = *n + row.value ("add", 0);
-			if (row.at ("kind") == "relative") result = found.address + row.at ("relative").get<size_t> () + value;
+			if (row.at ("kind") == "relative") result = uintptr_t (value);
 			else
 			{
 				if (row.contains ("subtract")) value -= resolve (row.at ("subtract"));
@@ -233,7 +266,15 @@ uintptr_t resolve (const std::string& id)
 				result = uintptr_t (value);
 			}
 		}
-		if (row.contains ("target") && !matches (result, pattern (row.at ("target")))) missing (id, "callee code changed");
+		// A jump stub looks like any other: the code it leads to has to agree.
+		uintptr_t callee = result;
+		for (int jumps = row.value ("jumps", 0); jumps > 0; --jumps)
+		{
+			uint32_t word = 0;
+			if (!read ((void*)callee, &word, sizeof word) || (word & 0xFC000000) != 0x14000000) missing (id, "jump stub changed");
+			callee += uintptr_t (*CubaseMcp::Arm64::branch (word));
+		}
+		if (row.contains ("target") && !matches (callee, pattern (row.at ("target")))) missing (id, "callee code changed");
 		if (row.contains ("target_id") && result != resolve (row.at ("target_id"))) missing (id, "callee identity changed");
 	}
 	if (row.at ("result") != "field")
@@ -325,6 +366,30 @@ json probe (const std::vector<std::string>& ids)
 	return result;
 }
 #ifdef CUBASE_MCP_ABI_TEST
+void resetForTests ()
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	// Same image: its vtables and witnesses stay where they are, only the results are read again.
+	ResolverContext fresh;
+	fresh.tables = std::move (context.tables);
+	fresh.witnesses = std::move (context.witnesses);
+	context = std::move (fresh);
+}
+/** another image than the host's, mapped as an image but not loaded */
+void setImageForTests (const void* base)
+{
+	std::lock_guard<std::recursive_mutex> lock (resolverMutex);
+	context = ResolverContext {};
+	testImage.emplace (reinterpret_cast<uintptr_t> (base));
+}
+const json& catalogForTests () { return catalog (); }
+uintptr_t witnessForTests (const char* id) { return context.witnesses.at (id); }
+std::vector<uintptr_t> tablesForTests (const std::string& type)
+{
+	std::vector<uintptr_t> out;
+	for (auto vt : tables ()) if (tableMatches (vt, type, type)) out.push_back (vt);
+	return out;
+}
 void setCodeRangeForTests (const void* base, size_t size)
 {
 	std::lock_guard<std::recursive_mutex> lock (resolverMutex);

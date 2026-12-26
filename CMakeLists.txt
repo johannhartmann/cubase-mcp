@@ -160,6 +160,11 @@ if(WIN32)
     target_compile_definitions(cubase-mcp-windows-abi-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN CUBASE_MCP_ABI_TEST)
     target_compile_options(cubase-mcp-windows-abi-test PRIVATE /utf-8 /bigobj)
     add_test(NAME windows-abi-unknown-build COMMAND cubase-mcp-windows-abi-test)
+    # not a test of ctest: it needs an installed Cubase (docs/windows.md)
+    add_executable(cubase-mcp-windows-image-test tests/windows/abi_image_test.cpp source/windows_host.cpp source/windows_resolver.cpp)
+    target_include_directories(cubase-mcp-windows-image-test PRIVATE source third_party ${vst3sdk_SOURCE_DIR})
+    target_compile_definitions(cubase-mcp-windows-image-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN CUBASE_MCP_ABI_TEST)
+    target_compile_options(cubase-mcp-windows-image-test PRIVATE /utf-8 /bigobj)
 
     smtg_add_vst3plugin(CubaseMCPProbe
         tests/windows/project_probe.cpp

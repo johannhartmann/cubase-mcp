@@ -133,13 +133,22 @@ shows the feature `events` as unavailable with that reason, and only the transpo
 
 macOS: Apple silicon only. Intel Macs no longer matter in practice, so the plug-in is built for arm64 only and
 there is no x86-64 table (on an Intel Mac Cubase does not load the plug-in at all, so nothing is guessed there).
-Windows x64 uses `windows_resolver.cpp` and `windows_x64_fingerprints.inc`. Native functions
+Windows uses `windows_resolver.cpp` with one catalog per architecture: `windows_x64_fingerprints.inc` and
+`windows_arm64ec_fingerprints.inc` (Cubase for Windows on Arm is an Arm64EC program). Native functions
 and resources are found by masked code and RTTI constraints; fields are decoded from matched
 instruction operands. Concrete methods follow slot shifts using code and independently unique
 neighbours. Declared IID interfaces retain their interface-contract slots. Results are cached,
 and ambiguous/missing evidence disables only the dependent operation. No build identity gates calls.
 
-`scripts/gen_windows_abi.py` generates the x64 catalog from a local reference PE using Capstone.
+On Arm64EC the operands are bits inside 4-byte instructions. A catalog row names the instruction that holds the
+operand and its form (`decode`), and `arm64_operands.h` reads it: `b`/`bl`, `adrp` with the `add`, `ldr` or `str` that uses
+the same register, loads and stores, pairs, `add`/`sub` and `movz`. An instruction of another form has no operand.
+Only the address bits of branches, pages and their low parts are masked; opcodes and registers stay evidence, and a
+match counts only at an instruction boundary. A method that is nothing but a jump matches any other jump, so it is
+accepted only with two agreeing neighbours in its table.
+
+`scripts/gen_windows_abi.py` generates the catalog for the architecture of a local reference PE: x64 using Capstone,
+Arm64EC with the decoder in `windows_abi_arm64ec.py` and the standard library.
 `windows_abi_reference.json` contains offline discovery locations only and is never compiled into
 the plug-in. Generator caches are bound to their input image and manifest, not used as runtime gates.
 Masked operand bytes are normalized before comparing fingerprints, so different jump destinations
@@ -148,9 +157,10 @@ cannot make otherwise identical thunks appear unique. Ambiguous class variants a
 `tests/code_evidence_test.cpp` covers moved code and methods, changed field offsets, ambiguous
 matches and conflicting anchors. `tests/windows/abi_runtime_test.cpp` exercises the actual resolver
 with an unknown build identity, a moved field witness and conflicting layout evidence, plus interface
-calls that remain available when another dependency is missing. Synthetic tests do not certify every
-future compiler output. The Arm64EC operand decoder, evidence catalog and native live validation are still outstanding;
-historical Arm tests do not validate this migration. The macOS resolver remains unchanged;
+calls that remain available when another dependency is missing. It runs with the catalog of the architecture it is
+built for. `tests/windows/abi_image_test.cpp` checks the resolver against a private mapping of an installed Cubase,
+relinked in memory ([windows.md](windows.md)). None of this certifies every future compiler output, and only one
+Arm64EC version of Cubase (16.0.10.208) has been available so far. The macOS resolver remains unchanged;
 project/tool implementations stay shared. A separate shared fix allows read-only audio-quantization
 timing analysis on faded events, reporting `cannot_apply` while preserving the editing guard.
 

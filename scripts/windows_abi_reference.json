@@ -278,6 +278,308 @@
           50560576
         ]
       }
+    },
+    "field_recipes": {
+      "VstParamValue::plugin": {
+        "instruction": 19910328,
+        "decode": "a64.mem",
+        "why": "load through 'this' in VstParamValue slot 65"
+      },
+      "VstParamValue::index": {
+        "instruction": 19908900,
+        "decode": "a64.mem",
+        "why": "load through 'this' in VstParamValue slot 24"
+      },
+      "VSTChannel::inserts": {
+        "instruction": 33561992,
+        "decode": "a64.mem",
+        "why": "load through 'this' in VSTChannel slot 145"
+      },
+      "FNPath::name": {
+        "instruction": 51254116,
+        "decode": "a64.mem",
+        "why": "load through 'this' in FNPath slot 39"
+      },
+      "FNPath::folder": {
+        "instruction": 51217244,
+        "decode": "a64.mem",
+        "why": "load through 'this' in FNPath slot 20"
+      },
+      "GDocument::path": {
+        "instruction": 45430040,
+        "decode": "a64.mem",
+        "why": "load through 'this' in GDocument slot 29"
+      },
+      "PArrangement::project": {
+        "instruction": 15663184,
+        "decode": "a64.mem",
+        "why": "load through 'this' in PArrangement slot 37"
+      },
+      "PArrangement::fileVersion": {
+        "instruction": 15668252,
+        "decode": "a64.mem",
+        "why": "load through 'this' in PArrangement slot 38"
+      },
+      "MPlayRangeTrackEvent::chains": {
+        "instruction": 15211972,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MPlayRangeTrackEvent slot 4"
+      },
+      "MPlayRangeTrackEvent::activeChain": {
+        "instruction": 15246760,
+        "decode": "a64.add",
+        "why": "address through 'this' in MPlayRangeTrackEvent slot 17"
+      },
+      "MPlayRangeListItem::event": {
+        "instruction": 15201632,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MPlayRangeListItem slot 4"
+      },
+      "MPlayRangeListItem::repeats": {
+        "instruction": 15202552,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MPlayRangeListItem slot 19"
+      },
+      "MPlayRangeListItem::fraction": {
+        "instruction": 15202548,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MPlayRangeListItem slot 19"
+      },
+      "PChordTrackAtrributesController::follower": {
+        "instruction": 11956944,
+        "decode": "a64.mem",
+        "why": "load through 'this' in PChordTrackAtrributesController::setFollow"
+      },
+      "PChordTrackParam::flags": {
+        "instruction": 11665752,
+        "decode": "a64.add",
+        "why": "address through 'this' in PChordTrackParam slot 21"
+      },
+      "PChordTrackParam::mode": {
+        "instruction": 11665772,
+        "decode": "a64.add",
+        "why": "address through 'this' in PChordTrackParam slot 21"
+      },
+      "PChordTrackParam::voice": {
+        "instruction": 11665832,
+        "decode": "a64.add",
+        "why": "address through 'this' in PChordTrackParam slot 21"
+      },
+      "CmArray::count": {
+        "instruction": 7564000,
+        "decode": "a64.mem",
+        "why": "load through 'this' in CmArray slot 27"
+      },
+      "CmArray::items": {
+        "instruction": 50573848,
+        "decode": "a64.mem",
+        "why": "load through 'this' in CmArray slot 31"
+      },
+      "MTrackEvent::track": {
+        "instruction": 27890040,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MTrackEvent slot 141"
+      },
+      "MTrack::root": {
+        "instruction": 27871428,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MTrack slot 37"
+      },
+      "MMidiTrack::expressionDevice": {
+        "instruction": 22000368,
+        "decode": "a64.mem",
+        "why": "load through 'this' in MMidiTrack::setExpressionMap"
+      },
+      "PExpressionMapDevice::map": {
+        "instruction": 13708604,
+        "decode": "a64.mem",
+        "why": "load through 'this' in PExpressionMapDevice::directionEvent"
+      },
+      "ExpressionMap::name": {
+        "instruction": 13457040,
+        "decode": "a64.add",
+        "why": "address through 'this' in ExpressionMap slot 20"
+      },
+      "ExpressionMap::articulations": {
+        "instruction": 13456812,
+        "decode": "a64.mem",
+        "why": "load through 'this' in ExpressionMap slot 20"
+      },
+      "USlotVisuals::display": {
+        "instruction": 13951880,
+        "decode": "a64.add",
+        "why": "address through 'this' in USlotVisuals slot 21"
+      },
+      "USlotVisuals::kind": {
+        "instruction": 13951900,
+        "decode": "a64.add",
+        "why": "address through 'this' in USlotVisuals slot 21"
+      },
+      "USlotVisuals::text": {
+        "instruction": 13951940,
+        "decode": "a64.add",
+        "why": "address through 'this' in USlotVisuals slot 21"
+      },
+      "USlotVisuals::description": {
+        "instruction": 13951980,
+        "decode": "a64.add",
+        "why": "address through 'this' in USlotVisuals slot 21"
+      },
+      "USlotVisuals::group": {
+        "instruction": 13950624,
+        "decode": "a64.mem",
+        "why": "load through 'this' in USlotVisuals slot 15"
+      },
+      "PlugIn::parameterHost": {
+        "instruction": 19647276,
+        "decode": "a64.mem",
+        "why": "VstCtrlInternalEffect slot 73: this->host, then host->edit controller, for parameter IDs from 0x1069"
+      },
+      "ParameterHost::editController": {
+        "instruction": 19647284,
+        "decode": "a64.mem",
+        "why": "VstCtrlInternalEffect slot 73: the controller it then calls"
+      },
+      "MContext::editTarget": {
+        "instruction": 8170184,
+        "decode": "a64.mem",
+        "why": "MAudioEvent::setVolume: the context's virtual getter whose result it gives the volume command"
+      },
+      "GActionNode::previous": {
+        "instruction": 48596160,
+        "decode": "a64.mem",
+        "why": "GUndoManager, IUndoManager slot 5 (undo): current = node->previous"
+      },
+      "GUndoManager::current": {
+        "instruction": 48596176,
+        "decode": "a64.mem",
+        "why": "GUndoManager, IUndoManager slot 5 (undo): current = node->previous, relative to that interface"
+      },
+      "CmObject::attributes": {
+        "instruction": 13651268,
+        "decode": "a64.add",
+        "why": "ExpressionMapPool::get: the list it gives CmAttributes::find"
+      },
+      "MTrackEvent::chordTrackParam": {
+        "instruction": 21922684,
+        "decode": "a64.mem",
+        "why": "MMidiTrackEvent, IChordTrackFollower slot 3: relative to that interface"
+      },
+      "ScLyricAttrib::text": {
+        "instruction": 17950708,
+        "decode": "a64.add",
+        "why": "ScLyricAttrib::ScLyricAttrib: constructs the UTF-8 string"
+      },
+      "ScLyricAttrib::tail": {
+        "instruction": 17950740,
+        "decode": "a64.mem",
+        "why": "ScLyricAttrib::ScLyricAttrib: ends the empty UTF-16 string"
+      },
+      "ScLyricAttrib::tailPosition": {
+        "instruction": 17950748,
+        "decode": "a64.pair",
+        "subtract": "ScLyricAttrib::tail",
+        "why": "ScLyricAttrib::ScLyricAttrib: stores the word position, its third argument"
+      },
+      "ScLyricAttrib::language": {
+        "instruction": 17950776,
+        "decode": "a64.add",
+        "why": "ScLyricAttrib::ScLyricAttrib: constructs the second string"
+      },
+      "ExpressionMapPool::list": {
+        "instruction": 13652876,
+        "decode": "a64.add",
+        "why": "ExpressionMapPool::remove: the CmArray whose virtual remove it calls"
+      },
+      "ExpressionMapPool::count": {
+        "sum": [
+          "ExpressionMapPool::list",
+          "CmArray::count"
+        ]
+      },
+      "ExpressionMapPool::maps": {
+        "sum": [
+          "ExpressionMapPool::list",
+          "CmArray::items"
+        ]
+      },
+      "MPlayOrderChangeActiveListCommand::track": {
+        "instruction": 15223708,
+        "decode": "a64.pair",
+        "why": "PlayOrder: the constructor MSVC inlined, first of the two stores"
+      },
+      "MPlayOrderChangeActiveListCommand::chain": {
+        "instruction": 15223708,
+        "decode": "a64.pair",
+        "second": true,
+        "why": "PlayOrder: the constructor MSVC inlined, the chain it then retains"
+      },
+      "PAudioPitchCommand::size": {
+        "instruction": 8811384,
+        "decode": "a64.mov",
+        "why": "operator new before PAudioPitchCommand::PAudioPitchCommand"
+      },
+      "PAudioStretchCommand::size": {
+        "instruction": 9088736,
+        "decode": "a64.mov",
+        "why": "operator new before PAudioStretchCommand::PAudioStretchCommand"
+      },
+      "MMacroCommand::size": {
+        "instruction": 8190488,
+        "decode": "a64.mov",
+        "why": "operator new before MMacroCommand::MMacroCommand"
+      },
+      "GAction::size": {
+        "instruction": 7562956,
+        "decode": "a64.mov",
+        "why": "operator new before GAction::GAction"
+      },
+      "FNPath::size": {
+        "instruction": 12516540,
+        "decode": "a64.mov",
+        "why": "operator new before FNPath::FNPath"
+      },
+      "VstPresetMedium::size": {
+        "instruction": 19332832,
+        "decode": "a64.mov",
+        "why": "operator new before VstPresetMedium::VstPresetMedium"
+      },
+      "MScoreEvent::size": {
+        "instruction": 13700892,
+        "decode": "a64.mov",
+        "why": "operator new before MScoreEvent::MScoreEvent"
+      },
+      "ScLyricAttrib::size": {
+        "instruction": 18094420,
+        "decode": "a64.mov",
+        "why": "operator new before ScLyricAttrib::ScLyricAttrib"
+      },
+      "MAddData::size": {
+        "instruction": 13823428,
+        "decode": "a64.mov",
+        "why": "operator new before MAddData::MAddData"
+      },
+      "MRemoveData::size": {
+        "instruction": 13822588,
+        "decode": "a64.mov",
+        "why": "operator new before MRemoveData::MRemoveData"
+      },
+      "TrackVersions::activateSize": {
+        "instruction": 18729508,
+        "decode": "a64.mov",
+        "why": "operator new before TrackVersions::activateCommand"
+      },
+      "MPlayOrderChangeActiveListCommand::size": {
+        "instruction": 15212368,
+        "decode": "a64.mov",
+        "why": "operator new in MPlayOrderChangeActiveListCommand::create"
+      }
+    },
+    "call_recipes": {
+      "GApplication::writer": {
+        "instruction": 16076264,
+        "target": "PSequencerApplication::writeProject"
+      }
     }
   },
   "fields": {

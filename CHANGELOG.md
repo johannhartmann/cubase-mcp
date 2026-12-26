@@ -4,6 +4,14 @@ All notable changes to Cubase MCP. Versions follow [Semantic Versioning](https:/
 describes the MCP tool interface (tool names, parameters, results); support for new Cubase builds can come in any
 release.
 
+## [Unreleased]
+
+### Changed
+- Windows on Arm: the plug-in finds Cubase's internal functions, methods and object layouts in the running Arm64EC
+  program by code patterns and RTTI, as on Windows x64, instead of a table for one Cubase build. A Cubase update that
+  only moves them needs no new release. What cannot be found clearly is reported as missing, and only the tools that
+  need it are refused. Checked with Cubase Pro 16.0.10.208, the only Arm version tried so far (docs/windows.md).
+
 ## [1.0.3] - 2026-12-23
 
 ### Added

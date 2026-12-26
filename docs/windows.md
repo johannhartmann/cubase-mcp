@@ -202,12 +202,39 @@ Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `Cub
 Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
 
 The runtime resolver in `source/windows_resolver.cpp` has replaced the fixed Windows
-address/layout tables. **The Arm64EC operand decoder and evidence catalog are still missing.** Native
-operations on Arm therefore remain unavailable in this working-tree migration, while
-IID-based interface calls remain independent of it. Do not treat the historical Arm
-results below as validation of this resolver or publish an Arm release from this state.
-Arm decoding, generation and live validation must be completed on the native Arm environment;
-the x64 generator deliberately refuses a different PE machine type.
+address/layout tables on both architectures. In the Arm64EC Cubase Pro 16.0.10.208 it finds all 135 native
+dependencies from code and RTTI, and all 1831 class variants of the 23 virtual methods. In the running Cubase
+`diagnostics` named 130 missing dependencies before the Arm64EC catalog existed, and none with it (2026-12-25).
+
+The live suite ran with this resolver on 2026-12-25 in a disposable 48 kHz project, in groups and not in one
+uninterrupted run. No internal was missing. At the end `diagnostics` listed 146 dependencies as `code_resolved` and
+67 as `interface`; the number depends on what was used.
+
+On the current state (`IAudioExport` on Windows, `ResolverContext`):
+
+- 28 groups passed, among them `preview_audio`, `export_delivery`, `render_contexts`, `events`, `audio events`,
+  `arranger_chains`, `tempo`, `cursor`, `change_sets` and `measure_render_variation`. `robustness_test.py --attach`
+  passed its 20 checks.
+- `export_mix` returned a 48 kHz float32 WAV without resampling in the 48 kHz project.
+- `long renders` failed: a cancelled render ends only when Cubase has finished it. The export runs as a job on the
+  Windows main-thread queue, which runs one job at a time, so the job that presses Cancel waits for it. A
+  120 s render sent only one progress message. With the project service, which was used before, cancelling worked.
+  The queue is shared with Windows x64, where this was not measured.
+- `rollback_scope` failed now and then, only after other revert groups: `revert_changes` took the freshly loaded strip
+  module for changed again and kept it. The saved state differs from the one read later; the reason is not known.
+- `quantize_audio` passed without its check "intersecting a fade is refused without edits". That check expects an error
+  from a dry run which another check of the same group expects to succeed.
+
+Before that, on d7fc3b0 with the same Arm catalog, all other groups ran, partly with mono test files and in a 44.1 kHz
+project. They passed, `record_take` and `save_project` included. `review_passage` ran without its ready path, and
+singing was not tested. In the 44.1 kHz project `quantize_audio` reported one of 16 attacks 28 ms off the grid after
+stretching, although the render had it on the grid; at 48 kHz the measurement was right.
+
+With stereo files, `import_audio` kept left and right apart. Cubase asks at each import whether to change the channel
+configuration, and the server does not answer until the question is closed. It asks while its preference
+"VST - Warn on Channel Configuration Change" is on.
+
+The results below are from the fixed table before it.
 
 The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
 the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needed FFmpeg. The other was the test
@@ -301,25 +328,26 @@ python tests/windows/live_delivery.py
 
 The Windows workflow also runs `python tests/windows/adapter_test.py` without
 Cubase. It compares the shared method declarations and the generated macOS ABI
-catalog with the Windows x64 runtime evidence catalog. Three macOS lookup anchors locate
+catalog with the runtime evidence catalogs for Windows x64 and Arm64EC, and these with each other.
+Three macOS lookup anchors locate
 track version and preset helpers. Windows maps their targets directly. This
 check catches an absent mapping even when a test never selects the relevant
 track type. It cannot verify native calling conventions or object layouts.
-Missing x64 declarations are named in the test's `KNOWN_GAPS`. Declaration coverage
-does not prove a live object's method or layout was found, and does not cover Arm64EC.
+Missing declarations are named per architecture in the test's `KNOWN_GAPS`. Declaration coverage
+does not prove a live object's method or layout was found.
 
-Generate x64 evidence from a local reference executable (Capstone is a generator-only
-dependency):
+Generate the evidence from a local reference executable. Its architecture selects the catalog. x64 needs
+Capstone, a generator-only dependency; Arm64EC needs only Python:
 
 ```powershell
 python scripts/gen_windows_abi.py 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe'
 ```
 
-This writes `source/windows_x64_fingerprints.inc`. Reference RVAs in
+This writes `source/windows_x64_fingerprints.inc` or `source/windows_arm64ec_fingerprints.inc`. Reference RVAs in
 `scripts/windows_abi_reference.json` are offline input; no reference address is used
 by the plug-in. Functions use unique code/RTTI evidence, fields use decoded instruction
 operands, and virtual methods use code with unique neighbours when needed. Partial
-generation (`--only code`, `methods` or `fields`) requires a cache from the same inputs.
+generation (`--only code`, `methods` or `fields`; x64 only) requires a cache from the same inputs.
 Regenerate all stages when the reference executable or manifest changes. Unknown
 versions are allowed; unrecognized or ambiguous code is reported per dependency.
 
@@ -327,6 +355,19 @@ Concrete-method lookup currently searches up to 24 slots on either side of the r
 position, stopping at the actual vtable boundary. The reference slot is a search hint,
 never a fallback target. Larger shifts or compiler changes can require new evidence;
 the synthetic update tests are not a guarantee for every future executable.
+
+The Windows build also makes `cubase-mcp-windows-image-test`. It needs an installed Cubase, so CI does not run it:
+
+```powershell
+./build/arm/arm64ec/bin/Release/cubase-mcp-windows-image-test.exe 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe' scripts/windows_abi_reference.json
+```
+
+It maps the program privately, runs none of its code, never writes to the file, and compares the result with the
+reference. On Arm64EC it then changes the mapping the way an update can: it moves every function that is a target or
+a witness, with all references to them, changes one layout operand or one instruction of the evidence at a time, and
+duplicates evidence. The resolver has to find the new place or refuse. Result for 16.0.10.208 on 2026-12-25: after
+120 functions moved, all 135 dependencies were found again; of 56 changed layout operands 54 were read correctly and 2
+refused; changed or ambiguous evidence never led to a wrong place. The first resolution of everything took 1.2 s.
 
 Runtime-migration validation on Cubase Pro 16.0.10.208, Windows x64:
 
