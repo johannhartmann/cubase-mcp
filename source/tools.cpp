@@ -11912,18 +11912,17 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         "CmAttributes::find", "CmObject::attributes", "ScLyricAttrib::text",
         "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language"
     };
+    // Platform resolvers prepare search anchors transitively through these dependencies.
     for (const auto& f : features ())
         if (groups.count (f.id)) ids.insert (f.internals.begin (), f.internals.end ());
     if (groups.count ("tracks") || tool == "create_variations")
-        for (auto id : {"MMacroCommand::add", "TrackVersions::activateCommand", "TrackVersions::activateSize", "MSwitchToVariation::apply", "Switch to Version undo name"}) ids.insert (id);
+        for (auto id : {"MMacroCommand::add", "TrackVersions::activateCommand", "TrackVersions::activateSize", "Switch to Version undo name"}) ids.insert (id);
     if (groups.count ("arrangement"))
         for (auto id : {"MPlayOrderChangeActiveListCommand::create", "MPlayOrderChangeActiveListCommand::track", "MPlayOrderChangeActiveListCommand::chain"}) ids.insert (id);
     if (tool == "get_arranger")
         for (auto id : {"MPlayOrderList::name", "CmLinkedList::at", "MPlayRangeTrackEvent::chains",
              "MPlayRangeTrackEvent::activeChain", "MPlayRangeListItem::event", "MPlayRangeListItem::repeats",
              "MPlayRangeListItem::fraction", "MEvent::controller", "IValue2::getInt"}) ids.insert (id);
-    if (groups.count ("presets"))
-        for (auto id : {"VstPresetDropTarget::applyEffect", "VstPresetDropTarget::applyInstrument"}) ids.insert (id);
     if (groups.count ("articulations")) ids.insert ("ExpressionMapPool::list");
     return {ids.begin (), ids.end ()};
 }
