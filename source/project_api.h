@@ -7,6 +7,7 @@
 
 #include "midi_file.h"
 #include "time_map.h"
+#include "recovery_snapshot.h"
 #include <optional>
 
 #include "nlohmann/json.hpp"
@@ -185,7 +186,8 @@ nlohmann::json trackIds ();                // ids of the open project's tracks, 
 nlohmann::json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target);
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one
 std::string projectId ();                 // the open project (changes when another project is active)
-std::string fingerprint (const TimeMap& tm, bool stable = false); // content hash: tracks, parts, notes, markers, tempo, signatures
+nlohmann::json recoveryChannels (const std::map<std::string, bool>& targets);
+std::string fingerprint (const TimeMap& tm, bool stable = false, RecoverySnapshot::Notes* expected = nullptr); // content hash: tracks, parts, notes, markers, tempo, signatures
                                                                  // stable: without session ids (the same after a restart)
 nlohmann::json digest (const TimeMap& tm);   // per-track hashes, markers, tempo: what changed between two digests
 /** The active project's object identity (the key Cubase's update handler uses), or nullptr without a project. */

@@ -425,6 +425,30 @@ def main():
                "revert removes both the instrument and its project map", str(result)[:350])
     step("map_pool_revert", map_pool_revert)
 
+    def incremental_rollback():
+        # Cross a capture batch boundary and rewrite two previously read parts.
+        ids = []
+        cs = tool("begin_changes", {"name": "incremental rollback"})["change_set"]
+        try:
+            for i in range(5):
+                tid = tool("add_track", {"type": "instrument", "name": PREFIX + "Cache" + str(i)})["id"]
+                ids.append(tid)
+                created.append(tid)
+                tool("write_notes", {"track": tid, "start": 1, "notes": [{"pitch": 55+i, "length": 1}]})
+            tool("set_mixer", {"track": ids[1], "volume_db": -12})
+            tool("write_notes", {"track": ids[0], "start": 1, "notes": [{"pitch": 62, "start": 2}]})
+            tool("write_notes", {"track": ids[-1], "start": 1, "notes": [{"pitch": 64, "start": 2}]})
+        finally:
+            tool("end_changes")
+        result = tool("revert_changes", {"change_set": cs, "confirm": True})
+        remaining = {t["id"] for t in tool("project_overview")["tracks"]}
+        for tid in ids:
+            if tid not in remaining:
+                created.remove(tid)
+        report(result["complete"] and not remaining.intersection(ids),
+               "incremental undo agrees with fresh reads across channel batches", str(result)[:350])
+    step("incremental_rollback", incremental_rollback)
+
     def imported_mixer_revert():
         cs = tool("begin_changes", {"name": "import and mix"})["change_set"]
         try:

@@ -166,3 +166,20 @@ gets a distinct cutoff and 133 or 134 notes. The test reads back every note and 
 renders the parallel passage and checks each instrument in its own bar with MCP audio analysis.
 It mutes instrument 101 for a control render. Each `setup_ms` line separates the five MCP calls
 in track setup. Times include client serialization and server round trips.
+
+### Instrument setup and undo safety
+
+A change set can require multiple independent undo comparisons when restore calls intervene.
+Each undoable edit still records its own expected fingerprint. Within a named setup sequence,
+unchanged MIDI parts reuse quantized note fields. Writes invalidate the destination track.
+Changes to the project identity, set, time map or observed manual edit count invalidate the cache,
+as do other editing tools. Live rollback comparisons always read the project afresh.
+Channel capture reads recording values directly for the requested IDs and shares the track tree
+for batches of up to four mixer, recording and expression-map reads.
+
+The instrument run closes two groups of 75 while all their channels exist, keeping each group
+within the 500-record history. The last ten setups must have median add_track under 480 ms
+and write_notes under 100 ms. Median total growth from the first ten must stay under 480 ms.
+Each group must close in under 120 ms per instrument, including MCP overhead. These limits
+were chosen against the measured macOS regression (744, 288, 939 and 267 ms respectively).
+The dense snapshot and signal checks still apply to the combined project.

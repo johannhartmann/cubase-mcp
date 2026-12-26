@@ -19,6 +19,7 @@
 #include "note_selection.h"
 #include "review.h"
 #include "revert_plan.h"
+#include "recovery_snapshot.h"
 #include "watch.h"
 #include "revoice.h"
 #include "takes.h"
@@ -2583,6 +2584,29 @@ static void audioFileMetadata () {
 
 int main ()
 {
+    {
+        using Cache = RecoverySnapshot::Notes;
+        Cache cache;
+        const Cache::Key a {"A", "1", 0., 1.}, b {"B", "2", 0., 1.};
+        auto seed = [&] {
+            cache.prepare ("p", "set", "120", 0, "");
+            cache.parts[a] = {1, 2, 3};
+            cache.parts[b] = {4};
+        };
+        seed ();
+        cache.prepare ("p", "set", "120", 0, "A");
+        check ("undo: writing A preserves only untouched B", !cache.parts.count (a) && cache.parts.at (b)[0] == 4);
+        check ("undo: moved part misses", !cache.parts.count ({"B", "2", 1., 2.}));
+        for (int i = 0; i < 5; ++i)
+        {
+            seed ();
+            cache.prepare (i == 0 ? "other" : "p", i == 1 ? "new" : i == 2 ? "" : "set",
+                           i == 3 ? "99" : "120", i == 4, "");
+            check ("undo: project, set, unnamed call, timing or hand edit invalidates notes", cache.parts.empty ());
+        }
+        check ("undo: only scoped setup calls can carry notes forward", Cache::supported ("write_notes") &&
+               !Cache::supported ("undo") && !Cache::supported ("run_command") && !Cache::supported ("edit_notes"));
+    }
     using namespace CubaseMcp::Watch;
     check ("watch: processing toggles with an attached observer do not invalidate undo",
            !lostObservation (true, true) && lostObservation (true, false));

@@ -9024,11 +9024,13 @@ std::string projectId ()
 /** A hash of what Cubase's undo history covers that cubase-mcp can read: tracks (order, names, folders), parts and
  *  audio events (position, length, mute, name), notes (pitch, position, length, velocity, channel), markers, tempo
  *  and time signatures. Equal before and after = nothing of that changed in between. */
-std::string fingerprint (const TimeMap& tm, bool stable)
+std::string fingerprint (const TimeMap& tm, bool stable, RecoverySnapshot::Notes* expected)
 {
 	return runString ([&] {
 		Session s;
-		uint64_t h = 1469598103934665603ull;
+		if (expected && (stable || expected->project != idOf ("prj_", s.project)))
+            throw std::runtime_error ("project changed during undo capture");
+        uint64_t h = 1469598103934665603ull;
 		auto mix = [&] (const void* p, size_t n) {
 			auto b = (const unsigned char*)p;
 			for (size_t i = 0; i < n; ++i)
@@ -9055,22 +9057,39 @@ std::string fingerprint (const TimeMap& tm, bool stable)
 					continue;
 				if (!stable)
 					str (idOf ("", p.po));
-				num (Session::start (p.po, tctx));
-				num (Session::end (p.po, tctx));
+				const auto start = Session::start (p.po, tctx), end = Session::end (p.po, tctx);
+                num (start);
+                num (end);
 				num ((double)(vcall<int32> (p.po, Slot::IsMuted) & 1));
 				str (Session::name (p.po));
 				if (p.kind == Kind::MidiPart)
 				{
-					auto pctx = partCtx (s, p.po);
-					for (auto n : notesOf (p.po))
-					{
-						auto d = readNote (n, pctx);
-						num (d.pitch);
-						num (d.start);
-						num (d.end);
-						num (d.velocity);
-						num (d.channel);
-					}
+					RecoverySnapshot::Notes::Fields* fields = nullptr;
+                    if (expected)
+                    {
+                        auto entry = expected->parts.try_emplace (RecoverySnapshot::Notes::Key {
+                            idOf ("trk_", t->po), idOf ("prt_", p.po), start, end});
+                        fields = &entry.first->second;
+                        if (!entry.second)
+                        {
+                            mix (fields->data (), fields->size () * sizeof (long long));
+                            continue;
+                        }
+                    }
+                    auto field = [&] (double v) {
+                        if (fields) fields->push_back (std::llround (v * 100000.0));
+                        num (v);
+                    };
+                    auto pctx = partCtx (s, p.po);
+                    for (auto n : notesOf (p.po))
+                    {
+                        auto d = readNote (n, pctx);
+                        field (d.pitch);
+                        field (d.start);
+                        field (d.end);
+                        field (d.velocity);
+                        field (d.channel);
+                    }
 				}
 			}
 		}
@@ -10400,6 +10419,48 @@ json trackExpressionMap (const json& track)
 		Node& t = s.track (track);
 		return trackMapJson (s, t);
 	});
+}
+
+// One track tree per bounded batch. No global recording scan, port menus or click settings.
+json recoveryChannels (const std::map<std::string, bool>& targets)
+{
+    return run ([&] {
+        if (targets.size () > RecoverySnapshot::channelBatch)
+            throw std::runtime_error ("oversized channel capture");
+        Session s;
+        const json args = {{"_exact", true}};
+        ExactScope exact (args);
+        json result = json::object ();
+        for (auto t : s.tracks ())
+        {
+            const auto id = idOf ("trk_", t->po);
+            auto it = targets.find (id);
+            if (it == targets.end ()) continue;
+            try
+            {
+                Strip st;
+                if (!stripOf (*t, st)) continue;
+                json row = {{"mixer", stripJson (*t, st)}};
+                auto v = recordValues (*t);
+                if (t->type == "audio" || t->type == "instrument")
+                {
+                    if (!v.armed) continue;
+                    auto& rec = row["recording"];
+                    rec["armed"] = isOn (v.armed);
+                    if (v.monitor) rec["monitor"] = isOn (v.monitor);
+                    if (v.input)
+                    {
+                        void* in = proxied (v.input);
+                        rec["input"] = vcall<int32> (in, MixSlot::GetValue) ? json (valueString (in)) : json ();
+                    }
+                }
+                if (it->second) row["expression_map"] = trackMapJson (s, *t).at ("map");
+                result[id] = std::move (row);
+            }
+            catch (const std::exception&) {} // absent entry prevents destructive rollback
+        }
+        return result;
+    });
 }
 
 json setExpressionMap (const json& args)

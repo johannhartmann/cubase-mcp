@@ -12,6 +12,16 @@ import live_test as live
 
 
 class Checks(unittest.TestCase):
+    def test_instrument_limits(self):
+        from live_instrument_scale import performance, LIMITS_MS
+        first = dict(add_track=130, write_notes=15, total=588)
+        last = dict(add_track=744, write_notes=288, total=1527)
+        slow = performance([first]*140 + [last]*10, [60, 267])
+        self.assertEqual(set(slow), set(LIMITS_MS))
+        self.assertTrue(all(v > LIMITS_MS[k] for k, v in slow.items()))
+        normal = performance([first]*149 + [last], [60, 55])
+        self.assertTrue(all(v < LIMITS_MS[k] for k, v in normal.items()))
+
     def test_assistant_review_requires_no_delivery_or_content_change(self):
         status = {"armed": True, "reviews_delivered": 0}
         r = {"state": "idle", "events": {"assistant_edits_ignored": 1}, "baseline_updated": "updated"}

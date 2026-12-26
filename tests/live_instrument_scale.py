@@ -7,6 +7,7 @@ scratch project. Playback is audible. See docs/testing/design-performance.md.
 """
 import json
 import time
+import statistics
 
 from live_scale import require, snapshot, stats, timed, tool, watch
 from scratch_guard import disposable
@@ -53,7 +54,7 @@ def check_project(before):
         raise RuntimeError("active project changed")
 
 
-def exercise(ids, before):
+def exercise(ids, before, close_times):
     timings = []
     for i in range(150):
         if i % 10 == 0:
@@ -71,9 +72,15 @@ def exercise(ids, before):
         _, row["write_notes"] = timed("write_notes", dict(track=tid, start=1, notes=pattern(i)))
         row["total"] = round(1000 * (time.monotonic() - start), 2)
         print("setup_ms", json.dumps(row))
-        timings.append(row["total"])
+        timings.append(row)
         if len(ids) % 10 == 0:
-            print("created", len(ids), stats(timings[-10:]))
+            print("created", len(ids), stats([r["total"] for r in timings[-10:]]))
+        # Keep each group below the server's 500-record history capacity.
+        if len(ids) == 75:
+            closed, ms = timed("end_changes")
+            close_times.append(ms / 75)
+            print("close_ms", closed["changes"], ms)
+            print("change set", tool("begin_changes", dict(name="instruments 76-150"))["change_set"])
         if len(ids) in (10, 100, 101, 150):
             if len(ids) == 150:
                 watch(len(before["tracks"]) + 150, 20000)
@@ -82,6 +89,18 @@ def exercise(ids, before):
                 export(1, 2)
     watch(len(before["tracks"]) + 150, 20000)
     verify(ids)
+    return timings
+
+
+def performance(timings, close_times):
+    def median(key, rows):
+        return statistics.median(row[key] for row in rows)
+    first, last = timings[:10], timings[-10:]
+    return {"add_track": median("add_track", last), "write_notes": median("write_notes", last),
+            "growth": median("total", last) - median("total", first), "close_per_track": max(close_times)}
+
+
+LIMITS_MS = {"add_track": 480, "write_notes": 100, "growth": 480, "close_per_track": 120}
 
 
 def verify(ids):
@@ -134,12 +153,21 @@ def main():
             and before["meter"] == [{"bar": 1, "signature": "4/4"}]
             and all(t["type"] in ("folder", "input", "output") for t in before["tracks"]),
             "empty project", reason, tool("diagnostics")["source_hash"])
-    ids = []
+    ids, close_times = [], []
     cs = tool("begin_changes", dict(name="150 independent instruments and 20000 notes"))
     print("change set", cs["change_set"])
     try:
-        exercise(ids, before)
+        try:
+            timings = exercise(ids, before, close_times)
+        finally:
+            closed, ms = timed("end_changes")
+            close_times.append(ms / 75)
+            print("close_ms", closed["changes"], ms)
+        for key, ms in performance(timings, close_times).items():
+            require(ms < LIMITS_MS[key], key, round(ms, 2), "ms, limit", LIMITS_MS[key])
     finally:
+        check_project(before)
+        tool("begin_changes", dict(name="remove instrument scale fixtures"))
         try:
             check_project(before)
             tool("transport", dict(action="locate", at=before["position"]))

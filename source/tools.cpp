@@ -316,7 +316,7 @@ static json runDirect (const std::string& name, const json& args);
 static json tryMixExperiment (const json& a);
 static bool flagArg (const json& a, const char* key);
 static json applyMixSetup (const json& a);
-static json captureChannel (const json& track);
+static json captureChannel (const json& track, const json* owner = nullptr);
 static json beginChanges (const json& a);
 static json endChanges (const json& a);
 static json listChanges (const json& a);
@@ -13478,30 +13478,41 @@ static json setJson (const ChangeSet& c, bool details)
 
 // A track undo would discard non-undoable mixer edits. Compare the whole
 // imported channel, including writable insert parameters and automation switches.
-static json ownedChannelState (const json& track, bool instrument = false)
+// Keep the expensive per-channel plug-in reads outside the history lock. The
+// native batch resolves recording, mixer and expression-map state in one session.
+using Owners = std::map<std::string, bool>;
+static json ownedChannels (const Owners& targets)
 {
-	try
-	{
-		auto ch = captureChannel (track);
-		auto recording = checked (P::getRecordingSetup (json::object ()));
-		if (auto rec = findIn (recording.at ("tracks"), "id", track))
-			for (auto key : {"armed", "monitor", "input"})
-				if (rec->contains (key))
-					ch["recording"][key] = rec->at (key);
-		auto mixer = checked (P::getMixer ({{"track", track}, {"_exact", true}})).at ("channels").at (0);
-		for (auto key : {"mute", "solo", "automation_read", "automation_write"})
-			if (mixer.contains (key))
-				ch["mixer"][key] = mixer[key];
-		ch["modules_bypass"] = checked (P::getChannelStrip ({{"track", track}, {"params", false}})).value ("modules_bypass", false);
-		if (instrument)
-			ch["expression_map"] = checked (P::trackExpressionMap (track)).at ("map");
-		return ch;
-	}
-	catch (const std::exception&)
-	{
-		return nullptr; // never approve destructive undo from an unreadable snapshot
-	}
+    json result = json::object ();
+    for (auto it = targets.begin (); it != targets.end (); )
+    {
+        Owners batch;
+        while (it != targets.end () && batch.size () < RecoverySnapshot::channelBatch)
+            batch.insert (*it++);
+        auto rows = P::recoveryChannels (batch);
+        for (const auto& target : batch)
+        {
+            const auto& id = target.first;
+            result[id] = nullptr;
+            if (!rows.contains (id)) continue;
+            try
+            {
+                result[id] = captureChannel (id, &rows.at (id));
+            }
+            catch (const std::exception&) {} // fail closed for this channel
+        }
+    }
+    return result;
 }
+
+static json ownedChannelState (const std::string& id, bool instrument = false)
+{
+    return ownedChannels ({{id, instrument}}).at (id);
+}
+
+// Only touched by serialized project mutations under gChangeMutex. The cached
+// values never participate in a live read for undo, rendering or analysis.
+static RecoverySnapshot::Notes gExpectedNotes;
 
 /** Called for every call that can change the project, after it ran. */
 static std::string recordChange (const Tool& t, const json& a, const Result& res, int undo, const json& afterSnap, bool hasAfter,
@@ -13565,18 +13576,33 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 	try
 	{
 		r.project = P::projectId ();
-		if (RevertPlan::needsFingerprint (r.undo)) r.fpAfter = P::fingerprint (timeMap ());
-		r.handEdits = Watch::handEdits (false);
+		if (RevertPlan::needsFingerprint (r.undo))
+        {
+            auto tm = timeMap ();
+            auto written = t.name == "write_notes" ? res.structured.value ("track_id", "") : std::string ();
+            if (r.ok && !setAtStart.empty () && (t.name == "add_track" || !written.empty ()))
+            {
+                gExpectedNotes.prepare (r.project, setAtStart, tm.describe ().dump (), Watch::handEdits (false), written);
+                r.fpAfter = P::fingerprint (tm, false, &gExpectedNotes);
+            }
+            else
+            {
+                gExpectedNotes = {};
+                r.fpAfter = P::fingerprint (tm);
+            }
+        }
+        r.handEdits = Watch::handEdits (false);
         if (r.ok && t.name == "write_notes" && res.structured.contains ("written_notes")) {
             r.result["notes"] = res.structured.at ("written_notes");
             r.result["track"] = res.structured.value ("track_id", "");
         }
 	}
-	catch (const std::exception&)
-	{
-	}
-	std::lock_guard<std::mutex> lock (gHistMutex);
-	r.seq = ++gSeq;
+    catch (const std::exception&)
+    {
+        gExpectedNotes = {};
+    }
+    std::lock_guard<std::mutex> lock (gHistMutex);
+    r.seq = ++gSeq;
 	ChangeSet* set = nullptr;
 	if (!setAtStart.empty ())
 	{ // the set that was open when the call began, even if it was ended meanwhile
@@ -13682,9 +13708,14 @@ static json endChanges (const json&)
 					if (auto* r = findRecord (seq); r && r->result.contains ("owned_channels"))
 						imports.emplace_back (seq, r->result.at ("owned_channels"));
 	}
-	for (auto& entry : imports)
-		for (auto& ch : entry.second.items ())
-			ch.value () = ownedChannelState (ch.key (), ch.value ().contains ("expression_map"));
+    Owners targets;
+    for (const auto& entry : imports)
+        for (const auto& ch : entry.second.items ())
+            targets[ch.key ()] |= ch.value ().contains ("expression_map");
+    const auto fresh = ownedChannels (targets);
+    for (auto& entry : imports)
+        for (auto& ch : entry.second.items ())
+            if (!ch.value ().is_null ()) ch.value () = fresh.at (ch.key ());
 	std::lock_guard<std::mutex> lock (gHistMutex);
 	auto o = gOpenSet.find (clientKey ());
 	if (o == gOpenSet.end ())
@@ -13744,9 +13775,9 @@ static json runDirect (const std::string& name, const json& args)
 //------------------------------------------------------------------------
 /** One channel as a mix setup holds it: level, pan, output, inserts with their writable parameters, EQ, strip modules,
  *  sends; exact values (for restores and comparisons). Read only. */
-static json captureChannel (const json& track)
+static json captureChannel (const json& track, const json* owner)
 {
-	json m = checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
+    json m = owner ? owner->at ("mixer") : checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
 	json ch = {{"key", m.value ("track", std::string ())},
 	           {"id", m.value ("id", std::string ())},
 	           {"mixer", {{"volume_db", m.value ("volume_db", json ())}, {"pan", m.value ("pan", json ())}, {"output", m.value ("output", json ())}}}};
@@ -13776,7 +13807,15 @@ static json captureChannel (const json& track)
 	if (ins.value ("instrument", json ()).is_string ())
 		ch["instrument"] = ins["instrument"];
 	json strip = checked (P::getChannelStrip ({{"track", track}, {"params", true}, {"_exact", true}}));
-	ch["eq"] = strip.value ("eq", json::object ());
+	if (owner)
+    {
+        for (auto key : {"mute", "solo", "automation_read", "automation_write"})
+            if (m.contains (key)) ch["mixer"][key] = m[key];
+        for (auto key : {"recording", "expression_map"})
+            if (owner->contains (key)) ch[key] = owner->at (key);
+        ch["modules_bypass"] = strip.value ("modules_bypass", false);
+    }
+    ch["eq"] = strip.value ("eq", json::object ());
 	json mods = json::array ();
 	for (auto& md : strip.value ("modules", json::array ()))
 	{
@@ -14617,14 +14656,20 @@ static json revertChanges (const json& a)
 		                 "cannot be reverted completely; Cubase's Edit > History still lists them",
 		                 {}});
 	// Cubase undo is a stack. Skipping a protected import while executing
-	// older steps would undo that import anyway. Block the entire plan.
+    // older steps would undo that import anyway. Block the entire plan.
+    Owners ownedTargets;
+    for (const auto& r : recs)
+        if (!r.reverted && r.result.contains ("owned_channels"))
+            for (const auto& ch : r.result.at ("owned_channels").items ())
+                ownedTargets[ch.key ()] |= ch.value ().contains ("expression_map");
+    const auto currentOwners = ownedChannels (ownedTargets);
 	for (const auto& r : recs)
 		if (!r.reverted && r.result.contains ("owned_channels"))
 		{
 			const auto& expected = r.result.at ("owned_channels");
 			bool safe = true;
 			for (auto& ch : expected.items ())
-				if (ch.value ().is_null () || ch.value () != ownedChannelState (ch.key (), ch.value ().contains ("expression_map")))
+				if (ch.value ().is_null () || ch.value () != currentOwners.at (ch.key ()))
 					safe = false;
 			if (safe)
 				continue;
@@ -14902,7 +14947,7 @@ static json revertChanges (const json& a)
 				why = "reverting put steps of its own into Cubase's undo history; undoing now would take those back";
 			// A preceding undo block can have restored the old tempo or meter.
 			// Compare against the live map, never the one from preview/start.
-			else if (!i.rec->fpAfter.empty () && P::fingerprint (timeMap ()) != i.rec->fpAfter)
+			else if (i.rec->fpAfter.empty () || P::fingerprint (timeMap ()) != i.rec->fpAfter)
 				why = "the project is not as this change left it (" + whyNotUndo + ")";
 			int undone = 0;
 			if (why.empty ())
@@ -15111,7 +15156,7 @@ static json revertChanges (const json& a)
 			{
 				const auto type = i.rec->fullArgs.value ("type", "");
 				if ((type != "group" && type != "audio") || !historyClean ||
-				    !result.contains ("owned_channels") || ownedChannelState (track) != result.at ("owned_channels").at (track.get<std::string> ()))
+				    !result.contains ("owned_channels") || ownedChannelState (track.get<std::string> ()) != result.at ("owned_channels").at (track.get<std::string> ()))
 					throw std::runtime_error ("created track still present after undo");
 				if (type == "audio")
 				{
@@ -15704,7 +15749,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			log ("tool %s refused: %s", name.c_str (), why.empty () ? "cancelled" : "main thread blocked");
 			return r;
 		}
-		Events::beforeClientChange (); // an edit the user made just before is recorded as theirs
+		if (!RecoverySnapshot::Notes::supported (name)) gExpectedNotes = {};
+        Events::beforeClientChange (); // an edit the user made just before is recorded as theirs
 	}
 	int stepsBefore = P::undoStepsRecorded ();
 	std::string setAtStart; // the client's open change set when the call began: the call belongs to it even if
@@ -15788,7 +15834,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	if (changes && name != "revert_changes")
 	{
 		int steps = P::undoStepsRecorded () - stepsBefore;
-		bool dry = flagArg (called, "dry_run") || flagArg (called, "check_only");
+        if (r.isError || setAtStart.empty ()) gExpectedNotes = {};
+        bool dry = flagArg (called, "dry_run") || flagArg (called, "check_only");
 		std::string kind = r.isError ? "" : r.structured.value ("recovery", json::object ()).value ("kind", "");
 		// a refused call, a dry run, a call that only read or changed nothing are not changes
 		if (!dry && ((!r.isError && !kind.empty () && kind != "unchanged") || (r.isError && steps > 0)))
