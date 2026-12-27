@@ -261,7 +261,7 @@ try:
     err, text, _ = tool("preview_audio", {"file": TONE, "result_mode": "content_only"})
     report(err and "media: true" in text and "Nothing was sent" in text, "content_only without media is refused, saying why", text[:160])
     err, text, _ = tool("preview_audio", {"file": TONE, "media": True, "result_mode": "structured"})
-    report(err and "result_mode is mixed" in text, "an unknown result_mode is refused", text[:160])
+    report(err and "arguments.result_mode must be one of" in text and "content_only" in text, "an unknown result_mode is refused", text[:160])
     err, text, _ = tool("preview_audio", {"file": TONE, "kind": "audio", "media": True, "result_mode": "content_only", "revision": "rv_wrong"})
     report(err and "replaced" in text, "content_only keeps the revision check", text[:120])
     lst = json.loads(urllib.request.urlopen(urllib.request.Request(URL, json.dumps({"jsonrpc": "2.0", "id": 9, "method": "tools/list"}).encode(),
@@ -349,7 +349,7 @@ try:
                              ({"offset_s": 3, "length_s": 2}, "ends after", "an excerpt ending after the end"),
                              ({"kind": "audio", "length_s": 31}, "at most 30 s", "more than 30 s of audio"),
                              ({"from_bar": 12}, "not in this render", "a bar outside the render"),
-                             ({"kind": "noise"}, "kind is", "an unknown kind")]:
+                             ({"kind": "noise"}, "arguments.kind must be one of", "an unknown kind")]:
         err, text, _ = tool("preview_audio", dict({"file": TONE}, **args))
         report(err and want in text, f"refused: {name}", text[:160])
     err, text, _ = tool("preview_audio", {"file": "/etc/hosts"})
@@ -753,7 +753,7 @@ try:
     for bad, want, what in (([{"kind": "gain", "of": 1, "gain_db": 3}], "only quieter", "a louder gain control"),
                             ([{"kind": "copy", "of": 1, "gain_db": -3}], "identical audio", "a copy with a gain"),
                             ([{"kind": "copy", "of": 4}], "1 to 3", "a control of a take not listed"),
-                            ([{"kind": "echo", "of": 1}], "copy (the identical", "an unknown kind"),
+                            ([{"kind": "echo", "of": 1}], "arguments.controls[0].kind must be one of", "an unknown kind"),
                             ([{"kind": "copy", "of": 1}] * 6, "at most 8", "more than 8 takes in all")):
         err, text, _ = tool("audition_takes", {"action": "prepare", "takes": base_takes, "controls": bad})
         report(err and want in text, f"controls: {what} is refused", text[:160])

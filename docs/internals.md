@@ -697,3 +697,77 @@ probe dependent on a handle through the update handler and list the notification
 puts an event into the journal, for testing clients. Roots: `context`, `host`, `plugin`, `handler`.
 Calls are guarded against `SIGSEGV`/`SIGBUS`, but a wrong call can still corrupt Cubase's state or delete
 objects. [re/insp.py](re/insp.py) is a small Python client.
+
+## Project access, selection and insert recovery
+
+- In v1.0.2, Windows slotOf called supported() before even looking up an interface. That required
+  16.0.10.208 and its exact image timestamp and size. The reported 16.0.5.174 therefore failed
+  deterministically even with a valid project. projectSummary then iterated the error as an empty
+  overview. The v1.0.4 tag includes per-interface resolution (4d5e13d) and a checked summary
+  (36eefba). The shared session now also queries IProjectInformation like the Windows status probe.
+  If activeProject is missing or returns null,
+  only a separately validated count of one and a separately validated projectAt(0) identify a project.
+  An unknown project is an error, never a successful scan with zero tracks. Validation on the reported
+  Windows x64 16.0.5.174 installation is outstanding (#100).
+- get_selection reads track flags and the macOS project editor range only on request. A readable
+  empty range is null. A missing dependency leaves selection_range in unsupported (#107).
+- set_insert changes a channel outside the project edit stack. A snapshot of exposed parameters cannot
+  prove recovery of opaque plug-in state. The command catalogue can identify a MixConsole undo operation,
+  but availability alone does not establish ownership of its next step. Never invoke a global undo
+  as a substitute. Keep discard consent and lost recovery until the slot, parameter values, audio and
+  intervening manual edit are verified for removal and replacement on both platforms (#105).
+
+### Evidence limits for MixConsole history (#105)
+
+[Steinberg's Cubase Pro 16 history documentation](https://www.steinberg.help/r/cubase-pro/16.0/en/cubase_nuendo/topics/mixconsole/mixconsole_undo_redo_parameter_c.html)
+includes changes to insert plug-ins. Read automation is excluded and the history does not persist with the project.
+The documentation does not specify whether a change made through the controller used by set_insert enters the
+same stack, whether opaque plug-in data is restored, or whether the top entry identifies the originating client.
+
+The project undo counter and fingerprints identify project edits. They do not identify a MixConsole entry.
+For an empty slot, removing the newly added effect is reversible. For bypass, restoring the old switch is
+reversible. For removal and replacement, reloading the same plug-in and matching its visible parameters is
+insufficient evidence. A successful restoration would require a matching slot and identity, parameter and
+bypass readback, and a comparison of the render before removal with the restored render.
+
+#### Cubase Pro 16.0.5.174, macOS arm64, MCP c1085fc81ad0
+
+In an empty project import a mono audio fixture on a new audio track. Use slot 1, set one parameter,
+export bars 1 to 2 (2 seconds, stereo 48 kHz float32, no solo), then remove the effect or replace
+it with Compressor with discard consent. Check the returned slot. Immediately run MixConsole History /
+Undo MixConsole Step once. Poll get_inserts for the original class and bypass before reading parameters
+and exporting again. The command was enabled even in the empty project. An executed response with code
+zero can precede the actual change. In an earlier sequence with a separate intermediate export,
+readback still showed the changed slot and the next render was silent. Do not retry undo blindly.
+
+| Original effect | Setting | Writable parameters compared | RMS dBFS before / after removal undo / after replacement undo |
+| --- | --- | ---: | --- |
+| Steinberg DJ-Eq | MidGain −18.7 dB | 7 | −19.3 / −19.3 / −19.3 |
+| Steinberg MonoDelay | Mix 89% | 12 | −30.9 / −30.9 / −30.9 |
+| Waves OneKnob Filter Mono | Filter 2.6 | 3 | −17.0 / −17.0 / −17.0 |
+
+The dry control measured −17.7 dBFS RMS and Compressor −20.1. In all six direct cases the slot,
+class, bypass, writable IDs and normalized values matched. All analyze_audio fields except file
+matched at the reported precision. This does not establish sample equality or opaque state equality.
+
+After removing OneKnob, set_mixer moved the fader from 0 to −8 dB. Undo restored 0 dB and left
+the slot empty. Repeating with Compressor and −5 dB left Compressor in place. In each isolated
+case only a second undo restored OneKnob. Both edits came through MCP. No manual gesture or
+Windows host was measured. The command exposes no entry identity or atomic conditional undo.
+An independent fader change is enough to make automatic recovery unsafe. Keep recovery lost.
+The scratch track was deleted and project identity, tracks, mixer, tempo, meter, markers, cursor
+and locators matched their initial values.
+
+The existing editControllerOf path validates VST3 IEditController. Its getState covers controller
+state only. The processor has a separate IComponent state and may be a separate object. No current
+MCP operation exposes a verified processor state round trip. A parameter replay cannot replace it.
+
+### Range selection (#107)
+
+[Range editing in Cubase Pro 16](https://www.steinberg.help/r/cubase-pro/16.0/en/cubase_nuendo/topics/range_editing/range_editing_c.html)
+is distinct from event selection. The registered RangeMarker class describes a project marker. Locators/Get
+returns transport limits. Neither identifies a selection made with the Range Selection tool. A command that
+copies the selection to the locators would mutate the project and cannot serve as a read-only implementation.
+On macOS the [native range reader](re/range-selection.md) follows the active document to its
+arrangement editor. It uses the same range accessor as Cubase's EditorAccessor. Neither the event
+watcher nor project_summary requests window data.

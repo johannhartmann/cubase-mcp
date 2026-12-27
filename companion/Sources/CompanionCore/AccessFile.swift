@@ -33,7 +33,7 @@ public enum Consent: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
     public var label: String {
         switch self {
-        case .runCommand: return "Run any Cubase command"
+        case .runCommand: return "Run Cubase commands (save, record and discard require separate permission)"
         case .record: return "Start recording"
         case .discard: return "Throw plug-in settings away (replace or remove a plug-in)"
         case .save: return "Save over your project file"

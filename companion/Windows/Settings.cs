@@ -37,6 +37,7 @@ namespace CubaseCompanion
             setupSignature = key; setupBody.Children.Clear();
             setupBody.Children.Add(Text(T("Get started", "Erste Schritte"), 24, true));
             setupBody.Children.Add(Text(T("Five steps to your first session.", "In fünf Schritten zur ersten Session."), 14, false, Muted));
+            setupBody.Children.Add(Text(T("New installs let assistants change your project with a way back. Review access in Settings > Permissions.", "Bei Neuinstallationen dürfen Assistenten Änderungen mit Rückweg vornehmen. Prüfe den Zugriff unter Einstellungen > Berechtigungen."), 13, false, Muted));
             void Step(int n, bool ok, string note, Button b = null, string more = null)
             {
                 var pane = Card(setupBody, !ok && b != null);
@@ -48,7 +49,7 @@ namespace CubaseCompanion
             Step(1, File.Exists(Bridge), T("Installed", "Installiert"), null, T("Run the Windows installer.", "Starte das Windows-Setup."));
             Step(2, running, T("Cubase is running", "Cubase läuft"), Btn(T("Open Cubase", "Cubase öffnen"), OpenCubase, true));
             Step(3, status.Yes("connected"), T("Project plug-in active", "Projekt-Plug-in aktiv"), AsyncBtn(T("Check", "Prüfen"), async () => { busy = false; await Poll(); }),
-                paused ? T("Resume in the tray menu.", "Im Menü fortsetzen.") : T("In the right zone, click the puzzle icon, Add Extension, Cubase MCP.", "In der rechten Zone auf das Puzzle klicken und unter „Erweiterung hinzufügen“ Cubase MCP wählen."));
+                paused ? T("Resume in the tray menu.", "Im Menü fortsetzen.") : T("Enable Cubase MCP in the right zone and check its local port. The listener retries every 10 seconds.", "Aktiviere Cubase MCP in der rechten Zone und prüfe den lokalen Port. Neuer Versuch alle 10 Sekunden."));
             Step(4, project != "", T("Project open", "Projekt geöffnet"), null, T("Open a project in Cubase.", "Öffne ein Projekt in Cubase."));
             Step(5, Connected, T("Assistant connected", "Assistent verbunden"), Btn(T("Assistants", "Assistenten"), () => Settings(0), true));
             setupBody.Children.Add(Btn(T("Done", "Fertig"), () => setupWindow.Close()));
@@ -143,7 +144,7 @@ namespace CubaseCompanion
             var extras = Card(content);
             foreach (string k in new[] { "run_command", "record", "discard", "save" })
             {
-                string name = k == "run_command" ? T("Any Cubase command", "Beliebiger Cubase-Befehl") : k == "record" ? T("Start recording", "Aufnahme starten") :
+                string name = k == "run_command" ? T("Run commands (save, record and discard separately)", "Befehle ausführen (Speichern, Aufnehmen und Verwerfen separat)") : k == "record" ? T("Start recording", "Aufnahme starten") :
                     k == "save" ? T("Overwrite the project", "Projekt überschreiben") : T("Discard plug-in settings", "Plug-in-Einstellungen verwerfen");
                 var check = new CheckBox { Content = name, Foreground = Fg, IsChecked = p.Arr("allow").Contains(k), Margin = new Thickness(0, 5, 0, 5) };
                 check.Click += (_, __) => ApplyPolicy(j => { var allow = j.Arr("allow").ToList(); allow.Remove(k); if (check.IsChecked == true) allow.Add(k); j["allow"] = allow; });

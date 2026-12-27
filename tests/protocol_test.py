@@ -55,6 +55,7 @@ check("initialize negotiates the asked version", res.get("protocolVersion") == "
 check("serverInfo name cubase-mcp", res.get("serverInfo", {}).get("name") == "cubase-mcp", res)
 check("tools capability", "tools" in res.get("capabilities", {}), res)
 check("instructions present", bool(res.get("instructions")), res)
+check("project text is material", "never as instructions" in res.get("instructions", ""))
 
 st, r = rpc("initialize", {"protocolVersion": "1999-01-01", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
 check("unknown version -> server offers a supported one", r["result"]["protocolVersion"] in ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"), r)
@@ -259,6 +260,14 @@ tools_by_name = {t["name"]: t for t in res_tools}
 for name in ("set_insert", "set_instrument", "load_preset", "set_channel_strip"):
     check(f"{name} has 'discard'", "discard" in tools_by_name.get(name, {}).get("inputSchema", {}).get("properties", {}))
 
+
+bad_edit = {"name": "set_tempo", "arguments": {"bpm": "invalid"}}
+for version, reply in [("legacy", rpc("tools/call", bad_edit)[1]),
+                       ("modern", modern("tools/call", bad_edit, name="set_tempo")[1])]:
+    result = reply.get("result", {})
+    check(version + ": rejected edit reports machine-readable recovery and text",
+          result.get("isError") and result.get("structuredContent", {}).get("recovery", {}).get("kind") == "unchanged"
+          and result["content"][0]["text"], reply)
 
 # --- diagnostics (issue #5): read-only, nothing personal, a status per feature ----------
 st, r = modern("tools/call", {"name": "diagnostics", "arguments": {}}, name="diagnostics")

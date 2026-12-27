@@ -67,6 +67,7 @@ check_tool_docs() (
 )
 run tool_docs check_tool_docs
 GROUP=product
+run lifecycle_test python3 tests/lifecycle_test.py "$BIN/cubase-mcp-testhost"
 run optional_tools_test python3 tests/optional_tools_test.py "$BIN/cubase-mcp-testhost"
 run protocol_test python3 tests/protocol_test.py "http://127.0.0.1:$PORT/mcp"
 run audio_test python3 tests/audio_test.py "http://127.0.0.1:$PORT/mcp" "$BIN/cubase-mcp-testhost"

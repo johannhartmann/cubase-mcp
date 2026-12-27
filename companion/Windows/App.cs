@@ -300,8 +300,9 @@ namespace CubaseCompanion
             catch (Exception e) { diagnostic = e.Message; apps = new J { { "skills", "error" } }; }
             finally { scanning = false; if (main != null) Render(); }
         }
-        string State() => badPolicy ? T("Check permissions", "Rechte prüfen") : paused ? T("Paused", "Pausiert") :
+        string State() => status.Yes("restart_required") ? T("Restart Cubase", "Cubase neu starten") : badPolicy ? T("Check permissions", "Rechte prüfen") : paused ? T("Paused", "Pausiert") :
             !running ? T("Cubase is closed", "Cubase ist geschlossen") : !status.Yes("connected") ? T("Waiting for Cubase MCP", "Warte auf Cubase MCP") :
+            status.Obj("project").S("error") != "" ? T("Cannot read project", "Projekt nicht lesbar") :
             project == "" ? T("Open a project", "Projekt öffnen") : !Connected ? T("Connect an assistant", "Assistent verbinden") : T("Ready", "Bereit");
         string Mode(string key) => key == "full" ? T("Full control", "Alles erlauben") : key == "assist" ? T("Changes with a way back", "Ändern mit Rückweg") :
             key == "paused" ? T("Paused", "Pausiert") : T("Only listen", "Nur zuhören");
@@ -322,6 +323,7 @@ namespace CubaseCompanion
             Pair(card, (paused ? "Ⅱ   " : project != "" ? "✓   " : "○   ") + State(), button,
                 badPolicy ? T("The access file is unreadable.", "Die Zugriffsdatei ist nicht lesbar.") :
                 paused ? T("All assistants are paused.", "Alle Assistenten pausieren.") :
+                status.Obj("project").S("error") != "" ? status.Obj("project").S("error") :
                 project != "" ? title + "  ·  " + Mode(policy.S("default", "full")) : T("Follow the setup steps.", "Folge den Schritten zur Einrichtung."));
             if (!paused && !badPolicy && (project == "" || !Connected)) card.Children.Add(Btn(T("Show setup", "Einrichtung anzeigen"), Setup, true));
             if (project != "" && AppVersion != status.S("version")) card.Children.Add(Text(T("Different plug-in version. Check for updates.", "Abweichende Plug-in-Version. Updates prüfen."), 12, false, Muted));

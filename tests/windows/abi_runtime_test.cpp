@@ -3,6 +3,8 @@
 #include "abi_resolver.h"
 #include "arm64_operands.h"
 #include "compat.h"
+#include "windows_files.h"
+#include "atomic_file.h"
 #include <cstdio>
 #include <stdexcept>
 #include <vector>
@@ -81,6 +83,26 @@ int main ()
 	check ("one missing native dependency does not disable unrelated interfaces",
 	       states["ProjectEdit::addCommand"] == "missing" && states[transport.id] != "missing" &&
 	       states["IProjectInformation::projectCount"] == "not_used_yet");
+
+	const Abi::Method active {"IProjectInformation::activeProject", 5};
+	table[4] = reinterpret_cast<const void*> (&running);
+	table[5] = nullptr;
+	check ("missing active project does not disable projectAt", refuses (active, &object) &&
+	       Abi::slotOf (&object, {"IProjectInformation::projectAt", 4}) == 4);
+	table[5] = reinterpret_cast<const void*> (&running);
+	check ("active project revalidated after recovery", Abi::slotOf (&object, active) == 5);
+
+	auto root = std::filesystem::temp_directory_path () / (L"Jörg-音-" + std::to_wstring (GetCurrentProcessId ()));
+	check ("set Unicode LOCALAPPDATA", _wputenv_s (L"LOCALAPPDATA", root.c_str ()) == 0);
+	auto policy = windowsData () / L"access.json";
+	WinFileStat stat {};
+	check ("no policy in Unicode home", !winFileStat (policy.u8string (), stat));
+	std::filesystem::create_directories (policy.parent_path ());
+	CubaseMcp::writeAtomic (policy, "{}");
+	check ("policy in Unicode home", winFileStat (policy.u8string (), stat) && stat.st_size == 2);
+	std::filesystem::remove (policy);
+	std::filesystem::remove (policy.parent_path ());
+	std::filesystem::remove (root);
 
 	auto row = Abi::evidenceForTests ("VstParamValue::index");
 	std::string hex = row.at ("bytes");

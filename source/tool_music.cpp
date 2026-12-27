@@ -4,6 +4,9 @@
 #include "tool_definition.h"
 #include "tool_audio.h"
 #include "project_api.h"
+#include "atomic_file.h"
+#include "project_safety.h"
+#include "host_safety.h"
 #include "tool_music.h"
 #include "note_selection.h"
 #include "introspect.h"
@@ -668,10 +671,6 @@ static json transferGroove (const json& a)
 //------------------------------------------------------------------------
 // Variations of one MIDI part (issue #49): proposals change nothing; apply writes one of them back
 //------------------------------------------------------------------------
-/** The harmony a revoice reads (issue #53): estimates per chord onset of the part, with the other pitched MIDI tracks
- *  (the parts scope of #48) or from the part alone, and what the chord track says. */
-
-
 /** A chord track event as a reading. Cubase's GetMusicalTrack gives root, mask and bassNote; how they are coded is
  *  assumed here (root and bassNote pitch classes, 0 = C; mask one bit per chord tone) and reported as such. */
 static Variations::Reading authoredReading (const json& e)
@@ -946,8 +945,8 @@ json renderArrangerChain (const json& a)
 	file = (dot == std::string::npos ? file : file.substr (0, dot)) + "-chain.wav";
 	Audio::writeFloatWav (file, out);
 	std::error_code ec;
-	fs::remove (r.file, ec); // the linear render was only the material
-	fs::remove (r.file + ".json", ec);
+	fs::remove (fs::u8path (r.file), ec); // the linear render was only the material
+	fs::remove (fs::u8path (r.file + ".json"), ec);
 	// the final file's own record (issue #74): revision, project, scope and the segments, so preview_audio takes it
 	// like any render of the open project and can address each segment
 	const std::string revision = fileRevision (file);
@@ -963,19 +962,19 @@ json renderArrangerChain (const json& a)
 	}
 	json meta = {{"revision", revision}, {"project", project}, {"tracks", r.tracks}, {"rendered_at", nowIso ()}, {"arranger_chain", (*chain)["name"]},
 	             {"sample_rate", sr}, {"length_s", round3 (out.seconds ())}, {"segments", timeline}, {"chain_bars", chainBars}};
-	std::ofstream (file + ".json") << meta.dump ();
+	writeAtomic (fs::u8path (file + ".json"), meta.dump ());
 	json res = {{"file", file}, {"revision", revision}, {"format", "WAV"}, {"length_s", round3 (out.seconds ())}, {"sample_rate", sr},
 	            {"project_sample_rate", r.projectRate ? json (r.projectRate) : json (nullptr)}, {"host_sample_rate", r.hostRate},
 	            {"resampled", r.hostRate != r.exportRate}, {"arranger_chain", (*chain)["name"]}, {"timeline", timeline},
 	            {"note", "assembled from one render of the sections in play order with the repeats; jumps are hard cuts, so "
 	                     "tails that would ring over a jump (reverb, delay) end there: a preview of the form, not of the real-time "
 	                     "transition. preview_audio takes 'segment' (a timeline number) to hear one piece, e.g. the second A."}};
+	if (!r.warnings.empty ()) res["warnings"] = r.warnings;
 	if (!r.tracks.is_null ())
 		res["tracks"] = r.tracks;
 	return res;
 }
 
-/** write_arranger_chain (issue #69): resolve and check everything, write through P::writeArrangerChain, read back */
 /** Follow Chord Track (issue #67): names of Cubase's modes (its numbers 0..6) and of the single voices */
 static const char* const kFollowModes[] = {"off", "chords", "scales", "root_notes", "chords_and_scales", "voicings", "single_voice"};
 static const char* const kFollowVoices[] = {"soprano", "alto", "tenor", "bass"};
@@ -1069,104 +1068,149 @@ static json followChordTrackTool (const json& a)
 		p["effect"] = same ? "unchanged" : effect (from, w.mode);
 		plan.push_back (p);
 	}
+	auto readPitches = [&] (const Want& w) {
+		std::map<std::string, int> m;
+		for (auto& p : checked (P::getNotes ({{"track", w.id}}, timeMap ())).value ("parts", json::array ()))
+			for (auto& n : p.value ("notes", json::array ()))
+				m[n.value ("id", "")] = n.value ("pitch", 0);
+		return m;
+	};
+	// Validate the controller and any required scale baseline for every track before mutating one.
+	std::map<std::string, Pitches> baselines;
+	const auto initial = references;
+	for (size_t i = 0; i < wants.size (); ++i)
+	{
+		auto& w = wants[i];
+		if (plan[i]["effect"] == "unchanged") continue;
+		auto state = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.mode}, {"voice", w.voice}, {"_preflight", true}}));
+		const int prev = w.now.at ("mode");
+		if (state.at ("mode") != prev || state.at ("voice") != w.now.at ("voice"))
+			throw std::runtime_error ("follow mode changed during planning. Nothing was changed");
+		auto& pitches = baselines[w.id] = readPitches (w);
+		if (prev > 0 && prev < 5 && w.mode > 0 && w.mode < 5 && (w.mode == 2 || prev == 2))
+		{
+			auto ref = initial.find ({project, w.id});
+			if (ref == initial.end () || ref->second.mode != prev || ref->second.last != pitches)
+				throw std::runtime_error ("no unchanged follow reference for this scale switch; revert the previous follow change first. Nothing was changed");
+		}
+	}
 	if (a.value ("dry_run", false))
 		return {{"dry_run", true}, {"tracks", plan}};
 
 	json done = json::array (), previous = json::array ();
 	int steps = 0;
 	bool verified = true;
-	for (size_t i = 0; i < wants.size (); ++i)
+	std::vector<const Want*> touched;
+	try
 	{
-		auto& w = wants[i];
-		if (plan[i]["effect"] == "unchanged")
+		for (size_t i = 0; i < wants.size (); ++i)
 		{
-			json r = plan[i];
-			r["changed"] = false;
-			done.push_back (r);
-			continue;
-		}
-		auto pitches = [&] {
-			std::map<std::string, int> m;
-			for (auto& p : checked (P::getNotes ({{"track", w.id}}, timeMap ())).value ("parts", json::array ()))
-				for (auto& n : p.value ("notes", json::array ()))
-					m[n.value ("id", "")] = n.value ("pitch", 0);
-			return m;
-		};
-		auto before = pitches ();
-		const int prevMode = w.now.value ("mode", 0);
-		const auto key = std::make_pair (project, w.id);
-		auto ref = references.find (key);
-		const bool regular = prevMode > 0 && prevMode < 5 && w.mode > 0 && w.mode < 5;
-		const bool valid = regular && ref != references.end () && ref->second.mode == prevMode && ref->second.last == before;
-		Pitches original = valid ? ref->second.original : before;
-		int resetSteps = 0;
-		if (regular && (w.mode == 2 || prevMode == 2))
-		{
-			if (!valid)
-				throw std::runtime_error ("no unchanged follow reference for this scale switch; revert the previous follow change first");
-			json edits = json::array ();
-			for (auto& [id, pitch] : original)
-				if (before.at (id) != pitch)
-					edits.push_back ({{"id", id}, {"pitch", pitch}});
-			checked (P::setChordFollow ({{"track", w.id}, {"mode", 0}}));
-			if (!edits.empty ())
+			auto& w = wants[i];
+			if (plan[i]["effect"] == "unchanged")
 			{
-				auto ids = checked (P::editNotes ({{"changes", edits}}, timeMap ())).at ("replaced_ids");
-				for (auto& entry : ids.items ())
-				{
-					// A pitch edit replaces its note. Compare the same musical note across IDs.
-					auto id = entry.value ().get<std::string> ();
-					before[id] = before.at (entry.key ());
-					original[id] = original.at (entry.key ());
-					before.erase (entry.key ());
-					original.erase (entry.key ());
-				}
-				resetSteps = 1;
+				json r = plan[i];
+				r["changed"] = false;
+				done.push_back (r);
+				continue;
 			}
+			auto pitches = [&] { return readPitches (w); };
+			auto before = baselines.at (w.id);
+			const int prevMode = w.now.value ("mode", 0);
+			const auto key = std::make_pair (project, w.id);
+			auto ref = initial.find (key);
+			const bool regular = prevMode > 0 && prevMode < 5 && w.mode > 0 && w.mode < 5;
+			const bool valid = regular && ref != initial.end () && ref->second.mode == prevMode && ref->second.last == before;
+			Pitches original = valid ? ref->second.original : before;
+			touched.push_back (&w);
+			int resetSteps = 0;
+			if (regular && (w.mode == 2 || prevMode == 2))
+			{
+				json edits = json::array ();
+				for (auto& [id, pitch] : original)
+					if (before.at (id) != pitch)
+						edits.push_back ({{"id", id}, {"pitch", pitch}});
+				checked (P::setChordFollow ({{"track", w.id}, {"mode", 0}}));
+				if (!edits.empty ())
+				{
+					auto ids = checked (P::editNotes ({{"changes", edits}}, timeMap ())).at ("replaced_ids");
+					for (auto& entry : ids.items ())
+					{
+						// A pitch edit replaces its note. Compare the same musical note across IDs.
+						auto id = entry.value ().get<std::string> ();
+						before[id] = before.at (entry.key ());
+						original[id] = original.at (entry.key ());
+						before.erase (entry.key ());
+						original.erase (entry.key ());
+					}
+					resetSteps = 1;
+				}
+			}
+			json r = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.mode}, {"voice", w.voice}}));
+			// Cubase may transpose a moment later (the first use of the voicings): wait until its history and the notes settle
+			int n = -1, stable = 0;
+			std::map<std::string, int> now;
+			for (int k = 0; k < 25 && stable < 3; ++k)
+			{
+				if (k)
+					std::this_thread::sleep_for (std::chrono::milliseconds (100));
+				int n2 = checked (P::undoStepsSinceMark (w.id, r.value ("undo_mark", ""))).value ("steps", -1);
+				auto now2 = pitches ();
+				stable = (k && n2 == n && now2 == now) ? stable + 1 : 0;
+				n = n2, now = std::move (now2);
+			}
+			P::countUndoSteps (n);
+			n += resetSteps;
+			if (w.mode > 0 && w.mode < 5 && (!regular || valid))
+			{
+				if (references.size () >= 128 && !references.count (key))
+					references.erase (references.begin ());
+				references[key] = {original, now, w.mode};
+			}
+			else
+				references.erase (key);
+			int changed = 0;
+			for (auto& [id, p] : before)
+				changed += !now.count (id) || now[id] != p;
+			for (auto& [id, p] : now)
+				changed += !before.count (id);
+			bool ok = r.value ("mode", -1) == w.mode && (w.mode != 6 || r.value ("voice", -1) == w.voice);
+			if (!ok) throw std::runtime_error ("Cubase did not accept the requested follow mode");
+			if (n > 0)
+				steps += n;
+			json out = {{"track", r["track"]}, {"track_id", r["track_id"]}, {"previous", followJson (r["previous"])}, {"verified", ok},
+			            {"notes_changed", changed}, {"undo_steps", std::max (n, 0)}, {"changed", true}};
+			if (r.value ("restarted", false))
+				out["restarted"] = true; // stopped and started again from the current notes (voicings keep state of their own)
+			out.update (followJson (r));
+			if (n < 0)
+				out["undo_note"] = "Cubase's history could not be followed back to before the change";
+			done.push_back (out);
+			json prev = {{"track", w.id}};
+			prev.update (followJson (r["previous"]));
+			previous.push_back (prev);
 		}
-		json r = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.mode}, {"voice", w.voice}}));
-		// Cubase may transpose a moment later (the first use of the voicings): wait until its history and the notes settle
-		int n = -1, stable = 0;
-		std::map<std::string, int> now;
-		for (int k = 0; k < 25 && stable < 3; ++k)
+	}
+	catch (const std::exception& error)
+	{
+		json pending = json::array ();
+		for (auto it = touched.rbegin (); it != touched.rend (); ++it)
 		{
-			if (k)
-				std::this_thread::sleep_for (std::chrono::milliseconds (100));
-			int n2 = checked (P::undoStepsSinceMark (w.id, r.value ("undo_mark", ""))).value ("steps", -1);
-			auto now2 = pitches ();
-			stable = (k && n2 == n && now2 == now) ? stable + 1 : 0;
-			n = n2, now = std::move (now2);
+			const auto& w = **it;
+			references.erase ({project, w.id});
+			try
+			{
+				if (HostSafety::restartRequired || P::projectId () != project)
+					throw std::runtime_error ("project unavailable");
+				auto state = checked (P::chordFollow (w.id));
+				if (followJson (state) != followJson (w.now))
+					state = checked (P::setChordFollow ({{"track", w.id}, {"mode", w.now.at ("mode")}, {"voice", w.now.at ("voice")}}));
+				if (followJson (state) == followJson (w.now) && readPitches (w) == baselines.at (w.id))
+					continue;
+			}
+			catch (const std::exception&) {}
+			pending.push_back ({{"track", w.id}, {"previous", followJson (w.now)}});
 		}
-		P::countUndoSteps (n);
-		n += resetSteps;
-		if (w.mode > 0 && w.mode < 5 && (!regular || valid))
-		{
-			if (references.size () >= 128 && !references.count (key))
-				references.erase (references.begin ());
-			references[key] = {original, now, w.mode};
-		}
-		else
-			references.erase (key);
-		int changed = 0;
-		for (auto& [id, p] : before)
-			changed += !now.count (id) || now[id] != p;
-		for (auto& [id, p] : now)
-			changed += !before.count (id);
-		bool ok = r.value ("mode", -1) == w.mode && (w.mode != 6 || r.value ("voice", -1) == w.voice);
-		verified = verified && ok;
-		if (n > 0)
-			steps += n;
-		json out = {{"track", r["track"]}, {"track_id", r["track_id"]}, {"previous", followJson (r["previous"])}, {"verified", ok},
-		            {"notes_changed", changed}, {"undo_steps", std::max (n, 0)}, {"changed", true}};
-		if (r.value ("restarted", false))
-			out["restarted"] = true; // stopped and started again from the current notes (voicings keep state of their own)
-		out.update (followJson (r));
-		if (n < 0)
-			out["undo_note"] = "Cubase's history could not be followed back to before the change";
-		done.push_back (out);
-		json prev = {{"track", w.id}};
-		prev.update (followJson (r["previous"]));
-		previous.push_back (prev);
+		throw ProjectSafety::FollowFailure (error.what (), pending);
 	}
 	json out = {{"tracks", done}, {"undo_steps", steps}, {"verified", verified}};
 	if (!previous.empty ())
@@ -1176,6 +1220,7 @@ static json followChordTrackTool (const json& a)
 	return out;
 }
 
+/** write_arranger_chain (issue #69): resolve and check everything, write through P::writeArrangerChain, read back */
 static json writeArrangerChainTool (const json& a)
 {
 	json now = arrangerReading ();
@@ -1465,6 +1510,8 @@ static json writeChordsTool (const json& a)
 	return out;
 }
 
+/** The harmony a revoice reads (issue #53): estimates per chord onset of the part, with the other pitched MIDI tracks
+ *  (the parts scope of #48) or from the part alone, and what the chord track says. */
 static Harmony harmonyFor (const json& a, const json& t, const std::vector<Variations::Note>& src, double b0, double b1, double ps, double pe,
                            const P::TimeMap& tm)
 {
@@ -1665,7 +1712,7 @@ json createVariations (const json& a)
 	auto pos = [&] (double rel) { return tm.format (tm.beatsToSeconds (b0 + rel)); };
 
 	// the source: notes, controllers, tempo and meter of the part, and a revision of all of it
-	json got = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}}, tm);
+	json got = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}, {"_score", true}}, tm);
 	std::vector<V::Note> src;
 	for (auto& gp : got.value ("parts", json::array ()))
 		if (gp.value ("id", "") == part["id"])
@@ -1715,8 +1762,19 @@ json createVariations (const json& a)
 		return words;
 	};
 	const auto words = lyrics (got);
-	revSrc += words.dump ();
-	bool lyricsMatch = true;
+	auto score = [&] (const json& data) {
+		json counts = json::object ();
+		for (auto& gp : data.at ("parts"))
+			if (gp.at ("id") == part["id"])
+				for (auto& n : gp.at ("notes"))
+					if (n.at ("score_attributes") != 0)
+						counts[n.at ("id").get<std::string> ()] = n.at ("score_attributes");
+		return counts;
+	};
+	const auto attrs = score (got);
+	const bool protectedNotes = !attrs.empty () || !words.empty ();
+	revSrc += words.dump () + attrs.dump ();
+	bool metadataMatch = true;
 	const std::string revision = "rev_" + V::hex (V::fnv (revSrc));
 
 	// constraints
@@ -1923,19 +1981,19 @@ json createVariations (const json& a)
 	// the part as it is now, by its id (verification after a write)
 	auto readPart = [&] () {
 		std::vector<V::Note> now;
-		json g = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}}, tm);
+		json g = P::getNotes ({{"track", t["id"]}, {"from", part["start"]}, {"to", part["end"]}, {"_exact", true}, {"_score", true}}, tm);
 		for (auto& gp : g.value ("parts", json::array ()))
 			if (gp.value ("id", "") == part["id"])
 				for (auto& n : gp.value ("notes", json::array ()))
 					now.push_back ({n.value ("id", ""), n.value ("pitch", 60), n.value ("beat_exact", 0.0) - b0, n.value ("length", 1.0), n.value ("velocity", 100),
 					                n.value ("channel", 1)});
-		lyricsMatch = lyrics (g) == words;
+		metadataMatch = lyrics (g) == words && score (g) == attrs;
 		return now;
 	};
 	// one undo step: the candidate replaces the part's notes, written into this part by its id (never found by position)
 	auto writeInto = [&] (const std::vector<V::Note>& ns) {
 		// Velocity edits leave Cubase's separate lyric events and note attributes intact.
-		if (!words.empty ())
+		if (protectedNotes)
 		{
 			std::map<std::string, V::Note> originals;
 			for (auto& n : src)
@@ -1946,14 +2004,14 @@ json createVariations (const json& a)
 				auto i = originals.find (n.id);
 				if (i == originals.end () || i->second.pitch != n.pitch || i->second.channel != n.channel ||
 				    n.start != i->second.start || n.length != i->second.length)
-					throw std::runtime_error ("this variation needs lyric remapping; no notes were changed");
+					throw std::runtime_error ("this variation needs lyric remapping or would detach note attributes; no notes were changed");
 				if (i->second.velocity != n.velocity)
 					changes.push_back ({{"id", n.id}, {"velocity", n.velocity}});
 				ids.push_back (n.id);
 				originals.erase (i);
 			}
 			if (!originals.empty ())
-				throw std::runtime_error ("this variation would remove sung notes; no notes were changed");
+				throw std::runtime_error ("this variation would remove sung or articulated notes; no notes were changed");
 			auto result = checked (P::editNotes ({{"changes", changes}}, tm));
 			result["note_ids"] = ids;
 			return result;
@@ -1974,9 +2032,9 @@ json createVariations (const json& a)
 		if (V::canonical (pick.cand.notes) == V::canonical (src))
 			return {{"applied", want}, {"changed", false}, {"why", "this candidate is the part as it is"}, {"recovery", {{"kind", "unchanged"}}}};
 		json r = writeInto (pick.cand.notes);
-		bool verified = V::canonical (readPart ()) == V::canonical (pick.cand.notes) && lyricsMatch;
+		bool verified = V::canonical (readPart ()) == V::canonical (pick.cand.notes) && metadataMatch;
 		json out = {{"applied", want}, {"label", pick.label}, {"part", part["id"]}, {"notes", pick.cand.notes.size ()},
-		            {"verified", verified}, {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", words.empty ()}};
+		            {"verified", verified}, {"controllers", "unchanged"}, {"undo_steps", r.value ("undo_steps", 1)}, {"note_ids_changed", !protectedNotes}};
 		if (!verified)
 			out["warning"] = "the part does not hold exactly the candidate after writing: check it (get_notes) or undo";
 		if (r.contains ("note_ids"))
@@ -2034,7 +2092,7 @@ json createVariations (const json& a)
 				{
 					writeInto (m->cand.notes);
 					written = P::undoStepsRecorded () - steps0;
-					pv["sounding_as_proposed"] = V::canonical (readPart ()) == V::canonical (m->cand.notes) && lyricsMatch;
+					pv["sounding_as_proposed"] = V::canonical (readPart ()) == V::canonical (m->cand.notes) && metadataMatch;
 				}
 				else
 					pv["sounding_as_proposed"] = true, pv["written"] = false;
@@ -2072,7 +2130,7 @@ json createVariations (const json& a)
 				undoneTotal += undone;
 				if (undone == written)
 				{
-					bool back = V::canonical (readPart ()) == V::canonical (src) && lyricsMatch;
+					bool back = V::canonical (readPart ()) == V::canonical (src) && metadataMatch;
 					pv["restored"] = back ? "undo" : "failed";
 					if (!back)
 					{
@@ -2087,7 +2145,7 @@ json createVariations (const json& a)
 						int before = P::undoStepsRecorded ();
 						writeInto (src);
 						left += (written - undone) + (P::undoStepsRecorded () - before);
-						bool back = V::canonical (readPart ()) == V::canonical (src) && lyricsMatch;
+						bool back = V::canonical (readPart ()) == V::canonical (src) && metadataMatch;
 						pv["restored"] = back ? "rewritten" : "failed";
 						allRestored = allRestored && back;
 						pv["restore_note"] = "the project changed during the render (not by this call): the part's notes were written back instead of undone; "
@@ -2136,9 +2194,7 @@ json createVariations (const json& a)
 			out["error"] = failure, out["cancelled"] = cancelled;
 		if (!overlapping.empty ())
 			out["also_playing"] = {{"parts", overlapping}, {"note", "these parts of the track overlap this one and play in the previews too"}};
-		out["next"] = left == 0 ? "Nothing was changed: each candidate was written, rendered and undone. Listen to the files; apply: <id> with revision " +
-		                              revision + " keeps one (one undo step). Note ids of the part may be new after the undo."
-		                        : "A preview could not be undone safely; see restored. The part holds its original notes.";
+		out["next"] = ProjectSafety::previewOutcome (allRestored, left, revision);
 		return out;
 	}
 

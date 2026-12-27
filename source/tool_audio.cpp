@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 
+#include "atomic_file.h"
 #include "tool_definition.h"
 #include "tool_audio.h"
 #include "project_api.h"
@@ -94,8 +95,8 @@ static std::string openRenderDir ()
 		if (proc_pidfdinfo (pid, fds[i].proc_fd, PROC_PIDFDVNODEPATHINFO, &vi, sizeof (vi)) != sizeof (vi))
 			continue;
 		std::filesystem::path path (vi.pvip.vip_path);
-		if (path.filename ().string ().rfind ("audiopreview", 0) == 0)
-			return path.parent_path ().string ();
+		if (path.filename ().u8string ().rfind ("audiopreview", 0) == 0)
+			return path.parent_path ().u8string ();
 	}
 #endif
 	return {};
@@ -110,7 +111,7 @@ static double renderFraction (const std::filesystem::path& dir, std::filesystem:
 	fs::file_time_type bestTime {};
 	for (auto& e : fs::directory_iterator (dir, ec))
 	{
-		auto n = e.path ().filename ().string ();
+		auto n = e.path ().filename ().u8string ();
 		if (n.rfind ("audiopreview", 0) != 0 || !e.is_regular_file (ec))
 			continue;
 		auto t = e.last_write_time (ec);
@@ -193,7 +194,7 @@ public:
 		if (dir.empty ())
 		{ // Cubase writes to its own MixDown folder
 			std::lock_guard<std::mutex> l (gMixdownMutex);
-			dir = gMixdownDir;
+			dir = std::filesystem::u8path (gMixdownDir);
 		}
 		since = std::filesystem::file_time_type::clock::now () - std::chrono::seconds (1);
 		// the windows before the render, so its progress dialog can be told apart
@@ -319,7 +320,7 @@ std::string outputFolderRefusal (const std::filesystem::path& folder, const char
 #else
 	const char* home = getenv ("HOME");
 	std::error_code ec;
-	auto canon = [&] (const fs::path& p) { auto c = fs::weakly_canonical (p, ec); return (ec ? p.lexically_normal () : c).string (); };
+	auto canon = [&] (const fs::path& p) { auto c = fs::weakly_canonical (p, ec); return (ec ? p.lexically_normal () : c).u8string (); };
 	std::string f = canon (folder) + "/", own = canon (fs::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp") + "/";
 #endif
 	if (f.rfind (own, 0) == 0)
@@ -331,8 +332,8 @@ std::string outputFolderRefusal (const std::filesystem::path& folder, const char
 void removeRender (const std::string& file)
 {
 	std::error_code ec;
-	std::filesystem::remove (file, ec);
-	std::filesystem::remove (file + ".json", ec);
+	std::filesystem::remove (std::filesystem::u8path (file), ec);
+	std::filesystem::remove (std::filesystem::u8path (file + ".json"), ec);
 }
 
 std::string moveToRenderCache (const std::string& rendered)
@@ -343,8 +344,8 @@ std::string moveToRenderCache (const std::string& rendered)
 	fs::create_directories (dir, ec);
 	static std::atomic<unsigned> counter {0};
 	auto stamp = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ()).count ();
-	fs::path src (rendered);
-	fs::path dst = dir / ("render-" + std::to_string (stamp) + "-" + std::to_string (counter++) + src.extension ().string ());
+	auto src = fs::u8path (rendered);
+	fs::path dst = dir / fs::u8path ("render-" + std::to_string (stamp) + "-" + std::to_string (counter++) + src.extension ().u8string ());
 	fs::rename (src, dst, ec);
 	if (ec) // another volume: copy, then remove the original
 	{
@@ -359,7 +360,7 @@ std::string moveToRenderCache (const std::string& rendered)
 	std::vector<std::pair<fs::file_time_type, fs::path>> files;
 	std::vector<fs::path> sidecars;
 	for (auto& e : fs::directory_iterator (dir, ec))
-		if (e.is_regular_file () && e.path ().filename ().string ().rfind ("render-", 0) == 0)
+		if (e.is_regular_file () && e.path ().filename ().u8string ().rfind ("render-", 0) == 0)
 		{
 			if (e.path ().extension () == ".json")
 				sidecars.push_back (e.path ());
@@ -371,21 +372,21 @@ std::string moveToRenderCache (const std::string& rendered)
 	{
 		// a take of a kept audition stays (the musician may not have listened yet) and does not count
 		const std::set<std::string>& heard = *heardOrNot;
-		files.erase (std::remove_if (files.begin (), files.end (), [&] (auto& f) { return heard.count (f.second.string ()) > 0; }), files.end ());
+		files.erase (std::remove_if (files.begin (), files.end (), [&] (auto& f) { return heard.count (f.second.u8string ()) > 0; }), files.end ());
 		std::sort (files.begin (), files.end ());
 		for (size_t i = 0; i + kKeepRenders < files.size (); ++i)
 		{
 			fs::remove (files[i].second, ec);
-			fs::remove (fs::path (files[i].second.string () + ".json"), ec);
+			fs::remove (fs::u8path (files[i].second.u8string () + ".json"), ec);
 		}
 	}
 	for (auto& sc : sidecars) // a sidecar whose render is gone
 	{
-		std::string audio = sc.string ().substr (0, sc.string ().size () - 5);
-		if (!fs::exists (audio, ec))
+		std::string audio = sc.u8string ().substr (0, sc.u8string ().size () - 5);
+		if (!fs::exists (std::filesystem::u8path (audio), ec))
 			fs::remove (sc, ec);
 	}
-	return dst.string ();
+	return dst.u8string ();
 }
 
 
@@ -499,7 +500,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	}
 	if (!solo.is_null ())
 	{
-		P::restoreSolo (recovery);
+		r.warnings = P::restoreSolo (recovery);
 		r.tracks = solo["tracks"];
 	}
 	r.file = resp.value ("file_path", "");
@@ -507,7 +508,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	if (!r.file.empty ())
 	{
 		std::lock_guard<std::mutex> l (gMixdownMutex);
-		gMixdownDir = std::filesystem::path (r.file).parent_path ().string ();
+		gMixdownDir = std::filesystem::u8path (r.file).parent_path ().u8string ();
 	}
 	std::error_code ec;
 	if (cancelled)
@@ -518,7 +519,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	}
 	if (r.file.empty ())
 		throw std::runtime_error ("Cubase did not report the rendered file");
-	if (!std::filesystem::exists (r.file, ec))
+	if (!std::filesystem::exists (std::filesystem::u8path (r.file), ec))
 		throw std::runtime_error ("the render was cancelled in Cubase (no file)");
 	if (!direct)
 		r.file = moveToRenderCache (r.file);
@@ -537,7 +538,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	catch (...) { removeRender (r.file); throw; }
 	if (format == "aiff")
 	{
-		auto dst = std::filesystem::path (r.file).replace_extension (".aiff");
+		auto dst = std::filesystem::u8path (r.file).replace_extension (".aiff");
 		if (std::filesystem::exists (dst))
 			throw std::runtime_error ("AIFF destination already exists");
 		try
@@ -551,7 +552,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 			throw;
 		}
 		removeRender (r.file);
-		r.file = dst.string ();
+		r.file = dst.u8string ();
 		r.format = "AIFF";
 	}
 	executionContext ().rendered.push_back (r.file);
@@ -561,6 +562,7 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	}
 	catch (const std::exception& e)
 	{
+		r.warnings.push_back (std::string ("Render metadata not written: ") + e.what ());
 		log ("render metadata not written: %s", e.what ());
 	}
 	try
@@ -816,7 +818,7 @@ static std::string hex64 (uint64_t v)
 /** FNV-1a 64 of a file's bytes; nullopt if it cannot be read */
 static std::optional<uint64_t> fileContentHash (const std::string& path)
 {
-	std::ifstream f (path, std::ios::binary);
+	std::ifstream f (std::filesystem::u8path (path), std::ios::binary);
 	if (!f)
 		return std::nullopt;
 	uint64_t h = 1469598103934665603ull;
@@ -909,13 +911,13 @@ void writeRenderMeta (Render& r, const P::TimeMap& tm)
 	}
 	json meta = {{"revision", r.revision}, {"project", project}, {"from_s", r.from}, {"to_s", r.to}, {"from", tm.format (r.from)},
 	             {"to", tm.format (r.to)}, {"tracks", r.tracks}, {"rendered_at", nowIso ()}, {"bars", bars}};
-	std::ofstream (r.file + ".json") << meta.dump ();
+	writeAtomic (std::filesystem::u8path (r.file + ".json"), meta.dump ());
 }
 
 /** The sidecar of a render, or null (none, unreadable) */
 static json renderMeta (const std::string& file)
 {
-	std::ifstream in (file + ".json");
+	std::ifstream in (std::filesystem::u8path (file + ".json"));
 	if (!in)
 		return nullptr;
 	json m = json::parse (in, nullptr, false);
@@ -930,14 +932,14 @@ std::string cachedRender (const json& v, const char* what)
 		throw std::runtime_error (std::string (what) + " is the path of a render (the 'file' of export_mix, analyze_audio or compare_tracks)");
 	std::error_code ec;
 	fs::path cache = fs::weakly_canonical (renderCache (), ec);
-	fs::path p = fs::weakly_canonical (fs::path (v.get<std::string> ()), ec);
-	if (ec || p.parent_path () != cache || p.filename ().string ().rfind ("render-", 0) != 0 || p.extension () == ".json")
-		throw std::runtime_error (std::string (what) + " '" + v.get<std::string> () + "' is not a render of Cubase MCP (" + cache.string () +
+	fs::path p = fs::weakly_canonical (fs::u8path (v.get<std::string> ()), ec);
+	if (ec || p.parent_path () != cache || p.filename ().u8string ().rfind ("render-", 0) != 0 || p.extension () == ".json")
+		throw std::runtime_error (std::string (what) + " '" + v.get<std::string> () + "' is not a render of Cubase MCP (" + cache.u8string () +
 		                          "): only those can be previewed or auditioned. analyze_audio measures other files.");
 	if (!fs::exists (p, ec))
-		throw std::runtime_error (std::string (what) + " '" + p.string () + "' is no longer in the render cache (the newest " +
+		throw std::runtime_error (std::string (what) + " '" + p.u8string () + "' is no longer in the render cache (the newest " +
 		                          std::to_string (kKeepRenders) + " renders are kept): render again with export_mix.");
-	return p.string ();
+	return p.u8string ();
 }
 
 //------------------------------------------------------------------------
@@ -964,7 +966,7 @@ static bool encodeAac (const std::filesystem::path& from, const std::filesystem:
 		CFURLRef ref;
 		explicit Url (const std::string& p) : ref (CFURLCreateFromFileSystemRepresentation (nullptr, (const UInt8*)p.data (), (CFIndex)p.size (), false)) {}
 		~Url () { if (ref) CFRelease (ref); }
-	} src (from.string ()), dst (to.string ());
+	} src (from.u8string ()), dst (to.u8string ());
 	AudioStreamBasicDescription file {};
 	UInt32 size = sizeof (file);
 	if (!src.ref || !dst.ref || ExtAudioFileOpenURL (src.ref, &in.ref) != noErr ||
@@ -1036,7 +1038,7 @@ static std::string saveExcerpt (const std::string& bytes)
 		f.close ();
 		if (!f)
 		{
-			log ("preview_audio: the excerpt cannot be written to %s", file.string ().c_str ());
+			log ("preview_audio: the excerpt cannot be written to %s", file.u8string ().c_str ());
 			fs::remove (file, ec);
 			return "";
 		}
@@ -1048,7 +1050,7 @@ static std::string saveExcerpt (const std::string& bytes)
 	}
 	else
 	{
-		log ("preview_audio: %s stays a WAV, it cannot be encoded as AAC", file.string ().c_str ());
+		log ("preview_audio: %s stays a WAV, it cannot be encoded as AAC", file.u8string ().c_str ());
 		fs::remove (small, ec);
 	}
 	std::vector<std::pair<fs::file_time_type, fs::path>> all;
@@ -1056,14 +1058,14 @@ static std::string saveExcerpt (const std::string& bytes)
 	for (; !ec && it != end; it.increment (ec))
 	{
 		std::error_code e2;
-		if (it->path () != file && it->path ().filename ().string ().rfind ("excerpt-", 0) == 0 &&
+		if (it->path () != file && it->path ().filename ().u8string ().rfind ("excerpt-", 0) == 0 &&
 		    (it->path ().extension () == ".m4a" || it->path ().extension () == ".wav"))
 			all.push_back ({it->last_write_time (e2), it->path ()});
 	}
 	std::sort (all.rbegin (), all.rend ());
 	for (size_t i = kKeepExcerpts - 1; i < all.size (); ++i)
 		fs::remove (all[i].second, ec);
-	return file.string ();
+	return file.u8string ();
 }
 
 static json previewAudioCore (const json& a, double gainDb, bool external = false);
@@ -1800,9 +1802,9 @@ static SoundPin pinOf (const json& a)
 }
 
 static const char* kObservable =
-    "Read through the host: the values of the watched plug-in's or instrument's parameters (as the plug-in shows them), read "
-    "on check and capture only. Not visible: sample or wavetable loads, preset browsers, modulation inside the plug-in and any "
-    "state that is not a host parameter. capture compares the audio in every case.";
+	"Read through the host: the values of the watched plug-in's or instrument's parameters (as the plug-in shows them), read "
+	"on check and capture only. Not visible: sample or wavetable loads, preset browsers, modulation inside the plug-in and any "
+	"state that is not a host parameter. capture compares the audio in every case.";
 
 static json watchSound (const json& a)
 {
@@ -2017,7 +2019,7 @@ static std::mutex gAuditionMutex;
 static std::string auditionsPath ()
 {
 #ifdef _WIN32
-	return (windowsData () / "auditions.json").string ();
+	return (windowsData () / "auditions.json").u8string ();
 #else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/auditions.json";
@@ -2056,9 +2058,9 @@ static std::vector<std::string> pruneAuditions (json& all)
 static json loadAuditions ()
 {
 	std::error_code ec;
-	if (!std::filesystem::exists (auditionsPath (), ec))
+	if (!std::filesystem::exists (std::filesystem::u8path (auditionsPath ()), ec))
 		return json::array ();
-	std::ifstream in (auditionsPath ());
+	std::ifstream in (std::filesystem::u8path (auditionsPath ()));
 	json j = in ? json::parse (in, nullptr, false) : json ();
 	if (!j.is_array ())
 		throw std::runtime_error (auditionsPath () + " cannot be read, so the auditions in it are left as they are (and their "
@@ -2087,17 +2089,8 @@ static std::optional<std::set<std::string>> auditionFiles ()
 static void saveAuditions (const json& list)
 {
 	std::error_code ec;
-	std::filesystem::create_directories (std::filesystem::path (auditionsPath ()).parent_path (), ec);
-	std::string tmp = auditionsPath () + ".tmp";
-	{
-		std::ofstream out (tmp);
-		out << list.dump (1);
-		if (!out)
-			throw std::runtime_error ("cannot write " + auditionsPath ());
-	}
-	std::filesystem::rename (tmp, auditionsPath (), ec);
-	if (ec)
-		throw std::runtime_error ("cannot write " + auditionsPath () + ": " + ec.message ());
+	std::filesystem::create_directories (std::filesystem::u8path (auditionsPath ()).parent_path (), ec);
+	writeAtomic (std::filesystem::u8path (auditionsPath ()), list.dump (1));
 }
 
 /** the companion's player writes a choice to audition-choices/<id>.json (it never writes auditions.json, so the two
@@ -2105,7 +2098,7 @@ static void saveAuditions (const json& list)
 static std::string auditionChoicesDir ()
 {
 #ifdef _WIN32
-	return (windowsData () / "audition-choices").string ();
+	return (windowsData () / "audition-choices").u8string ();
 #else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/audition-choices";
@@ -2128,8 +2121,8 @@ static bool mergeAuditionChoices (json& all)
 		for (auto& rec : all)
 			kept.insert (rec.value ("id", std::string ()) + ".json");
 		std::error_code ec;
-		for (auto& e : std::filesystem::directory_iterator (auditionChoicesDir (), ec))
-			if (e.path ().extension () == ".json" && !kept.count (e.path ().filename ().string ()))
+		for (auto& e : std::filesystem::directory_iterator (std::filesystem::u8path (auditionChoicesDir ()), ec))
+			if (e.path ().extension () == ".json" && !kept.count (e.path ().filename ().u8string ()))
 			{
 				std::error_code ignore;
 				std::filesystem::remove (e.path (), ignore);
@@ -2143,13 +2136,13 @@ static bool mergeAuditionChoices (json& all)
 		const std::string path = auditionChoicesDir () + "/" + id + ".json";
 		json c;
 		{
-			std::ifstream in (path);
+			std::ifstream in (std::filesystem::u8path (path));
 			if (!in)
 				continue;
 			c = json::parse (in, nullptr, false);
 		}
 		std::error_code ec;
-		std::filesystem::remove (path, ec);
+		std::filesystem::remove (std::filesystem::u8path (path), ec);
 		if (rec.contains ("choice"))
 			continue; // decided already: a second choice is not taken
 		changed = true;
@@ -2291,14 +2284,14 @@ static json auditionTakes (const json& a)
 				const fs::path tmp = renderCache () / ("control-" + hex64 (fnv64 (srcFile + nowIso () + std::to_string (rand ()))).substr (0, 10) + ".wav");
 				if (kind == "copy")
 				{
-					fs::copy_file (srcFile, tmp, fs::copy_options::overwrite_existing, ec);
+					fs::copy_file (std::filesystem::u8path (srcFile), tmp, fs::copy_options::overwrite_existing, ec);
 					if (ec)
 						throw std::runtime_error ("could not copy take " + std::to_string (of) + " for a control: " + ec.message ());
 				}
 				else
-					Audio::writeFloatWav (tmp.string (), Audio::withGain (Audio::read (srcFile), g));
-				const std::string file = moveToRenderCache (tmp.string ());
-				if (file == tmp.string ())
+					Audio::writeFloatWav (tmp.u8string (), Audio::withGain (Audio::read (srcFile), g));
+				const std::string file = moveToRenderCache (tmp.u8string ());
+				if (file == tmp.u8string ())
 				{
 					fs::remove (tmp, ec);
 					throw std::runtime_error ("could not put a control into the render cache");
@@ -2308,11 +2301,11 @@ static json auditionTakes (const json& a)
 				if (m.is_object ())
 				{
 					m["revision"] = rev;
-					std::ofstream (file + ".json") << m.dump ();
+					writeAtomic (fs::u8path (file + ".json"), m.dump ());
 				}
 				const std::string srcLabel = src.is_object () && src.contains ("label") && src["label"].is_string ()           ? src["label"].get<std::string> ()
 				                             : src.is_object () && src.contains ("candidate") && src["candidate"].is_string () ? src["candidate"].get<std::string> ()
-				                                                                                                               : fs::path (srcFile).filename ().string ();
+				                                                                                                               : fs::u8path (srcFile).filename ().u8string ();
 				takesIn.push_back ({{"file", file}, {"revision", rev}, {"label", "control (" + kind + ") of " + srcLabel},
 				                    {"candidate", src.is_object () ? src.value ("candidate", json (nullptr)) : json (nullptr)},
 				                    {"proposal_revision", src.is_object () ? src.value ("proposal_revision", json (nullptr)) : json (nullptr)}});
@@ -2340,7 +2333,7 @@ static json auditionTakes (const json& a)
 			json an = Audio::analyze (b);
 			std::string label = t.is_object () && t.contains ("label") && t["label"].is_string ()           ? t["label"].get<std::string> ()
 			                    : t.is_object () && t.contains ("candidate") && t["candidate"].is_string () ? t["candidate"].get<std::string> ()
-			                                                                                                : std::filesystem::path (file).filename ().string ();
+			                                                                                                : std::filesystem::u8path (file).filename ().u8string ();
 			Listening::Take x;
 			x.label = blind ? "take " + takeLetter ((int)i + 1) : label; // renamed below to the letter heard
 			if (an["loudness"]["integrated_lufs"].is_number () && !an.value ("silent", false))
@@ -2679,7 +2672,7 @@ static json auditionTakes (const json& a)
 static std::string referencesPath ()
 {
 #ifdef _WIN32
-	return (windowsData () / "references.json").string ();
+	return (windowsData () / "references.json").u8string ();
 #else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/references.json";
@@ -2696,7 +2689,7 @@ static json referencePreview (const json& a)
 	const std::string id = a["reference"].is_string () ? a["reference"].get<std::string> () : "";
 	json entry;
 	{
-		std::ifstream in (referencesPath ());
+		std::ifstream in (std::filesystem::u8path (referencesPath ()));
 		json all = in ? json::parse (in, nullptr, false) : json ();
 		if (all.is_object () && all["references"].is_array ())
 			for (auto& r : all["references"])
@@ -2827,6 +2820,7 @@ json Handlers::export_mix(const json& a) {
 		                          {"host_sample_format", r.hostSampleFormat}, {"sample_format", Audio::fileFormat (r.file).sampleFormat}};
 		              if (!r.tracks.is_null ())
 			              out["tracks"] = r.tracks;
+		              if (!r.warnings.empty ()) out["warnings"] = r.warnings;
 		              if (r.waitedForVoiceMs > 0)
 			              out["waited_for_voice_s"] = std::round (r.waitedForVoiceMs / 100.0) / 10.0;
 		              if (hasSungLine () && a.contains ("tracks") && Audio::analyze (Audio::read (r.file)).value ("silent", false))

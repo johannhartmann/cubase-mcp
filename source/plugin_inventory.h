@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Local installation checks: no plug-in is loaded and no Cubase project is needed.
 #pragma once
+#include "text_case.h"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -9,11 +10,7 @@
 
 namespace CubaseMcp::PluginInventory {
 
-inline std::string lower (std::string s)
-{
-	std::transform (s.begin (), s.end (), s.begin (), [] (unsigned char c) { return char (std::tolower (c)); });
-	return s;
-}
+using CubaseMcp::Text::lower;
 
 /** requireBinary excludes empty/incomplete bundles and binaries for another platform. This checks installation,
  *  not Cubase's blocklist, licensing or the plug-in's terms of use. */

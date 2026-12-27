@@ -5,6 +5,7 @@
 //  - watched plug-in parameters (issue #64): what changed, and whether it has settled;
 //  - blind auditions of several takes (issue #51): level matching, compatibility, a shuffle fixed per comparison.
 #pragma once
+#include "atomic_file.h"
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
@@ -197,7 +198,7 @@ inline nlohmann::json trimStore (nlohmann::json list, size_t keep = kKeepStored,
  *  reported in 'problem', so one bad write never blocks new baselines. */
 inline nlohmann::json loadStore (const std::string& path, std::string* problem = nullptr)
 {
-	std::ifstream in (path);
+	std::ifstream in (std::filesystem::u8path (path));
 	if (!in)
 		return nlohmann::json::array ();
 	nlohmann::json j = nlohmann::json::parse (in, nullptr, false);
@@ -205,7 +206,7 @@ inline nlohmann::json loadStore (const std::string& path, std::string* problem =
 	if (j.is_object () && j["baselines"].is_array ())
 		return j["baselines"];
 	std::error_code ec;
-	std::filesystem::rename (path, path + ".corrupt", ec);
+	std::filesystem::rename (std::filesystem::u8path (path), std::filesystem::u8path (path + ".corrupt"), ec);
 	if (problem)
 		*problem = "the stored baselines could not be read (" + path + (ec ? "" : ", moved to " + path + ".corrupt") + "): starting empty";
 	return nlohmann::json::array ();
@@ -216,26 +217,9 @@ inline void saveStore (const std::string& path, const nlohmann::json& list)
 {
 	namespace fs = std::filesystem;
 	std::error_code ec;
-	fs::create_directories (fs::path (path).parent_path (), ec);
-	std::string tmp = path + ".tmp." + std::to_string (processId ());
-	{
-		std::ofstream out (tmp, std::ios::trunc);
-		out << nlohmann::json ({{"version", 1}, {"baselines", trimStore (list)}}).dump (1);
-		out.flush ();
-		if (!out)
-		{
-			out.close ();
-			fs::remove (tmp, ec);
-			throw std::runtime_error ("cannot write " + path);
-		}
-	}
-	fs::rename (tmp, path, ec);
-	if (ec)
-	{
-		std::error_code ignore;
-		fs::remove (tmp, ignore);
-		throw std::runtime_error ("cannot write " + path + ": " + ec.message ());
-	}
+	auto file = fs::u8path (path);
+	fs::create_directories (file.parent_path (), ec);
+	writeAtomic (file, nlohmann::json ({{"version", 1}, {"baselines", trimStore (list)}}).dump (1));
 }
 
 /** The newest stored baseline that applies to 'now' (index into 'list', -1: none) and the newer ones of the same

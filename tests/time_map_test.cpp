@@ -2,6 +2,7 @@
 #include "time_map.h"
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 using json = nlohmann::json;
 using CubaseMcp::ProjectApi::TimeMap;
@@ -18,7 +19,26 @@ int main ()
 	auto tempo = response (json::array ({{{"start_time", 0}, {"tempo", 90}}}));
 	auto signature = response (json::array ({{{"start_time", 0}, {"numerator", 7}, {"denominator", 8}}}));
 	auto map = TimeMap::fromCubase (tempo, signature);
+	auto range = map.selectionRange (0., 7. / 3.);
+	check ("selection: seconds and bars in 7/8 at 90 BPM",
+	       range.at ("start") == "1.1.1.0" && range.at ("end") == "2.1.1.0" &&
+	       range.at ("start_s") == 0. && range.at ("end_s") == 7. / 3.);
+	check ("selection: collapsed native range is empty", map.selectionRange (4., 4.).is_null ());
+	check ("selection: preserve sub-tick precision", map.selectionRange (1., 1.00001).at ("end_s") == 1.00001);
+	for (double end : {0., std::numeric_limits<double>::quiet_NaN (), std::numeric_limits<double>::infinity (), 1e7})
+	{
+		bool invalid = false;
+		try { map.selectionRange (1., end); }
+		catch (const std::runtime_error&) { invalid = true; }
+		check ("selection: malformed endpoints are not an empty range", invalid);
+	}
 	check ("actual 90 BPM and 7/8 retained", std::fabs (map.parsePosition (2) - 7.0 / 3) < 1e-8);
+	for (auto bad : {"5x", "1.1.1.0.3", "1.2x", "5xs", "1 2", "1e999s"})
+	{
+		bool rejected = false;
+		try { map.parsePosition (bad); } catch (const std::exception&) { rejected = true; }
+		check (bad, rejected);
+	}
 	check ("bar conversion roundtrip", map.format (map.parsePosition ("3.4.1.0")) == "3.4.1.0");
 	check ("missing tempo is an error", refuses (json::object (), signature));
 	check ("missing signature is an error", refuses (tempo, json::object ()));

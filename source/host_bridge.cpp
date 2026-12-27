@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "host_safety.h"
 #include "background_read.h"
 #include "async_log.h"
 #include "host_bridge.h"
@@ -214,7 +215,7 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 		auto* c = static_cast<Ctx*> (p);
 		{
 			std::lock_guard<std::mutex> lock (c->pending->m);
-			c->pending->started = !c->pending->abandoned && (!c->allowed || c->allowed ());
+			c->pending->started = !HostSafety::restartRequired && !c->pending->abandoned && (!c->allowed || c->allowed ());
 			if (!c->pending->started) { c->pending->done = true; c->pending->cv.notify_all (); }
 		}
 		if (!c->pending->started)
@@ -269,13 +270,8 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 	if (!finished)
 	{
 		r.timedOut = true;
-		if (!pending->started)
-		{
-			pending->abandoned = true;
-			r.error = "timeout: Cubase's main thread was busy, the request was not sent";
-		}
-		else
-			r.error = "timeout waiting for Cubase";
+		if (!pending->started) pending->abandoned = true;
+		r.error = HostSafety::timeoutMessage (pending->started);
 		lock.unlock ();
 		pending->release ();
 		return r;

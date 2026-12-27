@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "host_safety.h"
 #include "background_read.h"
 #include "windows_ui.h"
 #include "introspect.h"
@@ -190,14 +191,19 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 		DWORD fault = 0;
 		uintptr_t address = 0;
 		auto guarded = BackgroundRead::guarded ([&fn, &fault, &address] {
-			if (!runFaultGuarded (&fn, &fault, &address) && !fault) fault = 1;
+			if (HostSafety::restartRequired) { fault = 1; return; }
+			if (!runFaultGuarded (&fn, &fault, &address))
+			{
+				HostSafety::restartRequired = true;
+				if (!fault) fault = 1;
+			}
 		});
 		if (Windows::sync (guarded, int (kMainStalledMs)))
 		{
 			if (!fault) return true;
 			char code[16];
 			snprintf (code, sizeof code, "0x%08lX", (unsigned long)fault);
-			error = std::string ("Cubase raised exception ") + code + " inside the operation (recovered)";
+			error = std::string ("Cubase raised exception ") + code + ". " + HostSafety::restartMessage;
 			HMODULE module = nullptr;
 			if (GetModuleHandleExA (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 			                       reinterpret_cast<LPCSTR> (address), &module))

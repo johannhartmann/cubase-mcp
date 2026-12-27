@@ -6,6 +6,17 @@ release.
 
 ## [Unreleased]
 
+- Keep Windows user folders and preset paths in Unicode. Handle project lookup separately from an empty project.
+- Preserve MIDI part properties on split, protect score attributes in variations, and validate all chord followers together.
+- Report incomplete preview recovery, reject invalid audio fades, and preserve intervening solo and mute changes.
+- Publish render metadata, hearing comparisons and delivery manifests only after a successful write and close.
+
+- Reject malformed tool arguments, MIDI numbers, positions and out-of-range note transpositions before editing.
+- Validate mixer controls together and report recoverable partial changes as structured data on failure.
+- Keep tracks with unknown content on revert. Report selected tracks independently of selected events.
+- Apply command-specific permissions and start fresh installs in assist mode. Preserve existing policies.
+- Require a Cubase restart after native faults. Distinguish unsent requests from uncertain timeouts, retry the configured listener port and join workers before unloading.
+
 ## [1.0.4] - 2026-12-27
 
 ### Added

@@ -19,7 +19,7 @@ static json oneOf (std::vector<std::string> values, const std::string& d) { retu
 
 static const json kPos = {
     {"type", {"number", "string"}},
-    {"description", "Position (format: see instructions)"}};
+    {"description", "Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s)"}};
 static const json kTrack = {{"type", {"string", "integer"}},
                             {"description", "Track id, index or name"}};
 static const json kFxSlot = {{"type", {"integer", "string"}},
@@ -29,7 +29,7 @@ static const json kTracks = {
     {"items", kTrack},
     {"description", "Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole "
                     "mix. Cubase solos them for the render and restores the solo buttons after"}};
-static const json kPitch = {{"type", {"number", "string"}}, {"description", "MIDI note number (rounded to the nearest note) or name: 60 = \"C3\", \"F#2\", \"Bb4\""}};
+static const json kPitch = {{"type", {"number", "string"}}, {"description", "MIDI note number (integer 0-127) or name: 60 = \"C3\", \"F#2\", \"Bb4\""}};
 static const json kNoteIds = {{"type", "array"},
                               {"items", {{"type", "string"}}},
                               {"description", "Only these note ids (from get_selection or get_notes). All must still be on the track, "
@@ -79,7 +79,7 @@ static std::vector<Tool> makeTools ()
 
 	t.push_back ({"get_arranger",
 	              "Read the arranger track",
-	              "Cubase's arranger track (issue #69): its sections (native arranger events: id, name, from, to) in time "
+	              "Cubase's arranger track: its sections (native arranger events: id, name, from, to) in time "
 	              "order, its chains (name, active, entries [{section, name, repeats}] in play order), the active chain and "
 	              "whether arranger mode is on. 'track' false: the project has none (sections may still be cycle markers: get_markers).",
 	              obj (json::object ()),
@@ -573,14 +573,15 @@ static std::vector<Tool> makeTools ()
 	              "What is selected in Cubase",
 	              "What the user has selected in Cubase right now, so \"these notes\" or \"this part\" can be worked on "
 	              "without naming tracks or bars: selected parts and audio events, and the MIDI notes selected in an editor "
-	              "(with their track and part), plus the locators (left/right, the range a user usually means by \"here\"). "
+	              "(with their track and part), plus the left/right transport locators. They are independent of the editor range. "
 	              "Ids are the ones project_overview and get_notes use. To edit exactly the selected notes pass their ids as "
 	              "'notes' to quantize_notes or humanize_notes, or as ids to edit_notes; parts and events go to update_events "
 	              "or edit_arrangement by id. Edits never widen to the whole track: if a note has changed since, the edit is "
 	              "refused. Several selected tracks can share a name: duplicate_track_names lists them, use the ids. "
-	              "'unsupported' lists what cubase-mcp cannot read (selected tracks, which editor has focus, the range "
-	              "tool's selection, the play cursor: read it with transport position); that is not the same as nothing "
-	              "selected, which is empty: true. Changes nothing.",
+	              "'tracks' gives selected tracks by id and name. 'selection_range' is the project editor range "
+	              "(start/end in bars and start_s/end_s in seconds), null when no range is selected. If it differs from "
+	              "locators, ask which to use. 'unsupported' lists unreadable fields. 'empty' only describes readable "
+	              "selections. Use transport position for the cursor. Changes nothing.",
 	              obj ({{"max_notes", integer ("Return at most this many selected notes (default 500); note_count is always the total")}}),
 	              {true, false, true},
 	              Handlers::get_selection,
@@ -1432,7 +1433,7 @@ t.push_back ({"list_presets",
 	              "that track (MIDI parts on a MIDI or instrument track, audio events on an audio track; without 'to' at the "
 	              "same time): the sound is then that track's, and 'overlaps' names what was there already. Parts moved to "
 	              "another track get new ids. duplicate: 'times' copies back to "
-	              "back right after the given block. split: at 'at'; notes that start before 'at' stay in the left part. "
+	              "back right after the given block. split: at 'at'; both MIDI halves retain part properties, notes starting before 'at' stay left. "
 	              "Audio events are split where the sound continues (clip offset follows) and keep volume and fades. The "
 	              "result names the new ids and undo_steps for undo (MIDI splits take 2).",
 	              obj ({{"op", oneOf ({"move", "copy", "duplicate", "split", "delete"}, "What to do")},

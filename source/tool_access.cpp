@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "text_case.h"
 #include "tool_access.h"
 #include "tools.h"
 #include <algorithm>
@@ -41,7 +42,7 @@ struct AccessConfig
 static std::string accessPath ()
 {
 #ifdef _WIN32
-	return (windowsData () / "access.json").string ();
+	return (windowsData () / "access.json").u8string ();
 #else
 	const char* home = getenv ("HOME");
 	return std::string (home ? home : "") + "/Library/Application Support/cubase-mcp/access.json";
@@ -57,12 +58,7 @@ static std::optional<Access> parseAccess (const std::string& v)
 	return std::nullopt;
 }
 
-static std::string lower (std::string v)
-{
-	for (auto& c : v)
-		c = (char)tolower ((unsigned char)c);
-	return v;
-}
+using CubaseMcp::Text::lower;
 
 /** read again when the file changes (mtime), at most every call */
 static AccessConfig accessConfig ()
@@ -88,7 +84,7 @@ static AccessConfig accessConfig ()
 	AccessConfig c;
 	if (exists)
 	{
-		std::ifstream f (path);
+		std::ifstream f (std::filesystem::u8path (path));
 		json j = json::parse (f, nullptr, false);
 		c.source = path;
 		if (j.is_discarded () || !j.is_object ())
@@ -108,22 +104,34 @@ static AccessConfig accessConfig ()
 				c.fallback = *d;
 			else
 				c.fallback = Access::Observe, c.error = "unknown default mode '" + j["default"].get<std::string> () + "' (paused, observe, assist, full): observe";
-			if (j.contains ("clients") && j["clients"].is_object ())
+			if (j.contains ("clients") && !j["clients"].is_object ())
+				c.fallback = Access::Observe, c.error = "clients must be an object: observe";
+			else if (j.contains ("clients"))
 				for (auto& [k, v] : j["clients"].items ())
-					if (v.is_string ())
-					{
-						auto a = parseAccess (v.get<std::string> ());
-						c.clients.push_back ({lower (k), a ? *a : Access::Observe});
-					}
+				{
+					auto a = parseAccess (v.is_string () ? v.get<std::string> () : std::string ());
+					if (!a || k.empty ()) c.error = "invalid client mode or empty prefix: observe";
+					c.clients.push_back ({lower (k), a && !k.empty () ? *a : Access::Observe});
+				}
 			// longest prefix first
 			std::sort (c.clients.begin (), c.clients.end (), [] (auto& x, auto& y) { return x.first.size () > y.first.size (); });
 			if (j.contains ("keys") && j["keys"].is_object ())
 				for (auto& [k, v] : j["keys"].items ())
 					if (v.is_string () && v.get<std::string> ().size () >= 16) // a short key could be guessed
 						c.keys[lower (k)] = v.get<std::string> ();
-			for (auto& a : j.value ("allow", json::array ()))
-				if (a.is_string ())
-					c.allow.insert (a.get<std::string> ());
+			if (j.contains ("allow") && !j["allow"].is_array ())
+				c.fallback = Access::Observe, c.error = "allow must be an array: observe";
+			else
+				for (auto& a : j.value ("allow", json::array ()))
+					if (a.is_string ())
+						c.allow.insert (a.get<std::string> ());
+					else
+					{
+						c.error = "invalid allow entry: observe";
+						c.allow.clear ();
+						c.fallback = Access::Observe;
+						break;
+					}
 		}
 	}
 	if (const char* e = getenv ("CUBASE_MCP_ACCESS")) // headless setups and tests: overrides the default mode
@@ -159,7 +167,7 @@ static Access accessFor (const AccessConfig& c, const std::string& client, const
 			if (unproven)
 				*unproven = "access.json gives '" + k + "' the mode " + accessName (a) + ", but a mode above the default (" +
 				            accessName (c.fallback) + ") counts only with that client's key (header X-Cubase-MCP-Key, " +
-				            "or CUBASE_MCP_KEY for the stdio bridge; README, Security)" +
+				            "or CUBASE_MCP_KEY for the stdio bridge; docs/permissions.md)" +
 				            (it == c.keys.end () ? ": the file has no key for it yet" : "");
 			return c.fallback;
 		}
@@ -191,7 +199,6 @@ json accessJson ()
 }
 
 /** empty: allowed; otherwise why not */
-/** a boolean argument; anything that is not a boolean counts as false (read outside the handlers, so it must not throw) */
 std::string accessRefusal (const std::string& name, bool debug, const CallEffects& effects, std::string& saveRefusal)
 {
 	saveRefusal.clear ();
@@ -201,7 +208,7 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 	std::string unproven;
 	Access mode = accessFor (c, Tools::client (), tClientKey, &unproven);
 	std::string who = "the access mode '" + std::string (accessName (mode)) + "' the user set for this client (" + Tools::client () + ")";
-	std::string fix = " Nothing was changed. The user decides this in " + accessPath () + "." + (unproven.empty () ? "" : " Note: " + unproven + ".");
+	std::string fix = " Nothing was changed. The user decides this in Settings > Permissions." + (unproven.empty () ? "" : " Note: " + unproven + ".");
 	if (mode == Access::Paused)
 		return std::string ("cubase-mcp is paused") + (c.paused ? " by the user" : " for this client (" + Tools::client () + ")") + "." + fix;
 	bool reads = !effects.changesProject;
@@ -215,12 +222,12 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 		return "Refused by " + who + ": " + name + " writes files into a folder of yours; this client may only read and listen." + fix;
 	if (mode == Access::Assist)
 	{
-        const auto& need = effects.consent;
         if (effects.saveOver && !c.allow.count ("save"))
 			saveRefusal = "Refused by " + who + ": 'path' names the project's own file, and saving over it needs the user's consent (add \"save\" "
-			                   "to \"allow\", or mode full). The user decides this in " + accessPath ();
-		if (!need.empty () && !c.allow.count (need))
-			return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;
+			                   "to \"allow\", or mode full). The user decides this in Settings > Permissions.";
+		for (const auto& need : effects.consent)
+			if (!c.allow.count (need))
+				return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;
 	}
 	return "";
 }

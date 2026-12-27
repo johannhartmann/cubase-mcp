@@ -34,8 +34,7 @@ The MCP tools and project API remain shared with macOS; machine-code decoders ar
    `partial` means one or more internal dependencies are unavailable. The report lists them
    in `missing`. The tool catalog contains the shared schemas even when some operations are unavailable.
 
-**Local access.** Activating the project extension starts a loopback listener with full editing
-access by default. Local applications can call it. To limit access before starting Cubase, set
+**Local access.** Activating the project extension starts a loopback listener. A new installation selects assist unless you choose read-only. Updates preserve the existing policy, including full access if no file exists. Local applications can call it. To limit access before starting Cubase, set
 `CUBASE_MCP_ACCESS=observe` or put `{"default":"observe"}` in
 `%LOCALAPPDATA%\cubase-mcp\access.json`. Render files go to
 `%LOCALAPPDATA%\cubase-mcp\cache\renders`. The installer check and `--status --cubase 16`

@@ -241,7 +241,7 @@ struct PermissionsPane: View {
 
     func consentWords(_ c: Consent) -> String {
         switch c {
-        case .runCommand: return L("Run any Cubase command")
+        case .runCommand: return L("Run Cubase commands (save, record and discard require separate permission)")
         case .record: return L("Start recording")
         case .discard: return L("Replace or remove plug-ins (their settings are lost)")
         case .save: return L("Save over your project file")

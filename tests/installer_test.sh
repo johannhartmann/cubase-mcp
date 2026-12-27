@@ -67,12 +67,16 @@ fi
 (cd "$T/new" && ditto -c -k --norsrc --noextattr . "$T/newer.zip")
 
 check "install $VERSION" INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip"
+POLICY="$H/Library/Application Support/cubase-mcp/access.json"
+check "new ZIP installation selects assist" grep -q assist "$POLICY"
+mv "$POLICY" "$T/first-policy"
 check "versions after install: extension, bridge, companion $VERSION" versions_are "$VERSION" "$VERSION" "$VERSION"
 check "the MCP bundle has the same version" bash -c "unzip -p '$DIST/cubase-mcp.mcpb' manifest.json | grep -q '\"version\": *\"$VERSION\"'"
 LIC="$H/Library/Application Support/cubase-mcp/licenses"
 check "the license texts are installed (LICENSE, NOTICE, JSON for Modern C++, VST 3 SDK)" bash -c "for f in LICENSE NOTICE COMPONENTS.txt nlohmann-json-LICENSE.MIT vst3sdk-LICENSE.txt; do test -s '$LIC/'\$f || exit 1; done"
 
 check "upgrade to 9.9.9" INSTALL --from "$T/newer.zip"
+check "upgrade preserves absent policy" test ! -e "$POLICY"
 check "versions after upgrade: 9.9.9" versions_are 9.9.9 9.9.9 9.9.9
 check "the replaced $VERSION is kept for rollback" test "$(ver "$PREV/CubaseMCP.vst3")" = "$VERSION"
 if [ -d "$T/rel/Cubase MCP.app" ]; then
@@ -155,6 +159,21 @@ check "... and changes nothing" versions_are 9.9.9 9.9.9
 # settings. The script from the .pkg when there is one (signed, or UNSIGNED_PKG=1), otherwise the source.
 # The package's two components each run their own copy, told which part they handle (core: extension and bridge;
 # companion: the optional menu bar app).
+PRE="$ROOT/packaging/pkg-scripts/preinstall"
+preflight() { CUBASE_MCP_PKG_HOME="$T/pkg-home" CUBASE_MCP_PKG_ROOT="$T/pkg-root" bash "$PRE"; }
+POLICY="$T/pkg-home/Library/Application Support/cubase-mcp/access.json"
+preflight
+check "new pkg installation selects assist" grep -q assist "$POLICY"
+echo '{"default":"paused"}' >"$POLICY"
+preflight
+check "pkg preserves existing policy" grep -q paused "$POLICY"
+mv "$POLICY" "$T/saved-policy"
+preflight
+check "pkg preserves absent policy" test ! -e "$POLICY"
+mv "$T/pkg-home" "$T/prior-home"
+mkdir -p "$T/pkg-root/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
+preflight
+check "system upgrade without settings folder preserves full" test ! -e "$POLICY"
 POST="$ROOT/packaging/pkg-scripts/postinstall" POSTAPP="$POST"
 PKGCORE() { CUBASE_MCP_PKG_COMPONENT=core bash "$POST" "$@"; }
 PKGAPP() { CUBASE_MCP_PKG_COMPONENT=companion bash "$POSTAPP" "$@"; }

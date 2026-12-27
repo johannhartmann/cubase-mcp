@@ -29,6 +29,14 @@ try {
         } else {
             & $setup -CubaseRoot "$app\Cubase $v"
         }
+        $policy = Join-Path $env:LOCALAPPDATA 'cubase-mcp\access.json'
+        if ($v -eq 15) {
+            if ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'assist') { throw 'New install must select assist' }
+            Move-Item $policy "$root\initial.json"
+        } elseif ($v -eq 16) {
+            if (Test-Path $policy) { throw 'Upgrade added a policy' }
+            Set-Content $policy '{"default":"paused"}' -Encoding ASCII
+        } elseif ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'paused') { throw 'Upgrade replaced policy' }
         $m = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
         if ($m.bridgeHash -ne (Get-FileHash -LiteralPath "$runtime\cubase-mcp-stdio.exe").Hash) {
             throw 'Manifest contains an invalid bridge hash.'

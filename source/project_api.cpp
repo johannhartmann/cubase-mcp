@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "text_case.h"
+#include "strict_number.h"
 #include "host_classes.h"
 #include "project_api.h"
+#include "project_safety.h"
 #include "watch.h"
 #include "read_cursor.h"
 #include "expiring_cache.h"
@@ -114,20 +117,6 @@ struct OnceEach
 //========================================================================
 // Time map
 //========================================================================
-static double num (const json& v, double def)
-{
-	double x = def;
-	if (v.is_number ())
-		x = v.get<double> ();
-	else if (v.is_string ())
-	{
-		try { x = std::stod (v.get<std::string> ()); } catch (...) {}
-	}
-	if (!std::isfinite (x)) // NaN passes every comparison: it must never reach Cubase
-		throw std::runtime_error ("not a finite number: " + v.dump (-1, ' ', false, json::error_handler_t::replace));
-	return x;
-}
-
 //========================================================================
 // Pitch names
 //========================================================================
@@ -144,7 +133,7 @@ int parsePitch (const json& v)
 	if (v.is_number_integer () || v.is_number ())
 	{
 		double d = v.get<double> ();
-		if (!(d > -0.5 && d < 127.5)) // also NaN
+		if (!(d >= 0 && d <= 127 && d == std::trunc (d))) // also NaN
 			throw std::runtime_error ("pitch out of range 0..127");
 		int p = (int)std::lround (d);
 		if (p < 0 || p > 127)
@@ -156,14 +145,16 @@ int parsePitch (const json& v)
 	std::string s = v.get<std::string> ();
 	static const std::map<char, int> base = {{'C', 0}, {'D', 2}, {'E', 4}, {'F', 5}, {'G', 7}, {'A', 9}, {'B', 11}};
 	if (s.empty () || !base.count ((char)toupper (s[0])))
-		throw std::runtime_error ("bad note name '" + s + "'");
+		throw std::runtime_error ("bad pitch name '" + s + "'");
 	int p = base.at ((char)toupper (s[0]));
 	size_t i = 1;
 	while (i < s.size () && (s[i] == '#' || s[i] == 'b'))
 		p += s[i++] == '#' ? 1 : -1;
 	if (i >= s.size ())
 		throw std::runtime_error ("note name needs an octave, e.g. C3");
-	int oct = std::stoi (s.substr (i));
+	if (s.find_first_not_of ("+-0123456789", i) != std::string::npos)
+		throw std::runtime_error ("bad pitch octave");
+	int oct = strictInt (s.substr (i), "pitch octave", -3, 9);
 	p += (oct + 2) * 12;
 	if (p < 0 || p > 127)
 		throw std::runtime_error ("pitch out of range");
@@ -231,8 +222,6 @@ FUnknown* qiNoRef (FUnknown* o, const TUID iid)
 	((FUnknown*)p)->release ();
 	return (FUnknown*)p;
 }
-
-// slot numbers (see docs/cubase16-schnittstellen.md)
 
 enum class Kind { Track, Folder, MidiPart, AudioPart, Note, Other };
 
@@ -321,9 +310,25 @@ struct Session
 		if (!ctx || ctx->queryInterface (CubaseHost::hostClasses, (void**)&hc) != kResultOk || !hc)
 			throw std::runtime_error ("Cubase host interfaces not available (is the extension active?)");
 		FUnknown* info = create (CubaseHost::projectInfo);
+#ifdef _WIN32
+		// Use the same queried subobject as the Windows diagnostic probe.
+		tresult result;
+		auto queried = CubaseHost::query<CubaseHost::IProjectInformation> (info, CubaseHost::projectInfo, result);
+		if (!queried) throw std::runtime_error ("IProjectInformation query failed");
+		info = queried.get ();
+		const void* receiver = info;
+		int activeSlot = -1;
+		try { activeSlot = Abi::windowsDispatch (receiver, Slot::ActiveProject); }
+		catch (const Abi::MissingDependency&) {} // Never swallow UI budget or cancellation errors.
+		if (activeSlot >= 0) project = vcall<FUnknown*> (receiver, activeSlot);
+		if (!project) project = ProjectSafety::uniqueProject (
+			[&] { return vcall<int32> (info, Slot::ProjectCount); },
+			[&] { return vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0); });
+#else
 		project = vcall<FUnknown*> (info, Slot::ActiveProject);
-		if (!project && vcall<int32> (info, Slot::ProjectCount) > 0)
+		if (!project && vcall<int32> (info, Slot::ProjectCount) == 1)
 			project = vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0);
+#endif
 		// MProject is a process-wide singleton: keep the reference rather than risk an over-release
 		if (!project)
 			throw std::runtime_error ("no active project");
@@ -503,7 +508,7 @@ struct Session
 		for (auto t : all)
 			if (idOf ("trk_", t->po) == s)
 				return *t;
-		auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+		using CubaseMcp::Text::lower;
 		Node* found = nullptr;
 		for (auto t : all)
 			if (lower (name (t->po)) == lower (s))
@@ -1035,8 +1040,9 @@ std::map<std::string, std::pair<double, double>> eventSpans ()
 /** A track's Track Versions (issue #50, docs/re/track-versions.md): [{index, name, id, active}], read only; empty
  *  when the track has none of its own (one implicit version) or this build's functions were not found. Each version is
  *  checked by its class (MTrackVariation) before its name (an FString member) and id are read. */
-json trackVersions (void* track)
+json trackVersions (void* track, bool* verified = nullptr)
 {
+	if (verified) *verified = false;
 	json out = json::array ();
 	try
 	{
@@ -1044,6 +1050,7 @@ json trackVersions (void* track)
 		using Active = void* (*) (void*, int32*);
 		using At = void* (*) (void*, int64_t);
 		const int32 n = ((Count)Abi::function ("TrackVersions::count")) (track);
+		if (verified && (n == 0 || n == 1)) *verified = true;
 		if (n < 2 || n > 256)
 			return out;
 		int32 activeIndex = -1;
@@ -1094,6 +1101,7 @@ json trackVersions (void* track)
 	{
 		return json::array ();
 	}
+	if (verified) *verified = true;
 	return out;
 }
 
@@ -1121,11 +1129,27 @@ json overview (const TimeMap& tm, bool includeSelection)
 							selected.push_back ({{"id", part.at ("id")}, {"start", part.at ("start")}});
 						parts.push_back (std::move (part));
 					}
+					else if (p.kind == Kind::Other || p.kind == Kind::Note)
+					{
+						// Never guess an unknown event's time unit or expose internal class names.
+						auto& counts = tj["unrecognized"];
+						if (counts.is_null ()) counts = json::object ();
+						std::string type = p.cls.find ("Pattern") != std::string::npos ? "pattern" : "other";
+						counts[type] = counts.value (type, 0) + 1;
+					}
+					else
+						tj["child_tracks"] = tj.value ("child_tracks", 0) + 1;
+				if (t->children ().size () >= 200000) tj["inspection_incomplete"] = true;
 				tj["parts"] = parts;
-				json versions = trackVersions (topOf (t->po));
+				bool verified = false;
+				json versions = trackVersions (topOf (t->po), &verified);
+				if (!verified && (t->type == "audio" || t->type == "midi" || t->type == "instrument"))
+					tj["inspection_incomplete"] = true;
 				if (!versions.empty ())
 					tj["versions"] = versions; // Track Versions: the active one plays (switch them in Cubase)
 			}
+			else if (t->kind == Kind::Folder && !t->children ().empty ())
+				tj["child_tracks"] = t->children ().size ();
 			tracks.push_back (tj);
 		}
 		json j = tm.describe ();
@@ -1140,7 +1164,7 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 {
 		const int maxNotes = std::clamp (args.value ("max_notes", 500), 0, 5000);
 		auto sel = [] (FUnknown* po) { return (vcall<int32> (po, Slot::IsSelected) & 1) != 0; };
-		// tracks: the event flag is not where Cubase keeps the track selection (checked live), so tracks are not read
+		// Track reads are requested only by get_selection, never by the event watcher.
 		json parts = json::array (), notes = json::array ();
 		std::set<std::string> touched; // names of the tracks the selection is on
 		int noteCount = 0;
@@ -1190,6 +1214,25 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 				}
 			}
 		}
+		json selectedTracks = json::array ();
+		const bool includeTracks = args.value ("_read_tracks", false);
+		bool tracksReadable = includeTracks;
+		if (includeTracks) try
+		{
+			for (auto* t : s.tracks ())
+				if (sel (t->po))
+				{
+					auto name = Session::name (t->po);
+					selectedTracks.push_back ({{"id", idOf ("trk_", t->po)}, {"name", name}, {"type", trackType (*t)}});
+				}
+			for (const auto& track : selectedTracks)
+				touched.insert (track.at ("name").get<std::string> ());
+		}
+		catch (const std::runtime_error&)
+		{
+			tracksReadable = false;
+			selectedTracks.clear ();
+		}
 		json dup = json::array ();
 		for (auto& n : touched)
 			if (nameCount[n] > 1)
@@ -1199,13 +1242,38 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 			j["notes_truncated"] = true;
 		if (!dup.empty ())
 			j["duplicate_track_names"] = dup; // address these tracks by id
-		j["empty"] = parts.empty () && noteCount == 0;
+		if (tracksReadable) j["tracks"] = selectedTracks;
+		j["empty"] = parts.empty () && noteCount == 0 && selectedTracks.empty ();
 		return j;
 }
 
+#ifdef __APPLE__
+namespace { json editorRange (Session&, const TimeMap&); }
+#endif
+
 json getSelection (const json& args, const TimeMap& tm)
 {
-    return run ([&] { Session s; return selectionOf (s, args, tm); });
+	return run ([&] {
+		Session s;
+		auto result = selectionOf (s, args, tm);
+#ifdef __APPLE__
+		// Only the explicit tool requests editor data. Watcher reads never walk windows.
+		if (args.value ("_read_tracks", false))
+		{
+			try
+			{
+				auto range = editorRange (s, tm);
+				if (!range.is_null ()) result["empty"] = false;
+				result["selection_range"] = std::move (range);
+			}
+			catch (const std::runtime_error& error)
+			{
+				result["selection_range_unavailable"] = error.what ();
+			}
+		}
+#endif
+		return result;
+	});
 }
 
 namespace {
@@ -1216,6 +1284,7 @@ struct Lyric
 	std::string language; // "en", "ja"
 };
 bool readLyric (FUnknown* po, Lyric& out);
+size_t scoreAttributeCount (FUnknown* note);
 void copyNoteAttributes (Edit& e, FUnknown* part, FUnknown* oldNote, FUnknown* replacement);
 FUnknown* makeLyric (Session& s, const PartCtx& c, double start, const Lyric& l);
 std::vector<Lyric> lyricsOf (const json& notes, const std::string& language);
@@ -1250,6 +1319,8 @@ json getNotes (const json& args, const TimeMap& tm)
 				if (!MidiFile::inRange (d.start, from, to))
 					continue;
 				notes.push_back (noteJson (s, n, d, tm, anchor));
+				if (args.value ("_score", false))
+					notes.back ()["score_attributes"] = scoreAttributeCount (n);
 				for (auto& [at, l] : lyrics)
 					if (std::fabs (at - d.start) < kPositionSlackS)
 						notes.back ()["lyric"] = l.text + (l.position == 1 || l.position == 2 ? "-" : "");
@@ -1330,10 +1401,10 @@ json writeNotes (const json& args, const TimeMap& tm)
 		{
 			NoteData d;
 			d.pitch = parsePitch (n.value ("pitch", json ()));
-			d.velocity = (int)num (n.value ("velocity", json (100)), 100);
-			d.channel = std::clamp ((int)num (n.value ("channel", json (1)), 1) - 1, 0, 15);
-			double sb = n.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (n["pos"])) : startB + num (n.value ("start", json (0)), 0);
-			double len = num (n.value ("length", json (1)), 1);
+			d.velocity = strictInt (n.value ("velocity", json (100)), "velocity", 1, 127);
+			d.channel = strictInt (n.value ("channel", json (1)), "channel", 1, 16) - 1;
+			double sb = n.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (n["pos"])) : startB + strictNumber (n.value ("start", json (0)), "start");
+			double len = strictNumber (n.value ("length", json (1)), "length");
 			if (len <= 0)
 				throw std::runtime_error ("note length must be > 0 beats");
 			d.start = tm.beatsToSeconds (sb);
@@ -1576,7 +1647,7 @@ json editNotes (const json& args, const TimeMap& tm)
 				auto& ref = get (c.at ("id"));
 				auto ctx = s.context (ref.track);
 				double start = c.contains ("pos") ? tm.parsePosition (c["pos"]) : readNote (ref.note, partCtx (s, ref.part)).start;
-				double to = tm.beatsToSeconds (tm.secondsToBeats (start) + num (c.value ("move", json ()), 0));
+				double to = tm.beatsToSeconds (tm.secondsToBeats (start) + strictNumber (c.value ("move", json (0)), "move"));
 				if (!MidiFile::inRange (to, Session::start (ref.part, ctx), Session::end (ref.part, ctx)))
 					throw std::runtime_error ("move would put a note outside its part, where it cannot play or export; nothing was changed");
 				moving[ref.part][ref.note] = i;
@@ -1610,7 +1681,7 @@ json editNotes (const json& args, const TimeMap& tm)
 				{
 					const auto& c = changes[it->second];
 					double beat = tm.secondsToBeats (c.contains ("pos") ? tm.parsePosition (c["pos"]) : at);
-					starts.push_back ({tick (at), std::llround ((beat + num (c.value ("move", json ()), 0)) * MidiFile::kWritePpq), it->second});
+					starts.push_back ({tick (at), std::llround ((beat + strictNumber (c.value ("move", json (0)), "move")) * MidiFile::kWritePpq), it->second});
 				}
 			}
 			// Restoring one onset can expose another collision. Each pass
@@ -1658,10 +1729,39 @@ json editNotes (const json& args, const TimeMap& tm)
 			if (args.value ("_dry_run", false) || changes.empty ())
 				return json {{"changed", changes.size ()}, {"protected", kept}, {"replaced_ids", json::object ()}};
 		}
+		// Resolve every id and musical value before scheduling even the first deletion.
+		OnceEach unique;
+		for (auto& id : args.value ("delete", json::array ())) { unique (id, "note"); get (id); }
+		std::vector<NoteData> planned;
+		for (const auto& c : changes)
+		{
+			unique (c.at ("id"), "note");
+			auto& r = get (c.at ("id"));
+			auto d = readNote (r.note, partCtx (s, r.part));
+			NoteData nd = d;
+			if (c.contains ("pitch"))
+				nd.pitch = parsePitch (c["pitch"]);
+			if (c.contains ("transpose"))
+				nd.pitch = nd.pitch + strictInt (c["transpose"], "transpose", -nd.pitch, 127 - nd.pitch);
+			if (c.contains ("velocity"))
+				nd.velocity = strictInt (c["velocity"], "velocity", 1, 127);
+			double sb = tm.secondsToBeats (d.start), lenB = tm.secondsToBeats (d.end) - sb;
+			if (c.contains ("pos"))
+				sb = tm.secondsToBeats (tm.parsePosition (c["pos"]));
+			if (c.contains ("move"))
+				sb += strictNumber (c["move"], "move");
+			if (c.contains ("length"))
+				lenB = strictNumber (c["length"], "length");
+			if (lenB <= 0)
+				throw std::runtime_error ("note length must be > 0 beats");
+			nd.start = tm.beatsToSeconds (sb);
+			nd.end = tm.beatsToSeconds (sb + lenB);
+			planned.push_back (nd);
+		}
+		size_t nextEdit = 0;
 		Edit e (s);
 		int changed = 0, deleted = 0;
 		json newIds = json::object ();
-		OnceEach once;
 		// A lyric is an event of its own at the note's start: it goes along when the note moves. Cubase drops the lyric
 		// of a deleted note itself.
 		struct Move { FUnknown* part; double from, to; };
@@ -1669,35 +1769,16 @@ json editNotes (const json& args, const TimeMap& tm)
 		std::set<FUnknown*> gone; // notes that leave their start
 		for (auto& id : args.value ("delete", json::array ()))
 		{
-			once (id, "note");
 			auto& r = get (id);
 			e.remove (s.context (r.part), r.note);
 			++deleted;
 		}
 		for (auto& c : changes)
 		{
-			once (c.value ("id", json ()), "note");
 			auto& r = get (c.value ("id", json ()));
 			auto pctx = partCtx (s, r.part);
 			auto d = readNote (r.note, pctx);
-			NoteData nd = d;
-			if (c.contains ("pitch"))
-				nd.pitch = parsePitch (c["pitch"]);
-			if (c.contains ("transpose"))
-				nd.pitch = std::clamp (nd.pitch + (int)num (c["transpose"], 0), 0, 127);
-			if (c.contains ("velocity"))
-				nd.velocity = std::clamp ((int)num (c["velocity"], d.velocity), 1, 127);
-			double sb = tm.secondsToBeats (d.start), lenB = tm.secondsToBeats (d.end) - sb;
-			if (c.contains ("pos"))
-				sb = tm.secondsToBeats (tm.parsePosition (c["pos"]));
-			if (c.contains ("move"))
-				sb += num (c["move"], 0);
-			if (c.contains ("length"))
-				lenB = num (c["length"], lenB);
-			if (lenB <= 0)
-				throw std::runtime_error ("note length must be > 0 beats");
-			nd.start = tm.beatsToSeconds (sb);
-			nd.end = tm.beatsToSeconds (sb + lenB);
+			const auto& nd = planned.at (nextEdit++);
 			bool onlyVelocity = nd.pitch == d.pitch && std::fabs (nd.start - d.start) < 1e-9 && std::fabs (nd.end - d.end) < 1e-9;
 			if (onlyVelocity)
 			{
@@ -2448,15 +2529,15 @@ json writeControllers (const json& args, const TimeMap& tm)
 				d.controller = ccNumber (e.value ("controller", json ()));
 			else if (d.type == Ev::PolyPressure)
 				d.controller = parsePitch (e.value ("pitch", json ()));
-			d.channel = std::clamp ((int)num (e.value ("channel", json (1)), 1) - 1, 0, 15);
+			d.channel = strictInt (e.value ("channel", json (1)), "channel", 1, 16) - 1;
 		};
 		double maxB = startB;
 		for (auto& e : args.value ("events", json::array ()))
 		{
 			CtlData d;
 			parseOne (e, d);
-			d.value = (int)std::lround (num (e.value ("value", json ()), 0));
-			double b = e.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (e["pos"])) : startB + num (e.value ("start", json (0)), 0);
+			d.value = strictInt (e.value ("value", json ()), "value", -8192, 16383);
+			double b = e.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (e["pos"])) : startB + strictNumber (e.value ("start", json (0)), "start");
 			d.start = tm.beatsToSeconds (b);
 			maxB = std::max (maxB, b);
 			lane (d.type, d.controller);
@@ -2466,13 +2547,15 @@ json writeControllers (const json& args, const TimeMap& tm)
 		{
 			CtlData proto;
 			parseOne (r, proto);
-			double b0 = r.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (r["pos"])) : startB + num (r.value ("start", json (0)), 0);
-			double len = num (r.value ("length", json (4)), 4);
-			double step = num (r.value ("resolution", json (0.25)), 0.25);
-			double v0 = num (r.value ("from_value", json ()), 0), v1 = num (r.value ("to_value", json ()), 0);
+			double b0 = r.contains ("pos") ? tm.secondsToBeats (tm.parsePosition (r["pos"])) : startB + strictNumber (r.value ("start", json (0)), "start");
+			double len = strictNumber (r.value ("length", json (4)), "length");
+			double step = strictNumber (r.value ("resolution", json (0.25)), "resolution");
+			double v0 = strictNumber (r.value ("from_value", json ()), "from_value"), v1 = strictNumber (r.value ("to_value", json ()), "to_value");
 			std::string curve = r.value ("curve", "linear");
 			if (len <= 0 || step <= 0)
 				throw std::runtime_error ("ramp length and resolution must be > 0 beats");
+			if (len / step > 4096.000000001 || std::abs (v0) > 16383 || std::abs (v1) > 16383)
+				throw std::runtime_error ("ramp resolution or values out of range");
 			int n = (int)std::ceil (len / step - 1e-9);
 			if (n > 4096)
 				throw std::runtime_error ("ramp has too many points; use a coarser resolution");
@@ -2505,7 +2588,7 @@ json writeControllers (const json& args, const TimeMap& tm)
 		if (out.empty () && mode != "replace")
 			throw std::runtime_error ("nothing to write: give events or ramps (or mode replace with clear)");
 
-		double rangeEndB = args.contains ("length") ? startB + num (args["length"], 0) : std::max (maxB + 1e-6, startB + 1e-6);
+		double rangeEndB = args.contains ("length") ? startB + strictNumber (args["length"], "length") : std::max (maxB + 1e-6, startB + 1e-6);
 		if (mode == "replace" && !args.contains ("length") && out.empty ())
 			throw std::runtime_error ("give 'length' for the range to clear");
 		double rangeEndS = tm.beatsToSeconds (rangeEndB);
@@ -2638,8 +2721,7 @@ FUnknown* newPart (Session& s, Edit& e, Node& t, double a, double b)
 	return part;
 }
 
-/** content events with take(start) into an inserted part starting at a, shifted by dt; returns their count */
-/** shift: where an event at a time (seconds) of the source goes (musical copies move by beats, not seconds) */
+/** Copy matching events to an inserted part. The shift maps source seconds to destination seconds. */
 size_t fillPart (Session& s, Edit& e, FUnknown* part, double a, const PartContent& c, const std::function<double (double)>& shift,
                  const std::function<bool (double)>& take)
 {
@@ -3160,7 +3242,7 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 	json r = run ([&] {
 		Session s;
 		probes = takeProbes (s);
-		struct S { Node* p; Node* t; bool midi; PartContent c; double a, b; FUnknown* right = nullptr; };
+		struct S { Node* p; Node* t; bool midi; double a, b; FUnknown* right = nullptr; };
 		std::vector<S> ss;
 		bool anyMidi = false;
 		OnceEach once;
@@ -3183,9 +3265,9 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 					throw std::runtime_error ("split inside an audio fade would change its level; choose a point outside the fade. Nothing was changed");
 			}
 			anyMidi |= midi;
-			ss.push_back ({&p, t, midi, midi ? readContent (s, p, *t) : PartContent {}, a, b});
+			ss.push_back ({&p, t, midi, a, b});
 		}
-		// MIDI: an empty right part, then the events move over; audio: Cubase's copy of the event plays on from
+		// Clone MIDI parts with their score events, note attributes and part properties. Audio plays on from
 		// 'at' (clip offset moved by the same distance), the original ends at 'at'; the fades stay at the outer ends
 		{
 			Edit e (s);
@@ -3193,7 +3275,14 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 			{
 				auto tctx = s.context (x.t->po);
 				if (x.midi)
-					x.right = newPart (s, e, *x.t, at, x.b);
+				{
+					x.right = cloneMidiPart (x.p->po);
+					const double off = vcall<double> (x.p->po, Slot::Offset, tctx);
+					vcall<int32> (x.right, Slot::SetStart, tctx, at, (FUnknown*)nullptr);
+					vcall<int32> (x.right, Slot::SetEnd, tctx, x.b, (FUnknown*)nullptr);
+					vcall<int32> (x.right, Slot::SetOffset, tctx, off + (at - x.a), (FUnknown*)nullptr);
+					e.insert (tctx, x.right);
+				}
 				else
 				{
 					double off = std::max (0.0, vcall<double> (x.p->po, Slot::Offset, tctx));
@@ -3220,23 +3309,18 @@ json splitParts (const json& ids, double at, const TimeMap& tm)
 			{
 				if (!x.midi)
 					continue;
-				// events from the split point on move to the right part; notes that start before it stay left
-				auto pctx = partCtx (s, x.p->po, x.t);
+				auto left = partCtx (s, x.p->po, x.t);
+				auto right = partCtx (s, x.right, x.t);
 				for (auto ev : Session::children (x.p->po))
 				{
-					Ev t = evType (ev);
-					if (t == Ev::Note)
-					{
-						auto d = readNote (ev, pctx);
-						if (d.start >= at - 1e-9)
-							e.remove (pctx.ctx, ev);
-						else if (d.end > at + 1e-9)
-							++crossing;
-					}
-					else if (readCtl (ev, pctx).start >= at - 1e-9)
-						e.remove (pctx.ctx, ev);
+					if (Session::start (ev, left.ctx) >= at - 1e-9)
+						e.remove (left.ctx, ev);
+					else if (evType (ev) == Ev::Note && readNote (ev, left).end > at + 1e-9)
+						++crossing;
 				}
-				fillPart (s, e, x.right, at, x.c, [] (double t) { return t; }, [&] (double st) { return st >= at - 1e-9; });
+				for (auto ev : Session::children (x.right))
+					if (Session::start (ev, right.ctx) < at - 1e-9)
+						e.remove (right.ctx, ev);
 				e.setEnd (x.p->po, s.context (x.t->po), at);
 			}
 			e.commit ("MCP: Teilen (Inhalt)");
@@ -3275,12 +3359,26 @@ json updateEvents (const json& changes, const TimeMap& tm)
 			for (auto k : {"volume_db", "fade_in", "fade_out", "transpose", "fine_tune", "stretch"})
 				if (c.contains (k) && !audio)
 					throw std::runtime_error (std::string (k) + " applies to audio events; '" + c.value ("id", "") + "' is a MIDI part");
+			for (auto field : {"fade_in", "fade_out"})
+				if (c.contains (field))
+				{
+					const auto& raw = c.at (field);
+					double value;
+					if (raw.is_string ())
+					{
+						const auto& text = raw.get_ref<const std::string&> ();
+						if (text.empty () || text.back () != 's') throw std::runtime_error (std::string (field) + ": expected seconds ending in s or a beat count");
+						value = strictNumber (text.substr (0, text.size () - 1), field);
+					}
+					else value = strictNumber (raw, field);
+					if (value < 0) throw std::runtime_error (std::string (field) + ": negative fades are not allowed");
+				}
 			us.push_back ({&p, t, &c});
 		}
 		// fade lengths: beats (number) at the event's tempo, or seconds as "1.5s"
 		auto len = [&] (const json& v, double at) {
 			if (v.is_string () && !v.get<std::string> ().empty () && v.get<std::string> ().back () == 's')
-				return std::stod (v.get<std::string> ());
+				return strictNumber (v.get<std::string> ().substr (0, v.get_ref<const std::string&> ().size () - 1), "fade seconds");
 			double b = v.get<double> ();
 			double ab = tm.secondsToBeats (at);
 			return tm.beatsToSeconds (ab + b) - at;
@@ -3615,8 +3713,8 @@ json quantizeNotes (const json& args, const TimeMap& tm)
 		Node& t = s.track (args.value ("track", json ()));
 		requireMidiTrack (t);
 		double grid = parseGrid (args.value ("grid", json ("1/16")));
-		double strength = std::clamp (num (args.value ("strength", json (1)), 1), 0.0, 1.0);
-		double swing = std::clamp (num (args.value ("swing", json (0)), 0), 0.0, 1.0);
+		double strength = std::clamp (strictNumber (args.value ("strength", json (1)), "strength"), 0.0, 1.0);
+		double swing = std::clamp (strictNumber (args.value ("swing", json (0)), "swing"), 0.0, 1.0);
 		bool ends = args.value ("ends", false);
 		auto notes = notesInRange (s, t, args, tm);
 		std::vector<NoteData> out;
@@ -3689,8 +3787,8 @@ json quantizeAudio (const json& args, const TimeMap& tm, const std::vector<std::
 		Node& t = s.track (args.value ("track", json ()));
 		auto ctx = s.context (t.po);
 		double grid = parseGrid (args.value ("grid", json ("1/16")));
-		double strength = std::clamp (num (args.value ("strength", json (1)), 1), 0.0, 1.0);
-		double swing = std::clamp (num (args.value ("swing", json (0)), 0), 0.0, 1.0);
+		double strength = std::clamp (strictNumber (args.value ("strength", json (1)), "strength"), 0.0, 1.0);
+		double swing = std::clamp (strictNumber (args.value ("swing", json (0)), "swing"), 0.0, 1.0);
 		bool dry = args.value ("dry_run", false);
 		std::string gaps = args.value ("gaps", "stretch");
 		if (gaps != "stretch" && gaps != "silent")
@@ -3958,10 +4056,10 @@ json humanizeNotes (const json& args, const TimeMap& tm)
 		Session s;
 		Node& t = s.track (args.value ("track", json ()));
 		requireMidiTrack (t);
-		double timingMs = std::max (0.0, num (args.value ("timing_ms", json (10)), 10));
-		double velAmt = std::max (0.0, num (args.value ("velocity", json (8)), 8));
-		double lenPct = std::clamp (num (args.value ("length_pct", json (0)), 0), 0.0, 50.0);
-		Rng rng ((uint64_t)num (args.value ("seed", json (1)), 1));
+		double timingMs = std::max (0.0, strictNumber (args.value ("timing_ms", json (10)), "timing_ms"));
+		double velAmt = std::max (0.0, strictNumber (args.value ("velocity", json (8)), "velocity"));
+		double lenPct = std::clamp (strictNumber (args.value ("length_pct", json (0)), "length_pct"), 0.0, 50.0);
+		Rng rng (args.value ("seed", uint64_t (1)));
 		auto notes = notesInRange (s, t, args, tm);
 		std::vector<NoteData> out;
 		for (auto& n : notes)
@@ -4061,6 +4159,8 @@ bool stripOf (Node& t, Strip& out)
 }
 
 std::string valueString (void* value);
+int busTag (void* bus, const json& dest, const std::string& what);
+void setBus (void* bus, int value, const std::string& what);
 void chooseBus (void* bus, const json& dest, const std::string& what);
 
 double gainToDb (double g) { return g <= 1e-6 ? -INFINITY : 20.0 * std::log10 (g); }
@@ -4232,6 +4332,13 @@ json setMixer (const json& args)
 		Strip st;
 		if (!stripOf (t, st))
 			throw std::runtime_error ("track '" + Session::name (t.po) + "' has no audio mixer channel (MIDI tracks: use write_controllers with volume/pan)");
+		// Resolve every control and menu item on this same UI turn before editing.
+		std::vector<std::function<void ()>> apply;
+		auto planSwitch = [&] (void* control, const char* field) {
+			if (!control) throw std::runtime_error (std::string ("channel has no ") + field);
+			int32 value = args.at (field).get<bool> () ? 1 : 0;
+			apply.emplace_back ([=] { editValue (control, MixSlot::SetValue, value); });
+		};
 		if (args.contains ("volume_db"))
 		{
 			const json& v = args["volume_db"];
@@ -4239,25 +4346,25 @@ json setMixer (const json& args)
 			if (db > 6.0)
 				throw std::runtime_error ("volume_db: at most +6 dB");
 			float gain = (!std::isfinite (db) || db <= -120.0) ? 0.0f : (float)std::pow (10.0, db / 20.0);
-			editValue (st.volume, MixSlot::SetGain, gain);
+			apply.emplace_back ([=] { editValue (st.volume, MixSlot::SetGain, gain); });
 		}
 		if (args.contains ("pan"))
 		{
 			if (!st.pan)
 				throw std::runtime_error ("this channel has no stereo panner");
-			double p = std::clamp (args["pan"].get<double> (), -100.0, 100.0);
-			editValue (st.pan, MixSlot::SetNormalized, (float)(0.5 + p / 200.0));
+			double p = strictNumber (args.at ("pan"), "pan");
+			if (std::abs (p) > 100) throw std::runtime_error ("pan: expected -100..100");
+			apply.emplace_back ([=] { editValue (st.pan, MixSlot::SetNormalized, (float)(0.5 + p / 200.0)); });
 		}
-		if (args.contains ("mute") && st.mute)
-			editValue (st.mute, MixSlot::SetValue, (int32)(args["mute"].get<bool> () ? 1 : 0));
-		if (args.contains ("solo") && st.solo)
-			editValue (st.solo, MixSlot::SetValue, (int32)(args["solo"].get<bool> () ? 1 : 0));
+		if (args.contains ("mute")) planSwitch (st.mute, "mute");
+		if (args.contains ("solo")) planSwitch (st.solo, "solo");
 		if (args.contains ("output"))
 		{
 			void* out = lookupValue (channelController (t), "outputBus", "VSTBusValue");
 			if (!out)
 				throw std::runtime_error ("this channel has no output routing");
-			chooseBus (out, args["output"], "output");
+			int tag = busTag (out, args["output"], "output");
+			apply.emplace_back ([=] { setBus (out, tag, "output"); });
 		}
 		for (const char* k : {"automation_read", "automation_write"})
 			if (args.contains (k))
@@ -4267,8 +4374,9 @@ json setMixer (const json& args)
 				void* v = lookupValue (channelController (t), k == std::string ("automation_read") ? "readEnable" : "writeEnable", nullptr);
 				if (!v)
 					throw std::runtime_error (std::string ("this channel has no automation ") + (k[11] == 'r' ? "read" : "write") + " switch");
-				editValue (v, MixSlot::SetValue, (int32)(args[k].get<bool> () ? 1 : 0));
+				planSwitch (v, k);
 			}
+		for (auto& write : apply) write ();
 		return stripJson (t, st);
 	});
     // A transport stop can leave Cubase flushing its write pass. If W is
@@ -4380,6 +4488,8 @@ json soloOnly (const json& tracks, json& recovery)
 			if (c.wanted && !mutedIds.count (c.id) &&
 			    vcall<int32> (c.solo, MixSlot::GetValue) == 0)
 				editValue (c.solo, MixSlot::SetValue, (int32)1);
+		for (auto& c : chs)
+			recovery["applied"][c.id] = vcall<int32> (c.solo, MixSlot::GetValue) != 0;
 		json out = {{"before", before}, {"tracks", names}};
 		if (!muted.empty ())
 			out["muted"] = muted;
@@ -4387,9 +4497,13 @@ json soloOnly (const json& tracks, json& recovery)
 	});
 }
 
-void restoreSolo (const json& previous)
+json restoreSolo (const json& previous)
 {
-	if (previous.is_null ()) return;
+	json warnings = json::array ();
+	if (previous.is_null ()) return warnings;
+	const auto applied = previous.value ("applied", json::object ());
+	std::map<std::string, bool> external;
+	bool inspected = false;
 	const auto& before = previous.at ("before");
 	const auto& mutes = previous.at ("mutes");
 	const auto buses = previous.at ("buses").get<std::set<std::string>> ();
@@ -4413,13 +4527,26 @@ void restoreSolo (const json& previous)
 				if (stripOf (*t, st) && st.solo) strips.emplace (id, st);
 			}
 			auto on = [] (void* v) { return vcall<int32> (v, MixSlot::GetValue) != 0; };
+			if (!inspected)
+			{
+				for (auto& [id, st] : strips)
+				{
+					const bool live = on (st.solo);
+					if (ProjectSafety::soloConflict (applied, id, live))
+					{
+						external[id] = live;
+						warnings.push_back (id + ": solo changed during export, kept current setting");
+					}
+				}
+				inspected = true;
+			}
 			// Clear temporary solos first. Derived mutes follow Cubase's solo graph.
 			// Never turn a derived mute into a permanent manual mute.
 			for (int pass = 0; pass < 3; ++pass)
 				for (auto& [id, st] : strips)
 				{
 					if (buses.count (id)) continue;
-					bool wanted = before.at (id).get<bool> ();
+					bool wanted = external.count (id) ? external.at (id) : before.at (id).get<bool> ();
 					if ((wanted ? 2 : targets.count (id) ? 0 : 1) != pass) continue;
 					if (on (st.solo) != wanted)
 						editValue (st.solo, MixSlot::SetValue, (int32)wanted);
@@ -4430,13 +4557,19 @@ void restoreSolo (const json& previous)
 				auto it = strips.find (id);
 				if (it == strips.end ()) { mismatch.push_back (id + " unavailable"); continue; }
 				auto& st = it->second;
-				if (on (st.solo) != expected.get<bool> ()) mismatch.push_back (id + " solo");
+				if (buses.count (id) && !external.empty ()) continue;
+				if (on (st.solo) != (external.count (id) ? external.at (id) : expected.get<bool> ())) mismatch.push_back (id + " solo");
 				if (mutes.contains (id) && (!st.mute || on (st.mute) != mutes.at (id).get<bool> ()))
-					mismatch.push_back (id + " mute");
+				{
+					if (!st.mute) mismatch.push_back (id + " mute unavailable");
+					else if (attempt == 11 || !external.empty ())
+						warnings.push_back (id + ": mute differs after export, left untouched");
+					else mismatch.push_back (id + " mute");
+				}
 			}
 			return mismatch;
 		});
-		if (result.is_array () && result.empty ()) return;
+		if (result.is_array () && result.empty ()) return warnings;
 		if (result.contains ("changed_project")) throw std::runtime_error ("project changed during solo recovery");
 		last = result.dump ();
 	}
@@ -4534,12 +4667,7 @@ std::vector<MenuEntry> menuEntries (void* typeValue)
 	return out;
 }
 
-std::string lower (std::string x)
-{
-	for (auto& c : x)
-		c = (char)tolower ((unsigned char)c);
-	return x;
-}
+using CubaseMcp::Text::lower;
 
 void* insertController (Session& s, const json& args, Node** trackOut = nullptr)
 {
@@ -5481,7 +5609,7 @@ json listPresets (const json& args)
 {
 	std::string query = args.value ("query", ""), plugin = args.value ("plugin", ""), category = args.value ("category", "");
 	std::string kind = args.value ("kind", "any");
-	int limit = std::clamp ((int)num (args.value ("limit", json (50)), 50), 1, 500);
+	int limit = strictInt (args.value ("limit", json (50)), "limit", 1, 500);
 	if (kind != "any" && kind != "instrument" && kind != "effect")
 		throw std::runtime_error ("kind must be instrument, effect or any");
     json list = json::array ();
@@ -5509,7 +5637,7 @@ json listPresets (const json& args)
     const auto key = json ({query, plugin, category, kind, std::to_string (limit), path, stamp (path), stamp (path + "-wal"),
         std::to_string (reinterpret_cast<uintptr_t> (files.get ()))}).dump ();
     if (auto result = searches.get (key)) return *result;
-	if (!path.empty () && std::filesystem::exists (path))
+	if (!path.empty () && std::filesystem::exists (std::filesystem::u8path (path)))
 	{
 		Db db (path);
 		sqlite3_stmt* st = nullptr;
@@ -5566,13 +5694,13 @@ json loadPreset (const json& args)
 	if (preset.rfind ("vstsound://", 0) != 0)
 	{ // only preset files reach Cubase's and the plug-in's state parsers, not whatever file a client names
 		std::error_code ec;
-		std::filesystem::path pp (preset);
+		auto pp = std::filesystem::u8path (preset);
 		if (!std::filesystem::is_regular_file (pp, ec))
 			throw std::runtime_error ("no preset file " + preset + " (use the 'preset' value from list_presets)");
-		std::string ext = pp.extension ().string ();
+		std::string ext = pp.extension ().u8string ();
 		std::transform (ext.begin (), ext.end (), ext.begin (), [] (unsigned char c) { return (char)tolower (c); });
 		if (ext != ".vstpreset")
-			throw std::runtime_error ("preset: a .vstpreset file or a vstsound:// URL from list_presets, not " + pp.filename ().string ());
+			throw std::runtime_error ("preset: a .vstpreset file or a vstsound:// URL from list_presets, not " + pp.filename ().u8string ());
 	}
 	return run ([&] {
 		Session s;
@@ -8695,7 +8823,7 @@ bool findMarker (const std::string& name, double& start, double& end)
 		if (!mt)
 			return;
 		auto ctx = s.context (mt->po);
-		auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+		using CubaseMcp::Text::lower;
 		for (auto m : markersOf (*mt))
 			if (lower (Session::name (m)) == lower (name))
 			{
@@ -9702,6 +9830,51 @@ Document activeDocument (Session& s)
 	return d;
 }
 
+#ifdef __APPLE__
+// Native project editor read, following activeDocument and EditorAccessor. See docs/re/range-selection.md.
+json editorRange (Session& s, const TimeMap& tm)
+{
+	constexpr Abi::Method next {"UWindow::nextDocument", 151};
+	constexpr Abi::Method viewer {"PArrangeController::viewer", 49};
+	constexpr Abi::Method selection {"MTimeView::selection", 124};
+	constexpr Abi::Method empty {"PRangeSelection::isEmpty", 28};
+	struct Bounds { double start, end; }; // arm64 homogeneous floating-point aggregate in d0/d1
+	using First = void* (*) (void*, int32);
+	using Range = Bounds (*) (void*);
+	const auto document = activeDocument (s);
+	void* desktop = nullptr;
+	if (!Introspect::readSafe (Abi::dataRef ("UDesktop::instance"), &desktop, sizeof desktop) ||
+	    !Introspect::subobject (desktop, "Steinberg::UDesktop"))
+		throw std::runtime_error ("window desktop unavailable");
+	auto first = reinterpret_cast<First> (Abi::function ("UDesktop::firstDocument"));
+	std::set<void*> seen;
+	for (void* w = first (desktop, 0); w; w = vcall<void*> (w, next))
+	{
+		if (seen.size () >= 256 || !seen.insert (w).second || Introspect::subobject (w, "Steinberg::UWindow") != w)
+			throw std::runtime_error ("invalid Cubase document window list");
+		auto* controller = fieldOf<void*> (w, "UWindow::controller");
+		auto* edit = Introspect::subobject (controller, "Steinberg::GEditController");
+		if (!edit) continue;
+		auto* editor = fieldOf<void*> (edit, "GEditController::editor");
+		auto* arrange = Introspect::subobject (editor, "Steinberg::PArrangeController");
+		if (!arrange || fieldOf<void*> (arrange, "PArrangeController::document") != document.doc) continue;
+		auto* view = vcall<void*> (arrange, viewer);
+		if (!view || Introspect::subobject (view, "Steinberg::MTimeView") != view)
+			throw std::runtime_error ("project time view unavailable");
+		auto* selected = vcall<void*> (view, selection);
+		if (!selected) return nullptr;
+		if (!Abi::plausibleObject (selected, 9)) throw std::runtime_error ("invalid selection object");
+		// Select None clears the selection count but retains both previous endpoints.
+		// Match EditorAccessor's empty check before asking for the time values.
+		if (!Introspect::subobject (selected, "Steinberg::PRangeSelection")) return nullptr;
+		if (vcall<uint32_t> (selected, empty) & 1) return nullptr;
+		const auto bounds = reinterpret_cast<Range> (Abi::function ("EditorAccessor::rangeSeconds")) (selected);
+		return tm.selectionRange (bounds.start, bounds.end);
+	}
+	throw std::runtime_error ("no project editor for the active document");
+}
+#endif
+
 /** the text of an FNPath ("" for null) */
 std::string pathText (void* path)
 {
@@ -10078,6 +10251,8 @@ json setChordFollow (const json& args)
 		// undone exactly by switching back. Stopping first makes Cubase start again from the current notes, which is an
 		// undo step: undo gives exactly these notes, and the previous mode then leaves them as they are.
 		const bool restart = before.mode && mode && (before.mode >= 5 || mode >= 5);
+		if (args.value ("_preflight", false))
+			return json {{"mode", before.mode}, {"voice", before.voice}};
 		if (restart)
 			setFollow (settings, 0, 0, 0);
 		setFollow (settings, (int16)mode, (int16)voice, 0);
@@ -10232,6 +10407,8 @@ std::vector<void*> attributesOf (void* eventTop)
 	return coll ? cmArray (coll) : std::vector<void*> {};
 }
 
+size_t scoreAttributeCount (FUnknown* note) { return attributesOf (objectTop (note)).size (); }
+
 // A replacement is a fresh MMidiNote. Keep the original score symbols
 // in the same edit, using the same reference-owning command as setArticulations.
 void copyNoteAttributes (Edit& e, FUnknown* part, FUnknown* oldNote, FUnknown* replacement)
@@ -10269,7 +10446,7 @@ const Artic* matchOf (const std::vector<Artic>& arts, void* attribute, bool onNo
 /** an articulation by name (its description or its short text, case does not matter) */
 const Artic& articByName (const std::vector<Artic>& arts, const std::string& want, const std::string& map)
 {
-	auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+	using CubaseMcp::Text::lower;
 	const Artic* hit = nullptr;
 	for (auto& a : arts)
 		if (lower (a.name) == lower (want) || (!a.text.empty () && lower (a.text) == lower (want)))
@@ -10532,7 +10709,7 @@ json setExpressionMap (const json& args)
 		{
 			if (!m.is_string () || m.get<std::string> ().empty ())
 				throw std::runtime_error ("map: the name of an expression map of the project, or null for none");
-			auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+			using CubaseMcp::Text::lower;
 			std::string names;
 			for (void* p : poolMaps (s))
 			{
@@ -10583,7 +10760,7 @@ json deleteExpressionMap (const json& args)
 		json m = args.value ("map", json ());
 		if (!m.is_string () || m.get<std::string> ().empty ())
 			throw std::runtime_error ("map: the name of an expression map of the project");
-		auto lower = [] (std::string x) { for (auto& c : x) c = (char)tolower ((unsigned char)c); return x; };
+		using CubaseMcp::Text::lower;
 		std::map<void*, std::vector<std::string>> users;
 		for (auto t : s.tracks ())
 			if (t->type == "midi" || t->type == "instrument")

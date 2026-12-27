@@ -9,9 +9,9 @@ Versions of Selected Tracks / of All Tracks, Move Selection to New TrackVersion.
 track(s)** of the focused project window.
 
 ## Why cubase-mcp does not use them
-- **Targeting:** cubase-mcp can run commands (`run_command`), but it cannot select a track: the host interfaces it uses
-  have no track selection, and `get_selection` reports tracks as unsupported. A command would act on whatever track
-  the musician has selected. That breaks the issue's rule "never infer the destination".
+- **Targeting:** get_selection can now read selected track IDs on supported hosts (#107). That read does
+  not bind the target of a later TrackVersions command. The focused window or its selection can change
+  between the read and command dispatch.
 - **Identification:** no interface is known that lists a track's versions, names them or says which one is active.
   So a version switch could not be verified, and a restore after a failed preview could not be checked.
 - **Restore:** switching versions puts no step into the undo history that cubase-mcp could attribute to itself.

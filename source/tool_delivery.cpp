@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 
+#include "atomic_file.h"
 #include "tool_definition.h"
 #include "tool_audio.h"
 #include "project_api.h"
@@ -208,11 +209,11 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 			{
 				one["encoder"] = "lame";
 				enc = runProcess ({CUBASE_MCP_LAME_EXECUTABLE, "--silent", "--cbr", "-b", std::to_string (rate / 1000),
-				                   source.string (), tmp.string ()}, 600);
+				                   source.u8string (), tmp.u8string ()}, 600);
 			}
 			else
 #endif
-				enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.string ()}, 600);
+				enc = runProcess ({conv, "-f", k->fileType, "-d", k->dataFormat, "-b", std::to_string (rate), wav, tmp.u8string ()}, 600);
 #endif
 			throwIfCancelled ();
 			kbps = rate;
@@ -273,7 +274,7 @@ static json codecPreviews (const std::string& wav, const Audio::Buffer& src, con
 #ifdef _WIN32
 		auto dec = WindowsCodec::convert (dst, fs::u8path (decoded), "wav", 0, cancelled);
 #else
-		auto dec = runProcess ({conv, "-f", "WAVE", "-d", "LEF32", dst.string (), decoded}, 600);
+		auto dec = runProcess ({conv, "-f", "WAVE", "-d", "LEF32", dst.u8string (), decoded}, 600);
 #endif
 		if (dec.status != 0)
 			one["why"] = "encoded, but decoding failed" + (dec.output.empty () ? std::string () : " (" + utf8Prefix (dec.output, 160) + ")");
@@ -478,28 +479,7 @@ static void writeManifest (const std::filesystem::path& path, const std::string&
 				v[k] = r[k];
 		m["versions"].push_back (v);
 	}
-	// a temporary file of its own (mkstemp: never an existing file or a link someone placed), then renamed over
-#ifdef _WIN32
-	std::wstring tmp = path.wstring () + L".XXXXXX";
-	int fd = _wmktemp_s (tmp.data (), tmp.size () + 1) ? -1 : _wopen (tmp.c_str (), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
-#else
-	std::string tmp = path.string () + ".XXXXXX";
-	int fd = mkstemp (tmp.data ());
-#endif
-	if (fd < 0)
-		return;
-	std::string text = m.dump (2) + "\n";
-#ifdef _WIN32
-	bool ok = _write (fd, text.data (), (unsigned)text.size ()) == (int)text.size ();
-#else
-	bool ok = write (fd, text.data (), text.size ()) == (ssize_t)text.size ();
-#endif
-	close (fd);
-	std::error_code ec;
-	if (ok)
-		std::filesystem::rename (tmp, path, ec);
-	if (!ok || ec)
-		std::filesystem::remove (tmp, ec);
+	writeAtomic (path, m.dump (2) + "\n");
 }
 
 /** The mixer state a delivery must leave as it found it: mute and solo per channel. */
@@ -700,7 +680,7 @@ static json exportDelivery (const json& a)
 		try
 		{
 			Audio::writeFloatWav (stage.u8string (), sum);
-			result.file = moveToRenderCache (stage.string ());
+			result.file = moveToRenderCache (stage.u8string ());
 			writeRenderMeta (result, tm);
 			executionContext ().rendered.push_back (result.file);
 		}
@@ -762,6 +742,7 @@ static json exportDelivery (const json& a)
 			r = measureDelivery (v.name, file.u8string (), to + tail - from, buf, res);
 			r["host_sample_rate"] = rendered.hostRate;
 			r["host_sample_format"] = rendered.hostSampleFormat;
+			if (!rendered.warnings.empty ()) r["warnings"] = rendered.warnings;
 			r["project_sample_rate"] = projectRate;
 			r["resampled"] = rendered.hostRate != rendered.exportRate;
 			if (projectRate.is_number () && r["sample_rate"] != projectRate)

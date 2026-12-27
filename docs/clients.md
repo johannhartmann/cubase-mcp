@@ -31,7 +31,7 @@ versions. The tools work without the skills. The
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin) brings both.
 
 The server listens on the loopback interface of the computer running Cubase.
-Local applications have full access by default. See [access modes](permissions.md) to restrict them.
+New installations start in assist mode. Existing installations without a policy retain full access. See [access modes](permissions.md) to restrict them.
 
 ## Check that it works
 

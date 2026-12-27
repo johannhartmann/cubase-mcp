@@ -17,13 +17,17 @@ struct StatusText {
 
     @MainActor init(model: AppModel) {
         let s = model.state
+        if model.status["restart_required"] as? Bool == true {
+            (title, sentence, symbol, tint) = (L("No connection"), L("Native fault. Restart Cubase before continuing."), "exclamationmark.triangle", .red)
+            return
+        }
         switch s {
         case .cubaseClosed:
             (title, sentence, symbol, tint) = (L("Cubase is not running"), L("Start Cubase, then your assistant can work with it."), "moon.zzz", .secondary)
             action = (L("Open Cubase"), .openCubase)
         case .extensionInactive:
-            (title, sentence, symbol, tint) = (L("Cubase MCP is not switched on"),
-                                               L("Switch Cubase MCP on once in Cubase. If Cubase is still starting, wait a moment."), "puzzlepiece.extension", .orange)
+            (title, sentence, symbol, tint) = (L("No connection"),
+                                               L("Check that Cubase MCP is enabled and its local port is available. The extension retries every 10 seconds."), "puzzlepiece.extension", .orange)
             action = (L("Show me how"), .showSetup)
         case let .connectionFailed(why):
             (title, sentence, symbol, tint) = (L("No connection"), L("Cubase MCP answered with an error: %@. If it stays, restart Cubase.", why), "exclamationmark.triangle", .orange)

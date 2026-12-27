@@ -2,11 +2,12 @@
 #pragma once
 #include <nlohmann/json.hpp>
 #include <functional>
+#include <set>
 #include <string>
 namespace CubaseMcp {
 struct CallEffects {
     bool changesProject = false, writesFiles = false, diagnostic = false, saveOver = false;
-    std::string consent;
+    std::set<std::string> consent;
 };
 // One argument-dependent contract drives access checks, serialization and recovery.
 struct ToolContract {
@@ -31,11 +32,30 @@ struct ToolContract {
         else if (mutation == Mutation::MixExperiment) e.changesProject = text("kind") != "eq_cut" || flag(a, "confirm_whole_track");
         e.writesFiles = (files == Files::Delivery && flag(a, "confirm")) || (files == Files::Midi && !flag(a, "dry_run")) ||
             (files == Files::Preview && a.contains("preview_folder") && a.contains("encode"));
-        if (command) e.consent = "run_command";
-        else if (mutation == Mutation::Transport && text("action") == "record") e.consent = "record";
-        else if (flag(a, "discard")) e.consent = "discard";
+        if (command) {
+            e.consent.insert("run_command");
+            if (!flag(a, "check_only")) {
+                auto canonical = [](std::string s) {
+                    for (auto& ch : s)
+                        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+                    return s;
+                };
+                const auto category = canonical(text("category")), name = canonical(text("name"));
+                if (category == "macro" || category == "macros")
+                    e.consent.insert({"record", "save", "discard"});
+                if (category == "file") {
+                    if (name == "save" || name == "save as" || name == "save new version")
+                        e.consent.insert("save");
+                    if (name == "revert") e.consent.insert("discard");
+                }
+                if (category == "transport" && name.find("record") != std::string::npos)
+                    e.consent.insert("record");
+            }
+        }
+        else if (mutation == Mutation::Transport && text("action") == "record") e.consent.insert("record");
+        else if (flag(a, "discard")) e.consent.insert("discard");
         else if (save && e.changesProject && !flag(a, "copy")) {
-            if (!a.contains("path")) e.consent = "save";
+            if (!a.contains("path")) e.consent.insert("save");
             else e.saveOver = true;
         }
         return e;

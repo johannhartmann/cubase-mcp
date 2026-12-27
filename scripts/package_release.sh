@@ -204,6 +204,7 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         done
         mkdir -p "$scripts"
         cp "$ROOT/packaging/pkg-scripts/postinstall" "$scripts/postinstall"
+        if [ "$name" = core ]; then cp "$ROOT/packaging/pkg-scripts/preinstall" "$scripts/preinstall"; fi
         printf '%s\n' "$name" >"$scripts/component"
         pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" --identifier "$id" \
             --version "$VERSION" --install-location / "$STAGE/pkgs/$name.pkg"

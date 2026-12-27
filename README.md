@@ -39,8 +39,9 @@ Quit Cubase first.
 1. Download **[CubaseMCP-macos-arm64.pkg](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-macos-arm64.pkg)**
    and double-click it. It is signed and notarized by Apple and asks for your Mac password.
 2. The installer connects the assistants it finds on your Mac. Then open **Cubase MCP** from your Applications folder:
-   it sits in the menu bar and shows a setup window that walks you through the rest:
+   it sits in the menu bar and shows a setup window that walks you through the rest.
 
+   ![Cubase MCP setup window](docs/images/companion-setup.png)
 
 3. **Switch Cubase MCP on — once.** Start Cubase and open a project. Open the right zone of the project window, go to
    **Project Plug-ins** and switch **Cubase MCP** on. From then on Cubase starts it by itself.
@@ -51,7 +52,7 @@ Quit Cubase first.
 1. Download **[CubaseMCP-windows-x64-Setup.exe](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-windows-x64-Setup.exe)**
    and run it. It installs for your account, without administrator rights, and is signed by Mayflower GmbH.
    On a PC with Windows on Arm use `CubaseMCP-windows-arm64-Setup.exe` from the
-   [releases](https://github.com/johannhartmann/cubase-mcp/releases) after 1.0.2 instead.
+   [releases](https://github.com/johannhartmann/cubase-mcp/releases) instead.
 2. Keep the checkboxes for the assistants it found (ChatGPT, Claude Desktop, Antigravity) and for the
    **Cubase MCP companion**, which appears in the notification area.
 3. **Switch Cubase MCP on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon
@@ -114,7 +115,7 @@ You can also just tell the assistant *"take back the last change"*. Details: [do
 ## Permissions
 
 You decide what assistants may do. Under **Settings > Permissions**: **only listen** (read and render, no changes),
-**change with a way back** (recommended), or **everything**; and **Pause** stops all assistants at once.
+**change with a way back** (default for new installations), or **everything**; and **Pause** stops all assistants at once.
 
 <img src="docs/images/companion-permissions.png" width="420" alt="Settings > Permissions: pause, only listen, change with a way back (recommended) or everything, the extras and each assistant">
 

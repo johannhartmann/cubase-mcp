@@ -857,7 +857,7 @@ static void loop ()
     long long lastProject = 0, lastSelection = 0, nextMixer = 0;
     unsigned long long generation = gGeneration.load ();
     bool suspended = true, scanning = false;
-    while (gRunning) {
+    while (gRunning) try {
         std::this_thread::sleep_for (std::chrono::milliseconds (pollDelayMs (scanning)));
         scanning = false;
         if (!allowed () || !Events::interested ()) { suspended = true; gStage = "suspended"; continue; }
@@ -898,6 +898,12 @@ static void loop ()
             try { budget.prepare (); }
             catch (const std::exception& e) { log ("watch: dependency discovery: %s", e.what ()); }
         }
+    }
+    catch (...) {
+        log ("watch: failed to read project or settings, retrying");
+        scanning = false;
+        suspended = true;
+        std::this_thread::sleep_for (std::chrono::milliseconds (500));
     }
 }
 
@@ -1061,17 +1067,9 @@ void stop ()
 #endif
 		return done ();
 	};
-	pumpUntil ([] { return gLoopDone.load (); }, 30000);
-	if (gThread.joinable ())
-	{
-		if (gLoopDone)
-			gThread.join ();
-		else
-		{
-			log ("watch: the watcher did not stop within 30 s; left running");
-			gThread.detach ();
-		}
-	}
+	while (!pumpUntil ([] { return gLoopDone.load (); }, 30000))
+		log ("watch: waiting for watcher before unloading");
+	if (gThread.joinable ()) gThread.join ();
 	Events::setHooks (nullptr, nullptr);
 	// a tool call's before-change hook may hold the state lock while it waits for this thread: keep the main queue
 	// running while taking the lock

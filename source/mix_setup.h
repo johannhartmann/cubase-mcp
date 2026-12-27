@@ -8,6 +8,7 @@
 // does each step. Parameter equality is not sonic equality: a plug-in's hidden state is not in its parameters.
 #pragma once
 
+#include "text_case.h"
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
@@ -37,12 +38,7 @@ inline json limits ()
 	                     "instrument sounds are not part of a mix setup"});
 }
 
-inline std::string lower (std::string s)
-{
-	for (auto& c : s)
-		c = (char)std::tolower ((unsigned char)c);
-	return s;
-}
+using CubaseMcp::Text::lower;
 
 inline double num (const json& v, double dflt = NAN)
 {

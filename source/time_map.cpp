@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "strict_number.h"
 #include "time_map.h"
 #include <algorithm>
 #include <cmath>
@@ -10,20 +11,7 @@ namespace {
 double timingNumber (const json& event, const char* key)
 {
 	if (!event.contains (key)) throw std::runtime_error (std::string ("Missing timing value: ") + key);
-	const auto& value = event.at (key);
-	double number = 0;
-	if (value.is_number ()) number = value.get<double> ();
-	else if (value.is_string ())
-	{
-		size_t used = 0;
-		auto text = value.get<std::string> ();
-		try { number = std::stod (text, &used); }
-		catch (const std::exception&) { throw std::runtime_error (std::string ("Invalid timing value: ") + key); }
-		if (used != text.size ()) throw std::runtime_error (std::string ("Invalid timing value: ") + key);
-	}
-	else throw std::runtime_error (std::string ("Invalid timing value: ") + key);
-	if (!std::isfinite (number)) throw std::runtime_error (std::string ("Non-finite timing value: ") + key);
-	return number;
+	return strictNumber (event.at (key), key);
 }
 }
 TimeMap TimeMap::fromCubase (const json& tempoResp, const json& sigResp)
@@ -143,6 +131,15 @@ double TimeMap::barStartBeats (double beats) const
 	return s.beat + std::floor ((beats - s.beat) / len + 1e-9) * len;
 }
 
+json TimeMap::selectionRange (double start, double end) const
+{
+	if (!std::isfinite (start) || !std::isfinite (end) || std::abs (start) > 1e6 ||
+	    std::abs (end) > 1e6 || end < start)
+		throw std::runtime_error ("invalid native range selection");
+	if (start == end) return nullptr;
+	return {{"start", format (start)}, {"end", format (end)}, {"start_s", start}, {"end_s", end}};
+}
+
 std::string TimeMap::format (double seconds) const
 {
 	// to the nearest tick (1/480 beat) first: Cubase stores tempi as floats (100 bpm reads 99.999992), so a
@@ -192,11 +189,11 @@ double TimeMap::parsePositionRaw (const json& v) const
 	if (!v.is_string ())
 		throw std::runtime_error ("position must be a bar number, \"bar.beat.sixteenth.tick\" or \"<seconds>s\"");
 	std::string s = v.get<std::string> ();
-	s.erase (std::remove (s.begin (), s.end (), ' '), s.end ());
+	if (s.size () > 1 && s.back () == 's' && s[s.size () - 2] == ' ') s.erase (s.size () - 2, 1);
 	if (s.empty ())
 		throw std::runtime_error ("empty position");
 	if (s.back () == 's')
-		return std::stod (s.substr (0, s.size () - 1));
+		return strictNumber (s.substr (0, s.size () - 1), "position seconds");
 	double parts[4] = {1, 1, 1, 0};
 	int n = 0;
 	size_t start = 0;
@@ -206,7 +203,8 @@ double TimeMap::parsePositionRaw (const json& v) const
 		std::string p = s.substr (start, dot == std::string::npos ? std::string::npos : dot - start);
 		if (p.empty ())
 			throw std::runtime_error ("bad position '" + s + "'");
-		parts[n++] = std::stod (p);
+		parts[n++] = strictInt (p, "position", -100000000, 100000000);
+		if (n == 4 && dot != std::string::npos) throw std::runtime_error ("too many position components");
 		if (dot == std::string::npos)
 			break;
 		start = dot + 1;

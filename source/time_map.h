@@ -17,6 +17,8 @@ public:
 	double beatsToSeconds (double b) const;
 	/** "bar.beat.sixteenth.tick" (1-based bar/beat/sixteenth, ticks 0..119 per sixteenth, like Cubase) */
 	std::string format (double seconds) const;
+	// Native selection boundaries, independent of transport locators.
+	nlohmann::json selectionRange (double start, double end) const;
 	/** bar 1-based, fractional allowed; beat 1-based in signature units; sixteenth 1-based; tick 0..119 */
 	double barToBeats (double bar, double beat = 1, double sixteenth = 1, double tick = 0) const;
 	/** Position: number = bar (1-based, fractional), "b.b.s.t" string, or "<seconds>s". Throws on bad input. */

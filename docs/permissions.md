@@ -4,7 +4,8 @@ What assistants may do in Cubase, and how to set it. The menu bar app (macOS) an
 the same file under **Settings > Permissions**.
 
 The server listens on 127.0.0.1 and rejects non-local web origins. Any local process can reach it.
-By default, local clients have full editing access. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
+New installations start in assist mode. Updates preserve existing settings, including an absent file (full access).
+A malformed client mode restricts that client to observe. An invalid clients container falls back to observe. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
 on Windows or `~/Library/Application Support/cubase-mcp/access.json` on macOS. Changes apply on the next
 call. On macOS the menu bar app sets it under Settings > Permissions. Here is an example policy.
 
@@ -42,3 +43,10 @@ partial file) and stops delivering events. A file that is not valid JSON lets cl
 project, with track and client names. `CUBASE_MCP_ACCESS=observe` (etc.) sets the default for headless setups.
 The debug tools that can call arbitrary code in Cubase are off by default and need the mode `full`
 ([docs/internals.md](internals.md#8-debug-tools)).
+
+### Cubase commands in Assist
+
+Under Settings > Permissions, command execution requires `run_command`. File Save, Save As and Save New
+Version also require `save`, Transport recording commands require `record`, and File Revert requires
+`discard`. Macros need all four grants because their steps are opaque. Availability checks only require
+the command grant. Other commands can still affect the project. Grant command access only to trusted clients.

@@ -114,7 +114,12 @@ this very build. Nothing is switched on or off by it. Bug reports name the build
 changed layout leads to "missing", not to a call into the wrong method. The guard only catches a fault of the
 guarded call itself (main thread, guard open); a fault on any other thread at the same moment goes to the handler
 that was installed before, so a crash elsewhere in Cubase is still reported as what it is. Jumping out of Cubase code
-cannot release a lock that code held, which is why the guard is a last line and not a way to probe.
+cannot release a lock that code held. After a caught native fault, only status and diagnostics remain available.
+They return `restart_required` until Cubase restarts. Ordinary validation errors do not trip this latch.
+
+A timeout before dispatch cancels the unsent request. After dispatch, inspect the project before retrying.
+The listener retries its configured port every ten seconds. During shutdown the extension closes pending sockets,
+pumps queued main-thread work and joins workers before unloading. A blocked host operation can delay shutdown.
 
 Nothing a client sends may end Cubase: no exception leaves a thread of the extension (connection threads, the
 watcher, the render watch, main-thread jobs), client numbers are checked for being finite and in range before they

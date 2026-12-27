@@ -170,7 +170,7 @@ std::optional<int> method (const void* const* table, const json& row, bool poole
 {
 	context.diagnostics.set (id, receiver, "missing", reason);
 	if (!receiver) context.misses[id] = reason;
-	throw std::runtime_error ("Windows runtime dependency " + id + ": " + reason);
+	throw MissingDependency ("Windows runtime dependency " + id + ": " + reason);
 }
 
 /** The operand that a catalog row or reference describes, read from the running code at 'at': an address for a

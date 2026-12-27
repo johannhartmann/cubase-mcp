@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "text_case.h"
 #include "tools.h"
 #include "audio_analysis.h"
 #include "time_map.h"
@@ -30,6 +31,7 @@ struct Render
 	std::string revision;    // fileRevision of the file in the cache (issue #62)
 	int projectRate = 0, hostRate = 0, exportRate = 0;
 	std::string hostSampleFormat;
+	nlohmann::json warnings = nlohmann::json::array ();
 	int64_t waitedForVoiceMs = 0; // waited for a sung line to be synthesized first
 };
 struct TrackSegments
@@ -42,7 +44,7 @@ json cubase (json payload, double timeout = 30.0);
 P::TimeMap timeMap ();
 json checked (json r);
 double num (const json& v, double def);
-std::string lower (std::string v);
+using CubaseMcp::Text::lower;
 void hintIfLoading (json& out);
 int64_t waitForSungLine ();
 bool hasSungLine ();

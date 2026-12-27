@@ -4,6 +4,7 @@
 // "not connected", so the transport, JSON-RPC handling, tool list and argument checks can be tested.
 // Usage: cubase-mcp-testhost [port]   (default 7799)
 #include "host_bridge.h"
+#include "host_safety.h"
 #include "introspect.h"
 #include "mcp_server.h"
 
@@ -148,6 +149,19 @@ int main (int argc, char** argv)
 	signal (SIGTRAP, onFault);
 	setenv ("CUBASE_MCP_PORT", argc > 1 ? argv[1] : "7799", 1);
 	mcpServerAcquire ();
+	// The fixture only sets the latch. Triggering a real memory fault is unsafe.
+	if (argc == 3 && std::string (argv[2]) == "--lifecycle")
+	{
+		while (int command = getchar ())
+		{
+			if (command == EOF || command == 'q') break;
+			if (command == 'f') HostSafety::restartRequired = true;
+			puts ("ready");
+			fflush (stdout);
+		}
+		mcpServerRelease ();
+		return 0;
+	}
 	// pause () returns after every caught signal (on the macOS 15 CI runner one arrives when afconvert's child process
 	// ends); returning from main would destroy the running server in exit (). The host ends when it is killed.
 	for (;;)

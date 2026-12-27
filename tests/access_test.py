@@ -75,18 +75,20 @@ try:
            json.dumps(st["access"])[:200])
 
     # arguments are of their schema's type: a flag given as text is refused, not read as false (then really done)
-    err, text, _ = call("export_midi", {"path": "x", "dry_run": "true"})
-    report(err and "'dry_run' must be a boolean" in text, "a flag given as text is refused", text[:160])
-    err, text, _ = call("save_project", {"dry_run": 1})
-    report(err and "'dry_run' must be a boolean" in text, "a flag given as a number is refused", text[:160])
-    err, text, _ = call("set_tempo", {"bpm": "fast"})
-    report(err and "'bpm' must be" in text, "a number given as text is refused with a plain message", text[:160])
+    for name, args, field, expected in [
+            ("export_midi", {"path": "x", "dry_run": "true"}, "dry_run", "boolean"),
+            ("save_project", {"dry_run": 1}, "dry_run", "boolean"),
+            ("set_tempo", {"bpm": "fast"}, "bpm", "number")]:
+        err, text, data = call(name, args)
+        report(err and "arguments." + field in text and expected in text and "type_error" not in text
+               and (data or {}).get("recovery") == {"kind": "unchanged"},
+               f"{name}: invalid {field} identifies its type and leaves state unchanged", text[:160])
     err, text, _ = call("export_midi", {"path": None, "dry_run": True})
     report("must be" not in text and "type_error" not in text, "null counts as left out, not as a wrong type", text[:160])
 
     write({"default": "observe"})
     r, text = refused("set_tempo", {"bpm": 120})
-    report(r and "Nothing was changed" in text and "access.json" in text, "observe: a change is refused and says where to change it", text[:160])
+    report(r and "Nothing was changed" in text and "Settings > Permissions" in text, "observe: a change is refused and says where to change it", text[:160])
     report(not refused("get_notes", {"track": 1})[0], "observe: reading is allowed")
     report(not refused("analyze_audio", {"from": 1, "to": 2})[0], "observe: listening (render, analysis) is allowed")
     report(not refused("list_changes")[0], "observe: the change history can be read")
@@ -119,7 +121,7 @@ try:
     write({"default": "assist"})
     report(not refused("set_recording_setup", {"metronome": True})[0], "assist: preparing a recording is allowed (starting it is not)")
     report(not refused("set_tempo", {"bpm": 120})[0], "assist: an undoable change is allowed")
-    report(refused("run_command", {"command": "Edit/Undo"})[0], "assist: arbitrary Cubase commands need consent")
+    report(refused("run_command", {"category": "Edit", "name": "Undo"})[0], "assist: arbitrary Cubase commands need consent")
     report(refused("transport", {"action": "record"})[0], "assist: recording needs consent")
     report(not refused("transport", {"action": "play"})[0], "assist: playing is allowed")
     report(refused("set_instrument", {"track": 1, "plugin": None, "discard": True})[0], "assist: discard (settings thrown away) needs consent")
@@ -129,14 +131,26 @@ try:
     write({"default": "assist", "allow": ["save"]})
     report(not refused("save_project", {})[0], "assist + allow save: allowed")
     write({"default": "assist", "allow": ["run_command"]})
-    report(not refused("run_command", {"command": "Edit/Undo"})[0], "assist + allow run_command: allowed")
+    report(not refused("run_command", {"category": "Edit", "name": "Undo"})[0], "assist + allow run_command: allowed")
     report(refused("transport", {"action": "record"})[0], "assist + allow run_command: recording still needs consent")
+
+    def command_denied(category, name, **more):
+        return refused("run_command", dict(category=category, name=name, **more))[0]
+
+    for cat, cmd in [("File", "Save"), ("File", "Revert"), ("Transport", "Record"), ("Macro", "Zoom to Project")]:
+        report(command_denied(cat, cmd), f"assist: run_command alone does not grant {cat}/{cmd}")
+    report(not command_denied("Edit", "Split at Cursor"), "ordinary commands still allowed")
+    report(not command_denied("File", "Save", check_only=True), "checking availability does not save")
+    write({"default": "assist", "allow": ["run_command", "save"]})
+    report(not command_denied("File", "Save") and command_denied("Transport", "Record"), "save is separate from record")
+    write({"default": "assist", "allow": ["run_command", "save", "record", "discard"]})
+    report(not command_denied("Macro", "Zoom to Project"), "macros require all grants")
 
     K1, K2 = "k" * 8 + "0123456789abcdef", "c" * 8 + "fedcba9876543210"
     write({"default": "observe", "clients": {"trusted": "full", "trusted-but-careful": "assist", "revoked": "paused"},
            "keys": {"trusted": K1, "trusted-but-careful": K2}})
-    report(not refused("run_command", {"command": "Edit/Undo"}, client="Trusted 1.2", key=K1)[0], "a client by name prefix gets its own mode (full), with its key")
-    report(refused("run_command", {"command": "Edit/Undo"}, client="trusted-but-careful 3", key=K2)[0], "the longest matching name wins (assist)")
+    report(not refused("run_command", {"category": "Edit", "name": "Undo"}, client="Trusted 1.2", key=K1)[0], "a client by name prefix gets its own mode (full), with its key")
+    report(refused("run_command", {"category": "Edit", "name": "Undo"}, client="trusted-but-careful 3", key=K2)[0], "the longest matching name wins (assist)")
     # a name is what the client says: alone it never raises a client above the default
     r, text = refused("set_tempo", {"bpm": 120}, client="Trusted 1.2")
     report(r and "X-Cubase-MCP-Key" in text, "a trusted name without its key gets the default (observe), and is told why", text[:240])
@@ -154,6 +168,9 @@ try:
     report(r and "paused for this client" in text, "a revoked client may do nothing", text[:120])
     report(not call("cubase_status", client="revoked/1.0")[0], "a revoked client still sees cubase_status (to learn why)")
 
+    for clients in ({"access-test": 3}, {"access-test": None}, ["access-test"], "full"):
+        write({"default": "full", "clients": clients})
+        report(refused("set_tempo", {"bpm": 120})[0], "invalid client policy cannot inherit full access", str(clients))
     write({"paused": True, "default": "full", "clients": {"trusted": "full"}})
     r, text = refused("get_notes", {"track": 1}, client="trusted")
     report(r and "paused by the user" in text, "paused: every client stops, reading included", text[:100])
@@ -186,7 +203,7 @@ try:
              "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stdio-access-test", "version": "1"}}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "set_tempo", "arguments": {"bpm": 120}}},
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_command", "arguments": {"command": "Edit/Undo"}}}]
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "run_command", "arguments": {"category": "Edit", "name": "Undo"}}}]
     out = {}
     for m in msgs:
         p.stdin.write(json.dumps(m) + "\n")

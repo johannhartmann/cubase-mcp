@@ -369,6 +369,9 @@ xattr -dr com.apple.quarantine "$WORK/x" 2>/dev/null || true
 codesign --verify --deep --strict "$WORK/x/CubaseMCP.vst3" 2>/dev/null || die "the code signature of CubaseMCP.vst3 is broken"
 NEW_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$WORK/x/CubaseMCP.vst3/Contents/Info.plist" 2>/dev/null || echo '?')"
 
+if [ ! -e "$SUPPORT_DIR" ] && [ ! -e "$VST3_DIR/CubaseMCP.vst3" ] && [ ! -e "$SYSTEM_VST3" ]; then
+    (umask 077; mkdir -p "$SUPPORT_DIR"; set -C; echo '{"default":"assist"}' >"$SUPPORT_DIR/access.json")
+fi
 mkdir -p "$VST3_DIR" "$BIN_DIR"
 KEPT_APP=0
 if [ -e "$VST3_DIR/CubaseMCP.vst3" ]; then

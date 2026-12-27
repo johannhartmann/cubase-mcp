@@ -9,7 +9,7 @@ the same ones Cubase's editors make and show up in the UI at once; each result s
  ───────────────────────          ┌──────────────────────────────────────────────────────────┐
   POST /mcp  (JSON-RPC)  ───────► │ mcp_server.cpp   HTTP + JSON-RPC (server thread)         │
                                   │      │                                                   │
-                                  │ tools.cpp        tool table: schemas, hints, handlers    │
+                                  │ tool_catalog.cpp tool definitions and schemas            │
                                   │      │                                                   │
                                   │      ├─► project_api.cpp ──► internal project model      │
                                   │      │     (tracks, parts, notes, edit transactions)     │
@@ -31,7 +31,8 @@ the same ones Cubase's editors make and show up in the UI at once; each result s
 |---|---|
 | `source/plugin.cpp` | VST3 factory and plug-in class (category `"Project Plugin Audio Class"`). In `initialize` it receives the host context, registers it, takes `IProjectPluginHost` from it and starts the MCP server. It is an audio effect with stereo pass-through, which is how Cubase hosts project plug-ins. |
 | `source/mcp_server.cpp` | MCP Streamable HTTP transport on `127.0.0.1:7720/mcp`: one POST carries one JSON-RPC message (or, before 2025-06-18, a batch) and gets a JSON response; a `tools/call` with a progress token switches to an SSE response on its first progress report (`notifications/progress`, then the result). Cancellation: a closed response stream (2026-07-28) or `notifications/cancelled` (earlier revisions) sets the call's cancel flag (`Tools::CallContext`). No GET stream, no sessions. Serves both protocol eras on one endpoint: 2026-07-28 requests (version in `_meta`, `MCP-Protocol-Version`/`Mcp-Method`/`Mcp-Name` checked against the body, `server/discover`, `resultType` and cache hints, -32020/-32022 errors) and the `initialize` handshake of 2024-11-05 to 2025-11-25. On 2026-07-28 it also serves the Events extension (`events/list`, `events/poll`, `events/stream` as an SSE stream, see [events.md](events.md)). Validates `Host` and `Origin`, handles chunked bodies. |
-| `source/tools.cpp` | The tool table: name, title, description, JSON Schema, annotations and handler for each tool. It converts between musical positions and seconds and turns handler exceptions into `isError` results. |
+| `source/tool_catalog.cpp` | Tool names, descriptions, JSON schemas, annotations, handlers and contracts. |
+| `source/tools.cpp` | Dispatch, history and recovery. Converts between musical positions and seconds and turns handler exceptions into `isError` results. |
 | `source/project_api.cpp` | Musical API on Cubase's internal project model: reads the track/part/note tree and writes through edit transactions. Holds the tempo/time-signature map (`TimeMap`) and pitch names. |
 | `source/host_bridge.cpp` | Requests to Cubase's `projectplugin.bundle` service (`IProjectPluginHost::request`, JSON in and out). Used for `ExportMix`, `Locators`, `Transport`, `CreateTracks` (audio import) and `GetMusicalTrack` (tempo, signatures, chords, keys). |
 | `source/introspect.cpp` | Calls into Cubase objects with a crash guard (`runGuarded`), the Cubase command manager (`run_command`) and the debug tool `debug_inspect`. |
@@ -116,7 +117,13 @@ So every call of a tool that can change the project returns `recovery` (`tools.c
 - `undo_steps` is counted, not assumed: `ProjectApi::undoStepsRecorded()` increments on every committed
   transaction and every registered macro, and the dispatcher takes the difference across the call. Calls that can
   change the project run one at a time, so the count belongs to the call. A call that fails half-way names the
-  steps it recorded in its error.
+  steps it recorded in its error. For failed edits the server also includes
+  `structuredContent.recovery` when available. `undo` counts committed steps. `unchanged` identifies
+  a refusal before the change. `unknown` can include a `before` snapshot. Read back the project before
+  retrying or deciding which changes to undo. A missing recovery field gives no assurance of rollback.
+- Selective track cleanup keeps tracks with unrecognized content, other Track Versions, child tracks or
+  incomplete channel checks. The overview reports unknown events by category and count. The summary
+  includes those tracks even if no normal part supplies a time range.
 - Before a mixer or effect change the dispatcher reads the values it is going to overwrite (`get_mixer`,
   `get_sends`, `get_channel_strip`, `get_plugin_params`, `get_inserts`) and returns the call that writes them back
   (`restore`). Parameters are restored by index and normalized value, so the plug-in's own text parsing plays no

@@ -142,9 +142,16 @@ METHODS = [
     ("IAudioExport::configure", "N9Steinberg12IAudioExportE", 3),
     ("IAudioExport::render", "N9Steinberg12IAudioExportE", 4),
     ("IPath::setType", "N9Steinberg5IPathE", 12),
+    # The same read-only path as EditorAccessor (docs/re/range-selection.md).
+    ("UWindow::nextDocument", "N9Steinberg7UWindowE", 151),
+    ("PArrangeController::viewer", "N9Steinberg18PArrangeControllerE", 49),
+    ("MTimeView::selection", "N9Steinberg9MTimeViewE", 124),
+    ("PRangeSelection::isEmpty", "N9Steinberg15PRangeSelectionE", 28),
 ]
 
 FUNCTIONS = [
+    ("UDesktop::firstDocument", 0x102d53fd4),
+    ("EditorAccessor::rangeSeconds", 0x101742730),
     # id, static address in the analysed build
     ("MMacroCommand::MMacroCommand", 0x1008686b0),
     # () -> new MPlayRangeEvent (an arranger event; IProjectObject2 at +0x28): the class's own factory. It is not a
@@ -302,6 +309,11 @@ DATA_REFS = [
 ]
 
 FIELDS = [
+    # activeDocument walks document windows. Follow its two small getters through the calls.
+    ("ActiveDocument::nextWindowOffset", 0x1018106d0, 12, 62, 0x4b8),
+    ("UWindow::controller", ("ActiveDocument::nextWindowOffset", 18), 0, 2, 0x48),
+    ("GEditController::editor", ("ActiveDocument::nextWindowOffset", 59), 0, 2, 0x248),
+    ("PArrangeController::document", 0x10178b770, 10, 21, 0x188),
     # Field offsets read from the instruction that uses them (kind 2): id, start of the code window,
     # word index of the instruction (its offset is masked and decoded at run time), window length, value here.
     # VstParamValue's constructor (loads VstParamValue's vtable): str x21, [x0, #0x80] stores the plug-in

@@ -183,7 +183,7 @@ try:
     report(g5["events"] and g5["events"][0].get("channels") == ch and g5["events"][0]["may_conflict_with"] == ["cs_1"],
            "get_events: mixer.changed with what changed per channel", json.dumps(g5)[:200])
     err, text, _ = tool("get_events", {"types": ["nope"]}, client="ev-c")
-    report(err and "unknown event type" in text, "an unknown type is refused", text[:100])
+    report(err and "arguments.types[0] must be one of" in text and "project.edited" in text, "an unknown type is refused", text[:100])
     _, _, g4 = tool("get_events", {"cursor": "deadbeef-5"}, client="ev-c")
     report("truncated" in g4, "a cursor from an earlier run: truncated", json.dumps(g4)[:150])
     t0 = time.time()

@@ -1,0 +1,29 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Detect upgrades before the core payload replaces the system extension.
+set -eu
+ROOT="${CUBASE_MCP_PKG_ROOT:-${3:-/}}"
+ROOT="${ROOT%/}"
+[ ! -e "$ROOT/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3" ] || exit 0
+say() { printf 'cubase-mcp preinstall: %s\n' "$*"; }
+
+if [ -n "${CUBASE_MCP_PKG_HOME:-}" ]; then
+    HOME_DIR="$CUBASE_MCP_PKG_HOME"
+    USER_NAME="$(id -un)"
+else
+    USER_NAME="$(/usr/bin/stat -f%Su /dev/console 2>/dev/null || true)"
+    case "$USER_NAME" in "" | root | loginwindow | _mbsetupuser)
+        say "no user logged in at the console: per-user copies (install.sh) are left as they are"
+        exit 0 ;;
+    esac
+    HOME_DIR="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | cut -d' ' -f2-)"
+    [ -d "$HOME_DIR" ] || { say "no home folder for $USER_NAME"; exit 0; }
+fi
+
+as_user() { # run as the user who owns the home folder (the installer runs this script as root)
+    if [ "$(id -un)" = "$USER_NAME" ]; then "$@"; else /usr/bin/sudo -u "$USER_NAME" "$@"; fi
+}
+
+SUPPORT="$HOME_DIR/Library/Application Support/cubase-mcp"
+[ ! -e "$SUPPORT" ] && [ ! -e "$HOME_DIR/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3" ] || exit 0
+as_user /bin/bash -c 'umask 077; set -eC; mkdir -p "$1"; echo "$2" >"$1/access.json"' _ "$SUPPORT" '{"default":"assist"}'

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
+#include "host_safety.h"
 #include "background_read.h"
 #include "host_classes.h"
 #include "sdk_dependency.h"
@@ -823,7 +824,8 @@ json call (const std::string& handle, int slot, const json& args, const std::str
 		r["function"] = codeAddress (fn);
 		if (sig != 0)
 		{
-			r["error"] = std::string ("crashed with signal ") + std::to_string (sig) + " (recovered)";
+			HostSafety::restartRequired = true;
+			r["error"] = HostSafety::restartMessage;
 			log ("introspect call %s[%d] crashed with signal %d", handle.c_str (), slot, sig);
 			return;
 		}
@@ -926,6 +928,7 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 {
 	bool ok = true;
 	auto work = BackgroundRead::guarded ([&] {
+		if (HostSafety::restartRequired) { ok = false; error = HostSafety::restartMessage; return; }
 		std::optional<GuardScope> guard (std::in_place);
 		int sig = sigsetjmp (gJmp, 1);
 		if (sig == 0)
@@ -950,7 +953,8 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error)
 		if (sig != 0)
 		{
 			ok = false;
-			error = "Cubase raised signal " + std::to_string (sig) + " inside the operation (recovered)";
+			HostSafety::restartRequired = true;
+			error = "Cubase raised signal " + std::to_string (sig) + ". " + HostSafety::restartMessage;
 			Dl_info di {};
 			const bool known = gFaultPc && dladdr (gFaultPc, &di) && di.dli_fname;
 			const char* img = known ? strrchr (di.dli_fname, '/') : nullptr;

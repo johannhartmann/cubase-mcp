@@ -18,6 +18,7 @@
 
 #include "socket_platform.h"
 #include <set>
+#include <list>
 #ifdef _WIN32
 #include "windows_ui.h"
 #include <random>
@@ -168,7 +169,7 @@ static json toolResult (const Tools::Result& r)
 				                                 "; the text above gives its range, loudness, peaks and onsets. Ask for kind: waveform or "
 				                                 "spectrogram to see it as an image.)"}});
 	json result = {{"content", std::move (content)}, {"isError", r.isError}};
-	if (!r.isError && !r.contentOnly) // content_only (issue #73): the text carries it all, no duplicate
+	if ((!r.isError || r.structured.contains ("recovery")) && !r.contentOnly) // content_only (issue #73): the text carries it all, no duplicate
 		result["structuredContent"] = r.structured;
 	return result;
 }
@@ -1010,7 +1011,10 @@ struct Server
 {
 	std::mutex m;
 	int refs = 0;
-	Socket listenFd = -1;
+	std::mutex listener;
+	Socket listenFd = invalidSocket;
+	struct Worker { std::thread thread; std::atomic<bool> done {false}; };
+	std::list<Worker> workers; // only the accept thread, then release after join
 	std::thread thread;
 	std::atomic<bool> running {false};
 };
@@ -1063,7 +1067,16 @@ static void acceptLoop (Socket fd)
 		++gConnections;
 		try
 		{
-			std::thread (handleConnection, c).detach ();
+			auto& workers = server ().workers;
+			for (auto i = workers.begin (); i != workers.end ();)
+			{
+				if (!i->done) { ++i; continue; }
+				i->thread.join ();
+				i = workers.erase (i);
+			}
+			auto& worker = workers.emplace_back ();
+			try { worker.thread = std::thread ([c, &worker] { handleConnection (c); worker.done = true; }); }
+			catch (...) { workers.pop_back (); throw; }
 		}
 		catch (...)
 		{
@@ -1078,20 +1091,11 @@ static void acceptLoop (Socket fd)
 	}
 }
 
-void mcpServerAcquire ()
+static Socket openListener ()
 {
-	auto& s = server ();
-	std::lock_guard<std::mutex> lock (s.m);
-	if (s.refs++ > 0)
-		return;
-	gPort = kDefaultPort;
-	if (const char* e = getenv ("CUBASE_MCP_PORT"))
-		if (int p = atoi (e); p > 0 && p < 65536)
-			gPort = p;
 #ifdef _WIN32
-	if (!startSockets ()) return;
 	Socket fd = socket (AF_INET, SOCK_STREAM, 0);
-	if (fd == invalidSocket) return;
+	if (fd == invalidSocket) return invalidSocket;
 	int one = 1;
 	setsockopt (fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, sizeof one);
 #else
@@ -1107,24 +1111,62 @@ void mcpServerAcquire ()
 	{
 		log ("MCP server: cannot listen on 127.0.0.1:%d (%s)", gPort, socketError ().c_str ());
 		closeSocket (fd);
-		return;
+		return invalidSocket;
 	}
-	s.listenFd = fd;
+	return fd;
+}
+
+void mcpServerAcquire ()
+{
+	auto& s = server ();
+	std::lock_guard<std::mutex> lock (s.m);
+	if (s.refs++ > 0)
+		return;
+	gPort = kDefaultPort;
+	if (const char* e = getenv ("CUBASE_MCP_PORT"))
+		if (int p = atoi (e); p > 0 && p < 65536)
+			gPort = p;
+#ifdef _WIN32
+	if (!startSockets ()) return;
+#endif
 	s.running = true;
-	s.thread = std::thread (acceptLoop, fd);
-	log ("MCP server %s listening on http://127.0.0.1:%d/mcp", CUBASE_MCP_VERSION_STR, gPort);
+	s.thread = std::thread ([&s] {
+		while (s.running)
+		{
+			Socket fd;
+			{
+				std::lock_guard<std::mutex> guard (s.listener);
+				if (!s.running) return;
+				fd = s.listenFd = openListener ();
+			}
+			if (fd != invalidSocket)
+			{
+				log ("MCP server %s listening on http://127.0.0.1:%d/mcp", CUBASE_MCP_VERSION_STR, gPort);
+				acceptLoop (fd);
+				return;
+			}
+			// Retry the configured port only. Release can interrupt backoff within 100 ms.
+			for (int i = 0; i < 100 && s.running; ++i)
+				std::this_thread::sleep_for (std::chrono::milliseconds (100));
+		}
+	});
 }
 
 void mcpServerRelease ()
 {
 	auto& s = server ();
 	std::lock_guard<std::mutex> lock (s.m);
-	if (--s.refs > 0 || s.listenFd == invalidSocket)
-		return;
+	if (s.refs == 0 || --s.refs > 0) return;
 	s.running = false;
-	shutdown (s.listenFd, SHUT_RDWR);
-	closeSocket (s.listenFd);
-	s.listenFd = -1;
+	{
+		std::lock_guard<std::mutex> guard (s.listener);
+		if (s.listenFd != invalidSocket)
+		{
+			shutdown (s.listenFd, SHUT_RDWR);
+			closeSocket (s.listenFd);
+			s.listenFd = invalidSocket;
+		}
+	}
 	if (s.thread.joinable ())
 		s.thread.join ();
 	// the connection threads run code of this plug-in: end them before Cubase may unload it. A tool call may be
@@ -1140,7 +1182,7 @@ void mcpServerRelease ()
 		for (auto& [k, c] : gLegacyCalls)
 			c->cancelled = true;
 	}
-	for (const auto end = std::chrono::steady_clock::now () + std::chrono::seconds (5); gConnections > 0 && std::chrono::steady_clock::now () < end;)
+	while (gConnections > 0)
 	{ // in time, not in passes: a pass that handles a job does not sleep
 #ifdef _WIN32
 		Windows::pump ();
@@ -1151,8 +1193,8 @@ void mcpServerRelease ()
 			std::this_thread::sleep_for (std::chrono::milliseconds (10));
 #endif
 	}
-	if (gConnections > 0)
-		log ("MCP server: %d connection(s) still running after 5 s", (int)gConnections);
+	for (auto& worker : s.workers) worker.thread.join ();
+	s.workers.clear ();
 	log ("MCP server stopped");
 }
 

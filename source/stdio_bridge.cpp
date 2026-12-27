@@ -10,6 +10,7 @@
 //   cancelling); for handshake-era requests it is forwarded.
 // - When Cubase is not running the bridge answers initialize itself with an empty tool list, and announces
 //   notifications/tools/list_changed as soon as the extension is reachable.
+#include "text_case.h"
 #include "skills.h"
 #include "host_image.h"
 
@@ -112,12 +113,7 @@ static bool sendAll (Socket fd, const std::string& s)
 	return true;
 }
 
-static std::string lower (std::string s)
-{
-	for (auto& c : s)
-		c = (char)tolower ((unsigned char)c);
-	return s;
-}
+using CubaseMcp::Text::lower;
 
 static bool isCancelled (const std::string& key)
 {

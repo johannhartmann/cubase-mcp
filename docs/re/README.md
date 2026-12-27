@@ -7,6 +7,7 @@ The coverage test matches interfaces across platforms. Live tests check their be
 
 ## Research notes
 
+- [Project editor range selection](range-selection.md)
 - [Native project-rate mixdown](audio-export.md)
 - [Project saves and copies](save-project.md)
 - [Take previews and track versions](track-versions.md)

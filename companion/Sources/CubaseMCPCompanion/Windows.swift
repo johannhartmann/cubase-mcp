@@ -52,6 +52,7 @@ struct SetupWindow: View {
             }
             Text(L("Five steps, once. This window shows only until everything is done."))
                 .font(.callout).foregroundStyle(.secondary)
+            Text(L("New installs let assistants change your project with a way back. Review access in Settings > Permissions.")).font(.caption).foregroundStyle(.secondary)
             ForEach(s) { step in
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: step.done ? "checkmark.circle.fill" : "\(step.id).circle")

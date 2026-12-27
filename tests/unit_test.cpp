@@ -3,6 +3,10 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "tool_contract.h"
+#include "project_safety.h"
+#include "strict_number.h"
+#include "atomic_file.h"
+#include "host_safety.h"
 #include "tool_arguments.h"
 #include "expiring_cache.h"
 #include "resolution_state.h"
@@ -2621,6 +2625,24 @@ static void audioFileMetadata () {
 int main ()
 {
     {
+        using CubaseMcp::ProjectSafety::uniqueProject;
+        int reads = 0, project = 1;
+        auto first = [&] { ++reads; return &project; };
+        check ("project lookup: empty hub", !uniqueProject ([] { return 0; }, first) && !reads);
+        for (int count : {-1, 2})
+        {
+            bool refused = false;
+            try { uniqueProject ([=] { return count; }, first); }
+            catch (const std::runtime_error&) { refused = true; }
+            check ("project lookup: no guessing", refused && !reads);
+        }
+        check ("project lookup: singleton", uniqueProject ([] { return 1; }, first) == &project && reads == 1);
+        bool failed = false;
+        try { uniqueProject ([] { return 1; }, [] () -> int* { return nullptr; }); }
+        catch (const std::runtime_error&) { failed = true; }
+        check ("project lookup: missing singleton is an error", failed);
+    }
+    {
         using Cache = RecoverySnapshot::Notes;
         Cache cache;
         const Cache::Key a {"A", "1", 0., 1.}, b {"B", "2", 0., 1.};
@@ -2667,12 +2689,65 @@ int main ()
     }
     audioFileMetadata ();
     if (RevertPlan::needsFingerprint (0) || !RevertPlan::needsFingerprint (1)) ++failures;
+    {
+        using namespace CubaseMcp::ProjectSafety;
+        check ("manual solo changes win", soloConflict ({{"a", false}}, "a", true) &&
+               !soloConflict ({{"a", true}}, "a", true) && !soloConflict (json::object (), "a", true));
+        check ("zero steps cannot imply restoration", previewOutcome (false, 0, "rev").find ("incomplete") != std::string::npos &&
+               previewOutcome (true, 0, "rev").find ("Nothing was changed") != std::string::npos);
+        namespace fs = std::filesystem;
+        const auto scratch = fs::temp_directory_path () / fs::u8path ("MCP-Jörg-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+        fs::create_directory (scratch);
+        auto file = scratch / fs::u8path ("Hörvergleich.json");
+        CubaseMcp::writeAtomic (file, "old");
+        CubaseMcp::writeAtomic (file, "new");
+        std::string text;
+        std::ifstream (file) >> text;
+        bool rejectedWrite = false;
+        try { CubaseMcp::writeAtomic (scratch, "invalid"); } catch (const std::exception&) { rejectedWrite = true; }
+        check ("failed atomic publish preserves existing directory and contents", rejectedWrite && text == "new" && fs::exists (file));
+        fs::remove (file);
+        fs::remove (scratch);
+        using namespace CubaseMcp::ProjectApi;
+        for (auto v : {"loud", "5.3.1.0", "nan", "0x12", "1e999", "127.1", "128", "1x"})
+        {
+            bool refused = false;
+            try { strictInt (v, "velocity", 1, 127); } catch (const std::exception&) { refused = true; }
+            check ("invalid MIDI value", refused);
+        }
+        check ("numeric text retained", strictInt ("101", "velocity", 1, 127) == 101);
+        json mix = {{"id","track"}, {"volume_db",0}, {"output","Stereo Out"}};
+        json args = {{"volume_db",-17}, {"output","missing"}};
+        check ("mixer preflight refusal", mixerFailure (args, mix, mix).at ("kind") == "unchanged");
+        auto moved = mix;
+        moved["volume_db"] = -17;
+        auto partial = mixerFailure (args, mix, moved);
+        check ("partial mixer restore only includes changed controls", partial.at ("kind") == "restore" &&
+               partial.at ("restore").at (0).at ("arguments") == json {{"track","track"}, {"volume_db",0}});
+        moved["id"] = "different";
+        check ("identity change cannot restore", mixerFailure (args, mix, moved).at ("kind") == "unknown");
+        check ("timeout outcomes", std::string (CubaseMcp::HostSafety::timeoutMessage (true)).find ("unknown") != std::string::npos &&
+               std::string (CubaseMcp::HostSafety::timeoutMessage (false)).find ("not sent") != std::string::npos);
+        auto undo = failedChange (2, true, nullptr);
+        auto unknown = failedChange (0, false, {{"level", 0.3}});
+        check ("failure after undo steps takes priority", undo.at ("kind") == "undo" &&
+               explanation (undo).find ("2 undo step") != std::string::npos);
+        check ("preflight and uncertain failures differ", failedChange (0, true, nullptr).at ("kind") == "unchanged" &&
+               unknown.at ("before").at ("level") == 0.3 && failedChange (0, false, nullptr).at ("kind") == "unknown");
+        json track = {{"type", "midi"}, {"parts", json::array ()}};
+        check ("empty track can go", keepReason (track).empty ());
+        for (auto k : {"unrecognized", "inspection_incomplete", "versions"}) {
+            auto t = track; t[k] = {1, 2};
+            check ("keep uncertain track", !keepReason (t).empty ());
+        }
+        check ("keep folder with children", !keepReason ({{"type", "folder"}, {"child_tracks", 1}}).empty ());
+    }
     using TC = ToolContract;
     using M = TC::Mutation;
     using F = TC::Files;
     check ("contracts: transport playback is observational and recording needs consent",
         !TC(M::Transport).evaluate({{"action", "play"}}).changesProject &&
-        TC(M::Transport).evaluate({{"action", "record"}}).consent == "record");
+        TC(M::Transport).evaluate({{"action", "record"}}).consent.count("record") == 1);
     check ("contracts: export writes files only outside dry run",
         !TC(M::Never, F::Midi).evaluate({}).changesProject && TC(M::Never, F::Midi).evaluate({}).writesFiles &&
         !TC(M::Never, F::Midi).evaluate({{"dry_run", true}}).writesFiles);

@@ -134,12 +134,14 @@ if ($replacePlugin -and (Get-Process -ErrorAction SilentlyContinue |
 foreach ($client in $clients) { $null = Get-ClientCommand $client }
 # Never replace an existing access policy. Set the requested policy before
 # exposing a plug-in that would otherwise default to full local access.
-if ($Observe) {
+$firstInstall = -not (Test-Path -LiteralPath $baseDir) -and -not (Test-Path -LiteralPath $bundle)
+if ($Observe -or $firstInstall) {
     New-Item -ItemType Directory -Force -Path $baseDir | Out-Null
     $access = Join-Path $baseDir 'access.json'
     Assert-RegularPath $access
     if (-not (Test-Path -LiteralPath $access)) {
-        $bytes = [Text.Encoding]::UTF8.GetBytes('{"default":"observe"}')
+        $policy = if ($Observe) { '{"default":"observe"}' } else { '{"default":"assist"}' }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($policy)
         $stream = [IO.File]::Open($access, 'CreateNew', 'Write', 'None')
         try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
     }
