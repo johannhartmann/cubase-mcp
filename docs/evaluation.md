@@ -319,7 +319,7 @@ else return "no audio arrived: " + r.content.map(b => b.text ?? "").join("\n"); 
 ```
 
 `audio(...)` and `result.content` are named as in Codex's Code Mode description; how a tool is addressed
-(`tools.cubase_mcp…` here) depends on the Codex version. Not run here yet.
+(`tools.cubase_mcp…` here) depends on the Codex version. See the Codex results below.
 
 The same probe serves as its test: with `--control missing-audio` the model must report that nothing arrived.
 Delivery is never inferred from the model's answer.
@@ -334,12 +334,37 @@ log for the audio as above.
 | Date | Client | Conditions | Delivered | Notes |
 |---|---|---|---|---|
 | 2026-12-18 | Claude Code 2.1.347 (`claude -p`, HTTP) | direct, direct + structuredContent, control | no, no, n/a | The client saves MCP audio as a file in `tool-results/` and tells the model the path; the model hears nothing and abstained in all three runs (as the prompt asks) |
-| 2026-12-18 | Codex | all | skipped | not run yet; the ChatGPT app contains the CLI |
+| 2026-12-18 | Codex | all | skipped | not run on that date |
 | 2026-12-19 | Antigravity in Gemini for Mac 1.159 (gemini-4-neon-high, HTTP), by hand with Cubase | `preview_audio` with `media: true`, `mixed` and `content_only` | no, no | The session log holds only the text; the model said that no audio block came |
 | 2026-12-19 | the same | the client's `read_file` on the render's `file` | **yes** | The session log holds the WAV as a media item of that step. 8 of 8 random tone pairs (up or down) named correctly, 1 in 256 by guessing; the notes were removed from the project before, and no other tool was called. One clip |
 | 2026-12-19 | the same, agy 1.5.31 | a probe server in the place of Cubase, one call each in random order: audio block, resource link to a WAV, embedded WAV (365 kB and 2 MB), image block, nothing (control) | image only | The audio block and the link vanish without a note. An embedded WAV is saved to disk and the model gets only its path. The model named the picture's colors and said "nothing received" for the other five, the control included |
 | 2026-12-19 | the same, with Cubase | `preview_audio` with `media: true`, which now also saves the excerpt as `media.file` | **yes**, by the file | Not told about the file, the model opened it because the answer's note says so. The session log holds the WAV. 8 of 8 new random tone pairs correct |
 | 2026-12-19 | the same | four file formats, 6 random tone pairs each, by ear | **yes**, all four | AAC in .m4a 6 of 6, raw AAC 5, FLAC 5, 16 kHz mono WAV 6. The client resends all media with every request, at most 24 MiB in total: eight 26 s WAVs ended a chat. So `media.file` is now an .m4a |
+| 2026-12-27 | Codex Desktop, codex-mcp-client/0.180.0-alpha.5.1, HTTP, Cubase Pro build 7d15b3efd370 | Code Mode, mixed and content_only | audio in both | One blind trial, 4/4 directions correct. Same render in both calls. Desktop model ID unverified. |
+
+### Codex transport check, 2026-12-27
+
+Use an audio-capable model. For **direct MCP** set `media: true`, `kind: "audio"`, and
+`result_mode: "content_only"`. In the tested client, a direct call with `structuredContent` forwarded only
+the JSON. **Code Mode** can use either result shape with the explicit audio selection above. When the block
+is absent, report that no audio arrived and label any subsequent findings as measurements only.
+
+| Fixture response | Direct MCP | Code Mode |
+|---|---|---|
+| Text and WAV | identical WAV | identical WAV |
+| Text, WAV and structuredContent | JSON only | identical WAV |
+| Text and structuredContent, missing-audio control | no WAV | no WAV |
+
+For this separate transport test, Codex CLI 0.180.0-alpha.5.1 used the gpt-6.3-astra audio-capable catalog
+profile and the HTTP fixture from `tests/audio_delivery.py` with get_clip marked read-only. A local Responses
+endpoint requested get_clip directly or via Code Mode and inspected the next outgoing request. Each positive
+cell matched the source WAV by SHA-256 after base64 decoding. No inference was performed by this endpoint.
+A profile without audio input omitted the audio even in Code Mode.
+
+For the desktop trial, import a fresh undisclosed four-pair clip with `import_audio`, render bars 1–4
+(end exclusive, 120 BPM, 48 kHz), then preview the same revision in both modes. The two audio blocks were
+byte-identical. The first listening answer was recorded before scoring with submit_guess. The desktop log
+did not independently confirm the payload. The wire check above is separate evidence for the CLI.
 
 ### Songwriting pilot with a client that hears (one brief)
 
