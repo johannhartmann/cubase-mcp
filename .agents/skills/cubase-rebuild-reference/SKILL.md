@@ -49,6 +49,9 @@ Ask, or infer it from the words:
 
 ## 2. Evidence
 
+- Verify each pitch you describe as exact against the same passage. For MCP-only work, inspect
+  `preview_audio` with `kind: "spectrogram"` on the pinned render. If overlapping partials prevent a
+  reliable octave or chord reading, label that voicing as a proposed reconstruction.
 - Use isolated sources where they exist (stems), and `listen.py notes` on exposed notes. On a full mix it merges
   most notes into a few long events: use short windows (`--from`/`--to`) around one exposed note.
 - Without stems, measure the mix per beat or eighth, at the times the map gives: the strongest low partials give

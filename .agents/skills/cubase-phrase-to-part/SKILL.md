@@ -27,7 +27,10 @@ Follow `cubase-listening` for listening, evidence and records.
 
 ## 2. Melody
 
-- Run `listen.py notes` on the clip. It gives onsets, releases and pitch candidates, with octave alternatives and
+- For MCP-only work, use the pinned waveform for note starts and releases and the spectrogram for
+  sustained pitches. Check the octave against the harmonic pattern. Flag ambiguous pitches before writing
+  MIDI and verify the resulting pitches, positions and lengths with `get_notes`.
+- When local analysis is allowed, run `listen.py notes` on the clip. It gives onsets, releases and pitch candidates, with octave alternatives and
   uncertain events.
   - Take the **`midi` number** for `write_notes`; the helper's `name` follows Cubase (MIDI 60 = "C3").
   - It reports one pitch per note, from the note's steady middle. A slide shows as a long note whose `cents` are

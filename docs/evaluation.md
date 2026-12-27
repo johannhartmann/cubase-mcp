@@ -152,10 +152,53 @@ also changed every later noise hit (shared random generator), comparison cases w
 that accepted over-broad bars. These cases test the skills' listening core, not the musical scenarios of
 #81–#92 (vocal mixes, tempo ramps, send curves, cancelled trials).
 
-### Live runs
+### Optional live integration check
+
+Run this check when changing client audio delivery, transcription guidance or MIDI placement. Routine releases
+use the deterministic fixture and scoring tests in CI. A live model run is optional and requires an explicit budget.
+
+For an integration check, verify delivery on a pinned revision, compare unchanged and gain-only controls,
+check silence and known musical changes, then transcribe an exposed phrase and read back its editable MIDI.
+Restore the scratch project and verify its state. Report misses separately. These checks cover one workflow
+and do not establish how models rank or how musicians would rate the arrangement.
+
+#### Cubase MCP and Codex Desktop, 2026-12-27, seed 1
+
+Cubase Pro build `7d15b3efd370`, plugin 1.0.4, HTTP, Code Mode, 48 kHz, 100 BPM. Import the nine synthetic
+fixtures with `import_audio`, solo each via `export_mix` over 0–19.7 s, then pass the pinned revision to
+`preview_audio` with `media: true` and `kind: "audio"`. All nine arrived as audio in each listening pass.
+The session received 21 audio blocks including three replays. See [audio delivery](#audio-delivery-issue-72)
+for the separate transport check.
+
+| Observation | Hearing alone | MCP measurements | Hearing with measurements |
+|---|---:|---:|---:|
+| Changes with correct role and bars | 3/4 | 3/4 | 3/4 |
+| False musical differences on A/A and gain-only | 0/2 | 0/2 | 0/2 |
+| Notes invented on silence | 0 | 0 | 0 |
+| Onsets within 50 ms | 8/8 | 8/8 | 8/8 |
+| Exact MIDI pitches at those onsets | 1/8 | 8/8 | 8/8 |
+| Note precision, recall and F1 (each) | 0.125 | 1.0 | 1.0 |
+| Offsets within tolerance among matched notes | 0/1 | 8/8 | 8/8 |
+
+The drum break in bar 4, bass dropout in bars 6–7 and arpeggio in bars 7–8 were identified. The extra density
+in bar 3 was located correctly but attributed to a separate line. The key identifies denser chords.
+
+The MCP pass used `analyze_audio` and waveform and spectrogram views from `preview_audio`. The spectral
+centroids of eight isolated steady sine tones corroborated the spectrogram. This does not generalize to
+layered instruments. The combined transcription was written once with `write_notes`. Reading it back with
+`get_notes` confirmed eight pitches, starts and lengths including the pickup at 9.3 s. After `revert_changes`
+the checked project, transport, selection and mixer state matched the initial state.
+
+**Limits.** One session reused observations across the 33 prompts. The three passes shared context and the
+combined pass used the measured estimates. Responses were frozen before scoring against the keys. These are
+descriptive results on one set of clips. They cannot isolate the benefit of hearing or validate each skill
+independently. The desktop model ID and usage were unavailable. This MCP-only run omitted the external helper
+and used native measurements in place of the standard runner's helper output.
+
+### Optional multi-condition runner
 
 `CUBASE_MCP_EVAL_LIVE=1 … live` is opt-in. It needs an agent client that loads Agent Skills and calls MCP tools,
-and a bounded budget. No client is built in; every client is assumed to receive audio the same way. It compares four
+and a bounded budget. Verify audio delivery for the selected client first (see #72). The runner compares four
 conditions:
 
 - measurements only

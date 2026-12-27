@@ -67,6 +67,10 @@ Read `cubase_status` once before you plan. The server checks the edition; the pl
 4. **Measure what you heard.**
    - `analyze_audio` gives levels and bands.
    - `scripts/listen.py notes <wav>` gives onsets, releases and pitch candidates.
+   - Before calling a pitch exact, check its fundamental and octave against a measurement of the same
+     passage. For MCP-only work use `preview_audio` with `kind: "spectrogram"` on the pinned revision.
+     Check timing separately in the waveform. A spectral centroid describes brightness and can differ
+     from the fundamental. Mark unresolved notes as estimates.
    - A measurement supports or questions what you heard. It never replaces listening.
 5. **Compare fairly.** Two clips are compared over one range, at an explicit gain, without clipping:
    - `scripts/listen.py ab A.wav B.wav --out DIR` does this and states the gains.
