@@ -435,6 +435,7 @@ void setCodeRangeForTests (const void* base, size_t size)
 	testImage->data.clear ();
 }
 json evidenceForTests (const char* id) { return catalog ().at ("patterns").at (id); }
+void setValueForTests (const char* id, uintptr_t value) { context.values[id] = value; }
 int methodForTests (const void* const* table, const json& row) { return method (table, row, false).value_or (-1); }
 #endif
 } // namespace Abi

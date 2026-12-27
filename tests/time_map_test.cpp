@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "time_map.h"
+#include "project_safety.h"
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -25,6 +26,27 @@ int main ()
 	       range.at ("start_s") == 0. && range.at ("end_s") == 7. / 3.);
 	check ("selection: collapsed native range is empty", map.selectionRange (4., 4.).is_null ());
 	check ("selection: preserve sub-tick precision", map.selectionRange (1., 1.00001).at ("end_s") == 1.00001);
+	struct Selection { bool range = true, empty = false; double start = 2., end = 4.; } selected;
+	int reads = 0, emptyChecks = 0;
+	auto readSelection = [&] (void* p) {
+		return CubaseMcp::ProjectSafety::editorRange (p,
+			[] (void* p) { return static_cast<Selection*> (p)->range; },
+			[&] (void* p) { ++emptyChecks; return static_cast<Selection*> (p)->empty; },
+			[&] (void* p) { ++reads; auto& s = *static_cast<Selection*> (p); return map.selectionRange (s.start, s.end); });
+	};
+	check ("selection: null never reads endpoints", readSelection (nullptr).is_null () && reads == 0 && emptyChecks == 0);
+	selected.range = false;
+	check ("selection: selected events are not an editor range", readSelection (&selected).is_null () && reads == 0 && emptyChecks == 0);
+	selected.range = true; selected.empty = true;
+	check ("selection: cleared native range ignores stale endpoints", readSelection (&selected).is_null () && reads == 0);
+	selected.empty = false;
+	check ("selection: real editor range retained independently of locators", readSelection (&selected).at ("start_s") == 2. && reads == 1);
+	selected.start = selected.end;
+	check ("selection: collapsed selected range is empty", readSelection (&selected).is_null ());
+	selected.end = std::numeric_limits<double>::quiet_NaN ();
+	bool badSelection = false;
+	try { readSelection (&selected); } catch (const std::runtime_error&) { badSelection = true; }
+	check ("selection: unreadable conversion cannot pretend to be empty", badSelection);
 	for (double end : {0., std::numeric_limits<double>::quiet_NaN (), std::numeric_limits<double>::infinity (), 1e7})
 	{
 		bool invalid = false;

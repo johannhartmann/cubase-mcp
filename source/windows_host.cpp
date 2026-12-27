@@ -9,6 +9,8 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <cstddef>
+#include <limits>
 
 using json = nlohmann::json;
 
@@ -37,6 +39,49 @@ bool plausibleObject (const void* obj, int slots)
 	if (!obj || uintptr_t (obj) % sizeof (void*)) return false;
 	for (int i = 0; i < slots; ++i) if (!entry (obj, i)) return false;
 	return true;
+}
+
+TimeRange windowsRangeSeconds (void* selection)
+{
+	// EditorAccessor's Windows implementation uses two TTime outputs instead of
+	// the arm64 pair-of-doubles return. Resolve everything before constructing either.
+	using Construct = void* (*) (void*);
+	using Destroy = void (*) (void*);
+	using ReadTimes = void (*) (void*, void*, void*);
+	auto construct = reinterpret_cast<Construct> (function ("Transport::TTime::constructSeconds"));
+	auto destroy = reinterpret_cast<Destroy> (function ("Transport::TTime::destroy"));
+	auto readTimes = reinterpret_cast<ReadTimes> (function ("PRangeSelection::readTimes"));
+	const auto size = field ("Transport::TTime::size"), value = field ("Transport::TTime::value"),
+	           format = field ("Transport::TTime::format"), scale = field ("Transport::TTime::scale");
+	if (size < sizeof (void*) || size > 4096 || value < sizeof (void*) || format < value + sizeof (double) ||
+	    scale < format + sizeof (uint32_t) || scale > size || size - scale < sizeof (double))
+		throw std::runtime_error ("invalid native selection time layout");
+	struct Time {
+		std::vector<std::max_align_t> storage;
+		Destroy destroy;
+		Time (size_t size, Construct construct, Destroy destroy) : storage ((size + sizeof (std::max_align_t) - 1) / sizeof (std::max_align_t)), destroy (destroy)
+		{ construct (storage.data ()); }
+		~Time () { destroy (storage.data ()); }
+		void* data () { return storage.data (); }
+	} start (size, construct, destroy), end (size, construct, destroy);
+	const auto seconds = [&] (Time& time) {
+		uint32_t unit = 0;
+		double factor = 0, result = 0;
+		const auto* p = reinterpret_cast<const char*> (time.data ());
+		if (!read (p + format, &unit, sizeof unit) || !read (p + scale, &factor, sizeof factor) ||
+		    !read (p + value, &result, sizeof result) || unit != 1 || factor != 1)
+			throw std::runtime_error ("native selection time is not in seconds");
+		return result;
+	};
+	seconds (start); seconds (end); // verify the constructor's seconds format
+	const double unset = std::numeric_limits<double>::quiet_NaN ();
+	memcpy (reinterpret_cast<char*> (start.data ()) + value, &unset, sizeof unset);
+	memcpy (reinterpret_cast<char*> (end.data ()) + value, &unset, sizeof unset);
+	readTimes (selection, start.data (), end.data ());
+	const TimeRange result {seconds (start), seconds (end)};
+	if (!std::isfinite (result.start) || !std::isfinite (result.end))
+		throw std::runtime_error ("native selection time conversion unavailable");
+	return result;
 }
 
 // The MSVC build inlines the constructor at its call site. Use Cubase's

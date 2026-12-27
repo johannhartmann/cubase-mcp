@@ -3948,14 +3948,21 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language",
         "CmArray::count", "CmArray::items"
     };
-#ifdef __APPLE__
     if (tool == "get_selection")
+    {
         for (auto id : {"GApplication::instance", "GApplication::activeDocument", "PArrangement::project",
                         "projectOf(MTrackEvent)", "UDesktop::instance", "UDesktop::firstDocument",
                         "UWindow::controller", "UWindow::nextDocument", "GEditController::editor",
                         "PArrangeController::document", "PArrangeController::viewer", "MTimeView::selection",
-                        "PRangeSelection::isEmpty", "EditorAccessor::rangeSeconds"}) ids.insert (id);
+                        "PRangeSelection::isEmpty"}) ids.insert (id);
+#ifdef _WIN32
+        for (auto id : {"PRangeSelection::readTimes", "Transport::TTime::constructSeconds", "Transport::TTime::destroy",
+                        "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format",
+                        "Transport::TTime::scale"}) ids.insert (id);
+#else
+        ids.insert ("EditorAccessor::rangeSeconds");
 #endif
+    }
     // Platform resolvers prepare search anchors transitively through these dependencies.
     for (const auto& f : features ())
         if (groups.count (f.id)) ids.insert (f.internals.begin (), f.internals.end ());

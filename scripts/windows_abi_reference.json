@@ -72,7 +72,11 @@
       "ObjectList::append": 61436144,
       "ObjectList::destroy": 61435600,
       "MediaApplier::instance": 33729056,
-      "MediaApplier::apply": 33726288
+      "MediaApplier::apply": 33726288,
+      "UDesktop::firstDocument": 56890672,
+      "PRangeSelection::readTimes": 48309824,
+      "Transport::TTime::constructSeconds": 45253280,
+      "Transport::TTime::destroy": 45254112
     },
     "resources": {
       "GApplication::instance": 93850464,
@@ -137,6 +141,61 @@
         "targets": [
           61404912
         ]
+      },
+      "UWindow::nextDocument": {
+        "slot": 148,
+        "targets": []
+      },
+      "PArrangeController::viewer": {
+        "slot": 43,
+        "targets": [
+          56964368
+        ]
+      },
+      "MTimeView::selection": {
+        "slot": 121,
+        "targets": [
+          48142512
+        ]
+      },
+      "PRangeSelection::isEmpty": {
+        "slot": 27,
+        "targets": [
+          22941376
+        ]
+      }
+    },
+    "fields": {
+      "UWindow::controller": 72,
+      "GEditController::editor": 680,
+      "PArrangeController::document": 424,
+      "Transport::TTime::size": 48,
+      "Transport::TTime::value": 16,
+      "Transport::TTime::format": 24,
+      "Transport::TTime::scale": 32
+    },
+    "field_recipes": {
+      "UWindow::controller": {
+        "instruction": 23028240
+      },
+      "GEditController::editor": {
+        "instruction": 56963552
+      },
+      "PArrangeController::document": {
+        "instruction": 30549818
+      },
+      "Transport::TTime::size": {
+        "instruction": 30605097,
+        "operand": "imm"
+      },
+      "Transport::TTime::value": {
+        "instruction": 45253322
+      },
+      "Transport::TTime::format": {
+        "instruction": 45253330
+      },
+      "Transport::TTime::scale": {
+        "instruction": 45253347
       }
     }
   },

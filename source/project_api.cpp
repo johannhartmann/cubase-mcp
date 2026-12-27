@@ -1247,16 +1247,13 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 		return j;
 }
 
-#ifdef __APPLE__
 namespace { json editorRange (Session&, const TimeMap&); }
-#endif
 
 json getSelection (const json& args, const TimeMap& tm)
 {
 	return run ([&] {
 		Session s;
 		auto result = selectionOf (s, args, tm);
-#ifdef __APPLE__
 		// Only the explicit tool requests editor data. Watcher reads never walk windows.
 		if (args.value ("_read_tracks", false))
 		{
@@ -1271,7 +1268,6 @@ json getSelection (const json& args, const TimeMap& tm)
 				result["selection_range_unavailable"] = error.what ();
 			}
 		}
-#endif
 		return result;
 	});
 }
@@ -9830,7 +9826,6 @@ Document activeDocument (Session& s)
 	return d;
 }
 
-#ifdef __APPLE__
 // Native project editor read, following activeDocument and EditorAccessor. See docs/re/range-selection.md.
 json editorRange (Session& s, const TimeMap& tm)
 {
@@ -9838,9 +9833,7 @@ json editorRange (Session& s, const TimeMap& tm)
 	constexpr Abi::Method viewer {"PArrangeController::viewer", 49};
 	constexpr Abi::Method selection {"MTimeView::selection", 124};
 	constexpr Abi::Method empty {"PRangeSelection::isEmpty", 28};
-	struct Bounds { double start, end; }; // arm64 homogeneous floating-point aggregate in d0/d1
 	using First = void* (*) (void*, int32);
-	using Range = Bounds (*) (void*);
 	const auto document = activeDocument (s);
 	void* desktop = nullptr;
 	if (!Introspect::readSafe (Abi::dataRef ("UDesktop::instance"), &desktop, sizeof desktop) ||
@@ -9862,18 +9855,22 @@ json editorRange (Session& s, const TimeMap& tm)
 		if (!view || Introspect::subobject (view, "Steinberg::MTimeView") != view)
 			throw std::runtime_error ("project time view unavailable");
 		auto* selected = vcall<void*> (view, selection);
-		if (!selected) return nullptr;
-		if (!Abi::plausibleObject (selected, 9)) throw std::runtime_error ("invalid selection object");
-		// Select None clears the selection count but retains both previous endpoints.
-		// Match EditorAccessor's empty check before asking for the time values.
-		if (!Introspect::subobject (selected, "Steinberg::PRangeSelection")) return nullptr;
-		if (vcall<uint32_t> (selected, empty) & 1) return nullptr;
-		const auto bounds = reinterpret_cast<Range> (Abi::function ("EditorAccessor::rangeSeconds")) (selected);
-		return tm.selectionRange (bounds.start, bounds.end);
+		return ProjectSafety::editorRange (selected, [] (void* value) {
+			if (!Abi::plausibleObject (value, 9)) throw std::runtime_error ("invalid selection object");
+			return Introspect::subobject (value, "Steinberg::PRangeSelection") == value;
+		}, [&] (void* value) { return vcall<uint8_t> (value, empty) != 0; }, [&] (void* value) {
+#ifdef _WIN32
+			const auto bounds = Abi::windowsRangeSeconds (value);
+#else
+			// Apple arm64 returns this homogeneous aggregate in d0/d1.
+			using Range = Abi::TimeRange (*) (void*);
+			const auto bounds = reinterpret_cast<Range> (Abi::function ("EditorAccessor::rangeSeconds")) (value);
+#endif
+			return tm.selectionRange (bounds.start, bounds.end);
+		});
 	}
 	throw std::runtime_error ("no project editor for the active document");
 }
-#endif
 
 /** the text of an FNPath ("" for null) */
 std::string pathText (void* path)

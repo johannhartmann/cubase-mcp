@@ -13,6 +13,7 @@
 namespace Abi {
 nlohmann::json evidenceForTests (const char*);
 int methodForTests (const void* const*, const nlohmann::json&);
+void setValueForTests (const char*, uintptr_t);
 }
 
 // The catalog of the architecture this test was built for
@@ -51,7 +52,7 @@ static bool refusesField (const char* id)
 /** Write another layout operand into the witness that starts at 'code' */
 static void setOperand (uint8_t* code, const nlohmann::json& row, uint32_t value)
 {
-	if (!row.contains ("decode")) { memcpy (code + row.at ("capture").get<size_t> (), &value, sizeof value); return; }
+    if (!row.contains ("decode")) { memcpy (code + row.at ("capture").get<size_t> (), &value, row.at ("width").get<size_t> ()); return; }
 	uint32_t word = 0;
 	code += row.at ("at").get<size_t> ();
 	memcpy (&word, code, sizeof word);
@@ -61,6 +62,66 @@ static void setOperand (uint8_t* code, const nlohmann::json& row, uint32_t value
 }
 static unsigned char running (const void*) { return 1; }
 static unsigned char stopped (const void*) { return 0; }
+
+namespace SelectionTest {
+size_t valueOffset = 0, formatOffset = 0, scaleOffset = 0;
+int constructed = 0, destroyed = 0, mode = 0;
+void* construct (void* output)
+{
+	++constructed;
+	const uint32_t seconds = 1; const double scale = 1.;
+	memcpy (static_cast<char*> (output) + formatOffset, &seconds, sizeof seconds);
+	memcpy (static_cast<char*> (output) + scaleOffset, &scale, sizeof scale);
+	return output;
+}
+void destroy (void*) { ++destroyed; }
+void convert (void* input, void* start, void* end)
+{
+	if (mode == 1) throw std::runtime_error ("conversion failed");
+	const auto& range = *static_cast<const Abi::TimeRange*> (input);
+	memcpy (static_cast<char*> (start) + valueOffset, &range.start, sizeof range.start);
+	if (mode != 2) memcpy (static_cast<char*> (end) + valueOffset, &range.end, sizeof range.end);
+	if (mode == 3) { uint32_t wrong = 0; memcpy (static_cast<char*> (end) + formatOffset, &wrong, sizeof wrong); }
+}
+void configure (size_t shift)
+{
+	Abi::setCodeRangeForTests (nullptr, 0);
+	valueOffset = 0x10 + shift; formatOffset = 0x18 + shift; scaleOffset = 0x20 + shift;
+	Abi::setValueForTests ("Transport::TTime::constructSeconds", reinterpret_cast<uintptr_t> (&construct));
+	Abi::setValueForTests ("Transport::TTime::destroy", reinterpret_cast<uintptr_t> (&destroy));
+	Abi::setValueForTests ("PRangeSelection::readTimes", reinterpret_cast<uintptr_t> (&convert));
+	Abi::setValueForTests ("Transport::TTime::size", 0x30 + shift);
+	Abi::setValueForTests ("Transport::TTime::value", valueOffset);
+	Abi::setValueForTests ("Transport::TTime::format", formatOffset);
+	Abi::setValueForTests ("Transport::TTime::scale", scaleOffset);
+	constructed = destroyed = mode = 0;
+}
+void run ()
+{
+	Abi::TimeRange selection {2.5, 5.};
+	for (size_t shift : {size_t (0), size_t (32)}) {
+		configure (shift);
+		auto result = Abi::windowsRangeSeconds (&selection);
+		check ("Windows range conversion uses the resolved layout", result.start == 2.5 && result.end == 5. && constructed == 2 && destroyed == 2);
+		check ("range conversion does not change the selection", selection.start == 2.5 && selection.end == 5.);
+		for (int failure : {1, 2, 3}) {
+			mode = failure; constructed = destroyed = 0;
+			bool rejected = false;
+			try { Abi::windowsRangeSeconds (&selection); } catch (const std::runtime_error&) { rejected = true; }
+			check ("failed/incomplete/wrong-unit conversion cleans up both native times", rejected && constructed == 2 && destroyed == 2);
+		}
+	}
+	configure (0);
+	Abi::setValueForTests ("Transport::TTime::size", 16);
+	bool rejected = false;
+	try { Abi::windowsRangeSeconds (&selection); } catch (const std::runtime_error&) { rejected = true; }
+	check ("invalid native time layout is rejected before construction", rejected && !constructed);
+	Abi::setCodeRangeForTests (nullptr, 0);
+	rejected = false;
+	try { Abi::windowsRangeSeconds (&selection); } catch (const std::runtime_error&) { rejected = true; }
+	check ("missing range dependencies do not call host code", rejected && !constructed);
+}
+}
 
 int main ()
 {
@@ -160,5 +221,28 @@ int main ()
 	methods[3] = reinterpret_cast<const void*> (&stopped);
 	methods[5] = nullptr;
 	check ("real resolver cannot use a method beyond the vtable boundary", Abi::methodForTests (methods, methodRow) == -1);
+	if (!arm) {
+		// Every new x64 layout is decoded from a moved witness, never a build identity.
+		for (const char* id : {"UWindow::controller", "GEditController::editor", "PArrangeController::document",
+		                      "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}) {
+			auto evidence = Abi::evidenceForTests (id);
+			std::string hex = evidence.at ("bytes");
+			std::vector<uint8_t> bytes;
+			for (size_t i = 0; i < hex.size (); i += 2) bytes.push_back (uint8_t (std::stoul (hex.substr (i, 2), nullptr, 16)));
+			std::fill (code.begin (), code.end (), 0xCC);
+			std::copy (bytes.begin (), bytes.end (), code.begin () + 1024);
+			setOperand (code.data () + 1024, evidence, 0x60);
+			Abi::setCodeRangeForTests (code.data (), code.size ());
+			check (id, Abi::field (id) == 0x60);
+			std::copy_n (code.begin () + 1024, bytes.size (), code.begin () + 128);
+			setOperand (code.data () + 128, evidence, 0x68);
+			Abi::setCodeRangeForTests (code.data (), code.size ());
+			check ("ambiguous editor layout is refused", refusesField (id));
+			std::fill (code.begin (), code.end (), 0xCC);
+			Abi::setCodeRangeForTests (code.data (), code.size ());
+			check ("missing editor layout is refused", refusesField (id));
+		}
+	}
+	SelectionTest::run ();
 	return failures ? 1 : 0;
 }

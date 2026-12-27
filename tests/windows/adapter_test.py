@@ -13,6 +13,16 @@ from pathlib import Path
 # that have no Windows address yet. Everything else must be mapped. An entry goes once its internals are mapped.
 KNOWN_GAPS = {"x64": {}, "arm64ec": {}}
 
+# Optional editor-range data is reported separately in get_selection.unsupported.
+# No Arm64EC evidence is inferred from x64. These names must be removed as native
+# evidence becomes available, rather than silently permitting new gaps.
+EDITOR_COMMON = {"UDesktop::firstDocument", "UWindow::controller", "UWindow::nextDocument",
+                 "GEditController::editor", "PArrangeController::document", "PArrangeController::viewer",
+                 "MTimeView::selection", "PRangeSelection::isEmpty"}
+WINDOWS_RANGE = {"PRangeSelection::readTimes", "Transport::TTime::constructSeconds", "Transport::TTime::destroy",
+                 "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}
+OPTIONAL_GAPS = {"x64": set(), "arm64ec": EDITOR_COMMON | WINDOWS_RANGE}
+
 SOURCE = Path(__file__).resolve().parents[2] / "source"
 
 
@@ -75,7 +85,7 @@ def check_same_names():
     """What one architecture knows and the other does not must be a known gap."""
     x64, arm = evidence("x64"), evidence("arm64ec")
     for part in ("patterns", "methods"):
-        gaps = {arch: set().union(*KNOWN_GAPS[arch].values()) for arch in KNOWN_GAPS}
+        gaps = {arch: set().union(*KNOWN_GAPS[arch].values()) | OPTIONAL_GAPS[arch] for arch in KNOWN_GAPS}
         difference = (set(x64[part]) - set(arm[part]) - gaps["arm64ec"]) | (set(arm[part]) - set(x64[part]) - gaps["x64"])
         if difference:
             raise ValueError(f"Only one Windows architecture has these {part}: {sorted(difference)}")
@@ -87,7 +97,7 @@ def check_same_names():
 def check(arch, catalog, shared, windows, project, tools):
     methods = keys(catalog, "kMethodDefs")
     patterns = keys(catalog, "kPatterns")
-    declared = set(re.findall(r'constexpr Abi::Method \w+ \{"([^"]+)"', shared))
+    declared = set(re.findall(r'constexpr Abi::Method \w+ \{"([^"]+)"', shared + project))
     if not methods or not patterns or methods != declared:
         raise ValueError(f"Shared method declarations differ from the catalog: {sorted(methods ^ declared)}")
 
@@ -112,6 +122,14 @@ def check(arch, catalog, shared, windows, project, tools):
     if '"IController::subController"' in project and '"chordtracksettings"' in project:
         tables["field"].add("PTrackController::chordTrackSettings")
     native = set().union(*tables.values())
+    available = native | slots
+    stale = OPTIONAL_GAPS[arch] & available
+    if stale:
+        raise ValueError(f"Remove resolved optional {arch} gaps: {sorted(stale)}")
+    if (EDITOR_COMMON | WINDOWS_RANGE) - available - OPTIONAL_GAPS[arch]:
+        raise ValueError(f"Incomplete Windows {arch} editor-range adapter")
+    if 'Abi::windowsRangeSeconds (' not in project or 'r["unsupported"].push_back ("selection_range")' not in tools:
+        raise ValueError("Editor range must use its Windows adapter and report missing data explicitly")
 
     # Only macOS needs these search anchors. Every child they resolve must
     # have a Windows binding. A new direct dependency on an anchor must fail.
@@ -121,10 +139,13 @@ def check(arch, catalog, shared, windows, project, tools):
         if not children or children - native or f'"{anchor}"' in project or f'"{anchor}"' in tools:
             raise ValueError(f"Check Windows implementation of {anchor}: {sorted(children - native)}")
 
-    missing = (methods - interfaces - slots) | (patterns - native - anchors)
+    # macOS returns two doubles directly; Windows uses native TTime output objects.
+    apple_editor = {"ActiveDocument::nextWindowOffset", "EditorAccessor::rangeSeconds"}
+    missing = (methods - interfaces - slots) | (patterns - native - anchors - apple_editor)
     for lookup, names in tables.items():
         callers = set(re.findall(r'Abi::' + lookup + r'\s*\(\s*"([^"]+)"', project + tools))
         missing.update(callers - names)
+    missing -= apple_editor | OPTIONAL_GAPS[arch]
     for feature, names in KNOWN_GAPS[arch].items():
         if names - missing:
             raise ValueError(f"No longer missing on Windows, remove from KNOWN_GAPS[{arch!r}][{feature!r}]: {sorted(names - missing)}")
@@ -137,7 +158,8 @@ def check(arch, catalog, shared, windows, project, tools):
         raise ValueError(f"Missing Windows {arch} adapters: " + ", ".join(sorted(missing)))
     print(f"Static Windows {arch} binding inventory: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
           f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors. "
-          f"Known mapping gaps: {sorted(KNOWN_GAPS[arch])}. Runtime support requires the DLL and live tests.")
+          f"Known mapping gaps: {sorted(KNOWN_GAPS[arch])}; optional editor gaps: {sorted(OPTIONAL_GAPS[arch])}. "
+          "Runtime support requires the DLL and live tests.")
 
 
 if __name__ == "__main__":

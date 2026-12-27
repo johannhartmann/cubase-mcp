@@ -20,6 +20,8 @@ struct Method
 	int slot;
 };
 
+struct TimeRange { double start, end; };
+
 /** Slot of method m in obj's primary vtable. Throws std::runtime_error when it cannot be confirmed. */
 int slotOf (const void* obj, const Method& m);
 #ifdef _WIN32
@@ -28,6 +30,8 @@ struct MissingDependency : std::runtime_error { using std::runtime_error::runtim
 int windowsDispatch (const void*& obj, const Method& m);
 void* activeChainCommand (void* track, void* chain);
 float windowsVolume (const void* obj, const Method& m, float value);
+/** Read the editor's range through native TTime conversion into seconds. */
+TimeRange windowsRangeSeconds (void* selection);
 #endif
 
 /** Address of a non-virtual Cubase function (CodePattern id). Throws when not found exactly once. */

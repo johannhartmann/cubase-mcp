@@ -7,6 +7,13 @@ The x64 resolver identifies native code, virtual methods and layout operands in 
 loaded executable. Versions, timestamps and image sizes do not select an ABI profile.
 The MCP tools and project API remain shared with macOS; machine-code decoders are platform-specific.
 
+The current development build also reads the project editor's range through
+`get_selection`, independently of the transport locators. Its x64 adapter and shared
+selection logic have offline tests; live validation is still pending. Missing native
+evidence leaves `selection_range` in `unsupported`, rather than returning guessed
+bounds. Arm64EC evidence for this optional field is pending. See the
+[range-selection implementation notes](re/range-selection.md#windows-x64-evidence-offline).
+
 ## Connect a Windows client
 
 1. [Check the downloaded installer](install.md#windows-check-update-uninstall).

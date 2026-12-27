@@ -1,5 +1,12 @@
 # Project editor range selection (#107)
 
+The window traversal, active-project identity check, empty-selection handling and
+result formatting are shared by macOS and Windows. Native calls and layout evidence
+remain specific to each ABI. Only an explicit `get_selection` requests this data;
+the watcher does not enumerate editor windows.
+
+## macOS arm64 evidence
+
 Cubase Pro 16.0.5.174, arm64. Addresses below describe the input to the macOS fingerprint generator.
 No absolute address is used by get_selection. Only an explicit read asks for the editor range.
 
@@ -48,3 +55,58 @@ Only the #107 cases were exercised. An earlier build returned stale bounds after
   command reported the same project window before and after a read.
 - Both test tracks were removed and the original locators, tracks, mixer, markers, tempo,
   meter and cursor were confirmed through MCP. This evidence is limited to macOS arm64.
+
+## Windows x64 evidence (offline)
+
+Reference: the locally installed Cubase Pro 16.0.10.208 x64 executable. Capstone and
+the existing PE/RTTI reader were used offline; no Cubase code was executed. The RVAs
+below identify the evidence for the generator, not runtime addresses or build gates.
+
+- `UDesktop::firstDocument` at RVA `0x3641530` is called by both activeDocument and
+  EditorAccessor. The next-window virtual call in activeDocument is at byte offset
+  `0x4a0` in this image. Runtime matching locates the method even if its slot moves.
+- `UWindow::controller` (`0x15f6210`) and `GEditController::editor` (`0x36531e0`)
+  read fields whose operands are decoded at runtime. RTTI converts interface pointers
+  to the corresponding concrete bases before accessing them.
+- `PArrangeController::document` is decoded from the load at `0x1d2273a`.
+  Its following load reads `PArrangement::project`, independently corroborating the
+  document identity. Do not use the PSkinEditController document branch in
+  activeDocument: that is a different editor class with a different layout.
+- EditorAccessor calls the editor's viewer at virtual byte offset `0x158`, then
+  checks for `MTimeView`. The range's selection getter is at `0x3c8`. These correspond
+  to slots 43 and 121 here, **not** the macOS slots 49 and 124. Both are located by
+  their method bodies and neighboring methods, not by using those numbers directly.
+- `PRangeSelection::isEmpty` is slot 27 here, comparing the selection count and
+  returning a byte. A cleared selection can retain its endpoints, so the shared
+  reader checks this before calling the conversion helper.
+
+Windows does not use Apple's pair-of-doubles return convention. Its native
+`PRangeSelection::readTimes` (`0x2e12640`) fills two `Transport::TTime` outputs through
+the context conversion at `0x2e137a0`. The extension uses the native seconds
+constructor (`0x2b282a0`, unit 1, scale 1) and destructor (`0x2b285e0`). Object size
+and value/format/scale offsets are decoded from code. The conversion preserves the
+output format; it never substitutes raw endpoint fields or transport locators.
+Invalid layouts, unexpected units and incomplete conversions produce an unavailable
+range. Temporary native objects are destroyed on success and on C++ error paths.
+
+`scripts/windows_abi_reference.json` holds generator inputs only. The generated
+x64 catalog contains masked code patterns and RTTI evidence. Per-architecture field
+recipes prevent these Windows x64 layouts from becoming Arm64EC assumptions.
+Arm64EC evidence for this optional range reader is still pending native research;
+it reports `selection_range` as unsupported while other readable selections remain
+available. No Arm image was analyzed on this x64 machine.
+
+Offline verification covers actual-image dependency resolution and shifted virtual
+methods, unknown build identities, moved/changed field witnesses, missing and
+ambiguous evidence, native output-object cleanup, and shared empty/stale/invalid
+range handling. The Windows Release build (`af7a64b46794`) and all 15 CTest groups
+passed, along with five interface-registry and five test-profile checks. The image
+test resolved all 146 code/data/layout dependencies and all 1,922 virtual-method
+class variants; all 1,922 methods were found again after shifting their slots.
+The seven new field recipes also passed synthetic moved-layout, missing-evidence
+and conflicting-evidence checks under an unknown build identity. The static adapter
+inventory has no x64 gaps and explicitly lists the 15 pending Arm64EC editor bindings.
+
+Logs are in `build/range-*.log`. **Windows live verification remains
+pending**: the development plugin was not installed, and the live regression was
+not started.

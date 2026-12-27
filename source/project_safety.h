@@ -6,6 +6,15 @@
 
 namespace CubaseMcp::ProjectSafety {
 using nlohmann::json;
+// Select None can leave the old endpoint values in the native range object.
+// Do not read them until its type and empty state have been checked.
+template<class IsRange, class Empty, class Read>
+json editorRange (void* selection, IsRange isRange, Empty empty, Read read)
+{
+    if (!selection || !isRange (selection) || empty (selection)) return nullptr;
+    return read (selection);
+}
+
 // Only a unique project can substitute for an unresolved activeProject receiver.
 template<class Count, class First>
 auto uniqueProject (Count count, First first) -> decltype (first ())

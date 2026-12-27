@@ -6,6 +6,7 @@ release.
 
 ## [Unreleased]
 
+- Port project editor range reads to Windows x64 with runtime code/layout discovery and shared selection handling. Offline-tested; live validation pending.
 - Keep Windows user folders and preset paths in Unicode. Handle project lookup separately from an empty project.
 - Preserve MIDI part properties on split, protect score attributes in variations, and validate all chord followers together.
 - Report incomplete preview recovery, reject invalid audio fades, and preserve intervening solo and mute changes.

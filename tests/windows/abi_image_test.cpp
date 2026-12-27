@@ -132,6 +132,8 @@ try
 	for (const char* table : {"functions", "resources"})
 		for (const auto& [id, rva] : reference.at (table).items ()) expected[id] = base + rva.get<size_t> ();
 	for (const auto& [id, value] : manifest.at ("fields").items ()) expected[id] = value;
+	if (reference.contains ("fields"))
+		for (const auto& [id, value] : reference.at ("fields").items ()) expected[id] = value;
 	const auto& patterns = Abi::catalogForTests ().at ("patterns");
 	for (const auto& [id, row] : patterns.items ())
 		if (!expected.count (id))

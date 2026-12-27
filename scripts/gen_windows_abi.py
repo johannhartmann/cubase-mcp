@@ -195,6 +195,10 @@ def main():
         from gen_windows_abi_arm64ec import generate
         return generate(args.image,manifest,Path(args.output or ROOT/'source/windows_arm64ec_fingerprints.inc'))
     if not Image: raise SystemExit('Capstone is required for an x64 image: python -m pip install capstone')
+    # Some editor helpers have different native representations on each ABI.
+    # Reference-only recipes belong to that architecture, never to the shared layout.
+    for key in ('fields', 'field_recipes', 'call_recipes'):
+        manifest[key] = {**manifest.get(key, {}), **manifest['x64'].get(key, {})}
     args.output=args.output or 'source/windows_x64_fingerprints.inc'
     image=Image(args.image)
     ref={**manifest['x64'],'binding':manifest['binding']}
