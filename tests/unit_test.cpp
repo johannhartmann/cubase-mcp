@@ -6,6 +6,7 @@
 #include "expiring_cache.h"
 #include "resolution_state.h"
 #include "change_scope.h"
+#include "strip_state.h"
 #include "audio_analysis.h"
 #include "audio_import.h"
 #include "automation_shapes.h"
@@ -2665,6 +2666,18 @@ int main ()
     if (resolution.record("method")["state"] != "code_resolved") ++failures;
     auto scope = CubaseMcp::changeScope({{"track", "Piano from=🎹"}, {"tracks", {"Piano from=🎹", "Bass", 42}}, {"from", "9.1.1.0"}});
     if (scope["tracks"].size() != 3 || scope["tracks"][0] != "Piano from=🎹" || scope["from"] != "9.1.1.0") ++failures;
+    { // Cubase follows the modules' switches with modules_bypass only after the call: the late value is no edit
+        auto strip = [](bool all, json comp, json gate = nullptr, double threshold = .5) {
+            json modules = {{{"kind", "compressor"}, {"module", "Standard Compressor"}, {"bypass", comp}, {"params", {{{"index", 0}, {"normalized", threshold}}}}},
+                            {{"kind", "gate"}, {"module", gate.is_null() ? json() : json("Noise Gate")}}};
+            if (!gate.is_null()) modules[1]["bypass"] = gate;
+            return CubaseMcp::settledStrip({{"modules", modules}, {"modules_bypass", all}});
+        };
+        const json empty = {{"modules", json::array({{{"kind", "gate"}, {"module", nullptr}}})}, {"modules_bypass", true}};
+        if (strip(false, true) != strip(true, true) || strip(true, true, false) != strip(false, true, false) ||
+            strip(false, true) == strip(true, false) || strip(false, true) == strip(true, true, nullptr, .6) ||
+            strip(false, true, true) == strip(false, true, false) || CubaseMcp::settledStrip(empty) != empty) ++failures;
+    }
 	audioImport ();
 	pluginInventory ();
 	recordingSetup ();

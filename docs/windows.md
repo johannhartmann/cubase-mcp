@@ -198,7 +198,8 @@ On the current state (`IAudioExport` on Windows, `ResolverContext`):
 - `long renders` failed in that run: a cancelled render ended only when Cubase had finished it, and there was hardly any
   progress. This is corrected, see below.
 - `rollback_scope` failed now and then, only after other revert groups: `revert_changes` took the freshly loaded strip
-  module for changed again and kept it. The saved state differs from the one read later; the reason is not known.
+  module for changed again and kept it. Cubase turns the bypass of the whole strip on by itself once every loaded module
+  is bypassed, but only a moment after the call. This is corrected: the comparison derives that switch from the modules.
 - `quantize_audio` passed without its check "intersecting a fade is refused without edits". That check expects an error
   from a dry run which another check of the same group expects to succeed.
 

@@ -3,6 +3,7 @@
 
 #include "tool_contract.h"
 #include "change_scope.h"
+#include "strip_state.h"
 #include "tools.h"
 #include "windows_env.h"
 #include "windows_ui.h"
@@ -14366,6 +14367,8 @@ static bool stillAsLeft (const ChangeRecord& r)
 			}
 			if (r.tool == "set_channel_strip" && !r.fullArgs.contains ("module"))
 				return state.at ("modules_bypass");
+			if (r.tool == "set_channel_strip")
+				return settledStrip (state);
 			if (r.tool == "set_insert")
 			{
 				for (auto& slot : state.at ("inserts"))
