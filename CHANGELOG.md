@@ -6,7 +6,17 @@ release.
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-27
+
+### Added
+- `analyze_audio` measures up to 32 intervals in one recording. Pass a file and its revision to check
+  that an earlier render is still the one you want to measure.
+- Local test profiles cover quick checks, change-based regression testing and the full suite. Live load
+  tests check 150 independent instrument instances and 20,000 MIDI notes.
+
 ### Changed
+- Native mix exports use 32-bit float WAV at the project sample rate. Delivery can reuse the same
+  Omnivocal recording across versions of a mix. Independent vocal takes are compared for musical consistency.
 - Companion on Windows and macOS: focus on connection/pause, setup, permissions, assistant change recovery and
   pending blind decisions. Remove the demo-song builder, manual before/after capture, comparison archive,
   waveform/difference player, measurement views and separate export controls, including their unused code.
@@ -17,6 +27,10 @@ release.
   need it are refused. Checked with Cubase Pro 16.0.10.208, the only Arm version tried so far (docs/windows.md).
 
 ### Fixed
+- Stereo imports preserve channel separation. Solo exports check that the mixer returns to its previous
+  state, including after cancellation.
+- Undo and selective recovery better protect edits to lyrics, articulations, automation, tempo ramps,
+  locators, channel strips and side-chain routing.
 - Windows companion: declare the .NET 4.8 runtime target so update checks use the operating system's TLS defaults
   instead of legacy protocols rejected by GitHub. Show connection errors and timeouts in the Updates page.
 - Shared performance paths: avoid full-project fingerprints for restore-only changes, return only newly written
