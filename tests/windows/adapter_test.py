@@ -145,5 +145,6 @@ if __name__ == "__main__":
     check_same_names()
     sources = [(SOURCE / name).read_text(encoding="utf-8") for name in (
         "abi_fingerprints.inc", "cubase_abi.h", "windows_host.cpp", "project_api.cpp", "tools.cpp")]
+    sources[-1] += "\n" + "\n".join(path.read_text(encoding="utf-8") for path in sorted(SOURCE.glob("tool_*.cpp")))
     for arch in KNOWN_GAPS:
         check(arch, *sources)

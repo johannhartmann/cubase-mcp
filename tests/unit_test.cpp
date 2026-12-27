@@ -3,6 +3,7 @@
 // Host-independent logic of the server, with known answers: no Cubase, no VST3 SDK, no Apple frameworks.
 // Built by tests/portable/CMakeLists.txt (any C++17 compiler) and by the main build on macOS.
 #include "tool_contract.h"
+#include "tool_arguments.h"
 #include "expiring_cache.h"
 #include "resolution_state.h"
 #include "change_scope.h"
@@ -2639,8 +2640,7 @@ int main ()
                            i == 3 ? "99" : "120", i == 4, "");
             check ("undo: project, set, unnamed call, timing or hand edit invalidates notes", cache.parts.empty ());
         }
-        check ("undo: only scoped setup calls can carry notes forward", Cache::supported ("write_notes") &&
-               !Cache::supported ("undo") && !Cache::supported ("run_command") && !Cache::supported ("edit_notes"));
+
     }
     using namespace CubaseMcp::Watch;
     check ("watch: processing toggles with an attached observer do not invalidate undo",
@@ -2667,15 +2667,42 @@ int main ()
     }
     audioFileMetadata ();
     if (RevertPlan::needsFingerprint (0) || !RevertPlan::needsFingerprint (1)) ++failures;
-    auto effects = [](const char* name, const json& args) { return CubaseMcp::ToolContract::forTool(name, false, false).evaluate(args); };
-    if (effects("transport", {{"action", "play"}}).changesProject || effects("transport", {{"action", "record"}}).consent != "record" ||
-        effects("export_midi", {}).changesProject || !effects("export_midi", {}).writesFiles || effects("export_midi", {{"dry_run", true}}).writesFiles ||
-        effects("apply_mix_setup", {}).changesProject || !effects("apply_mix_setup", {{"apply", true}}).changesProject ||
-        !effects("save_project", {{"path", "test.cpr"}}).saveOver || effects("save_project", {{"copy", true}}).saveOver ||
-        effects("revert_changes", {}).changesProject || !effects("revert_changes", {{"confirm", true}}).changesProject) ++failures;
-    for (const char* name : {"cubase_status", "get_events", "wait_for_event", "list_changes", "begin_changes", "end_changes"})
-        if (CubaseMcp::ToolContract::forTool(name, true, false).nativePreparation) ++failures;
-    if (!CubaseMcp::ToolContract::forTool("import_midi", false, false).nativePreparation) ++failures;
+    using TC = ToolContract;
+    using M = TC::Mutation;
+    using F = TC::Files;
+    check ("contracts: transport playback is observational and recording needs consent",
+        !TC(M::Transport).evaluate({{"action", "play"}}).changesProject &&
+        TC(M::Transport).evaluate({{"action", "record"}}).consent == "record");
+    check ("contracts: export writes files only outside dry run",
+        !TC(M::Never, F::Midi).evaluate({}).changesProject && TC(M::Never, F::Midi).evaluate({}).writesFiles &&
+        !TC(M::Never, F::Midi).evaluate({{"dry_run", true}}).writesFiles);
+    check ("contracts: preview, confirmation and save effects",
+        !TC(M::Apply).evaluate({}).changesProject && TC(M::Apply).evaluate({{"apply", true}}).changesProject &&
+        !TC(M::Confirm).evaluate({}).changesProject && TC(M::Confirm).evaluate({{"confirm", true}}).changesProject &&
+        TC(M::Default, F::None, TC::Save).evaluate({{"path", "test.cpr"}}).saveOver &&
+        !TC(M::Default, F::None, TC::Save).evaluate({{"copy", true}}).saveOver);
+    check ("contracts: preparation and note caching are explicit capabilities",
+        !TC(M::Never, F::None, TC::Passive).nativePreparation && TC().nativePreparation &&
+        TC(M::Default, F::None, TC::PreserveNotes).preservesNotes && !TC().preservesNotes);
+    {
+        const json schema = {{"type", "object"}, {"additionalProperties", false},
+            {"properties", {{"windows", {{"type", "array"}, {"minItems", 1}, {"maxItems", 2},
+                {"items", {{"type", "object"}, {"required", {"from"}}, {"additionalProperties", false},
+                    {"properties", {{"from", {{"type", "number"}, {"minimum", 0}}}}}}}}},
+                {"mode", {{"type", "string"}, {"enum", {"bars", "none"}}}},
+                {"count", {{"type", "integer"}, {"maximum", 4}}}}}};
+        auto accepts = [&](const json& args) { return thrown([&] { ToolArguments::normalize(schema, args); }).empty(); };
+        check ("arguments: nested shapes, enums and bounds accept documented values",
+            accepts({{"windows", {{{"from", 0}}}}, {"mode", "bars"}, {"count", 3.0}}));
+        check ("arguments: nested type, required fields and unknown keys are checked",
+            !accepts({{"windows", {{{"from", "zero"}}}}}) && !accepts({{"windows", {json::object()}}}) &&
+            !accepts({{"windows", {{{"from", 0}, {"extra", true}}}}}));
+        check ("arguments: arrays, enums and numeric bounds are checked",
+            !accepts({{"windows", json::array()}}) && !accepts({{"windows", {{{"from", 0}}, {{"from", 1}}, {{"from", 2}}}}}) &&
+            !accepts({{"mode", "typo"}}) && !accepts({{"count", 5}}) && !accepts({{"windows", {{{"from", -1}}}}}));
+        check ("arguments: optional top-level null is omitted; non-object and unknown arguments fail",
+            accepts({{"mode", nullptr}}) && !accepts(json::array()) && !accepts({{"extra", 1}}));
+    }
     if (!CubaseMcp::HostImage::matchesMajor("99", "99.12.34.5678") ||
         CubaseMcp::HostImage::matchesMajor("99", "16.0.10.208") ||
         CubaseMcp::HostImage::matchesMajor("invalid", "16.0") ||

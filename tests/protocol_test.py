@@ -98,6 +98,19 @@ check("tool failure -> isError result (not a protocol error)", res.get("isError"
 st, r = rpc("tools/call", {"name": "write_notes", "arguments": {"track": 1, "start": "x.y", "notes": []}})
 check("bad arguments -> isError result", r.get("result", {}).get("isError") is True, r)
 
+# Catalog validation applies before rendering or touching the host, including nested objects.
+for name, args, detail in [
+        ("analyze_audio", {"windows": [{"from_s": "zero", "to_s": 1}]}, "arguments.windows[0].from_s"),
+        ("analyze_audio", {"windows": [{"from_s": 0}]}, "missing required argument 'to_s'"),
+        ("analyze_audio", {"windows": [{"from_s": 0, "to_s": 1, "unexpected": True}]}, "unknown argument 'unexpected'"),
+        ("export_delivery", {"versions": []}, "arguments.versions has too few items"),
+        ("export_mix", {"format": "unknown"}, "arguments.format must be one of"),
+        ("set_channel_eq", {"track": 1, "bands": [{"band": 1, "_normalized": {"gain": 1.5}}]},
+         "arguments.bands[0]._normalized.gain is above maximum")]:
+    res = rpc("tools/call", {"name": name, "arguments": args})[1].get("result", {})
+    check("schema refuses " + detail, res.get("isError") is True and
+          detail in res.get("content", [{}])[0].get("text", ""), res)
+
 # import_midi: the preview reads only the file; what cannot be read is refused with the reason
 with tempfile.TemporaryDirectory() as d:
     trk = b"\x00\xFF\x03\x04Bass\x00\xFF\x51\x03\x09\x27\xC0\x00\xC1\x20\x00\x91\x24\x50\x60\x24\x00\x00\x26\x51\x30\x26\x00\x00\xFF\x2F\x00"

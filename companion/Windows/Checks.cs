@@ -58,6 +58,29 @@ namespace CubaseCompanion
                     if (block[0] != 8000 || player.Position != 512) throw new InvalidDataException();
                     player.Take = 1; player.Fill(block); if (block[0] != 8512) throw new InvalidDataException();
                 }
+                if (mode == "--audio-check")
+                {
+                    // Exercise the real output driver with effectively silent samples.
+                    using (var player = new Player(new[] { f }, new[] { -120.0 }))
+                    {
+                        player.Play(); System.Threading.Thread.Sleep(200);
+                        if (player.Failure != null || player.Position == 0) throw new IOException("Output did not start", player.Failure);
+                        player.Play(); System.Threading.Thread.Sleep(100);
+                        int position = player.Position;
+                        using (var process = Process.GetCurrentProcess())
+                        {
+                            var before = process.TotalProcessorTime;
+                            System.Threading.Thread.Sleep(1000); process.Refresh();
+                            var cpu = (process.TotalProcessorTime - before).TotalMilliseconds;
+                            if (player.Position != position || cpu > 100) throw new IOException("Paused output advanced or stayed busy: " + cpu + " ms CPU");
+                            log("Paused audio: stable position, " + cpu.ToString("F1") + " ms CPU / 1 s");
+                        }
+                        player.Play(); System.Threading.Thread.Sleep(100);
+                        if (player.Failure != null || !player.Playing) throw new IOException("Output did not resume", player.Failure);
+                        player.Play();
+                    }
+                    log("Driver playback, pause, resume and shutdown OK");
+                }
                 var a = new J{{"id","aud_test"},{"created",DateTime.Now.ToString("s")},{"order",new object[]{1,0}},
                     {"takes",new object[]{new J{{"file",f}},new J{{"file",f}}}}};
                 if (!Waiting(a)) throw new InvalidDataException();

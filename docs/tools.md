@@ -191,7 +191,7 @@ Native arranger events on Cubase's arranger track, in one undo step: add [{name,
 
 **Build, edit and switch arranger chains**
 
-Arranger chains (play orders) on Cubase's arranger track: which sections play in which order and how often. chain: the chain's name (missing: it is created, empty or as a copy of copy_from; omitted: the active chain). entries [{section (id or name from get_arranger), repeats (1..999, default 1)}] replace the chain's entries; a section twice in a row becomes one entry with the repeats added, as in Cubase. rename, delete (not the only chain), activate (make it the chain that plays; otherwise the active chain stays as it was) and arranger_mode (on: playback follows the active chain). Each change is one of the arranger editor's own operations, so a call can be several undo steps (undo_steps; the recovery takes them all back). arranger_mode is not in the undo history; the recovery restores it. Sections and the linear arrangement stay as they are. dry_run: the plan.
+Arranger chains (play orders) on Cubase's arranger track: which sections play in which order and how often. chain: the chain's name (missing: it is created, empty or as a copy of copy_from; omitted: the active chain). entries accepts section ids/names as strings (one play) or {section, repeats (1..999, default 1)} objects, also mixed in one array, and replaces the chain's entries; a section twice in a row becomes one entry with the repeats added, as in Cubase. rename, delete (not the only chain), activate (make it the chain that plays; otherwise the active chain stays as it was) and arranger_mode (on: playback follows the active chain). Each change is one of the arranger editor's own operations, so a call can be several undo steps (undo_steps; the recovery takes them all back). arranger_mode is not in the undo history; the recovery restores it. Sections and the linear arrangement stay as they are. dry_run: the plan.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -201,7 +201,7 @@ Arranger chains (play orders) on Cubase's arranger track: which sections play in
 | `copy_from` | string |  | Create the chain as a copy of this chain |
 | `delete` | boolean |  | Delete the chain |
 | `dry_run` | boolean |  | Preview only |
-| `entries` | array of objects |  |  |
+| `entries` | array of string or object |  |  |
 | `entries[].repeats` | integer |  | How often it plays, 1..999 (default 1) |
 | `entries[].section` | string | yes | Section id or name from get_arranger |
 | `rename` | string |  | New name of the chain |
@@ -327,13 +327,13 @@ Write notes onto a MIDI or instrument track. Note start is given in beats after 
 | `lyric_language` | `en` \| `ja` |  | Language of the lyrics (default en) |
 | `mode` | `add` \| `replace` |  | add (default) or replace |
 | `notes` | array of objects | yes |  |
-| `notes[].channel` | integer |  | 1-16 (default 1) |
-| `notes[].length` | number |  | Beats (default 1) |
+| `notes[].channel` | number or string |  | 1-16 (default 1) (number or numeric text) |
+| `notes[].length` | number or string |  | Beats (default 1) (number or numeric text) |
 | `notes[].lyric` | string |  | One syllable; a hyphen at its end joins the next one ("ne-", "ver"). Left out or "-": the syllable before goes on |
-| `notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `notes[].pitch` | number or string | yes | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `notes[].pos` | number or string |  | Position (format: see instructions) |
-| `notes[].start` | number |  | Beats after the range start (default 0) |
-| `notes[].velocity` | integer |  | 1-127 (default 100) |
+| `notes[].start` | number or string |  | Beats after the range start (default 0) (number or numeric text) |
+| `notes[].velocity` | number or string |  | 1-127 (default 100) (number or numeric text) |
 | `start` | number or string | yes | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 
@@ -347,12 +347,12 @@ Change or delete existing notes by id (from get_notes) in one undo step. Per cha
 |---|---|---|---|
 | `changes` | array of objects |  |  |
 | `changes[].id` | string | yes | Note id |
-| `changes[].length` | number |  | Beats |
-| `changes[].move` | number |  | Beats, +/- |
-| `changes[].pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `changes[].length` | number or string |  | Beats (number or numeric text) |
+| `changes[].move` | number or string |  | Beats, +/- (number or numeric text) |
+| `changes[].pitch` | number or string |  | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `changes[].pos` | number or string |  | Position (format: see instructions) |
-| `changes[].transpose` | integer |  | Semitones, +/- |
-| `changes[].velocity` | integer |  | 1-127 |
+| `changes[].transpose` | number or string |  | Semitones, +/- (number or numeric text) |
+| `changes[].velocity` | number or string |  | 1-127 (number or numeric text) |
 | `delete` | array of string |  | Ids of notes to delete |
 
 ## project_summary
@@ -380,7 +380,7 @@ Estimate chords and key from the MIDI notes of a passage, for projects whose cho
 | `resolution` | string or number |  | bar (default), half, beat, or beats per chord |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Tracks to read (default: all with notes) |
+| `tracks` | array of string or integer |  | Tracks to read (default: all with notes) |
 
 ## analyze_timing
 
@@ -394,7 +394,7 @@ How a MIDI or audio track sits against the grid in [from, to): mean offset and s
 | `grid` | string or number |  | default "1/16" |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
 | `parts` | `unmuted` \| `all` |  | MIDI: unmuted (default: muted parts are left out) or all; notes given by id are read as given. Part mute only, not the channel's mute or solo |
-| `pitches` | array of ['integer', 'string'] |  | Only these pitches (MIDI) |
+| `pitches` | array of number or string |  | Only these pitches (MIDI) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `sensitivity` | number |  | Audio: 0-1, default 0.5 |
 | `to` | number or string |  | Position (format: see instructions) |
@@ -417,7 +417,7 @@ Move the notes of a MIDI track (or only the given note ids, or [from, to)) towar
 | `source` | string or integer | yes | Track id, index or name |
 | `source_from` | number or string |  | Position (format: see instructions) |
 | `source_parts` | `unmuted` \| `all` |  | Source parts: unmuted (default) or all; the target is not affected. Part mute only, not the channel's mute or solo |
-| `source_pitches` | array of ['integer', 'string'] |  |  |
+| `source_pitches` | array of number or string |  |  |
 | `source_to` | number or string |  | Position (format: see instructions) |
 | `strength` | number |  | 0-1, default 1 |
 | `to` | number or string |  | Position (format: see instructions) |
@@ -454,16 +454,17 @@ Variations of one MIDI part, as proposals: the part's notes, controllers, tempo 
 | `variations[].chords` | array of objects |  | revoice: the reading to use, e.g. C6 or Am7/C, from a position (until the next) |
 | `variations[].chords[].chord` | string | yes | Chord name: C, Am7, F#m7b5, Bb/D, C6, Am7/C, Gsus4, Cadd9 |
 | `variations[].chords[].from` | number or string |  | Position (format: see instructions) |
+| `variations[].chords[].start` | number |  | Beats from the part start when from is omitted (default 0) |
 | `variations[].chords[].to` | number or string |  | Position (format: see instructions) |
-| `variations[].focus` | array of ['integer', 'string'] |  | sparse: make space around these pitches |
+| `variations[].focus` | array of number or string |  | sparse: make space around these pitches |
 | `variations[].harmony` | `context` \| `part` |  | revoice estimates: with the other pitched tracks (default) or the part alone |
-| `variations[].keep` | array of string |  | revoice: outer voices kept exactly (default both) |
+| `variations[].keep` | array of `top` \| `bass` |  | revoice: outer voices kept exactly (default both) |
 | `variations[].kind` | `original` \| `sparse` \| `anticipate` \| `dynamics` \| `notes` \| `revoice` \| `combine` | yes | What to make |
 | `variations[].label` | string |  | A name for it (combine refers to it) |
-| `variations[].notes` | array of objects |  | kind notes: start (beats from the part start) or pos, pitch, length, velocity, channel |
+| `variations[].notes` | array of objects |  | kind notes: start (beats from the part start) or pos, pitch (default 60/C3), length, velocity, channel |
 | `variations[].notes[].channel` | integer |  | 1-16 (default 1) |
 | `variations[].notes[].length` | number |  | Beats (default 1) |
-| `variations[].notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `variations[].notes[].pitch` | number or string |  | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `variations[].notes[].pos` | number or string |  | Position (format: see instructions) |
 | `variations[].notes[].start` | number |  | Beats from the part start |
 | `variations[].notes[].velocity` | integer |  | 1-127 (default 100) |
@@ -558,26 +559,26 @@ Write controller data onto a MIDI or instrument track: single events (CC, pitch 
 | `clear[].controller` | integer or string |  | CC number or name (default: all CCs) |
 | `clear[].type` | `cc` \| `pitchbend` \| `aftertouch` \| `poly_pressure` \| `program` |  | default cc |
 | `events` | array of objects |  |  |
-| `events[].channel` | integer |  | 1-16 (default 1) |
+| `events[].channel` | number or string |  | 1-16 (default 1) (number or numeric text) |
 | `events[].controller` | integer or string |  | CC number 0-127 or name: modulation (1), volume (7), pan (10), expression (11), sustain (64), cutoff (74) ... |
-| `events[].pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `events[].pitch` | number or string |  | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `events[].pos` | number or string |  | Position (format: see instructions) |
-| `events[].start` | number |  | Beats after the range start (default 0) |
+| `events[].start` | number or string |  | Beats after the range start (default 0) (number or numeric text) |
 | `events[].type` | `cc` \| `pitchbend` \| `aftertouch` \| `poly_pressure` \| `program` |  | default cc |
-| `events[].value` | number | yes | CC/aftertouch/program 0-127; pitchbend -8192..8191 (0 = centre) |
+| `events[].value` | number or string |  | CC/aftertouch/program 0-127; pitchbend -8192..8191 (default 0) (number or numeric text) |
 | `length` | number |  | Length of the range in beats (default: up to the last event) |
 | `mode` | `add` \| `replace` |  | add (default) or replace |
 | `ramps` | array of objects |  |  |
-| `ramps[].channel` | integer |  | 1-16 (default 1) |
+| `ramps[].channel` | number or string |  | 1-16 (default 1) (number or numeric text) |
 | `ramps[].controller` | integer or string |  | CC number or name |
 | `ramps[].curve` | `linear` \| `exponential` \| `logarithmic` \| `sine` |  | default linear |
-| `ramps[].from_value` | number | yes | Value at the start |
-| `ramps[].length` | number |  | Beats (default 4); the ramp covers [start, start + length): its end value lands one tick before the end |
-| `ramps[].pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `ramps[].from_value` | number or string |  | Value at the start (default 0) (number or numeric text) |
+| `ramps[].length` | number or string |  | Beats (default 4); the ramp covers [start, start + length): its end value lands one tick before the end (number or numeric text) |
+| `ramps[].pitch` | number or string |  | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `ramps[].pos` | number or string |  | Position (format: see instructions) |
-| `ramps[].resolution` | number |  | Beats between points (default 0.25) |
-| `ramps[].start` | number |  | Beats after the range start (default 0) |
-| `ramps[].to_value` | number | yes | Value at the end |
+| `ramps[].resolution` | number or string |  | Beats between points (default 0.25) (number or numeric text) |
+| `ramps[].start` | number or string |  | Beats after the range start (default 0) (number or numeric text) |
+| `ramps[].to_value` | number or string |  | Value at the end (default 0) (number or numeric text) |
 | `ramps[].type` | `cc` \| `pitchbend` \| `aftertouch` \| `poly_pressure` |  | default cc |
 | `start` | number or string | yes | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
@@ -594,7 +595,7 @@ Move note starts of a track (optionally only in [from, to) and only some pitches
 | `from` | number or string |  | Position (format: see instructions) |
 | `grid` | string or number |  | default "1/16" |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
-| `pitches` | array of ['integer', 'string'] |  | Only these pitches (e.g. the hi-hat) |
+| `pitches` | array of number or string |  | Only these pitches (e.g. the hi-hat) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `strength` | number |  | 0-1, default 1 |
 | `swing` | number |  | 0-1, default 0 |
@@ -631,7 +632,7 @@ Add small random variations to notes of a track (optionally only in [from, to) a
 | `from` | number or string |  | Position (format: see instructions) |
 | `length_pct` | number |  | Maximum length change in percent (default 0) |
 | `notes` | array of string |  | Only these note ids (from get_selection or get_notes). All must still be on the track, else nothing is changed. |
-| `pitches` | array of ['integer', 'string'] |  |  |
+| `pitches` | array of number or string |  |  |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `seed` | integer |  | Random seed (default 1) |
 | `timing_ms` | number |  | Maximum timing offset in milliseconds (default 10) |
@@ -813,7 +814,7 @@ Rank instrument presets by how they sound compared with a reference excerpt (a W
 | `category` | string |  | Only this category (Piano, Bass, Synth Pad ...) |
 | `limit` | integer |  | Candidates to measure (default 6, at most 12) |
 | `plugin` | string |  | Only presets of this instrument |
-| `probe_pitch` | integer or string |  | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `probe_pitch` | number or string |  | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `query` | string |  | MediaBay text search (name, character, style) |
 | `reference` | string | yes | WAV or AIFF file with the sound to match |
 | `reference_from` | number or string |  | Seconds in the file (75, "1:15") |
@@ -848,7 +849,7 @@ Let Omnivocal, the singer that comes with Cubase, sing a line, to hear a melody 
 | `notes` | array of objects |  |  |
 | `notes[].length` | number | yes | Beats (1 = quarter note) |
 | `notes[].lyric` | string |  | The syllable sung on this note |
-| `notes[].pitch` | integer or string | yes | MIDI note number or name: 60 = "C3", "F#2", "Bb4" |
+| `notes[].pitch` | number or string | yes | MIDI note number (rounded to the nearest note) or name: 60 = "C3", "F#2", "Bb4" |
 | `notes[].start` | number or string | yes | Position (format: see instructions) |
 | `track` | string or integer | yes | Track id, index or name |
 
@@ -888,7 +889,7 @@ Set parameters of the effect in an insert slot or of an instrument (slot "instru
 | `params[].index` | integer |  | Parameter index (when names repeat) |
 | `params[].name` | string |  | Parameter name from get_plugin_params |
 | `params[].normalized` | number |  | 0..1 |
-| `params[].value` | string or number |  | Value as text in the plug-in's units, e.g. "300 ms", 300, "On", "-3 dB" |
+| `params[].value` | string or number or boolean |  | Value in the plug-in's units, e.g. "300 ms", 300, "On", "-3 dB"; true/false for on/off |
 | `slot` | integer or string | yes | Insert slot 1-16, or "instrument" for the instrument of an instrument track |
 | `track` | string or integer | yes | Track id, index or name |
 
@@ -903,7 +904,7 @@ Capture the setup of selected channels as a versioned recipe, independent of thi
 | `inline` | boolean |  | Also return the whole recipe when saving |
 | `name` | string |  | Save under this name (letters, digits, space, - and _) |
 | `overwrite` | boolean |  | Replace a saved setup of the same name |
-| `tracks` | array of ['string', 'integer'] | yes | Channels to capture |
+| `tracks` | array of string or integer | yes | Channels to capture |
 
 ## apply_mix_setup
 
@@ -915,7 +916,7 @@ Show what a mix setup (capture_mix_setup: a saved name or the recipe object) wou
 |---|---|---|---|
 | `apply` | boolean |  | Run the plan (default: show it only) |
 | `discard` | boolean |  | Confirm that replaced plug-in settings are thrown away for good |
-| `include` | array of string |  | Default all |
+| `include` | array of `mixer` \| `inserts` \| `eq` \| `strip` \| `sends` |  | Default all |
 | `mapping` | array of objects | yes |  |
 | `mapping[].from` | string | yes | Channel key in the setup |
 | `mapping[].to` | string or integer | yes | Track id, index or name |
@@ -942,6 +943,7 @@ Set bands of a track's channel EQ; only the given fields change. A band is inaud
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `bands` | array of objects |  |  |
+| `bands[]._normalized` | object |  | Exact values from a recovery record; these override the rounded frequency, gain and Q. |
 | `bands[].band` | integer | yes | 1 (low) .. 4 (high) |
 | `bands[].freq_hz` | number |  | 20..20000 |
 | `bands[].gain_db` | number |  | -24..24 |
@@ -1009,7 +1011,7 @@ Switch the side-chain input of an insert plug-in (slot) or of a channel-strip mo
 | `module` | string |  | Channel-strip module instead of an insert: gate, compressor, ... or its name |
 | `pre_fader` | boolean |  | Feed before the source's fader (the source's volume and mute do not change the side-chain level) |
 | `slot` | integer |  | Insert slot 1-16 of the plug-in |
-| `sources` | array of ['string', 'integer'] |  | Tracks that feed the side-chain; [] = none |
+| `sources` | array of string or integer |  | Tracks that feed the side-chain; [] = none |
 | `track` | string or integer | yes | Track id, index or name |
 
 ## list_automation_targets
@@ -1059,12 +1061,12 @@ Write automation points and ramps (fades, swells, pan sweeps, filter sweeps) for
 | `points[].value` | number or string or boolean |  | volume: dB ("-inf"), pan: -100..100, mute: true/false |
 | `ramps` | array of objects |  |  |
 | `ramps[].curve` | `linear` \| `exponential` \| `logarithmic` \| `sine` |  | default linear |
-| `ramps[].from_value` | number or string | yes |  |
+| `ramps[].from_value` | number or string or boolean | yes |  |
 | `ramps[].length` | number |  | Beats (default 4) |
 | `ramps[].pos` | number or string |  | Position (format: see instructions) |
 | `ramps[].resolution` | number |  | Beats between points (default 0.25) |
 | `ramps[].start` | number |  | Beats after 'start' |
-| `ramps[].to_value` | number or string | yes |  |
+| `ramps[].to_value` | number or string or boolean | yes |  |
 | `read` | boolean |  | Track automation read (R): on by default |
 | `remove_lane` | boolean |  | Remove the parameter's whole lane with its points (one undo step), as Cubase's Remove Parameter does; no points or ramps with it |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
@@ -1247,7 +1249,7 @@ Write notes, UTF-8 lyric meta events, controllers, pitch bend, aftertouch and pr
 | `path` | string | yes | File name (it goes into the project folder) or absolute path; .mid is added when missing |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Only these tracks: ids, names or indexes (default: all with MIDI parts) |
+| `tracks` | array of string or integer |  | Only these tracks: ids, names or indexes (default: all with MIDI parts) |
 
 ## save_project
 
@@ -1285,7 +1287,7 @@ Render the project mix of [from, to) (default: between the locators) to an audio
 | `from` | number or string |  | Position (format: see instructions) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 
 ## analyze_audio
 
@@ -1303,7 +1305,7 @@ Measure a rendered section so changes can be judged by numbers: loudness (integr
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `timeline` | `bars` \| `even` \| `none` |  | Loudness timeline per bar (default when the project range is known), in even pieces, or none |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 | `windows` | array of objects |  | Measure up to 32 intervals on one shared recording, in seconds from its start. Each has independent loudness gating. Total window length at most twice the recording. |
 | `windows[].from_s` | number | yes | Start inclusive |
 | `windows[].to_s` | number | yes | End exclusive |
@@ -1347,7 +1349,7 @@ How much unchanged renders of one passage differ, before a small difference is t
 | `renders` | integer |  | Number of renders, 2 to 8 (3 or more give a usable spread). Required unless 'files' |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 | `vocal` | boolean |  | Compare musical consistency of isolated monophonic takes. Automatic for a single Omnivocal track |
 
 ## watch_sound
@@ -1388,7 +1390,7 @@ Compare 2 to 8 existing renders of one passage (the original and alternatives) b
 | `level_match` | boolean |  | prepare: match loudness by playback gain (default true) |
 | `round_of` | string |  | prepare: an earlier audition's id: the same takes and controls again, blind, in an order where no take is where it was (another round, to see whether a preference follows the place) |
 | `take` | integer |  | vote: the number of the take heard |
-| `takes` | array of ['object', 'string'] |  | prepare: 2 to 8 renders of the same passage |
+| `takes` | array of object or string |  | prepare: 2 to 8 renders of the same passage |
 
 ## compare_reference
 
@@ -1405,7 +1407,7 @@ Compare a section of the mix (render of [from, to), default between the locators
 | `reference_to` | number or string |  | End in the reference file (default: its end) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 
 ## compare_structure
 
@@ -1432,7 +1434,7 @@ Map the form of a reference recording and of the project, align their sections a
 | `sections[].name` | string |  | Section name |
 | `sections[].to` | number or string | yes |  |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
+| `tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 
 ## export_delivery
 
@@ -1443,7 +1445,7 @@ Render named versions of the same range (e.g. full mix, instrumental, backing tr
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `confirm` | boolean |  | Render and write (default false: preview only) |
-| `encode` | array of string |  | Codec previews to make and check |
+| `encode` | array of `aac` \| `mp3` \| `opus` |  | Codec previews to make and check |
 | `folder` | string |  | Output folder (absolute; default ~/Music/Cubase MCP Deliveries/<project>) |
 | `from` | number or string |  | Position (format: see instructions) |
 | `overwrite` | boolean |  | Replace existing files of the same name (default false: refused) |
@@ -1453,8 +1455,8 @@ Render named versions of the same range (e.g. full mix, instrumental, backing tr
 | `versions` | array of objects | yes | 1 to 8 versions; none of tracks/without = the whole mix |
 | `versions[].gain_db` | number |  | Gain applied to the written file (-24..+12 dB); the file becomes 32-bit float |
 | `versions[].name` | string | yes | Version name, e.g. "Instrumental"; it becomes the file name |
-| `versions[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
-| `versions[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these |
+| `versions[].tracks` | array of string or integer |  | Only these tracks (soloed) |
+| `versions[].without` | array of string or integer |  | Every audio and instrument track except these |
 
 ## map_project_time
 
@@ -1485,8 +1487,8 @@ Render up to six views of the same passage to hear them side by side: the whole 
 | `to` | number or string |  | Position (format: see instructions) |
 | `views` | array of objects | yes | 1 to 6 views; none of tracks/without = the whole mix |
 | `views[].name` | string | yes | View name, e.g. "Vocal alone" |
-| `views[].tracks` | array of ['string', 'integer'] |  | Only these tracks (soloed) |
-| `views[].without` | array of ['string', 'integer'] |  | Every audio and instrument track except these (mix-minus) |
+| `views[].tracks` | array of string or integer |  | Only these tracks (soloed) |
+| `views[].without` | array of string or integer |  | Every audio and instrument track except these (mix-minus) |
 
 ## check_delivery
 
@@ -1496,9 +1498,9 @@ Measure audio files meant for delivery without rendering: per file the sample ra
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `encode` | array of string |  | Codec previews to make and check |
+| `encode` | array of `aac` \| `mp3` \| `opus` |  | Codec previews to make and check |
 | `expected_seconds` | number |  | Expected length of every file |
-| `files` | array of ['string', 'object'] | yes | WAV or AIFF files. For exact float32 WAV reconstruction give one object role mix and at least two role stem in summation order |
+| `files` | array of string or object | yes | WAV or AIFF files. For exact float32 WAV reconstruction give one object role mix and at least two role stem in summation order |
 | `preview_folder` | string |  | Where previews go (default local previews folder) |
 
 ## compare_tracks
@@ -1512,7 +1514,7 @@ Render each of the given tracks on its own over [from, to) (default: between the
 | `from` | number or string |  | Position (format: see instructions) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] | yes | 2 to 12 tracks (names, ids or indexes) |
+| `tracks` | array of string or integer | yes | 2 to 12 tracks (names, ids or indexes) |
 
 ## review_mix
 
@@ -1529,7 +1531,7 @@ Turn measurements into a short, ranked list of findings (at most 3 of a kind), e
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `tail_bars` | integer |  | Bars after it (default 1) |
 | `to` | number or string |  | Position (format: see instructions) |
-| `tracks` | array of ['string', 'integer'] |  | Tracks to compare with each other (optional) |
+| `tracks` | array of string or integer |  | Tracks to compare with each other (optional) |
 
 ## try_mix_experiment
 
@@ -1692,7 +1694,7 @@ Opt in to a review of one passage of one track for this client: action arm (trac
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `arm` \| `check` \| `status` \| `disarm` | yes | arm a passage, check it, show or stop the review |
-| `analyses` | array of string |  | What a review analyzes (default timing and harmony; levels renders the track) |
+| `analyses` | array of `timing` \| `harmony` \| `levels` |  | What a review analyzes (default timing and harmony; levels renders the track) |
 | `from` | number or string |  | Position (format: see instructions) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |
 | `settle_s` | number |  | Quiet time after the last change before reviewing (0.5..30, default 1.5) |
@@ -1710,7 +1712,7 @@ A log of what happened in Cubase, not the project's parts or audio events (those
 |---|---|---|---|
 | `cursor` | string |  | From an earlier get_events or wait_for_event answer: only what came after it |
 | `limit` | integer |  | Most events to return (default 20, at most 200) |
-| `types` | array of string |  | Only these event types (default: all) |
+| `types` | array of `project.edited` \| `project.opened` \| `project.closed` \| `selection.changed` \| `mixer.changed` \| `transport.started` \| `transport.stopped` \| `render.finished` |  | Only these event types (default: all) |
 
 ## wait_for_event
 
@@ -1722,7 +1724,7 @@ Wait until something happens in Cubase that you did not cause: the user edits th
 |---|---|---|---|
 | `cursor` | string |  | Wait for what comes after this cursor (from get_events or an earlier wait); default: from now |
 | `timeout_s` | number |  | Longest wait in seconds (default 120, at most 600) |
-| `types` | array of string |  | Only these event types (default: all) |
+| `types` | array of `project.edited` \| `project.opened` \| `project.closed` \| `selection.changed` \| `mixer.changed` \| `transport.started` \| `transport.stopped` \| `render.finished` |  | Only these event types (default: all) |
 
 ## debug_event
 

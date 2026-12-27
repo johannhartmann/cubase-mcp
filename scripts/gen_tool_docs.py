@@ -26,7 +26,7 @@ def type_of(s):
         t = " or ".join(t)
     if t == "array" and "items" in s:
         it = s["items"]
-        return f"array of {'objects' if it.get('type') == 'object' else it.get('type', 'any')}"
+        return f"array of {'objects' if it.get('type') == 'object' else type_of(it)}"
     return t
 
 
@@ -37,7 +37,7 @@ def table(schema, prefix=""):
         desc = s.get("description", "").replace("|", "\\|")
         rows.append(f"| `{prefix}{name}` | {type_of(s)} | {'yes' if name in req else ''} | {desc} |")
         items = s.get("items", {})
-        if items.get("type") == "object":
+        if "properties" in items:
             rows += table(items, f"{prefix}{name}[].")
     return rows
 

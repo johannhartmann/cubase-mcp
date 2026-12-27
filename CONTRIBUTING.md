@@ -87,13 +87,33 @@ Logs go into a new directory below the selected build directory. `seconds.json` 
 per command. `timings.json` holds live phase times, request counts and elapsed seconds per tool.
 Concurrent requests overlap. Do not sum tool times to estimate wall time.
 A new receipt requires matching inputs before and after the entire offline suite, including
-sources, fixtures, SDK files, native binaries, build configuration, environment and toolchain.
+sources, fixtures, SDK code and build files, native binaries, build configuration, test-relevant
+environment and toolchain. Inventory documentation read by tests is included; unrelated reports,
+SDK documentation and shell display settings do not invalidate the receipt.
 A mismatch or missing evidence requires a fresh run. The repository hooks still run syntax
 and compatibility checks. If Ninja reports a truncated dependency log and keeps recompiling,
 back up its metadata, run `ninja -C build -t recompact` with no build in progress, then compare
 two consecutive builds. A fresh build directory is a useful independent baseline.
 
 ## Tests that need no Cubase
+
+Tool definitions, schemas, effect contracts and recovery registration live together in
+`source/tool_catalog.cpp`. Add the handler to the appropriate shared module:
+`tool_music.cpp` for harmony, groove and variations; `tool_audio.cpp` for rendering,
+listening and auditions; `tool_delivery.cpp` for delivery sets and codec checks.
+`tool_access.cpp` owns access-file reading and policy decisions. Both the extension
+and the protocol test host build the same module list. Argument shape and bounds
+are checked recursively by `tool_arguments.h`; handlers check musical/domain rules.
+The portable `tool-schema` CTest compiles that validator and the real catalog with
+inert handlers generated from their declarations. Add compatibility cases in
+`tests/tool_schema_test.cpp` when changing schemas, including existing shorthand
+forms and invalid inputs. It does not call Cubase.
+
+On macOS, companion registration invokes the installer's `connect-clients` script.
+Use `ProcessRunner` for subprocess checks so both pipe I/O and process exit have a
+deadline. Connection checks prove HTTP/stdio reachability; assistant registration
+has its own status. On Windows, `Cubase MCP.exe --audio-check REPORT` additionally
+tests the actual output driver with silent samples, pause/resume and paused CPU use.
 
 ```bash
 scripts/ci_tests.sh build test-results
@@ -217,7 +237,8 @@ Close the project with **Don't Save**.
   Cubase's internal methods through.
 - Every change reports how to take it back (`recovery`, see [architecture.md](docs/architecture.md#edits-and-recovery)).
   A new editing tool either goes through edit transactions (counted undo steps) or gets an entry in `recoveries()`
-  in `source/tools.cpp` that reads the old state first. A change that loses settings must require `discard: true`.
+  beside the tool handler that reads the old state first, and attach it to the definition in
+  `source/tool_catalog.cpp`. A change that loses settings must require `discard: true`.
 - Descriptions say what a tool does and what it does not; the agent sees nothing else.
 - Regenerate the tool reference:
 

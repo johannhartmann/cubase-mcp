@@ -2,7 +2,6 @@
 #pragma once
 #include <nlohmann/json.hpp>
 #include <functional>
-#include <set>
 #include <string>
 namespace CubaseMcp {
 struct CallEffects {
@@ -41,32 +40,11 @@ struct ToolContract {
         }
         return e;
     }
-    static ToolContract forTool(const std::string& name, bool readOnly, bool debug) {
-        ToolContract c;
-        static const std::set<std::string> no = {
-            "export_mix", "analyze_audio", "compare_tracks", "compare_reference", "list_commands", "cubase_status",
-            "measure_render_variation", "watch_sound", "audition_takes", "compare_structure", "export_delivery",
-            "render_contexts", "check_delivery", "review_passage", "capture_mix_setup", "review_mix", "export_midi",
-            "begin_changes", "end_changes", "debug_event"};
-        if (readOnly || debug || no.count(name)) c.mutation = Mutation::Never;
-        else if (name == "transport") c.mutation = Mutation::Transport;
-        else if (name == "revert_changes") c.mutation = Mutation::Confirm;
-        else if (name == "create_variations") c.mutation = Mutation::Variation;
-        else if (name == "automation_gesture" || name == "apply_mix_setup") c.mutation = Mutation::Apply;
-        else if (name == "try_mix_experiment") c.mutation = Mutation::MixExperiment;
-        if (name == "export_delivery") c.files = Files::Delivery;
-        else if (name == "export_midi") c.files = Files::Midi;
-        else if (name == "check_delivery") c.files = Files::Preview;
-        // These endpoints consume cached state or perform their own targeted diagnostics.
-        static const std::set<std::string> passive = {"cubase_status", "diagnostics", "get_events", "wait_for_event", "list_changes", "begin_changes", "end_changes"};
-        c.nativePreparation = !passive.count(name);
-        c.diagnostic = name == "cubase_status" || name == "diagnostics";
-        c.command = name == "run_command";
-        c.save = name == "save_project";
-        static const std::set<std::string> track = {"set_mixer", "set_channel_strip", "set_insert", "set_send", "set_channel_eq", "set_sidechain",
-            "set_plugin_params", "set_instrument", "load_preset", "set_expression_map", "write_automation"};
-        c.canonicalTrack = track.count(name) != 0;
-        return c;
-    }
+    enum Option { Diagnostic = 1, Command = 2, Save = 4, CanonicalTrack = 8, Passive = 16, PreserveNotes = 32 };
+    bool preservesNotes = false;
+    ToolContract(Mutation m = Mutation::Default, Files f = Files::None, unsigned options = 0)
+        : mutation(m), files(f), diagnostic(options & Diagnostic), command(options & Command),
+          save(options & Save), canonicalTrack(options & CanonicalTrack), nativePreparation(!(options & Passive)),
+          preservesNotes(options & PreserveNotes) {}
 };
 }

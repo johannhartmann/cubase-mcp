@@ -81,18 +81,43 @@ def fingerprint(paths, metadata):
     return h.hexdigest()
 
 
-def inputs(build, port):
+# Offline suites read these trees; generated documentation is a test input too.
+# Build products are hashed separately, after a successful incremental build.
+INPUT_TREES = ("source", "tests", "scripts", "cmake", "interfaces", "packaging", "companion", ".agents")
+INPUT_FILES = ("CMakeLists.txt", "README.md", "docs/tools.md", "docs/compatibility.md", "docs/sdk-integration.md",
+               "docs/interface-index.md", "docs/re/iid_names.txt", "docs/re/hostclasses_named.txt")
+SDK_SUFFIXES = {".h", ".hpp", ".hxx", ".c", ".cpp", ".cxx", ".cc", ".m", ".mm", ".inc", ".inl", ".cmake"}
+ENV_NAMES = {"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "TMP", "TEMP", "LANG", "TZ",
+             "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "LIBRARY_PATH",
+             "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET",
+             "CI", "CLAUDE_CONFIG_DIR", "CODEX_HOME"}
+ENV_PREFIXES = ("LC_", "PYTHON", "DYLD_", "LD_", "CUBASE_MCP_")
+
+
+def relevant_environment(env):
+    return {k: v for k, v in env.items() if k in ENV_NAMES or k.startswith(ENV_PREFIXES)}
+
+
+def source_inputs(root=Path(".")):
     files = set()
     def scan_failure(error):
         raise error
-    for folder in ("source", "tests", "scripts", "third_party", "cmake", "interfaces",
-                   "packaging", "companion", ".agents", ".github", "docs", ".githooks"):
-        for base, dirs, names in os.walk(folder, onerror=scan_failure):
-            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+    for folder in (*INPUT_TREES, "third_party"):
+        for base, dirs, names in os.walk(root / folder, onerror=scan_failure):
+            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", ".build")]
             for name in names:
-                if name != ".git" and not name.endswith((".pyc", ".DS_Store")):
-                    files.add(Path(base) / name)
-    files.update(x for x in Path(".").iterdir() if x.is_file() and x.name != ".DS_Store")
+                path = Path(base) / name
+                if name == ".git" or name.endswith((".pyc", ".DS_Store")):
+                    continue
+                if folder == "third_party" and path.suffix not in SDK_SUFFIXES and name != "CMakeLists.txt":
+                    continue
+                files.add(path)
+    files.update(root / name for name in INPUT_FILES)
+    return files
+
+
+def inputs(build, port):
+    files = source_inputs()
     for folder in ("bin/Release", "generated", "VST3/Release"):
         files.update(p for p in (build / folder).rglob("*") if p.is_file())
     files.add(build / "CMakeCache.txt")
@@ -105,10 +130,11 @@ def inputs(build, port):
                  ["xcrun", "--show-sdk-build-version"], ["git", "--version"], ["bash", "--version"])]
     for name in ("cmake", "cc", "bash", "git", "python3"):
         files.add(Path(shutil.which(name)).resolve())
-    # Hash environment locally. Do not write environment variables to the receipt.
-    env = {k: v for k, v in os.environ.items() if k not in
-           ("_", "SHLVL", "OLDPWD", "GIT_PREFIX", "GIT_EXEC_PATH", "GIT_DIR", "GIT_INDEX_FILE")}
-    return fingerprint(files, [platform.platform(), platform.machine(), sys.version, versions, env, port, "all"])
+    # Only settings that affect tool resolution, compilation or test execution.
+    # Values enter the digest, never the receipt or logs.
+    env = relevant_environment(os.environ)
+    return fingerprint(files, [platform.platform(), platform.machine(), sys.version, versions, env, port, "all-v2"])
+
 
 
 def reusable(profile, stamp, key, ci):

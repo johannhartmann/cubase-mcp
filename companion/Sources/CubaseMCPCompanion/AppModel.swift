@@ -19,7 +19,7 @@ final class AppModel: ObservableObject {
     @Published var accessError: String?
     @Published var busy: String?          // what is running now (connection check or revert)
     @Published var message: String?      // the last result, for the user
-    @Published var testResult: [String] = []
+    @Published var testResult: [ConnectionCheck] = []
     @Published var release: Release?
     @Published var handEdits = HandEdits()   // the user's edits in Cubase, from the events
     @Published var eventsConnected = false
@@ -242,22 +242,22 @@ final class AppModel: ObservableObject {
         busy = L("Checking the connection…")
         testResult = []
         Task {
-            var lines: [String] = []
+            var lines: [ConnectionCheck] = []
             do {
                 let names = try await mcp.toolNames()
                 let s = try await mcp.call("cubase_status", timeout: 5)
                 let inCubase = (s["cubase"] as? JSON)?["running_in_cubase"] as? Bool ?? false
-                lines.append("HTTP \(mcp.url.absoluteString): \(names.count) tools, cubase_status \(inCubase ? "from Cubase" : "not from Cubase")")
+                lines.append(ConnectionCheck("HTTP", passed: !names.isEmpty && inCubase, detail: "HTTP \(mcp.url.absoluteString): \(names.count) tools, cubase_status \(inCubase ? "from Cubase" : "not from Cubase")"))
             } catch {
-                lines.append("HTTP \(mcp.url.absoluteString): \(error)")
+                lines.append(ConnectionCheck("HTTP", passed: false, detail: "HTTP \(mcp.url.absoluteString): \(error)"))
             }
             let port = mcp.port
             let choice = bridgeChoice
             if let bridge = choice.bridge {
                 let r = await Task.detached { StdioProbe.run(bridge: bridge, port: port) }.value
-                lines.append(r.error.map { "stdio bridge \(bridge.path): \($0)" } ?? "stdio bridge \(bridge.path): \(r.tools) tools, cubase_status from Cubase")
+                lines.append(ConnectionCheck("stdio", passed: r.error == nil && r.running && r.tools > 0, detail: r.error.map { "stdio bridge \(bridge.path): \($0)" } ?? "stdio bridge \(bridge.path): \(r.tools) tools, cubase_status from Cubase"))
             } else {
-                lines.append("stdio bridge: \(choice.explanation)")
+                lines.append(ConnectionCheck("stdio", passed: false, detail: "stdio bridge: \(choice.explanation)"))
             }
             testResult = lines
             busy = nil
@@ -396,7 +396,7 @@ final class AppModel: ObservableObject {
     }
 
     /** the connection test passed over every way it tried */
-    var testOK: Bool { !testResult.isEmpty && testResult.allSatisfy { $0.contains(" tools") && !$0.contains("not from Cubase") } }
+    var testOK: Bool { ConnectionCheck.allPassed(testResult) }
 
     /** versions, state and the last check as text, for a bug report (no paths of the user's projects) */
     var diagnosis: String {
@@ -404,7 +404,7 @@ final class AppModel: ObservableObject {
                  "extension installed: \(install.extensionVersion ?? "-")", "companion: \(appVersion)", "endpoint: \(mcp.url.absoluteString)",
                  "access: \(effectiveAccess.summary)", "assistant: \(activity.describe(currentProject: projectId))"]
         l += assistants.map { "assistant \($0.id): \($0.state.rawValue)" }
-        l += testResult.map { "check: \($0)" }
+        l += testResult.map { "check: \($0.detail)" }
         return l.joined(separator: "\n")
     }
 

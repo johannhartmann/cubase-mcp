@@ -47,7 +47,7 @@ namespace CubaseCompanion
         public static int Main(string[] args)
         {
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            if (args.Length == 2 && (args[0] == "--test" || args[0] == "--live-check")) return app.Check(args[0], args[1]);
+            if (args.Length == 2 && (args[0] == "--test" || args[0] == "--live-check" || args[0] == "--audio-check")) return app.Check(args[0], args[1]);
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, Instance, out bool created))
             {
                 if (!created) { signal.Set(); return 0; }

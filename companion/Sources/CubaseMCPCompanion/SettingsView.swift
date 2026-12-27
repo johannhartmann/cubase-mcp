@@ -430,10 +430,10 @@ struct TroubleshootingPane: View {
             }
             if !model.testResult.isEmpty {
                 let ok = model.testOK
-                Label(ok ? L("Everything works: assistants reach Cubase MCP.") : L("Something does not work. The details below say what."),
+                Label(ok ? L("HTTP and stdio reach Cubase MCP. Assistant configuration is checked separately.") : L("Something does not work. The details below say what."),
                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(ok ? Color.green : Color.orange)
-                ForEach(model.testResult, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                ForEach(model.testResult) { Text($0.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
             }
             if model.install.duplicate() || choice.warning {
                 Label(choice.explanation, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -460,7 +460,6 @@ struct TroubleshootingPane: View {
                 CopyBox(text: ClientSetup.snippet(ClientSetup.httpEntry(port: port)), hint: L("Over the network on this Mac (Streamable HTTP)"))
                 if let bridge = choice.bridge {
                     CopyBox(text: ClientSetup.snippet(ClientSetup.stdioEntry(bridge: bridge.path, port: port)), hint: L("As a program (stdio bridge)"))
-                    Button(L("Add the bridge to Claude Desktop's configuration")) { addToDesktop(port: port) }.controlSize(.small)
                 }
                 Picker(L("Commands for"), selection: $uiClient.v) {
                     ForEach(ClientSetup.PluginClient.allCases) { Text($0.rawValue).tag($0) }
@@ -478,25 +477,7 @@ struct TroubleshootingPane: View {
         } label: { Text(L("Other assistants")).font(.headline) }
     }
 
-    func addToDesktop(port: Int) {
-        let url = ClientSetup.claudeDesktopConfigURL
-        let old = try? Data(contentsOf: url)
-        guard let bridge = model.bridgeChoice.bridge else { uiNote.v = model.bridgeChoice.explanation; return }
-        do {
-            let (data, result) = try ClientSetup.merge(config: old, entry: ClientSetup.stdioEntry(bridge: bridge.path, port: port))
-            switch result {
-            case .alreadyThere: uiNote.v = L("Claude Desktop has Cubase MCP already. Nothing was changed.")
-            case .nameTaken: uiNote.v = L("Claude Desktop has another server named cubase-mcp. Nothing was changed.")
-            case .added:
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if let old { try old.write(to: url.appendingPathExtension("before-cubase-mcp"), options: .atomic) }
-                try data!.write(to: url, options: .atomic)
-                uiNote.v = L("Added. Quit and start Claude Desktop to load it.")
-            }
-        } catch {
-            uiNote.v = "\(error)"
-        }
-    }
+
 }
 
 func copyToPasteboard(_ s: String) {

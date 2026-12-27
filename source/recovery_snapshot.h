@@ -18,12 +18,6 @@ struct Notes
     std::string project, changeSet, timing;
     unsigned long long edits = 0;
 
-    static bool supported (const std::string& tool)
-    {
-        return tool == "add_track" || tool == "write_notes" || tool == "set_mixer" ||
-               tool == "set_plugin_params" || tool == "set_instrument";
-    }
-
     void prepare (const std::string& id, const std::string& set, const std::string& map,
                   unsigned long long hand, const std::string& written)
     {

@@ -38,6 +38,35 @@ class Profiles(unittest.TestCase):
             live_test.phase("next")
             self.assertFalse(data)
 
+    def test_cache_ignores_shell_cosmetics_but_tracks_execution_settings(self):
+        base = {"PATH": "compiler", "HOME": "fixture", "CUBASE_MCP_DEBUG": "0", "LANG": "en_US.UTF-8"}
+        self.assertEqual(profiles.relevant_environment(base),
+                         profiles.relevant_environment(dict(base, TERM_SESSION_ID="new", PROMPT="different")))
+        for key in ("PATH", "CUBASE_MCP_DEBUG", "LANG", "PYTHONPATH", "DYLD_LIBRARY_PATH"):
+            self.assertNotEqual(profiles.relevant_environment(base),
+                                profiles.relevant_environment(dict(base, **{key: "changed"})))
+
+    def test_cache_scope_keeps_runtime_and_inventory_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in (*profiles.INPUT_TREES, "third_party"):
+                (root / folder).mkdir(parents=True, exist_ok=True)
+            paths = ["source/new.cpp", "tests/new_test.py", "third_party/sdk/new.h", "third_party/sdk/CMakeLists.txt",
+                     "third_party/sdk/manual.pdf", "docs/testing/new-report.md", ".agents/skills/example/SKILL.md"]
+            for name in paths + list(profiles.INPUT_FILES):
+                file = root / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text("fixture")
+            found = {str(p.relative_to(root)).replace("\\", "/") for p in profiles.source_inputs(root)}
+            self.assertTrue(set(paths[:4]) | set(profiles.INPUT_FILES) | {paths[-1]} <= found)
+            self.assertNotIn("third_party/sdk/manual.pdf", found)
+            self.assertNotIn("docs/testing/new-report.md", found)
+            before = profiles.fingerprint(profiles.source_inputs(root), {})
+            (root / "docs/testing/new-report.md").write_text("updated report")
+            self.assertEqual(before, profiles.fingerprint(profiles.source_inputs(root), {}))
+            (root / "third_party/sdk/new.h").write_text("updated API")
+            self.assertNotEqual(before, profiles.fingerprint(profiles.source_inputs(root), {}))
+
     def test_receipt_requires_same_files_toolchain_profile_and_local_run(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / "input"

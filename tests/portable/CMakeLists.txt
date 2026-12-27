@@ -11,6 +11,8 @@ if(MSVC)
     add_compile_options(/utf-8 /bigobj)
 endif()
 enable_testing()
+include(${ROOT}/cmake/tool_schema_test.cmake)
+cubase_mcp_add_tool_schema_test(${ROOT})
 
 add_executable(cubase-mcp-code-evidence-test ${ROOT}/tests/code_evidence_test.cpp)
 target_include_directories(cubase-mcp-code-evidence-test PRIVATE ${ROOT}/source)

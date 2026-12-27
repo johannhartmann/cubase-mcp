@@ -85,13 +85,22 @@ add_dependencies(cubase-mcp-skills cubase-mcp-skills-data)
 target_include_directories(cubase-mcp-skills PRIVATE third_party ${CUBASE_MCP_GENERATED})
 set_target_properties(cubase-mcp-skills PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
 
+# Shared by the real extension and the protocol test host.
+set(CUBASE_MCP_TOOL_SOURCES
+    source/tools.cpp
+    source/tool_catalog.cpp
+    source/tool_access.cpp
+    source/tool_delivery.cpp
+    source/tool_music.cpp
+    source/tool_audio.cpp)
+
 # The extension that Cubase loads (CubaseMCP.vst3)
 smtg_add_vst3plugin(CubaseMCP
     source/plugin.cpp
     source/host_bridge.cpp
     source/introspect.cpp
     source/mcp_server.cpp
-    source/tools.cpp
+    ${CUBASE_MCP_TOOL_SOURCES}
     source/events.cpp
     source/watch.cpp
     source/audio_analysis.cpp
@@ -212,10 +221,12 @@ set_target_properties(cubase-mcp-stdio PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PRO
 
 # The MCP server with Cubase stubbed out, for protocol and schema tests (tests/protocol_test.py)
 if(CUBASE_MCP_BUILD_TESTHOST)
+    include(cmake/tool_schema_test.cmake)
+    cubase_mcp_add_tool_schema_test(${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(cubase-mcp-testhost
         tests/testhost.cpp
         source/mcp_server.cpp
-        source/tools.cpp
+        ${CUBASE_MCP_TOOL_SOURCES}
         source/events.cpp
         source/macui.cpp
         source/audio_analysis.cpp

@@ -79,19 +79,6 @@ check(ClientSetup.pluginCommands(.codex) == "codex mcp add cubase-mcp --url http
       ClientSetup.serverCommand(.geminiCLI, port: 7721).hasSuffix("--scope user cubase-mcp http://127.0.0.1:7721/mcp"), "commands for the plugin and for the connection alone")
 check(ClientSetup.stdioEntry(bridge: "/b", port: 7721)["args"] as? [String] == ["--port", "7721"], "stdio entry passes a non-default port")
 check(ClientSetup.stdioEntry(bridge: "/b", port: 7720)["args"] == nil, "stdio entry without args on the default port")
-let existing = Data(#"{"mcpServers":{"other":{"command":"/x"}},"globalShortcut":"Cmd+K"}"#.utf8)
-let (merged, r1) = try! ClientSetup.merge(config: existing, entry: ClientSetup.stdioEntry(bridge: "/b", port: 7720))
-let m = (try? JSONSerialization.jsonObject(with: merged ?? Data())) as? JSON
-check(r1 == .added && (m?["globalShortcut"] as? String) == "Cmd+K" && ((m?["mcpServers"] as? JSON)?["other"]) != nil, "merge keeps other servers and settings")
-let (_, r2) = try! ClientSetup.merge(config: merged, entry: ClientSetup.stdioEntry(bridge: "/b", port: 7720))
-check(r2 == .alreadyThere("cubase-mcp"), "merge does not register twice")
-let (_, r3) = try! ClientSetup.merge(config: Data(#"{"mcpServers":{"mine":{"command":"/b"}}}"#.utf8), entry: ClientSetup.stdioEntry(bridge: "/b", port: 7720))
-check(r3 == .alreadyThere("mine"), "merge finds the bridge under another name")
-let (_, r4) = try! ClientSetup.merge(config: Data(#"{"mcpServers":{"cubase-mcp":{"command":"/elsewhere"}}}"#.utf8), entry: ClientSetup.stdioEntry(bridge: "/b", port: 7720))
-check(r4 == .nameTaken, "merge leaves a different cubase-mcp entry alone")
-let (fresh, r5) = try! ClientSetup.merge(config: nil, entry: ClientSetup.httpEntry(port: 7720))
-check(r5 == .added && fresh != nil, "merge creates a configuration")
-check((try? ClientSetup.merge(config: Data("[1]".utf8), entry: [:])) == nil, "merge refuses a configuration that is not an object")
 check(ClientSetup.snippet(ClientSetup.httpEntry(port: 7720)).contains("\"url\" : \"http://127.0.0.1:7720/mcp\""), "generic HTTP snippet")
 let probe = StdioProbe.run(bridge: URL(fileURLWithPath: "/nonexistent/bridge"), port: 7720)
 check(probe.error?.contains("not installed") == true, "stdio test explains a missing bridge")
@@ -167,6 +154,7 @@ do {
     check(first.cursor == "c-20", "event cursor: a stream from now stores where it starts")
 }
 
+runProcessTests()
 runChangeInfoTests()
 await runFollowupTests()
 await runAuditionTests()

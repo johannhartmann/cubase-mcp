@@ -224,7 +224,7 @@ let germanStrings: [String: String] = [
     "Reconnect": "Neu verbinden",
     "Copy diagnosis": "Diagnose kopieren",
     "Versions, state and the check's result as text, for a bug report": "Versionen, Zustand und Prüfergebnis als Text, für eine Fehlermeldung",
-    "Everything works: assistants reach Cubase MCP.": "Alles funktioniert: Assistenten erreichen Cubase MCP.",
+    "HTTP and stdio reach Cubase MCP. Assistant configuration is checked separately.": "HTTP und stdio erreichen Cubase MCP. Die Assistenten-Konfiguration wird separat geprüft.",
     "Something does not work. The details below say what.": "Etwas funktioniert nicht. Die Details unten sagen, was.",
     "Checking the connection…": "Prüfe die Verbindung…",
     "Technical details": "Technische Details",

@@ -76,7 +76,11 @@ namespace CubaseCompanion
         readonly Wave[] waves;
         readonly double[] gains;
         public volatile int Take, Position, Start, End;
-        public volatile bool Match = true, Playing;
+        public volatile bool Match = true;
+        volatile bool playing;
+        public bool Playing { get => playing; private set => playing = value; }
+        readonly ManualResetEvent shutdown = new ManualResetEvent(false), play = new ManualResetEvent(false);
+        readonly AutoResetEvent ready = new AutoResetEvent(false);
         volatile bool done;
         public volatile Exception Failure;
         readonly int rate;
@@ -101,6 +105,8 @@ namespace CubaseCompanion
         {
             if (worker == null) { worker = new Thread(Output) { IsBackground = true }; worker.Start(); }
             Playing = !Playing;
+            if (Playing) play.Set(); else play.Reset();
+            ready.Set();
         }
         readonly float[] mix = new float[2048];
         internal void Fill(short[] dest)
@@ -127,31 +133,58 @@ namespace CubaseCompanion
         [DllImport("winmm.dll")] static extern int waveOutUnprepareHeader(IntPtr h, IntPtr p, int size);
         [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr h);
         [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr h);
-        // WAVEHDR on x64: lpData, length, recorded, user, flags, loops, next, reserved.
-        const int Header = 48, Flags = 24;
+        [DllImport("winmm.dll")] static extern int waveOutPause(IntPtr h);
+        [DllImport("winmm.dll")] static extern int waveOutRestart(IntPtr h);
+        [StructLayout(LayoutKind.Sequential)]
+        struct WaveHeader
+        {
+            public IntPtr data;
+            public uint length, recorded;
+            public UIntPtr user;
+            public uint flags, loops;
+            public IntPtr next;
+            public UIntPtr reserved;
+        }
+        static readonly int Header = Marshal.SizeOf<WaveHeader>();
         void Output()
         {
             IntPtr h = IntPtr.Zero;
             var buffers = new IntPtr[3];
+            var prepared = new bool[3];
             var samples = new short[1024];
             var f = new Format { tag = 1, channels = 2, rate = rate, avg = rate * 4, align = 4, bits = 16 };
             void Check(int result) { if (result != 0) throw new IOException(T("Audio output unavailable.", "Audioausgabe nicht verfügbar.") + " (" + result + ")"); }
             try
             {
-                Check(waveOutOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0));
+                const int CallbackEvent = 0x50000;
+                Check(waveOutOpen(out h, -1, ref f, ready.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, CallbackEvent));
                 for (int i = 0; i < buffers.Length; i++)
                 {
                     var p = buffers[i] = Marshal.AllocHGlobal(Header + samples.Length * 2);
-                    for (int offset = 0; offset < Header; offset += 4) Marshal.WriteInt32(p, offset, 0);
-                    Marshal.WriteIntPtr(p, p + Header);
-                    Marshal.WriteInt32(p, 8, samples.Length * 2);
+                    Marshal.StructureToPtr(new WaveHeader { data = p + Header, length = (uint)(samples.Length * 2) }, p, false);
                     Check(waveOutPrepareHeader(h, p, Header));
+                    prepared[i] = true;
                 }
                 int index = 0;
+                var pausedWait = new WaitHandle[] { shutdown, play };
+                var bufferWait = new WaitHandle[] { shutdown, ready };
                 while (!done)
                 {
+                    if (!Playing)
+                    {
+                        Check(waveOutPause(h));
+                        WaitHandle.WaitAny(pausedWait);
+                        if (done) break;
+                        Check(waveOutRestart(h));
+                        continue;
+                    }
                     var p = buffers[index];
-                    if (!Playing || (Marshal.ReadInt32(p, Flags) & 16) != 0) { Thread.Sleep(3); continue; }
+                    const int InQueue = 16;
+                    if ((Marshal.PtrToStructure<WaveHeader>(p).flags & InQueue) != 0)
+                    {
+                        WaitHandle.WaitAny(bufferWait);
+                        continue;
+                    }
                     Fill(samples); Marshal.Copy(samples, 0, p + Header, samples.Length); Check(waveOutWrite(h, p, Header));
                     index = (index + 1) % buffers.Length;
                 }
@@ -160,10 +193,20 @@ namespace CubaseCompanion
             finally
             {
                 if (h != IntPtr.Zero) waveOutReset(h);
-                foreach (var p in buffers) if (p != IntPtr.Zero) { waveOutUnprepareHeader(h, p, Header); Marshal.FreeHGlobal(p); }
+                for (int i = 0; i < buffers.Length; ++i) if (buffers[i] != IntPtr.Zero)
+                {
+                    if (prepared[i]) waveOutUnprepareHeader(h, buffers[i], Header);
+                    Marshal.FreeHGlobal(buffers[i]);
+                }
                 if (h != IntPtr.Zero) waveOutClose(h);
             }
         }
-        public void Dispose() { done = true; worker?.Join(); foreach (var wave in waves) wave?.Dispose(); }
+        public void Dispose()
+        {
+            if (done) return;
+            done = true; shutdown.Set(); worker?.Join();
+            foreach (var wave in waves) wave?.Dispose();
+            ready.Dispose(); play.Dispose(); shutdown.Dispose();
+        }
     }
 }

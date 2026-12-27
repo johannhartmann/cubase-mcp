@@ -569,8 +569,11 @@ def main():
         tool("set_send", {"track": src, "slot": 2, "destination": None})
         tool("update_track", {"track": src, "name": PREFIX + "RealSource"})
         other = add("audio", "OldSource")
-        report(revert(cs)["complete"] and sends(src) == old and not sends(other),
-               "original identity wins over reused sidechain source name")
+        unrelated_before = sends(other)  # Cubase may initialize inactive sends from its last channel settings.
+        restored, actual, unrelated = revert(cs), sends(src), sends(other)
+        report(restored["complete"] and actual == old and unrelated == unrelated_before,
+               "original identity wins over reused sidechain source name",
+               {"restore": restored, "before": old, "after": actual, "unrelated_before": unrelated_before, "unrelated_after": unrelated})
 
         cs, added = change("owner", "add_track", {"type": "audio", "name": PREFIX + "Owner"})
         tid = added["id"]
@@ -1034,6 +1037,7 @@ def main():
         K = PREFIX + "Key"
         tool("import_audio", {"track_name": K, "files": [{"path": low, "pos": 1}]})
         created.append(K)
+        original_sends = tool("get_sends", {"track": K})["sends"]
         tool("set_mixer", {"track": K, "output": None})  # heard only through the side-chain
         tool("set_insert", {"track": A, "slot": 1, "plugin": "Compressor"})
         tool("set_plugin_params", {"track": A, "slot": 1, "params": [{"index": 0, "value": "-20"}, {"index": 1, "value": "8"},
@@ -1048,7 +1052,8 @@ def main():
         tool("set_sidechain", {"track": A, "slot": 1, "sources": [K]})
         r = tool("set_sidechain", {"track": A, "slot": 1, "active": False})
         sends = [s_ for s_ in tool("get_sends", {"track": K})["sends"] if s_.get("destination")]
-        report(not r["sidechain"]["active"] and not sends, "set_sidechain off clears the feeding sends", str(sends))
+        report(not r["sidechain"]["active"] and sends == original_sends,
+               "set_sidechain off clears its feeds and preserves other sends", str(sends))
         try:
             tool("set_insert", {"track": A, "slot": 2, "plugin": "DJ-Eq"})
             tool("set_sidechain", {"track": A, "slot": 2, "active": True})
@@ -2276,11 +2281,14 @@ def main():
         # Exercise a mixer-only restore and a two-step retry on a separate channel.
         probe = tool("add_track", {"type": "audio", "name": PREFIX + "Partial"})["id"]
         created.append(probe)
+        prepare_mix_tracks(probe)
         def apply_probe():
             cs = tool("begin_changes", {"name": "retry individual mixer steps"})["change_set"]
             try:
-                tool("apply_mix_setup", {"recipe": rec, "mapping": [{"from": V, "to": probe}],
-                                         "include": ["mixer", "sends"], "apply": True})
+                applied = tool("apply_mix_setup", {"recipe": rec, "mapping": [{"from": V, "to": probe}],
+                                                   "include": ["mixer", "sends"], "apply": True})
+                report(applied["applied"] == 2 and applied["verified"] == 2,
+                       "partial setup starts with two verified changes", applied)
             finally:
                 tool("end_changes")
             return cs
@@ -2299,7 +2307,7 @@ def main():
         tool("set_mixer", {"track": probe, "volume_db": -3})
         retry = tool("revert_changes", {"change_set": cs})
         report(not partial["complete"] and partial["done"] == 1 and len(retry["plan"]) == 1,
-               "partial setup rollback retains exactly the pending step")
+               "partial setup rollback retains exactly the pending step", {"partial": partial, "retry": retry})
         done = tool("revert_changes", {"change_set": cs, "plan_id": retry["plan_id"], "confirm": True})
         report(done["complete"] and done["done"] == 1 and mixer()["pan"] == 33
                and mixer()["volume_db"] == base["volume_db"], "retry restores remaining mixer fields")
@@ -3102,7 +3110,7 @@ def main():
         report(bad and "follows the chord track" in msg, "revoice refuses a track that follows the chord track", msg[:140])
         for bad_args, wantmsg in (({"tracks": [{"track": keys, "mode": "chords", "voice": "alto"}]}, "only for mode single_voice"),
                                   ({"tracks": [{"track": keys, "mode": "single_voice"}]}, "needs a voice"),
-                                  ({"tracks": [{"track": keys, "mode": "drums"}]}, "mode 'drums'"),
+                                  ({"tracks": [{"track": keys, "mode": "drums"}]}, "arguments.tracks[0].mode must be one of"),
                                   ({"tracks": [{"track": keys, "mode": "off"}, {"track": keys, "mode": "chords"}]}, "given twice")):
             bad, msg = tool_error("follow_chord_track", bad_args)
             report(bad and wantmsg in msg, "follow_chord_track refuses: " + wantmsg, msg[:100])

@@ -70,7 +70,7 @@ enum Snapshots {
                                            "level_note": "Matched by turning take 1 down 2.0 dB and take 2 down 1.0 dB.", "votes": [JSON]()]) {
             m.auditions = [au]
         }
-        m.testResult = state == .ready ? ["HTTP http://127.0.0.1:7720/mcp: 63 tools, cubase_status from Cubase", "stdio bridge: 63 tools, cubase_status from Cubase"] : []
+        m.testResult = state == .ready ? [ConnectionCheck("HTTP", passed: true, detail: "HTTP: 63 tools, cubase_status from Cubase"), ConnectionCheck("stdio", passed: true, detail: "stdio bridge: 63 tools, cubase_status from Cubase")] : []
         return m
     }
 
