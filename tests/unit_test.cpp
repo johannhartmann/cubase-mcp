@@ -1279,6 +1279,28 @@ static void delivery ()
 	check ("delivery: a decoded copy over full scale clips", h["clips"] == true && h["loudness_change_lu"].get<double> () > 8, h.dump ().substr (0, 200));
 }
 
+/** Three equal takes; behind the end of their levels lies loud leftover memory that must not be read. */
+static void vocalPasses ()
+{
+	std::vector<Audio::VocalContour> takes;
+	takes.reserve (3);
+	for (int i = 0; i < 3; ++i)
+	{
+		Audio::VocalContour take;
+		take.rate = 48000, take.frames = 96000, take.channels = 1;
+		take.pitch.assign (200, 220.);
+		take.level.assign (210, 1e6);
+		std::fill (take.level.begin (), take.level.begin () + 200, .1);
+		take.level.resize (200);
+		takes.push_back (std::move (take)); // a copy would lose the spare capacity
+	}
+	auto v = Audio::vocalConsistency (takes, {{"integrated_lufs", {{"spread", 0.}}}, {"centroid_hz", {{"spread", 0.}, {"mean", 220.}}}});
+	bool aligned = v["pairs"].size () == 3;
+	for (auto& pair : v["pairs"])
+		aligned = aligned && pair.value ("envelope_lag_ms", -1) == 0;
+	check ("vocal consistency: equal takes are consistent without a time offset", v["status"] == "consistent" && aligned, v.dump ());
+}
+
 static void review ()
 {
 	using namespace Review;
@@ -2689,6 +2711,7 @@ int main ()
 	listening ();
 	previews ();
 	renderVariation ();
+	vocalPasses ();
 	review ();
 	delivery ();
 	mixReview ();

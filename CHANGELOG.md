@@ -34,6 +34,8 @@ release.
 - `revert_changes` no longer takes back an edit by hand when no client listens to events. The project is now
   observed from the first change on. An edit within a second after a client's change can still go unnoticed.
 - Plug-in parameter names come from the plug-in also when a background read runs out of its time budget.
+- The comparison of repeated vocal renders no longer reads past the end of a take's level curve. Equal takes could
+  be reported as shifted in time and marked for review, depending on what happened to be in memory.
 
 ## [1.0.3] - 2026-12-23
 

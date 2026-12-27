@@ -1776,7 +1776,7 @@ json vocalConsistency (const std::vector<VocalContour>& takes, const json& metri
 				for (int step = -10; step <= 10; ++step)
 				{
 					double cross = 0;
-					for (size_t j = (size_t)std::max (0,-step); j + step < y.level.size (); ++j)
+					for (size_t j = (size_t)std::max (0,-step); j + std::max (0,step) < x.level.size (); ++j)
 						cross += x.level[j] * y.level[j + step];
 					if (cross / std::sqrt (xx*yy) > best + 1e-8)
 						best = cross / std::sqrt (xx*yy), lag = step;
