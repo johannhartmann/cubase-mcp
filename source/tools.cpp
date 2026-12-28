@@ -2,6 +2,7 @@
 // Copyright 2026 Johann-Peter Hartmann
 
 #include "host_safety.h"
+#include "feature_diagnostics.h"
 #include "tool_definition.h"
 #include "tool_access.h"
 #include "project_safety.h"
@@ -3806,7 +3807,8 @@ static json withMarkers (const Tool& t, json a)
 // internals they need and a read-only probe. Status:
 //   verified     this Cubase build passed the live suite with this extension build: version and sources (Compat::verifiedBuild)
 //   untested     what the feature needs was found, but this build was not checked with the live suite
-//   unavailable  something it needs is missing in this build (its tools refuse to run; the others work)
+//   partial      a read failed or a dependency is missing, other operations may work
+//   unavailable  the host or edition lacks the entire feature
 //------------------------------------------------------------------------
 struct Feature
 {
@@ -3820,8 +3822,10 @@ struct Feature
 static const std::vector<Feature>& features ()
 {
 	static const std::vector<Feature> f = {
-	    {"read_project", "Read the project", {"project_overview", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger", "export_midi"},
-	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch"},
+	    {"read_project", "Read the project", {"project_overview", "project_summary", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger", "export_midi"},
+	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch",
+	      "IProject4::tempoTrack", "IProject4::signatureTrack", "IProject4::sampleRate", "ITempoTrack::isFixed",
+	      "ITempoTrack::fixedTempo", "ITempoObject::type", "ITempoObject::bpm"},
 	     [] { P::overview (timeMap ()); }},
 	    {"edit_midi", "Write and edit MIDI", {"create_part", "write_notes", "edit_notes", "quantize_notes", "humanize_notes", "write_controllers", "create_variations", "import_midi"},
 	     {"MContext::editTarget", "ProjectEdit::addCommand", "IProjectEdit::commit", "IProjectEdit::insert", "IProjectEdit::remove", "IMidiEvent::setVelocity",
@@ -3984,14 +3988,6 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
     return {ids.begin (), ids.end ()};
 }
 
-/** messages that may name the user's tracks or files are not passed on; the resolver's own are */
-static std::string safeReason (const std::string& msg)
-{
-	if (msg.rfind ("Cubase internal '", 0) == 0 || msg.find ("not connected") != std::string::npos)
-		return msg;
-	return "the read-only check of this feature failed";
-}
-
 /** The Cubase edition that runs (edition.h): read once from the application menu and the window titles on the main
  *  thread, kept once it is known. {"edition": "pro"|"artist"|"elements"|"ai"|"le"|"unknown", "why"?}. In the test
  *  host CUBASE_MCP_TEST_EDITION stands in for it (null without it). */
@@ -4044,31 +4040,18 @@ static json featureReport (bool discover)
 			out.push_back (e);
 			continue;
 		}
-		json states = json::object ();
-        if (discover) states = Abi::probe (f.internals);
-        else {
-            for (const auto& id : f.internals) {
-                auto entry = resolved.find (id);
-                states[id] = entry != resolved.end () ? entry->value ("state", "not_used_yet") : "not_used_yet";
-            }
-        }
-		std::vector<std::string> missing;
-		for (auto& [id, st] : states.items ())
-			if (st == "missing")
-				missing.push_back (id);
-		std::string probeError;
-		if (discover && f.probe)
-		{
-			std::string err;
-			try
+		e.update (FeatureDiagnostics::inspect (discover ? f.probe : nullptr, [&] {
+			if (discover)
+				return Abi::probe (f.internals);
+			json states = json::object ();
+			for (const auto& id : f.internals)
 			{
-				f.probe ();
+				auto entry = resolved.find (id);
+				if (entry != resolved.end ())
+					states[id] = entry->value ("state", "not_used_yet");
 			}
-			catch (const std::exception& x)
-			{
-				probeError = safeReason (x.what ());
-			}
-		}
+			return states;
+		}));
 		std::string lacking;
 		for (auto& l : lacks)
 			if (l.feature == f.id)
@@ -4078,26 +4061,10 @@ static json featureReport (bool discover)
 			e["status"] = "unavailable";
 			e["reason"] = lacking;
 		}
-		else if (!missing.empty ())
+		else if (e.contains ("status"))
 		{
-			std::string list;
-			for (auto& m : missing)
-				list += (list.empty () ? "" : ", ") + m;
-#ifdef _WIN32
-			e["status"] = "partial";
-			e["missing"] = missing;
-			e["reason"] = "Only some operations have a Windows implementation. Unavailable dependencies: " + list;
-#else
-			e["status"] = "unavailable";
-			e["reason"] = "This Cubase build (" + b.version + ") changed what the feature needs (" + list + "). Its tools refuse to run "
-			              "instead of guessing; all other features keep working. Report it with the 'Cubase version report' issue "
-			              "form and this diagnostics output; an update of cubase-mcp brings it back.";
-#endif
-		}
-		else if (!probeError.empty ())
-		{
-			e["status"] = "unavailable";
-			e["reason"] = probeError;
+			out.push_back (e);
+			continue;
 		}
 		else if (verified)
 		{
@@ -4115,7 +4082,7 @@ static json featureReport (bool discover)
 			e["status"] = "untested";
 			std::string where = Edition::displayName (other->edition);
 			std::string here = Edition::displayName (edition);
-			std::string passed = "Everything this feature needs was found. This Cubase build (" + b.version + ") passed the live suite " +
+			std::string passed = "No missing dependencies were detected. This Cubase build (" + b.version + ") passed the live suite " +
 			                     (where.empty () ? std::string () : "in Cubase " + where + " ") + "with cubase-mcp " + other->extension +
 			                     " from sources " + other->source + " (" + other->commit + ", " + other->date + ")";
 			if (edition != other->edition)
@@ -4127,15 +4094,10 @@ static json featureReport (bool discover)
 		else
 		{
 			e["status"] = "untested";
-			e["reason"] = "Everything this feature needs was found in this Cubase build (" + b.version + "), but the build has not been "
+			e["reason"] = "No missing dependencies were detected in this Cubase build (" + b.version + "), but the build has not been "
 			              "checked with the live suite yet. It most likely works; please report how it does with the 'Cubase "
 			              "version report' issue form.";
 		}
-		json found = json::object ();
-		for (auto& [id, st] : states.items ())
-			if (st != "not_used_yet")
-				found[id] = st;
-		e["internals"] = found;
 		out.push_back (e);
 	}
 	return out;
@@ -6350,7 +6312,7 @@ static json mixSetupPiece (const json& snap, const json& part)
 static bool stillAsLeft (const ChangeRecord& r)
 {
 	if (!r.hasAfter)
-		return r.tool != "set_insert" && r.tool != "locators" && r.tool != "set_expression_map" && r.tool != "set_sidechain";
+		return r.tool != "set_insert" && r.tool != "set_send" && r.tool != "locators" && r.tool != "set_expression_map" && r.tool != "set_sidechain";
 	auto f = recoveryFor (r.tool);
 	if (!f || !f->before)
 		return true;
@@ -6403,6 +6365,8 @@ static bool stillAsLeft (const ChangeRecord& r)
 				return state.at ("modules_bypass");
 			if (r.tool == "set_channel_strip")
 				return settledStrip (state);
+			if (r.tool == "set_send")
+				return RevertPlan::sendSnapshot (state, r.fullArgs.at ("slot").get<int> ());
 			if (r.tool == "set_insert")
 			{
 				for (auto& slot : state.at ("inserts"))

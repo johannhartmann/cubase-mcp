@@ -68,6 +68,7 @@ let germanStrings: [String: String] = [
     "this change": "diese Änderung",
     "Done": "Fertig",
     "Checking what can be taken back…": "Prüfe, was sich zurücknehmen lässt…",
+    "Could not check this change. Nothing was taken back.": "Die Änderung konnte nicht geprüft werden. Es wurde nichts zurückgenommen.",
     "There is nothing left to take back.": "Es gibt nichts mehr zurückzunehmen.",
     "%@ stays as it is: it was changed again since (by you or someone else).": "%@ bleibt, wie es ist: Es wurde seitdem erneut geändert (von dir oder jemand anderem).",
     "%@ cannot come back.": "%@ lässt sich nicht wiederherstellen.",

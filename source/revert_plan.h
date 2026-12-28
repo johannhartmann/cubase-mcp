@@ -3,7 +3,9 @@
 // Whether a change set may be taken back by undoing its steps in Cubase (revert_changes). Pure data, no Cubase: the
 // records come from cubase-mcp's change history (tests/unit_test.cpp calls it directly, issue #46).
 #pragma once
+#include "nlohmann/json.hpp"
 #include <climits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -11,6 +13,26 @@ namespace RevertPlan {
 
 /** Restore-only changes validate their target snapshots, not the entire project. */
 inline bool needsFingerprint (int undoSteps) { return undoSteps > 0; }
+
+// get_sends omits empty slots. Keep channel identity and all properties of
+// the send we would overwrite, irrespective of how other slots changed.
+inline nlohmann::json sendSnapshot (const nlohmann::json& channel, int slot)
+{
+	const auto& sends = channel.at ("sends");
+	if (!sends.is_array () || channel.contains ("error"))
+		throw std::runtime_error ("cannot verify send state");
+	nlohmann::json result = {{"track", channel.at ("track")}, {"send", nullptr}};
+	if (channel.contains ("track_id"))
+		result["track_id"] = channel.at ("track_id");
+	for (const auto& send : sends)
+		if (send.at ("slot") == slot)
+		{
+			if (!result["send"].is_null ())
+				throw std::runtime_error ("ambiguous send slot");
+			result["send"] = send;
+		}
+	return result;
+}
 
 /** What the check needs of one recorded change. */
 struct Rec

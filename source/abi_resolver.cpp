@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <dlfcn.h>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <mach-o/dyld.h>
@@ -199,6 +200,23 @@ struct FpRef
 	uint32_t len;
 };
 
+// Only complete, normalized instruction sequences. A second sequence never
+// outranks the first: both participate in the same ambiguity check.
+struct Variant
+{
+	const char* id;
+	std::initializer_list<uint32_t> words;
+};
+#include "abi_variants.inc"
+
+FpRef alternative (const char* id)
+{
+	for (const auto& v : kVariants)
+		if (!strcmp (v.id, id))
+			return {v.words.begin (), (uint32_t)v.words.size ()};
+	return {nullptr, 0};
+}
+
 std::vector<FpRef> fpsOf (const SlotFingerprints& s)
 {
 	std::vector<FpRef> v;
@@ -301,9 +319,40 @@ struct Located
 	int anchors = 0;
 };
 
+// IProject4: marker, tempo and signature are adjacent nullable getters.
+// The old signature getter is byte-for-byte the new tempo getter. Looking
+// for either in isolation can silently dispatch to a different track.
+Located locateTrackGetter (VtableView& v, int slot)
+{
+	Located result;
+	for (int k = 13 - kFpWindow; k <= 13 + kFpWindow; ++k)
+	{
+		auto* tempo = v.at (k);
+		if (!tempo || tempo->size () != 5)
+			continue;
+		// ldr x8,[x0,#offset] at +0x60 or +0x68, then return x8 ? x8+352 : null.
+		const uint32_t load = tempo->front ();
+		if (load != 0xf9403008 && load != 0xf9403408)
+			continue;
+		auto getter = [&] (int index, uint32_t first) {
+			const uint32_t words[] = {first, 0x91058109, 0xf100011f, 0x9a8903e0, 0xd65f03c0};
+			auto* f = v.at (index);
+			return f && equal (*f, {words, 5});
+		};
+		if (!getter (k - 1, load + 0x800) || !getter (k, load) || !getter (k + 1, load + 0x400))
+			continue;
+		if (result.slot >= 0)
+			return {};
+		result = {k + slot - 13, k == 13 ? "exact" : "moved", 2};
+	}
+	return result;
+}
+
 Located locate (const void* obj, const MethodDef& m)
 {
 	VtableView v (obj);
+	if (!strcmp (m.id, "IProject4::tempoTrack") || !strcmp (m.id, "IProject4::signatureTrack"))
+		return locateTrackGetter (v, m.slot);
 	std::vector<const SlotFingerprints*> entries;
 	const SlotFingerprints* target = nullptr;
 	for (auto& s : kSlotFps)
@@ -316,6 +365,9 @@ Located locate (const void* obj, const MethodDef& m)
 	if (!target)
 		throw std::runtime_error (std::string ("internal: no fingerprints for ") + m.id);
 	auto targetFps = fpsOf (*target);
+	const size_t originalCount = targetFps.size ();
+	if (auto alt = alternative (m.id); alt.len)
+		targetFps.push_back (alt);
 
 	// shift of the vtable around the slot, from the nearest anchors that are found
 	auto deltaOf = [&] (const SlotFingerprints& a) -> std::pair<bool, int> {
@@ -378,8 +430,9 @@ Located locate (const void* obj, const MethodDef& m)
 		if (auto* f = v.at (m.slot + lo); f && !f->empty ())
 		{
 			double best = 0;
-			for (auto& t : targetFps)
-				best = std::max (best, similarity (*f, t));
+			// Additional implementations are exact evidence only.
+			for (size_t i = 0; i < originalCount; ++i)
+				best = std::max (best, similarity (*f, targetFps[i]));
 			if (best >= kSimilar)
 			{
 				r.slot = m.slot + lo;
@@ -622,6 +675,9 @@ std::vector<const uint8_t*> findPattern (const CodePattern& p)
 	auto* w = (const uint32_t*)text;
 	size_t n = size / 4;
 	uint32_t first = want.words[0];
+	const auto alt = alternative (p.id);
+	if (alt.len && alt.len != want.len)
+		throw std::runtime_error (std::string ("inconsistent pattern lengths for ") + p.id);
 	for (size_t i = 0; i + want.len <= n; ++i)
 	{
 		bool page[32] = {false};
@@ -630,10 +686,11 @@ std::vector<const uint8_t*> findPattern (const CodePattern& p)
 		int64_t v0 = 0;
 		if (p.kind == 2 && p.before == 0 && immField (w[i], m0, v0))
 			w0 &= ~m0;
-		if (w0 != first)
+		if (w0 != first && (!alt.len || w0 != alt.words[0]))
 			continue;
 		std::vector<uint32_t> f;
-		if (patternWords (p, w + i, (int)std::min<size_t> (len, n - i), f) && equal (f, want) && refsHold (p, w + i))
+		if (patternWords (p, w + i, (int)std::min<size_t> (len, n - i), f) &&
+		    (equal (f, want) || (alt.len && equal (f, alt))) && refsHold (p, w + i))
 			found.push_back ((const uint8_t*)(w + i));
 	}
 	return found;

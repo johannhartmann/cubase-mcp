@@ -15,6 +15,7 @@ struct RevertView: View {
     @EnvironmentObject var model: AppModel
     let id: String
     let go: (Route) -> Void
+    @StateObject private var previewError = Box<String?>(nil)
     @StateObject private var uiPlan = Box<[JSON]?>(nil)
     @StateObject private var uiResult = Box<[String]?>(nil)
 
@@ -30,6 +31,9 @@ struct RevertView: View {
             if let result = uiResult.v {
                 RevertLines(lines: result)
                 Button(L("Done")) { go(.home) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            } else if let error = previewError.v {
+                Text(L("Could not check this change. Nothing was taken back.")).bold()
+                Text(error).font(.callout).textSelection(.enabled)
             } else if let plan = uiPlan.v {
                 planView(plan)
             } else {
@@ -38,8 +42,15 @@ struct RevertView: View {
         }
         .task(id: ids) {
             if model.simulated { uiPlan.v = Snapshots.samplePlan; return }
-            let plans = await model.revertPlan(ids)
-            uiPlan.v = plans.flatMap { $0.1["plan"] as? [JSON] ?? [] }
+            previewError.v = nil
+            uiPlan.v = nil
+            uiResult.v = nil
+            do {
+                let plan = try await model.mcp.revertPreview(id)
+                if !Task.isCancelled { uiPlan.v = plan }
+            } catch {
+                if !Task.isCancelled { previewError.v = String(describing: error) }
+            }
         }
     }
 

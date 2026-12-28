@@ -470,12 +470,34 @@ def scenario_rollback_sources_and_lanes():
     dst = add("audio", "Detector")
     folders_before = {t["id"] for t in tool("project_overview")["tracks"]}
     add("fx", "LaterFX")
+    add("fx", "OtherFX")
     for track in tool("project_overview")["tracks"]:
         if track["type"] == "folder" and track["id"] not in folders_before:
             created.insert(0, track["id"])
     tool("set_insert", {"track": dst, "slot": 1, "plugin": "Compressor"})
     fx = {"track": src, "slot": 1, "destination": PREFIX + "LaterFX", "on": True, "volume_db": -23}
+    # Issue 119: a later slot must not invalidate an earlier send on the same track.
+    before_sends = sends(src)
+    cs = tool("begin_changes", {"name": "independent sends"})["change_set"]
+    try:
+        tool("set_send", fx)
+        tool("set_send", {**fx, "slot": 3, "destination": PREFIX + "OtherFX", "volume_db": -15})
+    finally:
+        tool("end_changes")
+    steps = preview(cs)["plan"]
+    report(len(steps) == 2 and all(step["status"] == "will do" for step in steps),
+           "sparse sends are independently restorable", steps)
+    report(revert(cs)["complete"] and sends(src) == before_sends,
+           "one confirmation restores both sends")
     tool("set_send", fx)
+    first, _ = change("level", "set_send", {"track": src, "slot": 1, "volume_db": -11})
+    stale_plan = preview(first)
+    later_set, _ = change("manual level", "set_send", {"track": src, "slot": 1, "volume_db": -7})
+    stale = tool("revert_changes", {"change_set": first, "plan_id": stale_plan["plan_id"], "confirm": True})
+    report(stale.get("plan_changed") and preview(first)["plan"][0]["status"] == "conflict"
+           and sends(src)[0]["volume_db"] == -7, "later edit at the same send slot is protected")
+    report(revert(later_set)["complete"] and revert(first)["complete"] and sends(src)[0]["volume_db"] == -23,
+           "send levels can be reverted newest first")
     sc = {"track": dst, "slot": 1}
     tool("set_sidechain", {**sc, "sources": [src], "level_db": -17, "pre_fader": True})
     tool("set_send", {"track": src, "slot": 2, "on": False})
