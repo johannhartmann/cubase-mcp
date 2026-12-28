@@ -39,3 +39,35 @@ if (follow) {
     });
   }
 }
+const filter = document.querySelector("#filter");
+if (filter) {
+  const search = filter.querySelector("input");
+  const kind = filter.querySelector("select");
+  const groups = document.querySelectorAll("[data-kind]");
+  const normalize = value => value.toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[-_]/g, " ");
+  function update() {
+    const words = normalize(search.value).trim().split(/\s+/);
+    let total = 0;
+    for (const group of groups) {
+      let count = 0;
+      const category = group.querySelector("h2").textContent;
+      for (const row of group.querySelectorAll("li")) {
+        const label = normalize([category, row.id, row.lastElementChild.textContent].join(" "));
+        row.hidden = (kind.value !== "" && group.dataset.kind !== kind.value)
+          || !words.every(word => label.includes(word));
+        if (!row.hidden) count++;
+      }
+      group.hidden = !count;
+      total += count;
+    }
+    filter.querySelector("output").textContent = total ?
+      total + (german ? " Treffer" : " matches") :
+      (german ? "Keine Treffer. Versuche ein anderes Wort." : "No results. Try another word.");
+  }
+  filter.addEventListener("input", update);
+  filter.addEventListener("reset", () => requestAnimationFrame(update));
+  filter.addEventListener("submit", event => event.preventDefault());
+  filter.hidden = false;
+  update();
+}
