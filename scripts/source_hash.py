@@ -17,7 +17,8 @@ SUFFIXES = (".cpp", ".h", ".inc", ".mm")
 
 def content(rev, name):
     if rev is None:
-        return open(os.path.join(root, "source", name), "rb").read()
+        # A Windows checkout can have CRLF line ends; the commit has LF.
+        return open(os.path.join(root, "source", name), "rb").read().replace(b"\r\n", b"\n")
     return subprocess.run(["git", "-C", root, "show", f"{rev}:source/{name}"], check=True, capture_output=True).stdout
 
 

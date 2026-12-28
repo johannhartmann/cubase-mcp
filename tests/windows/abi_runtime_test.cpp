@@ -56,8 +56,12 @@ static void setOperand (uint8_t* code, const nlohmann::json& row, uint32_t value
 	uint32_t word = 0;
 	code += row.at ("at").get<size_t> ();
 	memcpy (&word, code, sizeof word);
-	const unsigned size = word >> 30; // a scaled load of a general register
-	word = (word & ~uint32_t (0xFFF << 10)) | (value >> size) << 10;
+	if (row.at ("decode") == "a64.mov") word = (word & ~uint32_t (0xFFFF << 5)) | value << 5;
+	else
+	{
+		const unsigned size = word >> 30; // a scaled load or store of one register
+		word = (word & ~uint32_t (0xFFF << 10)) | (value >> size) << 10;
+	}
 	memcpy (code, &word, sizeof word);
 }
 static unsigned char running (const void*) { return 1; }
@@ -221,27 +225,25 @@ int main ()
 	methods[3] = reinterpret_cast<const void*> (&stopped);
 	methods[5] = nullptr;
 	check ("real resolver cannot use a method beyond the vtable boundary", Abi::methodForTests (methods, methodRow) == -1);
-	if (!arm) {
-		// Every new x64 layout is decoded from a moved witness, never a build identity.
-		for (const char* id : {"UWindow::controller", "GEditController::editor", "PArrangeController::document",
-		                      "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}) {
-			auto evidence = Abi::evidenceForTests (id);
-			std::string hex = evidence.at ("bytes");
-			std::vector<uint8_t> bytes;
-			for (size_t i = 0; i < hex.size (); i += 2) bytes.push_back (uint8_t (std::stoul (hex.substr (i, 2), nullptr, 16)));
-			std::fill (code.begin (), code.end (), 0xCC);
-			std::copy (bytes.begin (), bytes.end (), code.begin () + 1024);
-			setOperand (code.data () + 1024, evidence, 0x60);
-			Abi::setCodeRangeForTests (code.data (), code.size ());
-			check (id, Abi::field (id) == 0x60);
-			std::copy_n (code.begin () + 1024, bytes.size (), code.begin () + 128);
-			setOperand (code.data () + 128, evidence, 0x68);
-			Abi::setCodeRangeForTests (code.data (), code.size ());
-			check ("ambiguous editor layout is refused", refusesField (id));
-			std::fill (code.begin (), code.end (), 0xCC);
-			Abi::setCodeRangeForTests (code.data (), code.size ());
-			check ("missing editor layout is refused", refusesField (id));
-		}
+	// Every editor layout is decoded from a moved witness, never a build identity.
+	for (const char* id : {"UWindow::controller", "GEditController::editor", "PArrangeController::document",
+	                      "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}) {
+		auto evidence = Abi::evidenceForTests (id);
+		std::string hex = evidence.at ("bytes");
+		std::vector<uint8_t> bytes;
+		for (size_t i = 0; i < hex.size (); i += 2) bytes.push_back (uint8_t (std::stoul (hex.substr (i, 2), nullptr, 16)));
+		std::fill (code.begin (), code.end (), 0xCC);
+		std::copy (bytes.begin (), bytes.end (), code.begin () + 1024);
+		setOperand (code.data () + 1024, evidence, 0x60);
+		Abi::setCodeRangeForTests (code.data (), code.size ());
+		check (id, Abi::field (id) == 0x60);
+		std::copy_n (code.begin () + 1024, bytes.size (), code.begin () + 128);
+		setOperand (code.data () + 128, evidence, 0x68);
+		Abi::setCodeRangeForTests (code.data (), code.size ());
+		check ("ambiguous editor layout is refused", refusesField (id));
+		std::fill (code.begin (), code.end (), 0xCC);
+		Abi::setCodeRangeForTests (code.data (), code.size ());
+		check ("missing editor layout is refused", refusesField (id));
 	}
 	SelectionTest::run ();
 	return failures ? 1 : 0;

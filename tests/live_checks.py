@@ -28,8 +28,10 @@ def plan(source, only, opt_in):
 
 def snapshot(tool):
     project = tool("project_overview")
+    # Any result can carry news about the user; it is not part of the state.
+    locators = {k: v for k, v in tool("locators").items() if k != "since_your_last_call"}
     return {"project": tool("cubase_status")["project"]["id"], "tracks": project["tracks"], "tempo": project["tempo"], "meter": project["time_signature"],
-            "mixer": tool("get_mixer")["channels"], "locators": tool("locators"),
+            "mixer": tool("get_mixer")["channels"], "locators": locators,
             "position": tool("transport", {"action": "position"})["position"],
             "markers": tool("get_markers")["markers"]}
 

@@ -13,8 +13,11 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     if ($LASTEXITCODE) { throw "$Program failed with exit code $LASTEXITCODE." }
 }
 function Assert-Machine([string]$Path, [string]$Expected) {
-    $header = (& $dumpbin /nologo /headers $Path | Select-String ' machine \(' | Select-Object -First 1).Line.Trim()
-    if ($LASTEXITCODE -or $header -ne $Expected) { throw "$Path is '$header', expected '$Expected'." }
+    # Read all output first: selecting in the pipeline stops dumpbin early and leaves a random exit code.
+    $headers = & $dumpbin /nologo /headers $Path
+    if ($LASTEXITCODE) { throw "dumpbin failed for $Path with exit code $LASTEXITCODE." }
+    $header = ($headers | Select-String ' machine \(' | Select-Object -First 1).Line.Trim()
+    if ($header -ne $Expected) { throw "$Path is '$header', expected '$Expected'." }
     Write-Host "$(Split-Path $Path -Leaf): $header"
 }
 

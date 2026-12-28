@@ -9,10 +9,11 @@ The MCP tools and project API remain shared with macOS; machine-code decoders ar
 
 The current development build also reads the project editor's range through
 `get_selection`, independently of the transport locators. Its x64 adapter and shared
-selection logic have offline tests; live validation is still pending. Missing native
-evidence leaves `selection_range` in `unsupported`, rather than returning guessed
-bounds. Arm64EC evidence for this optional field is pending. See the
-[range-selection implementation notes](re/range-selection.md#windows-x64-evidence-offline).
+selection logic have offline tests; live validation on x64 is still pending. On Arm64EC the
+range was also checked in a running Cubase. Missing native evidence leaves `selection_range`
+in `unsupported`, rather than returning guessed bounds. See the range-selection implementation
+notes for [x64](re/range-selection.md#windows-x64-evidence-offline) and
+[Arm64EC](re/range-selection.md#windows-arm64ec-evidence).
 
 ## Connect a Windows client
 
@@ -187,8 +188,8 @@ Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `Cub
 Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
 
 The runtime resolver in `source/windows_resolver.cpp` has replaced the fixed Windows
-address/layout tables on both architectures. In the Arm64EC Cubase Pro 16.0.10.208 it finds all 135 native
-dependencies from code and RTTI, and all 1831 class variants of the 23 virtual methods. In the running Cubase
+address/layout tables on both architectures. In the Arm64EC Cubase Pro 16.0.10.208 it finds all 146 native
+dependencies from code and RTTI, and all 1922 class variants of the 27 virtual methods. In the running Cubase
 `diagnostics` named 130 missing dependencies before the Arm64EC catalog existed, and none with it (2026-12-25).
 
 The live suite ran with this resolver on 2026-12-25 in a disposable 48 kHz project, in groups and not in one
@@ -368,6 +369,8 @@ a witness, with all references to them, changes one layout operand or one instru
 duplicates evidence. The resolver has to find the new place or refuse. Result for 16.0.10.208 on 2026-12-25: after
 120 functions moved, all 135 dependencies were found again; of 56 changed layout operands 54 were read correctly and 2
 refused; changed or ambiguous evidence never led to a wrong place. The first resolution of everything took 1.2 s.
+With the evidence for the editor range added, the test passed again on 2026-12-27: after 128 functions moved, all
+146 dependencies were found again; of 63 changed layout operands 61 were read correctly and 2 refused.
 
 Runtime-migration validation on Cubase Pro 16.0.10.208, Windows x64:
 

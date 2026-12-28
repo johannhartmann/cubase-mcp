@@ -92,9 +92,7 @@ range. Temporary native objects are destroyed on success and on C++ error paths.
 `scripts/windows_abi_reference.json` holds generator inputs only. The generated
 x64 catalog contains masked code patterns and RTTI evidence. Per-architecture field
 recipes prevent these Windows x64 layouts from becoming Arm64EC assumptions.
-Arm64EC evidence for this optional range reader is still pending native research;
-it reports `selection_range` as unsupported while other readable selections remain
-available. No Arm image was analyzed on this x64 machine.
+The Arm64EC evidence was read separately and is described below.
 
 Offline verification covers actual-image dependency resolution and shifted virtual
 methods, unknown build identities, moved/changed field witnesses, missing and
@@ -105,8 +103,50 @@ test resolved all 146 code/data/layout dependencies and all 1,922 virtual-method
 class variants; all 1,922 methods were found again after shifting their slots.
 The seven new field recipes also passed synthetic moved-layout, missing-evidence
 and conflicting-evidence checks under an unknown build identity. The static adapter
-inventory has no x64 gaps and explicitly lists the 15 pending Arm64EC editor bindings.
+inventory has no x64 gaps.
 
-Logs are in `build/range-*.log`. **Windows live verification remains
+Logs are in `build/range-*.log`. **Windows x64 live verification remains
 pending**: the development plugin was not installed, and the live regression was
 not started.
+
+## Windows Arm64EC evidence
+
+Reference: the Arm64EC executable of Cubase Pro 16.0.10.208. Every place was found in its Arm code; no
+address or offset was taken over from x64. The RVAs identify the evidence for the generator, as above.
+
+- activeDocument (`0xf37298`) calls `UDesktop::firstDocument` (`0x2b5ec88`) and steps to the next window through
+  virtual byte offset `0x4a0` (`UWindow::nextDocument`, `0x2b0ac18`, slot 148). The two getters it calls read
+  `UWindow::controller` (`0x48`) and `GEditController::editor` (`0x2a8`).
+- `PArrangeController::document` is the load at `0xf1d228`. The load after it reads `PArrangement::project`.
+- EditorAccessor (`0xeeb0c8` to `0xeeb29c`) calls the editor's viewer at `0x158` (`0x2b73cb8`, slot 43), checks for
+  `MTimeView`, gets the selection at `0x3c8` (`0x21dd7f0`, slot 121) and asks `PRangeSelection::isEmpty` at `0xd8`
+  (`0x72ac70`, slot 27).
+- At `0xeeba38` Cubase checks for `PRangeSelection`, constructs two `Transport::TTime` objects (`0x1ecfae0`), calls
+  `PRangeSelection::readTimes` (`0x220edf8`), reads the value at `0x10` and destroys both (`0x1ecfe50`).
+  `readTimes` converts the two endpoints through the context conversion at `0x2210210`.
+- The size of `TTime` and its value, format and scale offsets are decoded from code (`0x1ed03dc`, `0x1ecfb20`,
+  `0x1ecfb24`, `0x1ecfb28`).
+
+The slots and offsets equal those of x64 in this version. They are still decoded from the Arm code at run time.
+
+All 146 dependencies and 1,922 class variants of the virtual methods resolve in the actual image, and the image
+test passes with moved functions and with changed or ambiguous evidence. The abi_runtime CTest runs the
+same checks for the new fields as on x64. The static adapter inventory has no gaps on either architecture.
+
+### Live evidence on Arm64EC (2026-12-27)
+
+Cubase Pro 16.0.10.208 on Windows 11 on Arm64, development build, disposable projects. Ranges were
+drawn with the Range Selection tool and compared with the start and end that Cubase's info line shows.
+
+- Without a selection, after clearing a range, and with only a MIDI part selected, `selection_range` was null. The
+  selected part was still reported.
+- A range over two tracks read 9.1.1.0 to 13.1.1.0 (16 to 24 s), twice the same, with the locators elsewhere. A
+  second one read 20.1.1.0 to 26.1.1.0 (38 to 50 s).
+- With a tempo change from 120 to 90 BPM at bar 11, bars 9 to 13 read 16 to 25.3333 s, as calculated.
+- With snap off, a range read 15.4.2.24 to 19.4.2.24, equal to the info line to the tick.
+- With two open projects each one returned its own range while it was active and in front. With the inactive
+  project in front, `selection_range` was unsupported with that reason.
+- After a restart of Cubase the first read without a selection was null, and a new range read 11.1.1.0 to
+  17.1.1.0 (20 to 32 s).
+
+Not checked: other Cubase versions and editions on Arm64, and x64.
