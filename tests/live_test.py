@@ -4801,9 +4801,10 @@ def main():
     def selection_checks(a, b, S1, cmd, editor):
         # Adding a track does not select it. Navigate from the current row to the last
         # of the two test tracks. Hidden buses can be skipped by Cubase.
-        if sys.platform == "darwin" and cb.get("arch") == "arm64":
-            selection_range_checks(cmd)
         one = tool("get_selection")
+        if "selection_range" in one and "selection_range" not in one["unsupported"]:
+            selection_range_checks(cmd)
+            one = tool("get_selection")
         report(("selection_range" in one) != ("selection_range" in one["unsupported"]) and "locators" in one,
                "selection: range capability is distinct from locators")
         if "tracks" not in one["unsupported"]:
