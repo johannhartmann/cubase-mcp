@@ -21,7 +21,7 @@ def snapshot(url):
         return value
 
     return {t["name"]: strip({key: t[key] for key in ("inputSchema", "annotations", "outputSchema") if key in t})
-            for t in catalog if not t["name"].startswith("debug_")}
+            for t in catalog}
 
 
 def changes(old, new):
@@ -73,6 +73,11 @@ if __name__ == "__main__":
     parser.add_argument("--policies", required=False)
     args = parser.parse_args()
     current = snapshot(args.url)
+    # Documentation uses debug mode. Classify tools by the production catalog,
+    # including debug endpoints such as raw_request without a debug_ prefix.
+    if args.policies:
+        policies = json.loads(subprocess.check_output([args.policies, "--policies"]))
+        current = {name: schema for name, schema in current.items() if name in policies}
     if args.record:
         args.record.write_text(json.dumps(current, sort_keys=True, indent=2) + "\n")
     else:
@@ -80,7 +85,6 @@ if __name__ == "__main__":
         delta = list(changes(baseline, current))
         if not args.policies:
             parser.error("comparison requires the compiled --policies test binary")
-        policies = json.loads(subprocess.check_output([args.policies, "--policies"]))
         expected = json.loads(Path("tests/contracts/policies-v1.0.4.json").read_text())
         if set(expected) != set(baseline):
             raise ValueError("incomplete policy baseline")

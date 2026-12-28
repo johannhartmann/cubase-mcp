@@ -62,12 +62,12 @@ class Quality(unittest.TestCase):
     def test_receipt_rejection(self):
         plan = full_plan()
         data = dict(os="Darwin", commit="a", source_hash="x", cubase="test", arch="arm", edition="pro",
-                    restored=True, passed=len(plan), failed=0, skipped=[], profile="full", instruments=150, notes=20000,
+                    performance=[], restored=True, passed=len(plan), failed=0, skipped=[], profile="full", instruments=150, notes=20000,
                     scenarios=dict.fromkeys(plan, "passed"),
                     metrics=dict.fromkeys("live scale instrument protocol companion first10_ms last10_ms".split(), 1))
         check(data, "a", "x", "Darwin")
         for diff in (dict(commit="b"), dict(source_hash="y"), dict(notes=19999), dict(instruments=149),
-                     dict(metrics={}), dict(restored=False), dict(scenarios={}), dict(failed=1)):
+                     dict(metrics={}), dict(restored=False), dict(scenarios={}), dict(failed=1), dict(performance=["regression live 1.3x"])):
             with self.assertRaises(ValueError):
                 check(dict(data, **diff), "a", "x", "Darwin")
 

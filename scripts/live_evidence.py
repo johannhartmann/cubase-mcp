@@ -29,6 +29,9 @@ def full_plan():
 def check(d, commit, source, os_name):
     if (d["commit"], d["source_hash"], d["os"]) != (commit, source, os_name):
         raise ValueError("wrong revision, source hash or platform")
+    if not isinstance(d.get("performance"), list) or any(
+            not isinstance(flag, str) or not flag.startswith("warning ") for flag in d["performance"]):
+        raise ValueError("missing performance review or confirmed regression")
     if not d["cubase"] or not d["edition"] or not d["arch"] or d["restored"] is not True:
         raise ValueError("missing host identity or cleanup")
     if d["failed"] != 0 or d["passed"] < 1 or not isinstance(d["skipped"], list):
@@ -47,7 +50,7 @@ def check(d, commit, source, os_name):
             raise ValueError("missing measurements")
     elif d["profile"] != "host-read":
         raise ValueError("Windows host check missing")
-    if not d["metrics"] or any(not math.isfinite(x) or x <= 0 for x in d["metrics"].values()):
+    if not d["metrics"] or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in d["metrics"].values()):
         raise ValueError("invalid timings")
 
 
@@ -74,7 +77,7 @@ def record(out, host, source, elapsed, profile="full"):
              cubase=host["version"], edition=host["edition"], profile=profile,
              machine=(subprocess.check_output(["sysctl", "-n", "hw.model"], text=True).strip()
                       if platform.system() == "Darwin" else platform.processor() or platform.machine()), metrics=dict(elapsed), passed=1, skipped=[], failed=0,
-             restored=True, timestamp=int(time.time()))
+             performance=[], restored=True, timestamp=int(time.time()))
     if profile == "full":
         live = (out / "live.log").read_text()
         for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument")):
@@ -146,7 +149,5 @@ if __name__ == "__main__":
         for platform_name in ("Darwin", "Windows"):
             receipt = json.loads(Path(platform_name + ".json").read_text())
             check(receipt, sha, source, platform_name)
-            if any(x.startswith("regression") for x in receipt["performance"]):
-                raise ValueError("performance review required")
             print(platform_name, receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
                   len(receipt["skipped"]), "optional gaps")
