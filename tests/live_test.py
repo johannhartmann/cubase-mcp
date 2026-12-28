@@ -2632,12 +2632,18 @@ def scenario_recording_setup(strip_notes, A):
         tool("add_track", {"type": kind, "name": name})
         created.append(name)
     before = strip_notes(tool("get_recording_setup"))
+    sends_before = tool("get_sends", {"track": A})["sends"]
     destinations = tool("project_overview")["tracks"]
     rows = {t["track"]: t for t in before["tracks"]}
     report({A, M, I} <= set(rows) and all({"armed", "monitor", "input"} <= set(rows[t]) for t in (A, M, I)),
            "get_recording_setup: audio, MIDI and instrument tracks", json.dumps({t: rows.get(t) for t in (A, M, I)}))
     report(set(before["metronome"]) == {"on", "while_recording", "while_playing", "count_in", "count_in_bars"}, "get_recording_setup: metronome", json.dumps(before["metronome"]))
     try:
+        # A previous scenario can leave an inactive FX send. Cubase can list that
+        # FX input yet refuse the routing cycle; exercise input selection without
+        # a return path and restore the sends after restoring the input.
+        for send in sends_before:
+            tool("set_send", {"track": A, "slot": send["slot"], "destination": None})
         for t in (A, M, I):
             r = tool("set_recording_setup", {"tracks": [{"track": t, "armed": True, "monitor": True}], "disarm_others": True})
             now = {x["track"]: x for x in tool("get_recording_setup")["tracks"]}
@@ -2647,6 +2653,7 @@ def scenario_recording_setup(strip_notes, A):
             # Sample the input menu, disconnect, then restore the initial selection.
             one = tool("get_recording_setup", {"track": t})["tracks"][0]
             for want in one["input_choices"][:3] + [None, one["input"]]:
+                print(f"CHECK set_recording_setup: input of {t}: {want}", flush=True)
                 got = {x["track"]: x for x in tool("set_recording_setup", {"tracks": [{"track": t, "input": want}]})["tracks"]}[t]["input"]
                 actual = tool("get_recording_setup", {"track": t})["tracks"][0]
                 report(actual["input"] == got and input_matches(want, got, one["input_choices"], destinations),
@@ -2670,6 +2677,10 @@ def scenario_recording_setup(strip_notes, A):
             tool("set_recording_setup", {"tracks": [{"track": t["id"], "armed": t["armed"], "monitor": t["monitor"], "input": t["input"]} for t in before["tracks"]],
                                          "metronome": m["on"], "click_while_recording": m["while_recording"], "click_while_playing": m["while_playing"],
                                          "count_in": m["count_in"], "count_in_bars": m["count_in_bars"]})
+        for send in sends_before:
+            tool("set_send", {"track": A, **send})
+        report(tool("get_sends", {"track": A})["sends"] == sends_before,
+               "set_recording_setup: input checks restore the existing sends")
 
 
 def scenario_record_take():
