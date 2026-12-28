@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -15,22 +20,33 @@ defaults:
     shell: bash
 
 jobs:
+  quality:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/quality.yml
   checks:
     # the pre-commit checks over every tracked file (scripts/precommit.sh): whitespace, YAML and workflows,
     # shell and Python syntax, JSON, Agent Skills front matter, the compatibility table, forbidden files
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Pre-commit checks
         run: scripts/precommit.sh --all
       - name: Check registry and audit fixtures without SDK
-        run: python3 tests/interface_registry_test.py
+        run: |
+          python3 tests/interface_registry_test.py
+          python3 scripts/sbom.py > bom.cdx.json
 
   portable:
     # host-independent logic with any C++17 compiler: no VST3 SDK, no Apple frameworks, no Cubase (tests/portable)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5 # no submodules: the SDK is not needed
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # no submodules: the SDK is not needed
+        with:
+          persist-credentials: false
       - name: Build and run the portable tests
         run: |
           cmake -S tests/portable -B build-portable -DCMAKE_BUILD_TYPE=Release
@@ -67,10 +83,15 @@ jobs:
     runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           submodules: recursive
+          persist-credentials: false
 
+      - name: Swift diagnostics
+        run: |
+          command -v swiftlint >/dev/null || brew install swiftlint
+          swiftlint lint --config .swiftlint.yml --strict companion/Sources
       - name: Audit pinned Steinberg headers
         run: python3 scripts/audit_steinberg_sdk.py
 
@@ -96,6 +117,9 @@ jobs:
         if: "!cancelled()"
         run: scripts/ci_tests.sh build test-results/evaluation 7820 evaluation
 
+      - name: Publish suite timings and JUnit results
+        if: always()
+        run: python3 scripts/ci_report.py test-results
       - name: Crash reports of the test host (only after a failure)
         if: failure()
         run: |
@@ -124,14 +148,24 @@ jobs:
         run: tests/installer_test.sh dist | tee -a test-results/installer_test.log
       # The tests that need Cubase (tests/live_test.py, tests/agent_eval.py) run on a Mac with Cubase; see CONTRIBUTING.md.
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: test-results
           path: test-results/
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cubase-mcp-dist
           path: dist/
           if-no-files-found: error
+
+  required:
+    if: always()
+    needs: [checks, portable, windows, windows-arm, build-and-test, quality]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every platform and quality job
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"

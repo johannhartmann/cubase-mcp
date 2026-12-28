@@ -15,7 +15,7 @@ FAILED=()
 GROUP=product
 PROFILE="${4:-all}"
 case "$PROFILE" in all|product|evaluation|inventory|fast) ;; *) echo "Unknown test profile: $PROFILE" >&2; exit 2 ;; esac
-printf 'group\tsuite\tresult\n' >"$OUT/results.tsv"
+printf 'group\tsuite\tresult\tseconds\n' >"$OUT/results.tsv"
 run() { # run name command...
     local name="$1"; shift
     if [ "$PROFILE" = fast ]; then
@@ -24,9 +24,10 @@ run() { # run name command...
             *) return 0 ;;
         esac
     elif [ "$PROFILE" != all ] && [ "$PROFILE" != "$GROUP" ]; then return 0; fi
+    local start=$SECONDS status
     echo "== $name"
     if "$@" 2>&1 | tee "$OUT/$name.log"; then status=pass; else status=fail; FAILED+=("$name"); fi
-    printf '%s\t%s\t%s\n' "$GROUP" "$name" "$status" >>"$OUT/results.tsv"
+    printf '%s\t%s\t%s\t%s\n' "$GROUP" "$name" "$status" "$((SECONDS-start))" >>"$OUT/results.tsv"
 }
 run live_checks python3 tests/live_checks_test.py
 run profile_checks python3 tests/profile_test.py
@@ -62,6 +63,8 @@ check_tool_docs() (
     trap 'kill "$docs_host" 2>/dev/null || true; rm -rf "$plugins"' EXIT
     for _ in $(seq 50); do nc -z 127.0.0.1 "$docs_port" 2>/dev/null && break; sleep 0.1; done
     kill -0 "$docs_host" 2>/dev/null || { cat "$OUT/docs_testhost.log"; return 1; }
+    python3 scripts/contract_check.py --policies "$BIN/cubase-mcp-tool-schema-test" "http://127.0.0.1:$docs_port/mcp" >"$OUT/api-contract.txt" || { cat "$OUT/api-contract.txt"; return 1; }
+    cat "$OUT/api-contract.txt"
     python3 scripts/gen_tool_docs.py "http://127.0.0.1:$docs_port/mcp" >"$OUT/generated_tools.md" &&
         diff -u docs/tools.md "$OUT/generated_tools.md"
 )

@@ -9,6 +9,8 @@ time: [docs/internals.md](docs/internals.md), [docs/robustness.md](docs/robustne
 
 See [SDK integration](docs/sdk-integration.md) for registry changes, header generation and upstream checks.
 
+See [CI and release checks](docs/ci.md) for required checks, artifact reports and live evidence.
+
 ## Setup
 
 For Windows development, see [Build and test the Windows project plug-in and MCP server](docs/windows.md).

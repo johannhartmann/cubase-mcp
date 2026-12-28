@@ -2228,7 +2228,7 @@ def scenario_mix_setup(fx_with, wav, prepare_mix_tracks):
                 created.remove(k)
 
 
-def scenario_review():
+def scenario_review_mix(A, wav):
     X, Y = PREFIX + "RevX", PREFIX + "RevY"
     for t in (X, Y):  # the same sine twice: they compete in one band for the whole range
         tool("import_audio", {"track_name": t, "files": [{"path": wav, "pos": 1}]})
@@ -4343,7 +4343,7 @@ def scenario_lyrics():
         report(on_notes() == four, "lyrics: replacement undo restores every syllable", on_notes())
 
 
-def scenario_review():
+def scenario_review_passage():
     RV = PREFIX + "Review"
     tool("add_track", {"type": "midi", "name": RV})
     created.append(RV)
@@ -4941,7 +4941,7 @@ def main():
     step("mix_setup", partial(scenario_mix_setup, fx_with, wav, prepare_mix_tracks))
 
     # --- mix findings -> loops and reversible experiments (issue #59) -----------------------------
-    step("review", review)
+    step("review", partial(scenario_review_mix, A, wav))
 
     # --- MIDI -------------------------------------------------------------------------------------
     M = PREFIX + "Midi"
@@ -5190,7 +5190,7 @@ def main():
 
 
     # --- issue #63: opt-in review; the suite's own edits and playback are never reviewed ------------------------
-    step("review_passage", scenario_review)
+    step("review_passage", scenario_review_passage)
 
     # --- issue #66: a delivery set of named versions, written outside the render cache, with codec previews ---
     def await_restoration(expected, manifest_dir=None):
@@ -5283,6 +5283,7 @@ def cleanup():
 
 if __name__ == "__main__":
     t0 = time.time()
+    restored = False
     try:
         main()
     except Exception as e:  # noqa: BLE001
@@ -5297,6 +5298,7 @@ if __name__ == "__main__":
                 if tool("transport", {"action": "position"})["position"] != initial["position"]:
                     tool("transport", {"action": "locate", "at": initial["position"]})
                 after = snapshot(tool)
+                restored = all(after.get(k) == v for k, v in initial.items())
                 for k, v in initial.items():
                     report(v == after[k], "cleanup " + k, "" if v == after[k] else str(after[k])[:800])
         except Exception as exc:
@@ -5310,6 +5312,6 @@ if __name__ == "__main__":
     print("TOTALS", json.dumps({s: list(executed.values()).count(s) for s in ("passed", "incomplete", "failed")}))
     print("SCENARIOS", json.dumps(executed, sort_keys=True))
     print("OPTIONAL GAPS", json.dumps(optional))
-    print("CLEANUP", "retained by request" if KEEP else "see per-state assertions")
+    print("CLEANUP", "verified" if restored else "retained by request" if KEEP else "unverified")
     print(f"\n{failures} failure(s), {warnings} warning(s), {time.time() - t0:.0f} s")
     sys.exit(1 if failures else 0)

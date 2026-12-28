@@ -27,7 +27,8 @@ def export(a, b):
     s = time.monotonic()
     out = tool('export_mix', {'from': a, 'to': b}, timeout=360)
     print('export', a, b, round(time.monotonic() - s, 3), out['file'])
-    r = tool('analyze_audio', dict(file=out['file'], timeline='bars', **{'from': a}))
+    r, ms = timed('analyze_audio', dict(file=out['file'], timeline='bars', **{'from': a}))
+    print("METRIC", json.dumps({f"analysis_{a}_{b}_ms_per_minute": ms * 60 / out["length_s"]}))
     peaks = [x['peak_dbfs'] if x['peak_dbfs'] is not None else -180 for x in r['timeline']]
     print('MCP peak dBFS', a, b, peaks)
     require(len(peaks) == b - a and (not r['silent']) and (not r['level']['clipped_samples']), 'audio', a, b)

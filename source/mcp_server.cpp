@@ -1065,6 +1065,9 @@ static void acceptLoop (Socket fd)
 			gConnFds.insert (c);
 		}
 		++gConnections;
+#ifdef CUBASE_MCP_TESTHOST
+		if (getenv ("CUBASE_MCP_LIFECYCLE")) { puts ("accepted"); fflush (stdout); }
+#endif
 		try
 		{
 			auto& workers = server ().workers;
@@ -1145,9 +1148,14 @@ void mcpServerAcquire ()
 				acceptLoop (fd);
 				return;
 			}
-			// Retry the configured port only. Release can interrupt backoff within 100 ms.
-			for (int i = 0; i < 100 && s.running; ++i)
-				std::this_thread::sleep_for (std::chrono::milliseconds (100));
+#ifdef CUBASE_MCP_TESTHOST
+			if (getenv ("CUBASE_MCP_LIFECYCLE")) { puts ("blocked"); fflush (stdout); }
+#endif
+			// Schedule against a monotonic deadline. Repeated relative sleeps accumulate timer slack.
+			using namespace std::chrono;
+			const auto retry = steady_clock::now () + seconds (10);
+			while (s.running && steady_clock::now () < retry)
+				std::this_thread::sleep_until (std::min (retry, steady_clock::now () + milliseconds (100)));
 		}
 	});
 }
