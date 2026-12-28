@@ -26,6 +26,13 @@ fi
 fails=0
 fail() { echo "precommit: $*" >&2; fails=$((fails + 1)); }
 pick() { echo "$FILES" | grep -E "$1" || true; }
+PYTHON=python3
+if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info.major != 3)' >/dev/null 2>&1; then
+    PYTHON=python
+    "$PYTHON" -c 'import sys; sys.exit(sys.version_info.major != 3)' >/dev/null 2>&1 || {
+        echo "precommit: Python 3 is required" >&2; exit 1;
+    }
+fi
 
 # whitespace errors and leftover conflict markers
 if [ $ALL = 1 ]; then out=$(git diff --check "$EMPTY" -- . "${EXCLUDE[@]}")
@@ -87,7 +94,7 @@ done <<<"$FILES"
 py=$(pick '\.py$')
 if [ -n "$py" ]; then
     # shellcheck disable=SC2086
-    python3 - $py <<'PY' || fail "Python syntax"
+    "$PYTHON" - $py <<'PY' || fail "Python syntax"
 import ast, sys
 bad = 0
 for f in sys.argv[1:]:
@@ -103,7 +110,7 @@ fi
 js=$(pick '\.json$')
 if [ -n "$js" ]; then
     # shellcheck disable=SC2086
-    python3 - $js <<'PY' || fail "JSON"
+    "$PYTHON" - $js <<'PY' || fail "JSON"
 import json, sys
 bad = 0
 for f in sys.argv[1:]:
@@ -122,7 +129,7 @@ fi
 sk=$(pick '^\.agents/skills/[^/]+/SKILL\.md$')
 if [ -n "$sk" ]; then
     # shellcheck disable=SC2086
-    python3 - $sk <<'PY' || fail "Agent Skills front matter"
+    "$PYTHON" - $sk <<'PY' || fail "Agent Skills front matter"
 import os, re, sys
 bad = 0
 for f in sys.argv[1:]:
@@ -155,7 +162,7 @@ fi
 
 # the compatibility table must match the builds the extension reports
 if [ $ALL = 1 ] || echo "$FILES" | grep -qE '^(source/verified_builds\.h|docs/compatibility\.md)$'; then
-    python3 scripts/check_compat_table.py >/dev/null || fail "docs/compatibility.md does not match source/verified_builds.h (scripts/check_compat_table.py)"
+    "$PYTHON" scripts/check_compat_table.py >/dev/null || fail "docs/compatibility.md does not match source/verified_builds.h (scripts/check_compat_table.py)"
 fi
 
 if [ $fails -gt 0 ]; then

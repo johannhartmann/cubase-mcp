@@ -8,10 +8,9 @@ loaded executable. Versions, timestamps and image sizes do not select an ABI pro
 The MCP tools and project API remain shared with macOS; machine-code decoders are platform-specific.
 
 The current development build also reads the project editor's range through
-`get_selection`, independently of the transport locators. Its x64 adapter and shared
-selection logic have offline tests; live validation on x64 is still pending. On Arm64EC the
-range was also checked in a running Cubase. Missing native evidence leaves `selection_range`
-in `unsupported`, rather than returning guessed bounds. See the range-selection implementation
+`get_selection`, independently of the transport locators. The adapters and the
+shared selection logic have offline tests, and the range was checked in a running Cubase on
+x64 and Arm64EC. Missing native evidence leaves `selection_range` in `unsupported`, rather than returning guessed bounds. See the range-selection implementation
 notes for [x64](re/range-selection.md#windows-x64-evidence-offline) and
 [Arm64EC](re/range-selection.md#windows-arm64ec-evidence).
 

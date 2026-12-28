@@ -30,11 +30,14 @@ class Quality(unittest.TestCase):
     def test_report_preserves_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "results.tsv").write_text("group\tsuite\tresult\tseconds\nproduct\tlistener\tfail\t12\n")
+            name = "listener – prüfen"
+            (root / "results.tsv").write_text(f"group\tsuite\tresult\tseconds\nproduct\t{name}\tfail\t12\n", encoding="utf-8")
             p = subprocess.run([sys.executable, "scripts/ci_report.py", tmp], capture_output=True,
                                env=dict(os.environ, GITHUB_STEP_SUMMARY=str(root / "summary")))
             self.assertNotEqual(p.returncode, 0)
             self.assertIsNotNone(ET.parse(root / "results.xml").find("testcase/failure"))
+            self.assertEqual(ET.parse(root / "results.xml").find("testcase").get("name"), name)
+            self.assertIn(name, (root / "summary").read_text(encoding="utf-8"))
 
     def test_diff(self):
         self.assertEqual(changed("+++ b/a\n@@ -0,0 +3,2 @@\n@@ -12 +14,0 @@\n@@ -18 +20 @@"), {"a": {3, 4, 20}})

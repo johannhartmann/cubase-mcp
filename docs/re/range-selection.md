@@ -105,9 +105,26 @@ The seven new field recipes also passed synthetic moved-layout, missing-evidence
 and conflicting-evidence checks under an unknown build identity. The static adapter
 inventory has no x64 gaps.
 
-Logs are in `build/range-*.log`. **Windows x64 live verification remains
-pending**: the development plugin was not installed, and the live regression was
-not started.
+Logs for the offline port are in `build/range-*.log`.
+
+## Windows x64 live verification
+
+Cubase Pro 16.0.10.208, extension source hash `d266e6b9e924`, was tested on
+2026-12-28 in an empty scratch project. The shared selection scenario now checks
+the advertised range capability instead of limiting the test to macOS arm64.
+
+- An editor range at bars 2–3 stayed at 2–4 seconds after the locators moved to
+  bars 6–8 (10–14 seconds).
+- Repeated reads preserved the range, track selection and separate locators.
+- Select None returned `selection_range: null`, without stale endpoints or an
+  unsupported-range flag.
+- Duplicate track names, part and note selection, and targeted note edits also
+  passed. The test restored tracks, mixer, markers, tempo, meter, locators and
+  cursor. The focused run passed all three groups (import, selection, recording
+  setup), with no failures or warnings.
+
+The log is `build/quality-live/recording-selection.log`. This is Windows x64
+evidence; the Arm64EC evidence follows.
 
 ## Windows Arm64EC evidence
 
@@ -149,4 +166,4 @@ drawn with the Range Selection tool and compared with the start and end that Cub
 - After a restart of Cubase the first read without a selection was null, and a new range read 11.1.1.0 to
   17.1.1.0 (20 to 32 s).
 
-Not checked: other Cubase versions and editions on Arm64, and x64.
+Not checked: other Cubase versions and editions on Arm64.

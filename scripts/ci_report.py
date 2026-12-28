@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 root = Path(sys.argv[1])
 rows = []
 for path in sorted(root.rglob("results.tsv")):
-    with path.open() as stream:
+    with path.open(encoding="utf-8") as stream:
         rows.extend(csv.DictReader(stream, delimiter="\t"))
 rows.sort(key=lambda r: (r["result"] == "pass", -float(r["seconds"])))
 failed = sum(r["result"] != "pass" for r in rows)
@@ -23,7 +23,7 @@ for r in rows:
     summary.append("| {suite} | {result} | {seconds} |".format(**r))
 root.mkdir(exist_ok=True, parents=True)
 ET.ElementTree(suite).write(root / "results.xml", encoding="utf-8", xml_declaration=True)
-with open(os.environ.get("GITHUB_STEP_SUMMARY", root / "summary.md"), "a") as out:
+with open(os.environ.get("GITHUB_STEP_SUMMARY", root / "summary.md"), "a", encoding="utf-8") as out:
     print("\n".join(summary), file=out)
 if not rows or failed:
     raise SystemExit(1)

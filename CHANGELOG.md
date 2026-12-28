@@ -6,7 +6,7 @@ release.
 
 ## [Unreleased]
 
-- Port project editor range reads to Windows x64 with runtime code/layout discovery and shared selection handling. Offline-tested; live validation pending.
+- Port project editor range reads to Windows x64 with runtime code/layout discovery and shared selection handling. Checked live in Cubase Pro 16.0.10.208.
 - `get_selection` reads the project editor's range in Cubase 16 for Windows on Arm64 too. Checked live in Cubase Pro 16.0.10.208.
 - Keep Windows user folders and preset paths in Unicode. Handle project lookup separately from an empty project.
 - Preserve MIDI part properties on split, protect score attributes in variations, and validate all chord followers together.
