@@ -20,7 +20,37 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    # A pull request that only touches the website skips the plug-in jobs; pages.yml builds the website. Pushes
+    # to main always run everything: a release needs a full run of its commit.
+    runs-on: ubuntu-latest
+    outputs:
+      website-only: ${{ steps.paths.outputs.website-only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2 # the pull request's merge commit and its first parent, main
+          persist-credentials: false
+      - name: Look for changes outside the website
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          website_only=false
+          if [ "$EVENT" = pull_request ]; then
+            # --no-renames: a file moved out of source/ still counts as a change there
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            echo "$files"
+            # README.md counts as website: no plug-in job reads or packages it
+            if [ -n "$files" ] && ! grep -qvE '^(site/|docs/images/|\.github/ISSUE_TEMPLATE/|README\.md$)' <<<"$files"; then
+              website_only=true
+            fi
+          fi
+          echo "website-only=$website_only" | tee -a "$GITHUB_OUTPUT"
+
   quality:
+    needs: changes
+    if: needs.changes.outputs.website-only != 'true'
     permissions:
       actions: read
       contents: read
@@ -41,6 +71,8 @@ jobs:
           python3 scripts/sbom.py > bom.cdx.json
 
   portable:
+    needs: changes
+    if: needs.changes.outputs.website-only != 'true'
     # host-independent logic with any C++17 compiler: no VST3 SDK, no Apple frameworks, no Cubase (tests/portable)
     runs-on: ubuntu-latest
     steps:
@@ -55,6 +87,8 @@ jobs:
           python3 tests/wav_samples_test.py
 
   windows:
+    needs: changes
+    if: needs.changes.outputs.website-only != 'true'
     # Keep PRs read-only. Calling the release workflow would require id-token
     # permission even when its protected job is skipped.
     runs-on: windows-2022
@@ -67,6 +101,8 @@ jobs:
       - uses: ./.github/actions/windows-installer
 
   windows-arm:
+    needs: changes
+    if: needs.changes.outputs.website-only != 'true'
     # Arm64X plug-in and Arm64 bridge, built and tested on Windows on Arm (issue #95)
     runs-on: windows-11-arm
     timeout-minutes: 60
@@ -80,6 +116,8 @@ jobs:
           architecture: arm64
 
   build-and-test:
+    needs: changes
+    if: needs.changes.outputs.website-only != 'true'
     runs-on: macos-15 # Apple silicon; a run that gets no runner is retried by retry.yml
     timeout-minutes: 60
     steps:
@@ -162,10 +200,13 @@ jobs:
 
   required:
     if: always()
-    needs: [checks, portable, windows, windows-arm, build-and-test, quality]
+    needs: [changes, checks, portable, windows, windows-arm, build-and-test, quality]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every platform and quality job
+      - name: Require every platform and quality job (skipped ones only for a website change)
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
+        run: |
+          jq -e '(.changes.outputs["website-only"] == "true") as $website
+                 | .changes.result == "success" and .checks.result == "success"
+                   and all(.[]; .result == "success" or ($website and .result == "skipped"))' <<<"$RESULTS"

@@ -5,6 +5,10 @@ Hosted runners use portable tests and the standalone MCP test host. They have no
 or access to a maintainer workstation. Only the runner-shortage workflow retries a job automatically,
 at most twice, when the runner never acquired the job.
 
+A pull request that only changes site/, docs/images/, .github/ISSUE_TEMPLATE/ or README.md skips the plug-in,
+platform and quality jobs. The pre-commit checks still run, and pages.yml builds the website when its paths change.
+Every push to main runs all jobs.
+
 * Linux checks workflows, shell, Python, PowerShell and selected Clang diagnostics, builds portable
   C++17 tests and runs ASan, UBSan and leak detection. The coverage artifact includes Cobertura and
   changed-line coverage. Initial targets of 80%, 85% for media and recovery and 90% for input and
