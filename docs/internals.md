@@ -771,5 +771,5 @@ copies the selection to the locators would mutate the project and cannot serve a
 The shared [native range reader](re/range-selection.md) follows the active document to its
 arrangement editor. macOS uses the range accessor returning two doubles; Windows x64 uses
 native TTime output objects and context conversion. Neither the event watcher nor project_summary
-requests window data. Windows x64 has offline evidence and tests; its live verification and
-the Arm64EC range adapter are still pending.
+requests window data. Windows x64 has offline evidence and tests; its live verification is
+still pending. The Arm64EC adapter has its own evidence and was checked in a running Cubase.
