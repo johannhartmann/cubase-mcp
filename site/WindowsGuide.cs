@@ -19,19 +19,25 @@ namespace CubaseCompanion
             foreach (var language in new[] { "de", "en" })
             {
                 Core.German = language == "de";
-                app.Settings(1);
-                var view = (FrameworkElement)app.settings.Content;
-                view.UpdateLayout();
-                var bmp = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight,
-                    96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-                bmp.Render(view);
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(bmp));
-                using (var stream = File.Create("permissions-windows-" + language + ".png"))
-                    png.Save(stream);
-                app.settings.Close();
+                Capture(app, 1, "permissions-windows-" + language);
+                Capture(app, 4, "diagnosis-windows-" + language);
             }
             app.Shutdown();
+        }
+
+        static void Capture(App app, int tab, string name)
+        {
+            app.Settings(tab);
+            var view = (FrameworkElement)app.settings.Content;
+            view.UpdateLayout();
+            var bmp = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight,
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(view);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bmp));
+            using (var stream = File.Create(name + ".png"))
+                png.Save(stream);
+            app.settings.Close();
         }
     }
 

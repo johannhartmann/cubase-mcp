@@ -1,0 +1,148 @@
+@Projekt und Auswahl|Project and selection
+project_summary Kurzer Überblick über das Projekt
+project_overview Spuren und Inhalte des Projekts auflisten
+get_selection Aktuelle Auswahl in Cubase abfragen
+get_markers Marker und Songabschnitte anzeigen
+write_markers Marker setzen, verschieben oder entfernen
+map_project_time Zeitangaben in Takte und Schläge umrechnen
+add_track Eine Spur anlegen
+duplicate_track Eine Spur duplizieren
+update_track Spur umbenennen, verschieben, löschen oder Spurversion wechseln
+@Arrangement und Tempo|Arrangement and tempo
+get_arranger Arranger-Spur lesen
+write_arranger Arranger-Abschnitte hinzufügen oder löschen
+write_arranger_chain Reihenfolge der Abschnitte festlegen oder wechseln
+edit_arrangement Parts und Audio-Events kopieren, teilen, verschieben oder löschen
+update_events Events kürzen, stummschalten oder mit Fades und Time-Stretch bearbeiten
+edit_time Zeit einfügen, löschen oder einen Bereich leeren
+set_tempo Songtempo oder Tempo eines Abschnitts ändern
+set_time_signature Taktwechsel setzen oder entfernen
+@Harmonie und MIDI|Harmony and MIDI
+get_chords_and_keys Akkordspur und Tonarten lesen
+write_chords Akkorde auf die Akkordspur schreiben
+follow_chord_track Spuren der Akkordspur folgen lassen
+analyze_harmony Akkorde und Tonart aus Noten ableiten
+create_part Leeren MIDI-Part anlegen
+get_notes MIDI-Noten lesen
+write_notes MIDI-Noten schreiben
+edit_notes Noten verändern oder löschen
+get_controllers MIDI-Controllerdaten lesen
+write_controllers MIDI-Controllerdaten schreiben
+analyze_timing Timing und Anschlagstärke untersuchen
+transfer_groove Groove einer anderen Spur übertragen
+quantize_notes MIDI-Noten am Raster ausrichten
+quantize_audio Audio an Anschlägen teilen und rhythmisch ausrichten
+humanize_notes Timing und Anschlagstärke variieren
+create_variations Varianten eines MIDI-Parts vorschlagen, anhören und übernehmen
+sing_melody Gesangsdemo mit Text über Omnivocal erstellen, sofern installiert
+get_expression_maps Expression Maps anzeigen
+set_expression_map Einer Spur eine Expression Map zuweisen
+delete_expression_map Eine Expression Map löschen
+get_articulations Spielweisen der Noten lesen
+set_articulations Spielweisen wie Staccato festlegen
+@Instrumente und Effekte|Instruments and effects
+list_plugins Verfügbare Instrumente und Effekte anzeigen
+set_instrument Instrument auf einer Instrumentenspur laden
+list_presets Klänge und Effekt-Presets suchen
+audition_sounds Eine Phrase mit verschiedenen Klängen anhören
+find_similar_sounds Ähnliche Klänge zu einer Referenz suchen
+load_preset Instrumentenklang oder Effekt-Preset laden
+get_inserts Insert-Effekte einer Spur anzeigen
+set_insert Insert-Effekt einsetzen oder ersetzen
+get_plugin_params Plug-in-Parameter lesen
+set_plugin_params Plug-in-Parameter einstellen
+@Mix und Automation|Mix and automation
+get_mixer Mixerwerte lesen
+set_mixer Pegel, Panorama, Mute, Solo oder Ausgang einstellen
+capture_mix_setup Kanalketten und Sends als Mix-Setup sichern
+apply_mix_setup Mix-Setup vergleichen oder anwenden
+get_channel_strip EQ und Dynamik eines Kanals lesen
+set_channel_eq Kanal-EQ einstellen
+set_channel_strip Gate, Kompressor oder Limiter einstellen
+get_sends Sends einer Spur anzeigen
+set_send Send-Ziel und Pegel einstellen
+set_sidechain Signal in den Sidechain eines Plug-ins schicken
+list_automation_targets Automatisierbare Parameter auflisten
+get_automation Automationspunkte lesen
+write_automation Automationspunkte schreiben
+automation_gesture Delay-Akzente, Hallanstiege oder Filterfahrten zeichnen
+@Aufnahme und Wiedergabe|Recording and playback
+get_recording_setup Prüfen, was bei einer Aufnahme aufgezeichnet würde
+set_recording_setup Aufnahme vorbereiten
+transport Wiedergabe, Aufnahme und Abspielposition steuern
+locators Linken und rechten Locator lesen oder setzen
+review_passage Neu aufgenommene oder bearbeitete Passage nach Aktivierung prüfen
+audition_takes Takes im Blindvergleich anhören
+@Hören und vergleichen|Listening and comparison
+analyze_audio Audiodatei auf Pegel, Übersteuerung und weitere Merkmale prüfen
+preview_audio Ausschnitt einer gerenderten Datei anzeigen oder anhören
+measure_render_variation Abweichungen zwischen mehreren Exporten messen
+watch_sound Klang vor und nach einer Änderung vergleichen
+compare_reference Mix mit einem Referenztitel vergleichen
+compare_structure Songstruktur mit einer Referenz vergleichen
+compare_tracks Frequenzbereiche verschiedener Spuren vergleichen
+render_contexts Eine Passage in unterschiedlichen Spurgruppen rendern
+review_mix Auffällige Stellen im Mix zum Nachhören finden
+try_mix_experiment Eine Mixänderung auf einer Passage testen und messen
+tune_to_target Pegel auf einen gemessenen Zielwert einstellen
+@Import, Export und Speichern|Import, export and save
+import_audio Audiodateien importieren
+import_midi MIDI-Datei importieren
+export_midi MIDI-Datei exportieren
+export_mix Audiomix zum Anhören exportieren
+export_delivery Mehrere benannte Versionen ausgeben
+check_delivery Ausgabedateien und Codec-Vorschauen prüfen
+save_project Projekt oder Kopie speichern
+@Änderungen und Verbindung|Changes and connection
+begin_changes Zusammengehörige Änderungen unter einem Namen beginnen
+end_changes Gruppe von Änderungen abschließen
+list_changes Änderungen anzeigen
+revert_changes Rücknahme einer Gruppe prüfen und soweit möglich ausführen
+undo Rückgängig machen oder wiederholen
+list_commands Verfügbare Cubase-Befehle suchen
+run_command Cubase-Befehl ausführen
+get_events Änderungen seit der letzten Abfrage lesen
+wait_for_event Auf eine Aktion in Cubase warten
+cubase_status Verbindung und Projektstatus prüfen
+diagnostics Technischen Diagnosebericht mit Versions- und Funktionsprüfung abrufen
+@Skills · Songwriting|Skills · Songwriting
+cubase-song-session Eine Songidee bis zu vergleichbaren Varianten entwickeln|Develop a song idea into versions you can compare
+cubase-loop-to-song Aus einem Loop einen Songverlauf bauen|Expand a loop into a song
+cubase-melodic-intelligence Melodische Kontur, Spannung und Auflösung untersuchen|Examine melodic shape, tension and release
+cubase-topline Melodien über einer Akkordfolge entwerfen|Write vocal or lead melodies over chords
+cubase-hook-clarity Herausfinden, warum eine Hook untergeht|Identify what hides a hook
+cubase-lyrics-to-melody Textsilben und Betonungen an eine Melodie anpassen|Fit syllables and stresses to a melody
+cubase-motif-development Ein Motiv erkennbar weiterentwickeln|Develop variations of a motif
+cubase-reharmonize Alternative Akkordfolgen ausprobieren|Try alternative chord progressions
+@Skills · Arrangement und Gesang|Skills · Arrangement and vocals
+cubase-phrase-to-part Eine musikalische Phrase zu einem Part ausarbeiten|Turn a musical phrase into a playable part
+cubase-arrange-by-ear Den Einsatz eines Songteils durch das Arrangement verstärken|Strengthen a section entrance through arrangement
+cubase-counterline Gegenmelodien mit Platz für die Hauptstimme schreiben|Write a supporting counterline
+cubase-transitions Übergänge mit Pausen, Fills oder Effekten ausprobieren|Shape transitions with rests, fills and effects
+cubase-rhythm-section Bass und Drums aufeinander abstimmen|Lock bass and drums together
+cubase-orchestrate Eine Skizze auf Instrumente verteilen|Orchestrate a sketch
+cubase-performance-realism Phrasierung und Spielweise glaubwürdiger machen|Improve phrasing and realism
+cubase-vocal-direction Mit Omnivocal eine Gesangsdemo gestalten|Direct an Omnivocal demo
+cubase-vocal-arrangement Dopplungen, Harmonien und Antwortstimmen planen|Arrange doubles, harmonies and vocal responses
+cubase-score-to-picture Musik auf Bildwechsel und Szenen abstimmen|Match musical cues to picture
+@Skills · Produktion und Klang|Skills · Production and sound
+cubase-tool-guide Das passende Werkzeug für eine Aufgabe finden|Choose a tool for a task
+cubase-creative-director Eine Produktion in Etappen planen und beurteilen|Plan and evaluate a production in stages
+cubase-anti-triviality Mechanisch oder beliebig klingende Passagen untersuchen|Diagnose generic or mechanical passages
+cubase-production-critic Eine Produktion anhand hörbarer Merkmale beurteilen|Review a production using audible evidence
+cubase-listening Gezielte Hörvergleiche vorbereiten und auswerten|Plan and evaluate listening comparisons
+cubase-song-audition Songvarianten blind und pegelangepasst vergleichen|Blind-test song variants at matched levels
+cubase-take-coach Nach einem Take einen konkreten Verbesserungsvorschlag geben|Suggest a performance change after a take
+cubase-preset-by-role Einen Klang anhand seiner Rolle im Song auswählen|Choose a preset for its musical role
+cubase-synth-match Einen Synthesizerklang an eine Referenz annähern|Adjust a synth toward a reference sound
+cubase-mix-by-ear Mixentscheidungen mit Hörvergleichen überprüfen|Check mix decisions by ear
+cubase-reference-intelligence Musikalische Rollen in vergleichbaren Passagen untersuchen|Compare musical roles in matching passages
+cubase-adapt-reference Eine Produktionsidee auf den eigenen Song übertragen|Apply a production idea to your own song
+cubase-rebuild-reference Eine eigene Aufnahme in bearbeitbare Einzelspuren aufteilen|Reconstruct editable parts from your own recording
+cubase-delivery Export und abschließende Qualitätskontrolle vorbereiten|Prepare release files and quality checks
+@Entwicklerdiagnose|Developer diagnostics
+debug_runloop Zustand der Hauptschleife anzeigen
+debug_windows Cubase-Fenster auflisten
+debug_inspect Interne Host-Objekte untersuchen
+debug_event Testereignis aufzeichnen
+raw_request Direkte Anfrage an den Projekt-Plug-in-Dienst
