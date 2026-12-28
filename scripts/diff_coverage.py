@@ -21,7 +21,7 @@ def changed(diff):
 
 
 if __name__ == "__main__":
-    report = json.loads(Path(sys.argv[1]).read_text())
+    report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     base = sys.argv[2]
     if not base.strip("0"):
         base = "HEAD^"

@@ -79,13 +79,13 @@ if __name__ == "__main__":
         policies = json.loads(subprocess.check_output([args.policies, "--policies"]))
         current = {name: schema for name, schema in current.items() if name in policies}
     if args.record:
-        args.record.write_text(json.dumps(current, sort_keys=True, indent=2) + "\n")
+        args.record.write_text(json.dumps(current, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     else:
-        baseline = json.loads(Path("tests/contracts/v1.0.4.json").read_text())
+        baseline = json.loads(Path("tests/contracts/v1.0.4.json").read_text(encoding="utf-8"))
         delta = list(changes(baseline, current))
         if not args.policies:
             parser.error("comparison requires the compiled --policies test binary")
-        expected = json.loads(Path("tests/contracts/policies-v1.0.4.json").read_text())
+        expected = json.loads(Path("tests/contracts/policies-v1.0.4.json").read_text(encoding="utf-8"))
         if set(expected) != set(baseline):
             raise ValueError("incomplete policy baseline")
         for tool, previous in expected.items():
