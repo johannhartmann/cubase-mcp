@@ -156,6 +156,39 @@ do {
 
 runProcessTests()
 runChangeInfoTests()
+final class PreviewClient: ToolCalling {
+    var response: JSON = [:]
+    var failure: MCPError?
+    func call(_ tool: String, _ args: JSON, timeout: TimeInterval?) async throws -> JSON {
+        guard tool == "revert_changes", args["change_set"] as? String == "cs_8",
+              args["confirm"] as? Bool == false else { throw MCPError.protocolError("unexpected call") }
+        if let failure = failure { throw failure }
+        return response
+    }
+}
+
+func testPreview() async {
+    let client = PreviewClient()
+    client.failure = .tool("Cannot read project timing: IProject4::tempoTrack")
+    do {
+        _ = try await client.revertPreview("cs_8")
+        check(false, "failed preview must not look empty")
+    } catch { check(error as? MCPError == client.failure, "preview preserves MCP failure") }
+    client.failure = nil
+    for bad: JSON in [["change_set": "cs_8"], ["change_set": "other", "plan": []]] {
+        client.response = bad
+        do {
+            _ = try await client.revertPreview("cs_8")
+            check(false, "malformed preview accepted")
+        } catch { check(true, "malformed preview rejected") }
+    }
+    for plan: [JSON] in [[], [["status": "will do"]]] {
+        client.response = ["change_set": "cs_8", "plan": plan]
+        let preview = try? await client.revertPreview("cs_8")
+        check(preview?.count == plan.count, "valid preview retained")
+    }
+}
+await testPreview()
 await runFollowupTests()
 await runAuditionTests()
 

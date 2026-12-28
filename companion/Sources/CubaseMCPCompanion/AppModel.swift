@@ -304,14 +304,6 @@ final class AppModel: ObservableObject {
     }
 
     // --- revert ----------------------------------------------------------------------------------------------
-    func revertPlan(_ ids: [String]) async -> [(String, JSON)] {
-        var plans: [(String, JSON)] = []
-        for id in ids.reversed() { // newest first
-            if let p = try? await mcp.call("revert_changes", ["change_set": id]) { plans.append((id, p)) }
-        }
-        return plans
-    }
-
     /** applies the plans newest first; returns a summary line per set */
     func revert(_ ids: [String]) async -> (lines: [String], complete: Bool) {
         busy = L("Taking back…")

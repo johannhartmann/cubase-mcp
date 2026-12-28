@@ -2688,6 +2688,28 @@ int main ()
         if (cache.get ("old", t + std::chrono::seconds (3)) || cache.get ("newest", t + std::chrono::seconds (3)) != 3) ++failures;
     }
     audioFileMetadata ();
+    {
+        using RevertPlan::sendSnapshot;
+        const json a = {{"slot", 2}, {"destination", "Room"}, {"volume_db", -3}, {"on", true}, {"pre_fader", false}};
+        const json b = {{"slot", 7}, {"destination", "Delay"}};
+        const json one = {{"track", "Lead"}, {"sends", json::array ({a})}};
+        json both = {{"track", "Lead"}, {"sends", json::array ({b, a})}};
+        check ("other sends and sparse ordering do not conflict", sendSnapshot (one, 2) == sendSnapshot (both, 2));
+        check ("empty slot distinguishes removal and reuse", sendSnapshot (one, 7) != sendSnapshot (both, 7) &&
+               sendSnapshot (one, 4) == sendSnapshot (both, 4));
+        for (auto key : {"destination", "volume_db", "on", "pre_fader"})
+        {
+            auto later = both;
+            later["sends"][1][key] = nullptr;
+            check ("later change on the same send protected", sendSnapshot (one, 2) != sendSnapshot (later, 2));
+        }
+        both["track"] = "Other";
+        check ("different source is protected", sendSnapshot (one, 2) != sendSnapshot (both, 2));
+        both["sends"].push_back (a);
+        bool refused = false;
+        try { sendSnapshot (both, 2); } catch (const std::runtime_error&) { refused = true; }
+        check ("duplicate send slots are ambiguous", refused);
+    }
     if (RevertPlan::needsFingerprint (0) || !RevertPlan::needsFingerprint (1)) ++failures;
     {
         using namespace CubaseMcp::ProjectSafety;

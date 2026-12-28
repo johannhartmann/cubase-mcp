@@ -26,12 +26,18 @@ It **recognizes the code it needs** in whatever Cubase build is running:
 | RTTI class names, controller value names, IIDs/CIDs | MFolderTrack, `volume`, `readEnable`, PProjectEdit … | fixed; very stable |
 | Behaviour | performEdit needed for audio, readEnable = R button, folder-group creation path | only a render check shows it (§6) |
 
-The table generated from 16.0.5.174 (`source/abi_fingerprints.inc`) holds 103 methods located by fingerprint and 125
-code patterns for non-virtual functions, data and field offsets (20 of them found through a call in another
-pattern), and 7 object sizes read from their allocation sites.
+The ARM64 baseline in `source/abi_fingerprints.inc` comes from 16.0.5.174. It covers 111 virtual
+methods and 140 code patterns. To reproduce the additional normalized sequences from the thin
+16.0.10.208 image, run `python3 scripts/gen_abi_variants.py cubase_arm64 > source/abi_variants.inc`.
+The analysis addresses stay in the generator. The resolver searches the loaded code for either
+sequence and checks for ambiguity across both. The parameter host load changed register (x20 to x19).
+The MIDI expression device moved from +0x4d8 to +0x4e0. Its offset is still decoded at runtime.
 
-Slot numbers and raw offsets live in `source/cubase_abi.h`, code patterns in `source/abi_fingerprints.inc`;
-nothing else hard-codes them.
+The IProject4 tempo and signature getters must be identified together. In 16.0.10 the tempo
+getter reads +0x68, identical to the earlier signature getter. The resolver requires one complete
+marker/tempo/signature sequence (+0x70/+0x60/+0x68 or +0x78/+0x68/+0x70), including the null
+check and interface adjustment. An isolated match could return the wrong track. Missing or
+conflicting sequences disable these two getters only.
 
 ## 2. Virtual methods: fingerprints and anchors
 

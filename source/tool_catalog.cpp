@@ -2165,7 +2165,7 @@ t.push_back ({"list_presets",
 	              "Version of the extension, whether it is connected to Cubase, which Cubase build and edition runs and the "
 	              "edition's limits (insert slots and sends per channel, tracks per type; Cubase Elements has 8 insert slots), how the Cubase "
 	              "internals used so far were found in it (exact, moved to another vtable slot, similar code, or missing), and "
-	              "per feature whether it is verified, untested or unavailable on this build (details: diagnostics).",
+	              "per feature whether it is verified, untested, partial or unavailable on this build (details: diagnostics).",
 	              obj (json::object ()),
 	              {true, false, true},
 	              Handlers::cubase_status,
@@ -2176,7 +2176,7 @@ t.push_back ({"list_presets",
 	t.push_back ({"diagnostics",
 	              "Diagnostic report",
 	              "A report to attach to a bug or compatibility report: extension, Cubase and macOS versions, which features "
-	              "are verified, untested or unavailable on this Cubase build (with the reason and what to do), how the Cubase "
+	              "are verified, untested, partial or unavailable on this Cubase build (with the reason and what to do), how the Cubase "
 	              "internals were found, and how often each tool was called and failed. It contains no project or track "
 	              "names, file paths, musical content, tool arguments or error texts. Show it to the user before they share "
 	              "it. Changes nothing.",
