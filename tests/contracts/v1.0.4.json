@@ -1,0 +1,5325 @@
+{
+  "add_track": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "midi",
+            "instrument",
+            "audio",
+            "folder",
+            "group",
+            "fx"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "analyze_audio": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "baseline": {
+          "type": "string"
+        },
+        "compare_to": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "revision": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "timeline": {
+          "enum": [
+            "bars",
+            "even",
+            "none"
+          ],
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        },
+        "windows": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from_s": {
+                "type": "number"
+              },
+              "to_s": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "from_s",
+              "to_s"
+            ],
+            "type": "object"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "analyze_harmony": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "include_unpitched": {
+          "type": "boolean"
+        },
+        "key_window_bars": {
+          "type": "integer"
+        },
+        "parts": {
+          "enum": [
+            "unmuted",
+            "all"
+          ],
+          "type": "string"
+        },
+        "resolution": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "analyze_timing": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "grid": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "enum": [
+            "unmuted",
+            "all"
+          ],
+          "type": "string"
+        },
+        "pitches": {
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "apply_mix_setup": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "apply": {
+          "type": "boolean"
+        },
+        "discard": {
+          "type": "boolean"
+        },
+        "include": {
+          "items": {
+            "enum": [
+              "mixer",
+              "inserts",
+              "eq",
+              "strip",
+              "sends"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mapping": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recipe": {
+          "type": [
+            "string",
+            "object"
+          ]
+        },
+        "replace_occupied": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "recipe",
+        "mapping"
+      ],
+      "type": "object"
+    }
+  },
+  "audition_sounds": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "audition": {
+          "type": "string"
+        },
+        "context": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "keep": {
+          "type": "string"
+        },
+        "presets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "wait_s": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "audition_takes": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "prepare",
+            "vote",
+            "reveal",
+            "status",
+            "list"
+          ],
+          "type": "string"
+        },
+        "anonymous": {
+          "type": "boolean"
+        },
+        "audition": {
+          "type": "string"
+        },
+        "blind": {
+          "type": "boolean"
+        },
+        "controls": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "gain_db": {
+                "type": "number"
+              },
+              "kind": {
+                "enum": [
+                  "copy",
+                  "gain"
+                ],
+                "type": "string"
+              },
+              "of": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "of"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "feedback": {
+          "type": "string"
+        },
+        "level_match": {
+          "type": "boolean"
+        },
+        "round_of": {
+          "type": "string"
+        },
+        "take": {
+          "type": "integer"
+        },
+        "takes": {
+          "items": {
+            "type": [
+              "object",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "automation_gesture": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "number"
+        },
+        "apply": {
+          "type": "boolean"
+        },
+        "attack": {
+          "type": "number"
+        },
+        "curve": {
+          "enum": [
+            "linear",
+            "exponential",
+            "logarithmic",
+            "sine"
+          ],
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "gesture": {
+          "enum": [
+            "throw",
+            "swell",
+            "rise",
+            "fall",
+            "dip"
+          ],
+          "type": "string"
+        },
+        "hold_until": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "level": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "pre_roll_bars": {
+          "type": "number"
+        },
+        "release": {
+          "type": "number"
+        },
+        "resolution": {
+          "type": "number"
+        },
+        "section": {
+          "type": "string"
+        },
+        "tail_bars": {
+          "type": "number"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "volume",
+                "pan",
+                "mute",
+                "send",
+                "plugin"
+              ],
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "param_id": {
+              "type": "integer"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "gesture"
+      ],
+      "type": "object"
+    }
+  },
+  "begin_changes": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "capture_mix_setup": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "inline": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks"
+      ],
+      "type": "object"
+    }
+  },
+  "check_delivery": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "encode": {
+          "items": {
+            "enum": [
+              "aac",
+              "mp3",
+              "opus"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "expected_seconds": {
+          "type": "number"
+        },
+        "files": {
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ]
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "preview_folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    }
+  },
+  "compare_reference": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "reference": {
+          "type": "string"
+        },
+        "reference_from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "reference_to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reference"
+      ],
+      "type": "object"
+    }
+  },
+  "compare_structure": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bpm": {
+          "type": "number"
+        },
+        "file": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "reference": {
+          "type": "string"
+        },
+        "reference_beats_per_bar": {
+          "type": "number"
+        },
+        "reference_bpm": {
+          "type": "number"
+        },
+        "reference_first_bar": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "reference_sections": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "to": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "to": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reference"
+      ],
+      "type": "object"
+    }
+  },
+  "compare_tracks": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "maxItems": 12,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks"
+      ],
+      "type": "object"
+    }
+  },
+  "create_part": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "start": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "start"
+      ],
+      "type": "object"
+    }
+  },
+  "create_variations": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "apply": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "listen": {
+          "enum": [
+            "track",
+            "mix"
+          ],
+          "type": "string"
+        },
+        "lock": {
+          "additionalProperties": false,
+          "properties": {
+            "downbeats": {
+              "type": "boolean"
+            },
+            "first_of_bar": {
+              "type": "boolean"
+            },
+            "notes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "positions": {
+              "items": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "max_length": {
+          "type": "number"
+        },
+        "min_length": {
+          "type": "number"
+        },
+        "part": {
+          "type": "string"
+        },
+        "parts": {
+          "enum": [
+            "unmuted",
+            "all"
+          ],
+          "type": "string"
+        },
+        "preview": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "preview_from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "preview_to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "register": {
+          "additionalProperties": false,
+          "properties": {
+            "high": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "low": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "variations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "type": "number"
+              },
+              "base": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              },
+              "chords": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "chord": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    },
+                    "to": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "chord"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "focus": {
+                "items": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                },
+                "type": "array"
+              },
+              "harmony": {
+                "enum": [
+                  "context",
+                  "part"
+                ],
+                "type": "string"
+              },
+              "keep": {
+                "items": {
+                  "enum": [
+                    "top",
+                    "bass"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "enum": [
+                  "original",
+                  "sparse",
+                  "anticipate",
+                  "dynamics",
+                  "notes",
+                  "revoice",
+                  "combine"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "notes": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "channel": {
+                      "type": "integer"
+                    },
+                    "length": {
+                      "type": "number"
+                    },
+                    "pitch": {
+                      "type": [
+                        "integer",
+                        "string"
+                      ]
+                    },
+                    "pos": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "velocity": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "pitch"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "range": {
+                "additionalProperties": false,
+                "properties": {
+                  "high": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "low": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "ranges": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "bar": {
+                      "type": "integer"
+                    },
+                    "beat": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ]
+                    },
+                    "beats": {
+                      "type": "number"
+                    },
+                    "every_bars": {
+                      "type": "integer"
+                    },
+                    "from": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    },
+                    "take": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ]
+                    },
+                    "to": {
+                      "type": [
+                        "number",
+                        "string"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "take"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "seed": {
+                "type": "integer"
+              },
+              "step": {
+                "type": "number"
+              },
+              "voicing": {
+                "enum": [
+                  "close",
+                  "open"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "cubase_status": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "delete_expression_map": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "map": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "type": "object"
+    }
+  },
+  "diagnostics": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "duplicate_track": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "parts": {
+          "type": "boolean"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "edit_arrangement": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "op": {
+          "enum": [
+            "move",
+            "copy",
+            "duplicate",
+            "split",
+            "delete"
+          ],
+          "type": "string"
+        },
+        "times": {
+          "type": "integer"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "ids"
+      ],
+      "type": "object"
+    }
+  },
+  "edit_notes": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "length": {
+                "type": "number"
+              },
+              "move": {
+                "type": "number"
+              },
+              "pitch": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "transpose": {
+                "type": "integer"
+              },
+              "velocity": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "delete": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "edit_time": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "insert",
+            "delete",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "end_changes": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "export_delivery": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "encode": {
+          "items": {
+            "enum": [
+              "aac",
+              "mp3",
+              "opus"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "section": {
+          "type": "string"
+        },
+        "tail_s": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "versions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "gain_db": {
+                "type": "number"
+              },
+              "name": {
+                "type": "string"
+              },
+              "tracks": {
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": "array"
+              },
+              "without": {
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "versions"
+      ],
+      "type": "object"
+    }
+  },
+  "export_midi": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "controllers": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "export_mix": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "arranger_chain": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "wav",
+            "aiff"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "find_similar_sounds": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "adjust": {
+          "additionalProperties": false,
+          "properties": {
+            "attack": {
+              "enum": [
+                "harder",
+                "softer"
+              ],
+              "type": "string"
+            },
+            "brightness": {
+              "enum": [
+                "darker",
+                "brighter"
+              ],
+              "type": "string"
+            },
+            "decay": {
+              "enum": [
+                "shorter",
+                "longer"
+              ],
+              "type": "string"
+            },
+            "low_end": {
+              "enum": [
+                "less",
+                "more"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "category": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "probe_pitch": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "query": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "reference_from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "reference_to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "wait_s": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reference"
+      ],
+      "type": "object"
+    }
+  },
+  "follow_chord_track": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "tracks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "off",
+                  "chords",
+                  "scales",
+                  "root_notes",
+                  "chords_and_scales",
+                  "voicings",
+                  "single_voice"
+                ],
+                "type": "string"
+              },
+              "track": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              },
+              "voice": {
+                "enum": [
+                  "soprano",
+                  "alto",
+                  "tenor",
+                  "bass"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "track",
+              "mode"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tracks"
+      ],
+      "type": "object"
+    }
+  },
+  "get_arranger": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_articulations": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_automation": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "param": {
+          "enum": [
+            "volume",
+            "pan",
+            "mute"
+          ],
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "volume",
+                "pan",
+                "mute",
+                "send",
+                "plugin"
+              ],
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "param_id": {
+              "type": "integer"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_channel_strip": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "params": {
+          "type": "boolean"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_chords_and_keys": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_controllers": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "controller": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "type": {
+          "enum": [
+            "cc",
+            "pitchbend",
+            "aftertouch",
+            "poly_pressure",
+            "program"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_events": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "types": {
+          "items": {
+            "enum": [
+              "project.edited",
+              "project.opened",
+              "project.closed",
+              "selection.changed",
+              "mixer.changed",
+              "transport.started",
+              "transport.stopped",
+              "render.finished"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_expression_maps": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_inserts": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_markers": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_mixer": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_notes": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "get_plugin_params": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "type": "string"
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "slot"
+      ],
+      "type": "object"
+    }
+  },
+  "get_recording_setup": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_selection": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_notes": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "get_sends": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "humanize_notes": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "length_pct": {
+          "type": "number"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pitches": {
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "timing_ms": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "velocity": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "import_audio": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "track_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    }
+  },
+  "import_midi": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "controllers": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "file_tracks": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "lyrics": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pos": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tempo": {
+          "type": "boolean"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "type": {
+          "enum": [
+            "instrument",
+            "midi"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "list_automation_targets": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "list_changes": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "change_set": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "list_commands": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "list_plugins": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "effect",
+            "instrument"
+          ],
+          "type": "string"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "list_presets": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "instrument",
+            "effect",
+            "any"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "load_preset": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "type": "boolean"
+        },
+        "preset": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "integer"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "preset"
+      ],
+      "type": "object"
+    }
+  },
+  "locators": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "right": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "map_project_time": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {},
+          "maxItems": 2000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "origin": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "relative_to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "sample_rate": {
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "seconds",
+            "samples",
+            "beats",
+            "position"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  "measure_render_variation": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "list": {
+          "type": "boolean"
+        },
+        "renders": {
+          "type": "integer"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        },
+        "vocal": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "preview_audio": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "audition": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "from_bar": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "audio",
+            "waveform",
+            "spectrogram"
+          ],
+          "type": "string"
+        },
+        "length_s": {
+          "type": "number"
+        },
+        "media": {
+          "type": "boolean"
+        },
+        "mono": {
+          "type": "boolean"
+        },
+        "offset_s": {
+          "type": "number"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "result_mode": {
+          "enum": [
+            "mixed",
+            "content_only"
+          ],
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "segment": {
+          "type": "integer"
+        },
+        "take": {},
+        "to_bar": {
+          "type": "integer"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "project_overview": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    }
+  },
+  "project_summary": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_tracks": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "quantize_audio": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "gaps": {
+          "enum": [
+            "stretch",
+            "silent"
+          ],
+          "type": "string"
+        },
+        "grid": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "number"
+        },
+        "strength": {
+          "type": "number"
+        },
+        "swing": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "quantize_notes": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "ends": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "grid": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pitches": {
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "strength": {
+          "type": "number"
+        },
+        "swing": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "render_contexts": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "pre_roll_s": {
+          "type": "number"
+        },
+        "section": {
+          "type": "string"
+        },
+        "tail_s": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "views": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tracks": {
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": "array"
+              },
+              "without": {
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    }
+  },
+  "revert_changes": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "change_set": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "plan_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "change_set"
+      ],
+      "type": "object"
+    }
+  },
+  "review_mix": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "focus": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "max_findings": {
+          "type": "integer"
+        },
+        "pre_roll_bars": {
+          "type": "integer"
+        },
+        "section": {
+          "type": "string"
+        },
+        "tail_bars": {
+          "type": "integer"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tracks": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "maxItems": 12,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "review_passage": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "arm",
+            "check",
+            "status",
+            "disarm"
+          ],
+          "type": "string"
+        },
+        "analyses": {
+          "items": {
+            "enum": [
+              "timing",
+              "harmony",
+              "levels"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "settle_s": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "wait_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "run_command": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "check_only": {
+          "type": "boolean"
+        },
+        "in": {
+          "enum": [
+            "focused",
+            "project"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "save_project": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "copy": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "set_articulations": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "directions": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "articulation": {
+                "type": "string"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "pos",
+              "articulation"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "articulations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "note",
+              "articulations"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "remove_directions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_channel_eq": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bands": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "band": {
+                "type": "integer"
+              },
+              "freq_hz": {
+                "type": "number"
+              },
+              "gain_db": {
+                "type": "number"
+              },
+              "inverted": {
+                "type": "boolean"
+              },
+              "on": {
+                "type": "boolean"
+              },
+              "q": {
+                "type": "number"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "band"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "bypass": {
+          "type": "boolean"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_channel_strip": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bypass": {
+          "type": "boolean"
+        },
+        "discard": {
+          "type": "boolean"
+        },
+        "load": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "params": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "normalized": {
+                "type": "number"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_expression_map": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "from_instrument": {
+          "type": "boolean"
+        },
+        "map": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_insert": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "bypass": {
+          "type": "boolean"
+        },
+        "discard": {
+          "type": "boolean"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": "integer"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "slot"
+      ],
+      "type": "object"
+    }
+  },
+  "set_instrument": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "type": "boolean"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "plugin"
+      ],
+      "type": "object"
+    }
+  },
+  "set_mixer": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "automation_read": {
+          "type": "boolean"
+        },
+        "automation_write": {
+          "type": "boolean"
+        },
+        "mute": {
+          "type": "boolean"
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pan": {
+          "type": "number"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "volume_db": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_plugin_params": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "params": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "normalized": {
+                "type": "number"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "slot",
+        "params"
+      ],
+      "type": "object"
+    }
+  },
+  "set_recording_setup": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "click_while_playing": {
+          "type": "boolean"
+        },
+        "click_while_recording": {
+          "type": "boolean"
+        },
+        "count_in": {
+          "type": "boolean"
+        },
+        "count_in_bars": {
+          "maximum": 16,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "disarm_others": {
+          "type": "boolean"
+        },
+        "metronome": {
+          "type": "boolean"
+        },
+        "tracks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "armed": {
+                "type": "boolean"
+              },
+              "input": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "monitor": {
+                "type": "boolean"
+              },
+              "track": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            },
+            "required": [
+              "track"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "set_send": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "pre_fader": {
+          "type": "boolean"
+        },
+        "slot": {
+          "type": "integer"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "volume_db": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "slot"
+      ],
+      "type": "object"
+    }
+  },
+  "set_sidechain": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "level_db": {
+          "type": "number"
+        },
+        "module": {
+          "type": "string"
+        },
+        "pre_fader": {
+          "type": "boolean"
+        },
+        "slot": {
+          "type": "integer"
+        },
+        "sources": {
+          "items": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "type": "array"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "set_tempo": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "ramp": {
+          "type": "boolean"
+        },
+        "until": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "bpm"
+      ],
+      "type": "object"
+    }
+  },
+  "set_time_signature": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "denominator": {
+          "type": "integer"
+        },
+        "numerator": {
+          "type": "integer"
+        },
+        "remove": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "sing_melody": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "discard": {
+          "type": "boolean"
+        },
+        "language": {
+          "enum": [
+            "english",
+            "japanese"
+          ],
+          "type": "string"
+        },
+        "lyrics": {
+          "type": "string"
+        },
+        "melody": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "to": {
+              "type": [
+                "number",
+                "string"
+              ]
+            },
+            "track": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "required": [
+            "track"
+          ],
+          "type": "object"
+        },
+        "notes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "length": {
+                "type": "number"
+              },
+              "lyric": {
+                "type": "string"
+              },
+              "pitch": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "start": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "start",
+              "length",
+              "pitch"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "transfer_groove": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "grid": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        },
+        "sensitivity": {
+          "type": "number"
+        },
+        "source": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "source_from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "source_parts": {
+          "enum": [
+            "unmuted",
+            "all"
+          ],
+          "type": "string"
+        },
+        "source_pitches": {
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        },
+        "source_to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "strength": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "velocity": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "track",
+        "source"
+      ],
+      "type": "object"
+    }
+  },
+  "transport": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "play",
+            "stop",
+            "record",
+            "cycle",
+            "locate",
+            "position"
+          ],
+          "type": "string"
+        },
+        "at": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "state": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "try_mix_experiment": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "number"
+        },
+        "band": {
+          "enum": [
+            "sub",
+            "bass",
+            "low_mid",
+            "mid",
+            "high_mid",
+            "presence",
+            "brilliance"
+          ],
+          "type": "string"
+        },
+        "confirm_whole_track": {
+          "type": "boolean"
+        },
+        "eq_band": {
+          "type": "integer"
+        },
+        "freq_hz": {
+          "type": "number"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "dip",
+            "eq_cut"
+          ],
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "tune_to_target": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "type": "number"
+        },
+        "compare_mix": {
+          "type": "boolean"
+        },
+        "control": {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "volume",
+                "send",
+                "plugin"
+              ],
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "param_id": {
+              "type": "integer"
+            },
+            "slot": {
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "keep_best": {
+          "type": "boolean"
+        },
+        "max_renders": {
+          "type": "integer"
+        },
+        "measure": {
+          "enum": [
+            "track",
+            "mix"
+          ],
+          "type": "string"
+        },
+        "metric": {
+          "type": "string"
+        },
+        "range": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "render_spread": {
+          "enum": [
+            "auto",
+            "stored",
+            "measure",
+            "off"
+          ],
+          "type": "string"
+        },
+        "repeat_baseline": {
+          "type": "boolean"
+        },
+        "section": {
+          "type": "string"
+        },
+        "target": {
+          "type": "number"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "tolerance": {
+          "type": "number"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "undo": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "redo": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "update_events": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "fade_in": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "fade_out": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "fine_tune": {
+                "type": "integer"
+              },
+              "id": {
+                "type": "string"
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "start": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "stretch": {
+                "type": "number"
+              },
+              "transpose": {
+                "type": "integer"
+              },
+              "volume_db": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "type": "object"
+    }
+  },
+  "update_track": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "delete": {
+          "type": "boolean"
+        },
+        "folder": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "version": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "wait_for_event": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "timeout_s": {
+          "type": "number"
+        },
+        "types": {
+          "items": {
+            "enum": [
+              "project.edited",
+              "project.opened",
+              "project.closed",
+              "selection.changed",
+              "mixer.changed",
+              "transport.started",
+              "transport.stopped",
+              "render.finished"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "watch_sound": {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "pin",
+            "check",
+            "capture",
+            "stop",
+            "list"
+          ],
+          "type": "string"
+        },
+        "baseline": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "params": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pin": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "write_arranger": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "to": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "from",
+              "to"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "delete": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from_markers": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "write_arranger_chain": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "activate": {
+          "type": "boolean"
+        },
+        "arranger_mode": {
+          "type": "boolean"
+        },
+        "chain": {
+          "type": "string"
+        },
+        "copy_from": {
+          "type": "string"
+        },
+        "delete": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "entries": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "repeats": {
+                "type": "integer"
+              },
+              "section": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "section"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rename": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "write_automation": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "keep_outside": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "param": {
+          "enum": [
+            "volume",
+            "pan",
+            "mute"
+          ],
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "normalized": {
+                "type": "number"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "start": {
+                "type": "number"
+              },
+              "value": {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "ramps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "curve": {
+                "enum": [
+                  "linear",
+                  "exponential",
+                  "logarithmic",
+                  "sine"
+                ],
+                "type": "string"
+              },
+              "from_value": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "length": {
+                "type": "number"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "resolution": {
+                "type": "number"
+              },
+              "start": {
+                "type": "number"
+              },
+              "to_value": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "from_value",
+              "to_value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "remove_lane": {
+          "type": "boolean"
+        },
+        "section": {
+          "type": "string"
+        },
+        "start": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "index": {
+              "type": "integer"
+            },
+            "kind": {
+              "enum": [
+                "volume",
+                "pan",
+                "mute",
+                "send",
+                "plugin"
+              ],
+              "type": "string"
+            },
+            "param": {
+              "type": "string"
+            },
+            "param_id": {
+              "type": "integer"
+            },
+            "plugin": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track"
+      ],
+      "type": "object"
+    }
+  },
+  "write_chords": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "chords": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "bass": {
+                "type": "string"
+              },
+              "chord": {
+                "type": "string"
+              },
+              "intervals": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "root": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pos"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "write_controllers": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "controller": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "cc",
+                  "pitchbend",
+                  "aftertouch",
+                  "poly_pressure",
+                  "program"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "events": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "type": "integer"
+              },
+              "controller": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "pitch": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "start": {
+                "type": "number"
+              },
+              "type": {
+                "enum": [
+                  "cc",
+                  "pitchbend",
+                  "aftertouch",
+                  "poly_pressure",
+                  "program"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "length": {
+          "type": "number"
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "ramps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "type": "integer"
+              },
+              "controller": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "curve": {
+                "enum": [
+                  "linear",
+                  "exponential",
+                  "logarithmic",
+                  "sine"
+                ],
+                "type": "string"
+              },
+              "from_value": {
+                "type": "number"
+              },
+              "length": {
+                "type": "number"
+              },
+              "pitch": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "resolution": {
+                "type": "number"
+              },
+              "start": {
+                "type": "number"
+              },
+              "to_value": {
+                "type": "number"
+              },
+              "type": {
+                "enum": [
+                  "cc",
+                  "pitchbend",
+                  "aftertouch",
+                  "poly_pressure"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "from_value",
+              "to_value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "start": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "start"
+      ],
+      "type": "object"
+    }
+  },
+  "write_markers": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "pos"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "delete": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "update": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "end": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "write_notes": {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "length": {
+          "type": "number"
+        },
+        "lyric_language": {
+          "enum": [
+            "en",
+            "ja"
+          ],
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "replace"
+          ],
+          "type": "string"
+        },
+        "notes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "channel": {
+                "type": "integer"
+              },
+              "length": {
+                "type": "number"
+              },
+              "lyric": {
+                "type": "string"
+              },
+              "pitch": {
+                "type": [
+                  "integer",
+                  "string"
+                ]
+              },
+              "pos": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "start": {
+                "type": "number"
+              },
+              "velocity": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "pitch"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "start": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "track": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "required": [
+        "track",
+        "start",
+        "notes"
+      ],
+      "type": "object"
+    }
+  }
+}

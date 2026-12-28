@@ -1,0 +1,4 @@
+only_rules:
+  - duplicate_imports
+  - unused_control_flow_label
+  - unneeded_break_in_switch

@@ -1,0 +1,119 @@
+name: Quality
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '21 3 * * *'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  analysis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Workflow, shell and Python diagnostics
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
+          "$(go env GOPATH)/bin/actionlint" -shellcheck="" -pyflakes=""
+          git ls-files -z '*.sh' 'packaging/pkg-scripts/*install' | xargs -0 shellcheck --severity=error
+          pipx run --spec ruff==0.11.12 ruff check --select E9,F63,F7,F82 scripts tests
+          python3 tests/quality_test.py
+      - name: Clang diagnostics on the portable production sources
+        run: |
+          cmake -S tests/portable -B analysis -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_COMPILER=clang++
+          clang-tidy -p analysis --checks='-*,clang-analyzer-core.*,bugprone-use-after-move,bugprone-dangling-handle' --warnings-as-errors='bugprone-use-after-move,bugprone-dangling-handle' source/{audio_analysis,music_analysis,time_map}.cpp
+      - name: PowerShell diagnostics
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -Repository PSGallery
+          $errors = @(git ls-files '*.ps1' | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Severity Error })
+          $errors | Format-Table
+          if ($errors.Count) { exit 1 }
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Portable C++17 with ASan, UBSan and leak detection
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          cmake -S tests/portable -B sanitized -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-gline-tables-only -fno-omit-frame-pointer -fsanitize=address,undefined -Werror=c++20-extensions" -DCMAKE_CXX_FLAGS_DEBUG="-O0"
+          cmake --build sanitized --parallel 2
+          ctest --test-dir sanitized --output-on-failure --timeout 180 --output-junit results.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sanitizer-results
+          path: sanitized/results.xml
+
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Portable coverage and changed lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: |
+          cmake -S tests/portable -B coverage -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="--coverage -O0" -DCMAKE_CXX_FLAGS_DEBUG="-g1"
+          cmake --build coverage --parallel 2
+          ctest --test-dir coverage --output-on-failure --output-junit results.xml
+          pipx run --spec gcovr==8.3 gcovr coverage -r . --filter 'source/' --json coverage/report.json --xml coverage/cobertura.xml --print-summary
+          python3 scripts/diff_coverage.py coverage/report.json "$BASE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: coverage
+          path: |
+            coverage/*.xml
+            coverage/report.json
+
+  history:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci_history.py >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  native-scheduled:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: ThreadSanitizer on the macOS test host and background reads
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S . -B tsan -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+          cmake --build tsan --target cubase-mcp-testhost cubase-mcp-background-read-test --parallel 3
+          tsan/bin/Release/cubase-mcp-background-read-test
+          python3 tests/lifecycle_test.py tsan/bin/Release/cubase-mcp-testhost
+          python3 tests/robustness_test.py tsan/bin/Release/cubase-mcp-testhost 7881

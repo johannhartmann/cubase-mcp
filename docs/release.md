@@ -29,14 +29,16 @@ version tag. Every push to `main` runs the same build, the tests that need no Cu
    - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
-6. Commit, then tag and push:
+6. Merge the changes by pull request and wait for CI on the resulting main commit.
+   Collect and submit [live evidence](ci.md#live-evidence) on this exact revision.
+   After both workflows succeed, tag that commit from an up-to-date main checkout.
 
    ```bash
    git tag -a vx.y.z -m "Cubase MCP x.y.z"
    ```
 
    ```bash
-   git push origin main vx.y.z
+   git push origin vx.y.z
    ```
 
 7. When the release is out, fill the plugin repository
@@ -60,8 +62,9 @@ GitHub release.
   release. After the GitHub release exists, the job `mcp-registry` downloads the published `.mcpb`, compares it
   with the checksum in `server.json` and lists the version in the [MCP Registry](https://registry.modelcontextprotocol.io)
   (authenticated by the repository's GitHub OIDC token, no secret needed).
-- **Without them** the release is published ad-hoc signed as a **prerelease** (`releases/latest` keeps pointing at
-  the last signed release) and is not listed in the registry.
+- Missing signing credentials stop publication. The release includes a CycloneDX inventory
+  and provenance for the files listed in SHA256SUMS. Verify a download with
+  `gh attestation verify FILE -R johannhartmann/cubase-mcp`.
 
 Every CI run and release keeps the test logs as the artifact `test-results`. The tests that need Cubase are not
 part of CI; see [CONTRIBUTING.md](../CONTRIBUTING.md#tests-that-need-cubase).

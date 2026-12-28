@@ -1,0 +1,786 @@
+{
+  "add_track": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "analyze_audio": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "analyze_harmony": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "analyze_timing": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "apply_mix_setup": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 5,
+    "recovery": true,
+    "save": false
+  },
+  "audition_sounds": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "audition_takes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "automation_gesture": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 5,
+    "recovery": true,
+    "save": false
+  },
+  "begin_changes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "capture_mix_setup": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "check_delivery": {
+    "command": false,
+    "diagnostic": false,
+    "files": 3,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "compare_reference": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "compare_structure": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "compare_tracks": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "create_part": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "create_variations": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 4,
+    "recovery": true,
+    "save": false
+  },
+  "cubase_status": {
+    "command": false,
+    "diagnostic": true,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "delete_expression_map": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "diagnostics": {
+    "command": false,
+    "diagnostic": true,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "duplicate_track": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "edit_arrangement": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "edit_notes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "edit_time": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "end_changes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "export_delivery": {
+    "command": false,
+    "diagnostic": false,
+    "files": 1,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "export_midi": {
+    "command": false,
+    "diagnostic": false,
+    "files": 2,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "export_mix": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "find_similar_sounds": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "follow_chord_track": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "get_arranger": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_articulations": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_automation": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_channel_strip": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_chords_and_keys": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_controllers": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_events": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_expression_maps": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_inserts": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_markers": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_mixer": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_notes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_plugin_params": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_recording_setup": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_selection": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "get_sends": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "humanize_notes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "import_audio": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "import_midi": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "list_automation_targets": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "list_changes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "list_commands": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "list_plugins": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "list_presets": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "load_preset": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "locators": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "map_project_time": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "measure_render_variation": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "preview_audio": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "project_overview": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "project_summary": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "quantize_audio": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "quantize_notes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "render_contexts": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "revert_changes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 3,
+    "recovery": false,
+    "save": false
+  },
+  "review_mix": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "review_passage": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "run_command": {
+    "command": true,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "save_project": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": true
+  },
+  "set_articulations": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "set_channel_eq": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_channel_strip": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_expression_map": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_insert": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_instrument": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_mixer": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_plugin_params": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_recording_setup": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_send": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_sidechain": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_tempo": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "set_time_signature": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "sing_melody": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "transfer_groove": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "transport": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 2,
+    "recovery": true,
+    "save": false
+  },
+  "try_mix_experiment": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 6,
+    "recovery": true,
+    "save": false
+  },
+  "tune_to_target": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "undo": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "update_events": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "update_track": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "wait_for_event": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "watch_sound": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 1,
+    "recovery": false,
+    "save": false
+  },
+  "write_arranger": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "write_arranger_chain": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "write_automation": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": true,
+    "save": false
+  },
+  "write_chords": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "write_controllers": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "write_markers": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  },
+  "write_notes": {
+    "command": false,
+    "diagnostic": false,
+    "files": 0,
+    "mutation": 0,
+    "recovery": false,
+    "save": false
+  }
+}

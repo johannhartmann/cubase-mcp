@@ -497,12 +497,12 @@ static void checkMixer (bool rebase, bool immediate)
 		json changes = json::object ();
 		std::string what;
 		const json follows = v.value ("follows_automation", json::array ()); // a copy
-		auto byLane = [&] (const char* k) {
+		auto byLane = [&, channel = id] (const char* k) {
 			std::string n = std::string (k) == "volume_db" ? "volume" : k;
 			for (auto& f : follows)
 				if (f == n)
 					return true;
-			for (auto& f : gMixer[id].value ("follows_automation", json::array ()))
+			for (auto& f : gMixer[channel].value ("follows_automation", json::array ()))
 				if (f == n)
 					return true;
 			return false;

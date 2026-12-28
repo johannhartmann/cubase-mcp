@@ -11,6 +11,17 @@ int main (int argc, char** argv)
 {
     int failures = 0, checks = 0;
     const auto& catalog = Tools::tools ();
+    if (argc == 2 && std::string (argv[1]) == "--policies") {
+        json entries = json::object ();
+        for (const auto& t : catalog) {
+            if (t.debug) continue;
+            const auto& c = t.contract;
+            entries[t.name] = {{"mutation", c.mutation}, {"files", c.files}, {"diagnostic", c.diagnostic},
+                               {"command", c.command}, {"save", c.save}, {"recovery", t.recovery.has_value ()}};
+        }
+        std::cout << entries.dump () << '\n';
+        return 0;
+    }
     if (argc == 2 && std::string (argv[1]) == "--catalog") {
         json definitions = json::array ();
         for (const auto& t : catalog)

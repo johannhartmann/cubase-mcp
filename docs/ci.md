@@ -1,0 +1,54 @@
+# CI and release checks
+
+Open a pull request against main. The required check waits for every platform and quality job.
+Hosted runners use portable tests and the standalone MCP test host. They have no Cubase installation
+or access to a maintainer workstation. Only the runner-shortage workflow retries a job automatically,
+at most twice, when the runner never acquired the job.
+
+* Linux checks workflows, shell, Python, PowerShell and selected Clang diagnostics, builds portable
+  C++17 tests and runs ASan, UBSan and leak detection. The coverage artifact includes Cobertura and
+  changed-line coverage. Initial targets of 80%, 85% for media and recovery and 90% for input and
+  access checks are advisory. Uninstrumented files are marked separately.
+* macOS runs Swift diagnostics, builds the extension, bridge and companion, exercises the MCP test
+  host and verifies the unsigned installer in a disposable home. See test-results/results.xml and
+  the step summary for per-suite results and durations. Windows x64 and Arm build and test their installers.
+* Quality runs ThreadSanitizer and a same-revision retry report nightly or by manual dispatch.
+  A successful retry is a signal to investigate. It does not establish a flaky test.
+* The compatibility baseline comes from the v1.0.4 test host tools/list with optional tools enabled.
+  scripts/contract_check.py removes prose and compares nested schemas, annotations and output contracts.
+  policies-v1.0.4.json records the original ToolContract::forTool values and registered recovery handlers.
+  The enum numbers follow source/tool_contract.h. Review any baseline change together with the old and
+  new behavior, regression tests and migration notes. Keep the behavioral access and recovery tests.
+
+## Live evidence
+
+Use trusted clean main checkouts on separate machines and install the matching extension.
+Use an empty disposable 48 kHz, 120 BPM project. Only MCP clients interact with Cubase.
+On macOS provision Retrologue and build the companion live test. Playback can be audible.
+
+```sh
+python3 scripts/test_profile.py full --live-only --evidence
+```
+
+On Windows use `python scripts/live_evidence.py --windows-read` for the minimum independent
+host check. It reads a project and verifies stable selection and project identity. This does
+not certify both architectures or replace platform-specific release checks in release.md.
+
+Review the reported optional gaps and the timings in build/live-history.jsonl. After four prior
+comparable measurements a slowdown over 10% warns. Two consecutive runs over 20% above the
+preceding median flag a regression. Keep history on the same workstation. The full profile
+checks cleanup and reads back 150 independent instruments and 20,000 notes.
+
+Copy the two successful evidence.json files as Darwin.json and Windows.json. Review the compact
+JSON before submission. Workflow inputs and artifacts are visible to repository readers.
+Do not include raw logs or project data.
+
+```sh
+gh workflow run evidence.yml --ref main -f mac="$(jq -c . Darwin.json)" -f windows="$(jq -c . Windows.json)"
+```
+
+The workflow validates maintainer-supplied results against the commit, source hash, complete
+scenario plan and cleanup. These are maintainer reports, not hardware attestations.
+Publishing requires the latest successful main push CI and evidence runs for the tagged SHA.
+A manual release trial requires main CI and skips publication and the live gate.
+The CycloneDX file inventories the bundled native dependencies named in COMPONENTS.txt.

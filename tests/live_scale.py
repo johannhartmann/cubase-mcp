@@ -7,6 +7,7 @@
 Each audio track has a separate frequency. Verify every contribution in the
 MCP export, mute one after the 100-track boundary, and repeat under MIDI load.
 """
+import json
 import math
 import os
 from pathlib import Path
@@ -49,6 +50,7 @@ def watch(tracks, notes):
         if current or elapsed > 55:
             break
         time.sleep(.1)
+    print("METRIC", json.dumps({f"snapshot_{tracks}_{notes}_s": elapsed}))
     require(current, "complete snapshot", round(elapsed, 2), w)
     if notes:
         require(elapsed < float(os.getenv("MCP_SNAPSHOT_DEADLINE_S", "10")), "dense snapshot latency", elapsed)
@@ -97,9 +99,12 @@ def probe(ids, *, instrument=False):
     kind = "instrument" if instrument else "audio"
     require(len(set(ids)) == len(ids) and set(ids) <= {t["id"] for t in overview["tracks"] if t["type"] == kind}
             and set(ids) <= {t["id"] for t in mixer["channels"]}, "tracks", len(ids), "overview ms", ms, "mixer ms", mm)
+    print("METRIC", json.dumps({f"overview_{len(ids)}_bytes": len(json.dumps(overview, separators=(",", ":"), ensure_ascii=False).encode())}))
     target = {"track": ids[-1]}
     for name, args in [("cubase_status", {}), ("get_mixer", target), ("get_inserts", target), ("project_summary", {})]:
-        print(len(ids), name, stats([timed(name, args)[1] for _ in range(10)]))
+        sample = stats([timed(name, args)[1] for _ in range(10)])
+        print(len(ids), name, sample)
+        print("METRIC", json.dumps({f"{name}_{len(ids)}_{k}": sample[k] for k in ("median_ms", "p95_ms")}))
     edits = []
     levels = [-43, -44, -45, -42] if instrument else [-2, -4, -1, 0]
     for db in levels * 2:

@@ -156,7 +156,10 @@ def main():
     parser.add_argument("--live", action="store_true", help="also exercise an empty Cubase scratch project")
     parser.add_argument("--live-only", action="store_true", help="use built clients and the installed extension")
     parser.add_argument("--fresh", action="store_true", help="ignore previous offline results")
+    parser.add_argument("--evidence", action="store_true", help="record a clean full live run for a release")
     args = parser.parse_args()
+    if args.evidence and (args.profile != "full" or not (args.live or args.live_only)):
+        parser.error("--evidence requires a full live run")
     if args.live and args.live_only:
         parser.error("choose either --live or --live-only")
     os.chdir(ROOT)
@@ -217,6 +220,12 @@ def main():
         active = live_test.tool("diagnostics", client="cubase-mcp profile", args={})["source_hash"]
         if active != expected:
             parser.error(f"installed MCP build {active} differs from source {expected}")
+        if args.evidence:
+            import live_evidence
+            host = live_test.tool("cubase_status")["cubase"]
+            revision, expected = live_evidence.identity()
+            if active != expected or live_evidence.git("status", "--porcelain", "--untracked-files=no"):
+                parser.error("release evidence requires a clean committed build")
         for name, cmd in commands:
             run(name, cmd)
             if name == "live":
@@ -228,6 +237,11 @@ def main():
                 (out / "timings.json").write_text(json.dumps(phases, indent=2))
                 for phase in sorted(phases, key=lambda x: -x["seconds"])[:8]:
                     print("slowest", phase["phase"], phase["seconds"], "s")
+
+        if args.evidence:
+            if live_evidence.git("rev-parse", "HEAD") != revision:
+                parser.error("checkout changed during the live run")
+            live_evidence.record(out, host, active, elapsed)
 
 
 if __name__ == "__main__":
