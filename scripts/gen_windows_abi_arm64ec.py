@@ -227,6 +227,8 @@ def verify_fields(image, manifest, recipes, patterns):
 def generate(path, manifest, output):
     image = Image(path)
     ref = {**manifest['arm64ec'], 'binding': manifest['binding']}
+    # Layouts that only this architecture's reference records, as for x64 in gen_windows_abi.py.
+    manifest = {**manifest, 'fields': {**manifest['fields'], **ref.get('fields', {})}}
     patterns, missing = {}, []
     for kind, table, find in (('code', 'functions', code_pattern), ('data', 'resources', data_pattern)):
         for name, addr in ref[table].items():
