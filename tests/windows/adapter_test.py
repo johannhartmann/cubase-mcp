@@ -14,14 +14,14 @@ from pathlib import Path
 KNOWN_GAPS = {"x64": {}, "arm64ec": {}}
 
 # Optional editor-range data is reported separately in get_selection.unsupported.
-# No Arm64EC evidence is inferred from x64. These names must be removed as native
-# evidence becomes available, rather than silently permitting new gaps.
+# Each architecture needs its own native evidence. A name listed here must be removed
+# as soon as that evidence exists, rather than silently permitting new gaps.
 EDITOR_COMMON = {"UDesktop::firstDocument", "UWindow::controller", "UWindow::nextDocument",
                  "GEditController::editor", "PArrangeController::document", "PArrangeController::viewer",
                  "MTimeView::selection", "PRangeSelection::isEmpty"}
 WINDOWS_RANGE = {"PRangeSelection::readTimes", "Transport::TTime::constructSeconds", "Transport::TTime::destroy",
                  "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}
-OPTIONAL_GAPS = {"x64": set(), "arm64ec": EDITOR_COMMON | WINDOWS_RANGE}
+OPTIONAL_GAPS = {"x64": set(), "arm64ec": set()}
 
 SOURCE = Path(__file__).resolve().parents[2] / "source"
 

@@ -271,7 +271,11 @@
       "ObjectList::append": 50595360,
       "ObjectList::destroy": 50594584,
       "MediaApplier::instance": 18633464,
-      "MediaApplier::apply": 18631408
+      "MediaApplier::apply": 18631408,
+      "UDesktop::firstDocument": 45477000,
+      "PRangeSelection::readTimes": 35712504,
+      "Transport::TTime::constructSeconds": 32307936,
+      "Transport::TTime::destroy": 32308816
     },
     "resources": {
       "GApplication::instance": 111920272,
@@ -336,7 +340,40 @@
         "targets": [
           50560576
         ]
+      },
+      "UWindow::nextDocument": {
+        "slot": 148,
+        "targets": [
+          45132824
+        ]
+      },
+      "PArrangeController::viewer": {
+        "slot": 43,
+        "targets": [
+          45563064
+        ]
+      },
+      "MTimeView::selection": {
+        "slot": 121,
+        "targets": [
+          35510256
+        ]
+      },
+      "PRangeSelection::isEmpty": {
+        "slot": 27,
+        "targets": [
+          7515248
+        ]
       }
+    },
+    "fields": {
+      "UWindow::controller": 72,
+      "GEditController::editor": 680,
+      "PArrangeController::document": 424,
+      "Transport::TTime::size": 48,
+      "Transport::TTime::value": 16,
+      "Transport::TTime::format": 24,
+      "Transport::TTime::scale": 32
     },
     "field_recipes": {
       "VstParamValue::plugin": {
@@ -632,6 +669,41 @@
         "instruction": 15212368,
         "decode": "a64.mov",
         "why": "operator new in MPlayOrderChangeActiveListCommand::create"
+      },
+      "UWindow::controller": {
+        "instruction": 45149124,
+        "decode": "a64.mem",
+        "why": "load through 'this' in UWindow slot 132; activeDocument and EditorAccessor call the folded getter for the same offset"
+      },
+      "GEditController::editor": {
+        "instruction": 45559600,
+        "decode": "a64.mem",
+        "why": "load through 'this' in GEditController slot 27; same offset as the getter EditorAccessor calls"
+      },
+      "PArrangeController::document": {
+        "instruction": 15847976,
+        "decode": "a64.mem",
+        "why": "load through 'this' in PArrangeController slot 92, followed by PArrangement::project"
+      },
+      "Transport::TTime::size": {
+        "instruction": 32310236,
+        "decode": "a64.mov",
+        "why": "operator new argument before the inlined TTime constructor"
+      },
+      "Transport::TTime::value": {
+        "instruction": 32308000,
+        "decode": "a64.mem",
+        "why": "zeroed by the TTime seconds constructor"
+      },
+      "Transport::TTime::format": {
+        "instruction": 32308004,
+        "decode": "a64.mem",
+        "why": "unit 1 stored by the TTime seconds constructor"
+      },
+      "Transport::TTime::scale": {
+        "instruction": 32308008,
+        "decode": "a64.mem",
+        "why": "scale 1.0 stored by the TTime seconds constructor"
       }
     },
     "call_recipes": {
