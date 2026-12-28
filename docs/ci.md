@@ -6,8 +6,9 @@ or access to a maintainer workstation. Only the runner-shortage workflow retries
 at most twice, when the runner never acquired the job.
 
 A pull request that only changes site/, docs/images/, .github/ISSUE_TEMPLATE/ or README.md skips the plug-in,
-platform and quality jobs. The pre-commit checks still run, and pages.yml builds the website when its paths change.
-Every push to main runs all jobs.
+platform and quality jobs. The pre-commit checks still run. A pull request that changes the website also has to pass
+its build (website.yml). Every push to main runs all plug-in, platform and quality jobs, and pages.yml publishes the
+website when it changed.
 
 * Linux checks workflows, shell, Python, PowerShell and selected Clang diagnostics, builds portable
   C++17 tests and runs ASan, UBSan and leak detection. The coverage artifact includes Cobertura and
