@@ -43,7 +43,7 @@ def t(de, en):
 
 def page(key, other=False):
     en = (language == "en") != other
-    return key + ("-en" if en else "") + ".html"
+    return key + ("" if en else "-de") + ".html"
 
 
 def prompt(de, en):
@@ -383,6 +383,7 @@ def render(key, title, content):
 <meta name="description" content="{t("Kostenloser Download, Einrichtung und erste musikalische Ideen mit deinem KI-Assistenten in Cubase 16 für Mac und Windows.", "Free download, setup and musical ideas with your desktop AI assistant in Cubase 16 on Windows and Mac.")}">
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
 <link rel="alternate" hreflang="{switch.lower()}" href="{page(key,True)}">
+<link rel="alternate" hreflang="x-default" href="{key}.html">
 <script src="guide.js" defer></script></head>
 <body><a class="skip" href="#content">{t("Zum Inhalt","Skip to content")}</a>
 <header><div class="wrap bar"><a class="brand" href="{page('index')}"><img src="mark.svg" width="36" height="36" alt="">Cubase MCP</a>
@@ -393,6 +394,16 @@ def render(key, title, content):
 <a href="{page("help")}#privacy">{t("Zugriff & Datenschutz","Access & privacy")}</a>
 <a href="{repo}/releases/tag/v{version}">Version {version}</a><a href="{repo}">GitHub ↗</a>
 </div></footer></body></html>'''
+
+
+def moved(target):
+    """Keep links to the former English addresses working, including their section."""
+    return f'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cubase MCP</title>
+<link rel="canonical" href="{target}">
+<script>location.replace("{target}" + location.hash)</script>
+<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript></head>
+<body><a href="{target}">Continue to the guide</a></body></html>'''
 
 
 class Links(HTMLParser):
@@ -425,6 +436,8 @@ for language in ("de", "en"):
         (public / filename).write_text(html, encoding="utf-8")
         pages[filename] = Links()
         pages[filename].feed(html)
+        if language == "en":
+            (public / f"{slug}-en.html").write_text(moved(filename), encoding="utf-8")
 for filename, tree in pages.items():
     for url in tree.destinations:
         if url == repo or url.startswith(repo + "/"):

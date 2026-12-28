@@ -2,7 +2,7 @@
 
 # Cubase MCP
 
-[Download and illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/index-en.html) · [Deutsch](https://johannhartmann.github.io/cubase-mcp/)
+[Download and illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/) · [Deutsch](https://johannhartmann.github.io/cubase-mcp/index-de.html)
 
 **Work with an AI assistant in the Cubase project you have open.** Ask in your own words — *"write a bass line
 under the chorus"*, *"why is the vocal hard to understand?"*, *"make the chorus land harder"* — and the assistant
