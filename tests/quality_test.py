@@ -54,7 +54,7 @@ class Quality(unittest.TestCase):
                 verified(runs, "r", "a", "push")
 
     def test_live_scenario_names(self):
-        tree = ast.parse(Path("tests/live_test.py").read_text())
+        tree = ast.parse(Path("tests/live_test.py").read_text(encoding="utf-8"))
         names = [f.name for f in tree.body if isinstance(f, ast.FunctionDef) and f.name.startswith("scenario_")]
         self.assertGreater(len(names), 1)
         self.assertEqual(len(names), len(set(names)))

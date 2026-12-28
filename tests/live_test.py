@@ -3674,8 +3674,13 @@ def scenario_sound_audition():
     missing = None
     if TEST_INSTRUMENT or os.name == "nt" or tool("cubase_status").get("debug_tools"):
         mp = missing_plugin_preset()
-        missing = next((p for p in tool("list_presets", {"kind": "instrument", "query": "LiveTest Missing Synth"})["presets"]
-                        if os.path.normcase(p["preset"]) == os.path.normcase(mp)), None)
+        deadline = time.monotonic() + 40  # list_presets keeps its list of preset files for 30 s
+        while True:
+            missing = next((p for p in tool("list_presets", {"kind": "instrument", "query": "LiveTest Missing Synth"})["presets"]
+                            if os.path.normcase(p["preset"]) == os.path.normcase(mp)), None)
+            if missing or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
         report(missing is not None and missing["plugin"] == "Nonexistent Test Synth",
                "list_presets: a preset file of a plug-in that is not installed is listed with its plug-in", json.dumps(missing))
     else:
