@@ -79,9 +79,9 @@ def record(out, host, source, elapsed, profile="full"):
                       if platform.system() == "Darwin" else platform.processor() or platform.machine()), metrics=dict(elapsed), passed=1, skipped=[], failed=0,
              performance=[], restored=True, timestamp=int(time.time()))
     if profile == "full":
-        live = (out / "live.log").read_text()
+        live = (out / "live.log").read_text(encoding="utf-8")
         for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument")):
-            if not any(line.startswith(prefix) for line in (out / (logfile + ".log")).read_text().splitlines()):
+            if not any(line.startswith(prefix) for line in (out / (logfile + ".log")).read_text(encoding="utf-8").splitlines()):
                 raise ValueError("missing cleanup result for " + logfile)
         if "CLEANUP verified" not in live:
             raise ValueError("missing live cleanup confirmation")
@@ -92,25 +92,25 @@ def record(out, host, source, elapsed, profile="full"):
                  skipped=data["OPTIONAL GAPS"], instruments=150, notes=20000)
         if totals["incomplete"] != list(d["scenarios"].values()).count("incomplete"):
             raise ValueError("incomplete live scenarios")
-        rows = [json.loads(line[9:])["total"] for line in (out / "instrument.log").read_text().splitlines()
+        rows = [json.loads(line[9:])["total"] for line in (out / "instrument.log").read_text(encoding="utf-8").splitlines()
                 if line.startswith("setup_ms ")]
-        if "PASS independent Retrologue states and notes 150 20000" not in (out / "instrument.log").read_text().splitlines():
+        if "PASS independent Retrologue states and notes 150 20000" not in (out / "instrument.log").read_text(encoding="utf-8").splitlines():
             raise ValueError("missing instrument and note readback")
         if len(rows) != 150:
             raise ValueError("missing instrument measurements")
         d["metrics"].update(first10_ms=statistics.median(rows[:10]), last10_ms=statistics.median(rows[-10:]))
         for suite in ("scale", "instrument"):
-            for line in (out / (suite + ".log")).read_text().splitlines():
+            for line in (out / (suite + ".log")).read_text(encoding="utf-8").splitlines():
                 if line.startswith("METRIC "):
                     d["metrics"].update({suite + "_" + k: v for k, v in json.loads(line[7:]).items() if v > 0})
     check(d, commit, expected, platform.system())
     path = out.parent / "live-history.jsonl"
-    prior = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    prior = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
     flags = list(compare(d, prior))
     d["performance"] = flags
-    with path.open("a") as stream:
+    with path.open("a", encoding="utf-8") as stream:
         print(json.dumps(d), file=stream)
-    (out / "evidence.json").write_text(json.dumps(d, indent=2) + "\n")
+    (out / "evidence.json").write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
     print("Release evidence", out / "evidence.json", flags)
     if any(flag.startswith("regression") for flag in flags):
         raise ValueError("confirmed performance regression")
@@ -147,7 +147,7 @@ if __name__ == "__main__":
     else:
         sha, source = identity()
         for platform_name in ("Darwin", "Windows"):
-            receipt = json.loads(Path(platform_name + ".json").read_text())
+            receipt = json.loads(Path(platform_name + ".json").read_text(encoding="utf-8"))
             check(receipt, sha, source, platform_name)
             print(platform_name, receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
                   len(receipt["skipped"]), "optional gaps")

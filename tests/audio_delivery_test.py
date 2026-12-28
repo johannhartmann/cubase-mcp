@@ -163,7 +163,7 @@ with open(os.path.join(T, "audio_delivery_test_standin.py"), "w") as f:
 sys.path.insert(0, T)
 os.environ["PYTHONPATH"] = T + os.pathsep + os.path.dirname(os.path.abspath(__file__))
 
-client = json.dumps([STANDIN, "{url}"])
+client = json.dumps([sys.executable, STANDIN, "{url}"])
 rep = ad.run(client, live=False)
 check("without CUBASE_MCP_DELIVERY_LIVE=1 nothing runs: skipped as opt-in",
       all(r["status"] == "skipped" and "opt-in" in r["why"] for r in rep["runs"]), rep)

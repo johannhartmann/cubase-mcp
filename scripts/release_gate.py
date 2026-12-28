@@ -29,9 +29,9 @@ if __name__ == "__main__":
         if os.environ["GITHUB_REF"] != "refs/heads/main":
             raise ValueError("Trials must run on main")
     else:
-        version = re.search(r"^project\(CubaseMCP VERSION (\d+\.\d+\.\d+)\b", Path("CMakeLists.txt").read_text(), re.M)[1]
+        version = re.search(r"^project\(CubaseMCP VERSION (\d+\.\d+\.\d+)\b", Path("CMakeLists.txt").read_text(encoding="utf-8"), re.M)[1]
         if os.environ["GITHUB_REF"] != "refs/tags/v" + version or not any(
-                line.startswith(f"## [{version}]") for line in Path("CHANGELOG.md").read_text().splitlines()):
+                line.startswith(f"## [{version}]") for line in Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines()):
             raise ValueError("Release tag, version and changelog must match")
     base = f"repos/{repo}/actions"
     for workflow, event, job in [("ci", "push", "required"), ("evidence", "workflow_dispatch", "verify-live")]:

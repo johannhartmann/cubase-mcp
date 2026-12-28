@@ -9,7 +9,7 @@ import subprocess
 header = Path("third_party/nlohmann/json.hpp").read_bytes()
 version = ".".join(re.findall(r"^#define NLOHMANN_JSON_VERSION_\w+ (\d+)", header.decode(), re.M))
 sdk = subprocess.check_output(["git", "rev-parse", "HEAD:third_party/vst3sdk"], text=True).strip()
-notice = Path("packaging/licenses/COMPONENTS.txt").read_text()
+notice = Path("packaging/licenses/COMPONENTS.txt").read_text(encoding="utf-8")
 if not version or f"JSON for Modern C++ {version} " not in notice or sdk not in notice:
     raise SystemExit("Update the third-party notices for the bundled versions")
 
@@ -20,7 +20,7 @@ def component(name, revision, kind="library", license_id="MIT"):
 
 
 root = component("CubaseMCP", re.search(r"^project\(CubaseMCP VERSION ([\d.]+)",
-                 Path("CMakeLists.txt").read_text(), re.M)[1], "application", "Apache-2.0")
+                 Path("CMakeLists.txt").read_text(encoding="utf-8"), re.M)[1], "application", "Apache-2.0")
 cpp = component("nlohmann-json", version)
 cpp["hashes"] = [{"alg": "SHA-256", "content": hashlib.sha256(header).hexdigest()}]
 vst = component("vst3sdk", sdk)

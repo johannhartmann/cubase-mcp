@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\..\packaging\windows_skills.ps1"
 $apps = Find-DesktopClients
 $root = Join-Path (Resolve-Path $Build).Path ('desktop test ' + [guid]::NewGuid().ToString('N'))
+$builtBridge = Join-Path $Build 'bin\Release\cubase-mcp-stdio.exe'
+if (!(Test-Path -LiteralPath $builtBridge)) { $builtBridge = Join-Path $Build 'bin\cubase-mcp-stdio.exe' }
 $oldLocal = $env:LOCALAPPDATA
 $oldRoaming = $env:APPDATA
 $oldCodex = $env:CODEX_HOME
@@ -26,7 +28,7 @@ try {
     $config = "$env:CODEX_HOME\config.toml"
     $path = "$env:APPDATA\Claude\claude_desktop_config.json"
     New-Item -ItemType Directory -Path "$dir\runtime",$env:CODEX_HOME -Force | Out-Null
-    Copy-Item -LiteralPath "$Build\bin\Release\cubase-mcp-stdio.exe" -Destination $bridge
+    Copy-Item -LiteralPath $builtBridge -Destination $bridge
     Assert-Desktop (!(Find-DesktopClients).ContainsKey('desktop')) 'no registration from a stale profile'
     $store = "$root\store"
     $name = 'claude_desktop_config.json'
