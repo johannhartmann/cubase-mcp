@@ -54,7 +54,9 @@ def shot(file, alt, label="", style=""):
 
 
 def link(key, label):
-    return f'<a class="next" href="{page(key)}">{label} <span aria-hidden="true">→</span></a>'
+    target, _, fragment = key.partition("#")
+    url = page(target) + ("#" + fragment if fragment else "")
+    return f'<a class="next" href="{url}">{label} <span aria-hidden="true">→</span></a>'
 
 
 def faq(question, body, name=""):
@@ -78,7 +80,7 @@ def download(os):
 
 def home():
     return f'''<section class="hero"><div class="wrap">
-    <small>Cubase MCP &nbsp; / &nbsp; {version} &nbsp; · &nbsp; {t("Kostenlos","Free")} &amp; Open Source</small>
+    <small>V{version} &nbsp; · &nbsp; {t("Kostenlos","Free")} &amp; Open Source</small>
     <h1>{t("Dein KI-Assistent.<br><i>Direkt in Cubase.</i>","Your AI assistant.<br><i>Right in Cubase.</i>")}</h1>
     <p>{t("Probier eine zweite Basslinie aus, vergleiche zwei Takes oder frag, warum die Stimme im Refrain untergeht. Deine KI-App arbeitet direkt im offenen Projekt.",
     "Try a different bass line, compare two takes or ask why your vocal gets lost in the chorus. Your AI app works in your open project.")}</p>
@@ -111,7 +113,7 @@ def first_prompt():
 
 
 def step(number, title, body, picture):
-    return f'<section class="line"><div><small>{number:02} / 04</small><h2>{title}</h2>{body}</div>{picture}</section>'
+    return f'<section class="line" id="step-{number}"><div><small>{number:02} / 04</small><h2>{title}</h2>{body}</div>{picture}</section>'
 
 
 def setup(mac):
@@ -140,8 +142,8 @@ def setup(mac):
     return f'''<div class="wrap">{opening}<a href="{page(other)}">{t("Zur Anleitung für","Switch to")} {other.title()} →</a>
     {step(1,t("Installieren","Install"), f'<p>{installer}</p>' + (options if mac else ""), first)}
     {step(2,t("Zugriff wählen","Choose access"), f'<p>{privacy}</p>', shot(perm, t("Die Zugriffsmodi in der Begleit-App", "Companion app permission modes"),system + t(" · Beispielansicht", " · Example settings")))}
-    {step(3,t("In Cubase aktivieren","Enable in Cubase"), f'<p>{puzzle}</p>' + link("help",t("Das Symbol fehlt","Missing the icon?")),shots)}
-    {step(4,t("Verbindung prüfen","Check the connection"), f'<p>{verify}</p>' + link("ideas",t("Erste Ideen testen","Try some ideas")), "<div>"+first_prompt()+link("help",t("Keine Verbindung?","No connection?"))+"</div>")}
+    {step(3,t("In Cubase aktivieren","Enable in Cubase"), f'<p>{puzzle}</p>' + link("help#activate",t("Das Symbol fehlt","Missing the icon?")),shots)}
+    {step(4,t("Verbindung prüfen","Check the connection"), f'<p>{verify}</p>' + link("ideas",t("Erste Ideen testen","Try some ideas")), "<div>"+first_prompt()+link("help#connect",t("Keine Verbindung?","No connection?"))+"</div>")}
     </div>'''
 
 def ideas():
@@ -163,7 +165,7 @@ def ideas():
     return f'''<div class="wrap">{intro}{blocks}
     <section class="line"><div><small>A / B</small><h2>{t("Was klingt besser?","Which sounds better?")}</h2>
     <p>{t("Öffne bei einem Hörvergleich in der Begleit-App die Versionen vor und nach der Änderung. Gleiche die Lautstärke an, wechsle beim Hören und entscheide dann, was bleibt.", "When a comparison is ready in the companion, open the before and after takes. Match loudness and switch between them before deciding what to keep.")}</p>
-    {link('help',t("Änderungen zurücknehmen","Taking back edits"))}</div>
+    {link('help#undo',t("Änderungen zurücknehmen","Taking back edits"))}</div>
     {shot("listen.png", t("Vorher-Nachher-Vergleich bei gleicher Lautstärke", "Before and after comparison at matched loudness"), "macOS")}</section></div>'''
 
 
@@ -176,7 +178,7 @@ def help_page():
          f'<a href="{docs}/clients.md">{t("Anleitungen für einzelne Apps", "App-specific guides")}</a>'),
         ("activate", t("Ich finde das Puzzle-Symbol nicht","I can’t find the puzzle icon"),
          t("Öffne das Projektfenster und blende die rechte Zone oben rechts ein. Ganz rechts neben den anderen Reitern liegt das Puzzle-Symbol. Die Erweiterung gehört ins Projektfenster. In der Liste der Insert-Effekte taucht sie nicht auf.", "Open the project window and show the right zone from the toolbar at the upper right. The puzzle is the last tab on the right. Look in the project window, outside the insert effects list.") +
-         link("windows","Windows") + link("mac","Mac")),
+         link("windows#step-3","Windows") + link("mac#step-3","Mac")),
         ("missing",t("Cubase MCP fehlt in der Liste","Cubase MCP is missing from the list"),
          t("Beende Cubase vollständig und starte es erneut. Ist die Erweiterung bereits aktiv? Prüfe sonst, ob du das passende Paket für Cubase 16 installiert hast. Am Mac muss Cubase ohne Rosetta laufen.", "Quit Cubase completely and restart. Is the extension already active? Otherwise check you installed the right package for Cubase 16. On Mac, run Cubase without Rosetta.")),
         ("audio",t("Ich sehe Noten, höre aber nichts","I see notes but hear nothing"),
@@ -251,7 +253,7 @@ for language in ("de", "en"):
         pages[filename].feed(html)
 for filename, tree in pages.items():
     for url in tree.destinations:
-        if url.startswith(repo + "/"):
+        if url == repo or url.startswith(repo + "/"):
             continue
         path, _, fragment = url.partition("#")
         path = path or filename
