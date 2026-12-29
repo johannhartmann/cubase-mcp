@@ -78,6 +78,7 @@
 #include <chrono>
 #include <filesystem>
 #include <thread>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2099,6 +2100,7 @@ static json compareStructure (const json& a)
 //------------------------------------------------------------------------
 struct ArmedReview
 {
+	std::shared_ptr<Events::ListenScope> listening; // arm through disarm, including copies used by check
 	std::string project, trackId, trackName, trackType;
 	double from = 0, to = 0;
 	std::string cursor;              // the journal position the tracker has read up to
@@ -2327,6 +2329,11 @@ static json reviewPassage (const json& a)
 		if (a.contains ("analyses"))
 			rv.analyses = a["analyses"];
 		rv.tracker.settleMs = (long long)(std::clamp (a.value ("settle_s", 1.5), 0.5, 30.0) * 1000);
+		rv.listening = std::make_shared<Events::ListenScope> ();
+		auto observation = Watch::lockObservedProject (rv.project, [] {
+			throwIfCancelled ();
+			if (pausedFor (client ())) throw std::runtime_error ("review not armed: paused for this client");
+		});
 		rv.cursor = Events::cursorNow ();
 		rv.baseline = reviewSnapshot (rv.trackId, type, rv.from, rv.to, tm);
 		rv.armedAt = tm.format (rv.from) + " - " + tm.format (rv.to);

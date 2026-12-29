@@ -7,6 +7,7 @@
 #include "host_safety.h"
 #include "introspect.h"
 #include "mcp_server.h"
+#include "watch.h"
 
 #include <csignal>
 #include <exception>
@@ -104,6 +105,9 @@ nlohmann::json status () { return {{"enabled", false}, {"running", false}}; }
 unsigned long long handEdits (bool) { return 0; }
 void settleClientChange () {} // no watcher outside Cubase
 void observeProject () {}
+std::unique_lock<std::timed_mutex> lockObservedProject (const std::string&, const std::function<void ()>&) {
+    throw std::runtime_error ("project observation unavailable outside Cubase");
+}
 } // namespace Watch
 } // namespace CubaseMcp
 

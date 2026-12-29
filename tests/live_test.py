@@ -4460,6 +4460,9 @@ def scenario_review_passage():
     created.append(RV)
     tool("write_notes", {"track": RV, "start": 9, "notes": [{"pitch": 48, "start": b * 0.5, "length": 0.4, "velocity": 90} for b in range(16)]})
     armed = tool("review_passage", {"action": "arm", "track": RV, "from": 9, "to": 13})
+    observer = tool("cubase_status")["watcher"]
+    report(observer["content_snapshot_complete"] and observer["stage"] != "suspended",
+           "review_passage arm: observer baseline ready before the first edit", json.dumps(observer))
     report(armed.get("armed") and len(armed["baseline"]) == 1 and armed["baseline"][0]["notes"] == 16,
            "review_passage arm: the passage's part captured by id and content", json.dumps(armed["baseline"]))
     tool("write_notes", {"track": RV, "start": 11, "notes": [{"pitch": 50, "start": 0.03, "length": 0.4}]})  # the assistant's own edit
