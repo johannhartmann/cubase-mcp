@@ -6,19 +6,24 @@ release.
 
 ## [Unreleased]
 
-- Port project editor range reads to Windows x64 with runtime code/layout discovery and shared selection handling. Checked live in Cubase Pro 16.0.10.208.
-- `get_selection` reads the project editor's range in Cubase 16 for Windows on Arm64 too. Checked live in Cubase Pro 16.0.10.208.
-- Keep Windows user folders and preset paths in Unicode. Handle project lookup separately from an empty project.
-- Preserve MIDI part properties on split, protect score attributes in variations, and validate all chord followers together.
-- Report incomplete preview recovery, reject invalid audio fades, and preserve intervening solo and mute changes.
-- Publish render metadata, hearing comparisons and delivery manifests only after a successful write and close.
+## [1.0.5] - 2026-12-29
 
-- Reject malformed tool arguments, MIDI numbers, positions and out-of-range note transpositions before editing.
-- Validate mixer controls together and report recoverable partial changes as structured data on failure.
-- Keep tracks with unknown content on revert. Report selected tracks independently of selected events.
-- Apply command-specific permissions and start fresh installs in assist mode. Preserve existing policies.
-- Windows: `import_audio` answers Cubase's question about a new track's channel format at most once a second, so that its
-  tries are not used up before Cubase responds right after a start. Each answer is logged.
+### Cubase 16 compatibility
+- Support Cubase Pro 16.0.10.208 on Apple silicon alongside 16.0.5.174. Diagnostics identify features with missing dependencies.
+- Read project editor ranges with `get_selection` on macOS, Windows x64 and Windows Arm64. Report selected tracks independently of selected events.
+- On Windows, handle Unicode user folders and preset paths, distinguish a missing project from an empty one, and wait for Cubase's import dialog to become active before answering it.
+
+### Editing and recovery
+- Revert multiple sends on one channel together. A subsequent edit to the same slot remains protected. The macOS companion now reports errors when a revert preview fails.
+- Capture the starting state before `review_passage` starts watching, so it can recognize the first edit even after an idle period.
+- Preserve MIDI part properties on split, protect score attributes in variations, and validate all chord followers together.
+- Report incomplete preview recovery, reject invalid audio fades, and preserve intervening solo and mute changes during renders.
+- Validate mixer controls together and report recoverable partial changes as structured data. Keep tracks with unknown content on revert.
+- Reject malformed arguments, MIDI numbers, positions and out-of-range note transpositions before editing.
+
+### Access and reliability
+- Fresh installations start in assist mode. Existing access policies are preserved. Permissions now apply to individual Cubase commands.
+- Publish render metadata, hearing comparisons and delivery manifests only after a successful write and close.
 - Require a Cubase restart after native faults. Distinguish unsent requests from uncertain timeouts, retry the configured listener port and join workers before unloading.
 
 ## [1.0.4] - 2026-12-27
