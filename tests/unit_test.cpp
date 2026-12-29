@@ -311,6 +311,31 @@ static void windowChoice ()
 	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", false, true}};
 	check ("window: only document windows", WindowChoice::projectWindow (panel, "Song") == 0);
 	check ("window: no project", WindowChoice::projectWindow (w, "", &why) == 0 && why == "no project is open");
+
+	using WindowChoice::ModalWindow;
+	const std::vector<long> before {11, 42};
+	std::vector<ModalWindow> modal {{11, false, false}, {42, false, false}, {97, true, true}};
+	auto chosen = [&] { return WindowChoice::newModalWindow (modal, before); };
+	check ("modal: one active question with project and editor disabled", chosen () == 97);
+	modal[2].active = false;
+	AnswerPlan unanswered;
+	for (int ms = 0; ms < 8000; ms += 150)
+		if (chosen () && unanswered.due (ms)) unanswered.answered (ms);
+	check ("modal: late activation does not exhaust the answer plan", chosen () == 0 && unanswered.next () == AnswerPlan::Step::Confirm);
+	modal[2].active = true;
+	check ("modal: the question becomes answerable after activation", chosen () == 97 && unanswered.due (8000));
+	modal[2].enabled = false;
+	check ("modal: a disabled question is not answered", chosen () == 0);
+	modal[2].enabled = true;
+	modal[1].enabled = true;
+	check ("modal: another enabled window prevents an answer", chosen () == 0);
+	modal[1].enabled = false;
+	modal.push_back ({98, true, false});
+	check ("modal: two new windows are ambiguous", chosen () == 0);
+	modal.pop_back ();
+	check ("modal: an existing dialog is never answered", WindowChoice::newModalWindow (modal, {11, 42, 97}) == 0);
+	check ("modal: no disabled pre-existing window means no modality evidence", WindowChoice::newModalWindow ({{97, true, true}}, {}) == 0);
+
 }
 
 static void noteSelection ()

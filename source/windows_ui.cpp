@@ -16,6 +16,7 @@
 #include <cstring>
 #include <functional>
 
+
 namespace CubaseMcp::Windows {
 namespace {
 constexpr UINT wake = WM_APP + 0x346, wakeAnyMode = WM_APP + 0x347;
@@ -281,23 +282,16 @@ std::vector<long> visibleWindows ()
 	for (auto& w : windows ()) numbers.push_back (w.number);
 	return numbers;
 }
-/** The dialog that opened since 'before' was taken: exactly one new window, and Cubase takes input in no other one.
- *  Its title is not looked at, so it works in every language, and no window of the user's work can be meant. */
+/** No titles, locale strings, owner assumptions or host-version identities are involved. */
 static HWND newDialog (const std::vector<long>& before)
 {
-	HWND found = nullptr;
+	std::vector<WindowChoice::ModalWindow> candidates;
 	for (auto& w : windows ())
 	{
 		HWND h = (HWND)LongToHandle (w.number);
-		if (std::find (before.begin (), before.end (), w.number) != before.end ())
-		{
-			if (IsWindowEnabled (h)) return nullptr; // not modal, or not yet: Cubase shows it first
-			continue;
-		}
-		if (found) return nullptr;
-		found = h;
+		candidates.push_back ({w.number, IsWindowEnabled (h) != FALSE, w.key});
 	}
-	return found && IsWindowEnabled (found) ? found : nullptr;
+	return (HWND)LongToHandle (WindowChoice::newModalWindow (candidates, before));
 }
 
 /** a key for this window alone: never a keystroke to the desktop or to the project window */

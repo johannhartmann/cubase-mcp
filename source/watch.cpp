@@ -113,6 +113,7 @@ static std::atomic<bool> gLoopDone {true};
 static std::thread gThread;
 static std::atomic<bool> gEnabled {false};
 static std::atomic<unsigned long long> gGeneration {0}, gPasses {0}, gJobs {0}, gDeferred {0}, gMixerSweeps {0};
+static std::atomic<unsigned long long> gObservedGeneration {~0ULL};
 static std::atomic<double> gMaxUiMs {0};
 static std::atomic<size_t> gSnapshotTracks {0}, gSnapshotNotes {0};
 static std::atomic<unsigned long long> gContentSweeps {0};
@@ -860,7 +861,7 @@ static void loop ()
     while (gRunning) try {
         std::this_thread::sleep_for (std::chrono::milliseconds (pollDelayMs (scanning)));
         scanning = false;
-        if (!allowed () || !Events::interested ()) { suspended = true; gStage = "suspended"; continue; }
+        if (!allowed () || !Events::interested ()) { suspended = true; gObservedGeneration = ~0ULL; gStage = "suspended"; continue; }
         const auto now = steadyMs ();
         if (Tools::rendering (0) || Introspect::mainThreadState ().silentMs > 1000) continue;
         std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::try_to_lock);
@@ -873,6 +874,7 @@ static void loop ()
             if (!gProjectId.empty () && lostObservation (generation != currentGeneration, gWatched != nullptr))
                 ++gHandEdits;
             generation = currentGeneration;
+            gObservedGeneration = currentGeneration;
             suspended = false;
             gBaseline = gMixer = gMixerPending = nullptr;
             gContentScan.reset (); gSelectionScan.reset ();
@@ -903,6 +905,7 @@ static void loop ()
         log ("watch: failed to read project or settings, retrying");
         scanning = false;
         suspended = true;
+        gObservedGeneration = ~0ULL;
         std::this_thread::sleep_for (std::chrono::milliseconds (500));
     }
 }
@@ -983,6 +986,39 @@ void observeProject ()
 	std::string id;
 	if (FUnknown* ident = P::projectIdentity (&id, true)) // no project, or not readable now: the watcher finds out
 		adoptProject (id, ident);
+}
+
+std::unique_lock<std::timed_mutex> lockObservedProject (const std::string& project, const std::function<void ()>& checkCancelled)
+{
+    if (onMainThread ()) throw std::runtime_error ("arming a review must not wait on Cubase's UI thread");
+    checkCancelled ();
+    if (!allowed ()) throw std::runtime_error ("review not armed: Cubase's observer is paused or inactive");
+    observeProject ();
+    const auto until = std::chrono::steady_clock::now () + std::chrono::seconds (20);
+    while (std::chrono::steady_clock::now () < until)
+    {
+        checkCancelled ();
+        if (!allowed ()) throw std::runtime_error ("review not armed: Cubase's observer is paused or inactive");
+        if (!Events::interested ()) throw std::runtime_error ("review not armed: no event listener");
+        if (auto why = Introspect::mainThreadRefusal (); !why.empty ()) throw std::runtime_error (why);
+        std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::defer_lock);
+        if (change.try_lock_for (std::chrono::milliseconds (50)))
+        {
+            std::unique_lock<std::timed_mutex> state (gStateMutex, std::try_to_lock);
+            if (state.owns_lock () && gObservedGeneration == gGeneration.load ())
+            {
+                if (gProjectId != project) throw std::runtime_error ("review not armed: the active project changed");
+                if (!gWatched) throw std::runtime_error ("review not armed: project change notifications unavailable");
+                if (gContentComplete && !gBaseline.is_null () && !gDirty && !gClientBaselinePending &&
+                    !gClientActive && steadyMs () >= gClientUntilMs.load ())
+                    return change;
+            }
+        }
+        // The watcher takes the same locks in bounded passes; never hold them while waiting.
+        if (change.owns_lock ()) change.unlock ();
+        std::this_thread::sleep_for (std::chrono::milliseconds (25));
+    }
+    throw std::runtime_error ("review not armed: timed out waiting for the observer's complete project baseline; retry when Cubase is idle");
 }
 
 void settleClientChange ()

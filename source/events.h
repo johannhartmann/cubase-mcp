@@ -77,6 +77,8 @@ struct ListenScope
 {
 	ListenScope ();
 	~ListenScope ();
+	ListenScope (const ListenScope&) = delete;
+	ListenScope& operator= (const ListenScope&) = delete;
 };
 
 /** Hooks of the Cubase watcher around changes made by tools (set by watch.cpp; empty in the test host).

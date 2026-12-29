@@ -16,6 +16,35 @@ struct Candidate
 	bool visible = false;
 };
 
+struct ModalWindow
+{
+	long number;
+	bool enabled, active;
+};
+
+/** Cubase can show a question before activating it, and its custom dialogs have no
+ *  native owner. Wait for one new enabled active window and disabled pre-call windows.
+ *  Sending answers before activation can exhaust OwnQuestion's retries unheard. */
+inline long newModalWindow (const std::vector<ModalWindow>& windows, const std::vector<long>& before)
+{
+	const ModalWindow* dialog = nullptr;
+	bool disabled = false;
+	for (const auto& w : windows)
+	{
+		if (std::find (before.begin (), before.end (), w.number) != before.end ())
+		{
+			if (w.enabled) return 0;
+			disabled = true;
+		}
+		else
+		{
+			if (dialog) return 0;
+			dialog = &w;
+		}
+	}
+	return disabled && dialog && dialog->enabled && dialog->active ? dialog->number : 0;
+}
+
 /** Of the visible document windows whose title is the project name or "Cubase... - <name>" ("Song" does not match
  *  "Song Alt"; the Pool and the MixConsole are never taken), the one created first (the project window opens before the Pool, editors and the mixer; window
  *  numbers grow). Language independent: only the name and the " - " separator are compared. 0 if none, or if two

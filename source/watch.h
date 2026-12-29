@@ -3,6 +3,9 @@
 // Cubase watcher: turns what happens in Cubase into events (see watch.cpp, events.h).
 #pragma once
 #include "nlohmann/json.hpp"
+#include <functional>
+#include <mutex>
+#include <string>
 
 namespace CubaseMcp::Watch {
 
@@ -36,6 +39,11 @@ void stop ();
 /** Before a tool changes the project: makes sure its change notifications are received, also when nobody listens to
  *  events. Without them an edit by hand after that change would go unseen, and an undo would take it back. */
 void observeProject ();
+/** With an event listener already held: wait for the bounded background scan to finish
+ *  and the last client notification grace period to end. Returns the change lock so
+ *  another tool cannot invalidate that baseline while the caller arms its review.
+ *  Worker thread only; cancellation, inactive hosts and timeout throw. */
+std::unique_lock<std::timed_mutex> lockObservedProject (const std::string& project, const std::function<void ()>& checkCancelled);
 /** How many times the project's undo history changed without a tool changing it (a hand edit, an undo in Cubase),
     counted from Cubase's change notifications, also when the content ends up as it was (an edit and its undo).
     withPending: also a notification not yet taken by the watcher (read right before deciding on an undo). */
