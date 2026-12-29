@@ -4639,6 +4639,10 @@ def scenario_contexts(A, fx_with, wav, stream_call, await_restoration):
     sine_wav(low, freq=100.0, amp=0.5)
     tool("import_audio", {"track_name": K, "files": [{"path": low, "pos": 1}]})
     created.append(K)
+    # Cubase assigns existing FX returns to new tracks, even when their sends are off.
+    # This disposable key needs a free slot for the side-chain, independent of earlier groups.
+    for send in tool("get_sends", {"track": K})["sends"]:
+        tool("set_send", {"track": K, "slot": send["slot"], "destination": None})
     tool("set_mixer", {"track": K, "output": None})
     tool("set_insert", {"track": A, "slot": 1, "plugin": "Compressor"})
     try:
