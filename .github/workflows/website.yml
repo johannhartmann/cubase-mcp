@@ -12,24 +12,37 @@ jobs:
   screenshots:
     runs-on: windows-2022
     timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Resolve the latest stable release once for screenshots and documentation
+        id: latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 8b97bc091e7dbb7dc24f38b196370da320737f5f # v1.0.4
+          ref: ${{ steps.latest.outputs.tag }}
           path: published
           persist-credentials: false
       - name: Render Windows permissions and troubleshooting in both languages
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.latest.outputs.tag }}
         run: |
           Copy-Item site/WindowsGuide.cs published/companion/Windows/
           $build = 'published/scripts/build_companion.ps1'
           $source = Get-Content $build -Raw
           if (!$source.Contains('/target:winexe')) { throw 'Review companion build entry point' }
           $source.Replace('/target:winexe', '/target:exe /main:CubaseCompanion.Guide') | Set-Content $build
-          & ./published/scripts/build_companion.ps1 -Output build/guide -Version 1.0.4
+          & ./published/scripts/build_companion.ps1 -Output build/guide -Version ($env:RELEASE_TAG.Substring(1))
           & './build/guide/Cubase MCP.exe'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -47,12 +60,13 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 8b97bc091e7dbb7dc24f38b196370da320737f5f # v1.0.4 catalog
+          ref: ${{ needs.screenshots.outputs.tag }}
           persist-credentials: false
-          path: build/contract104
+          path: build/published-guide
           sparse-checkout: |
             docs
             .agents/skills
+            tests/contracts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-guide
@@ -60,9 +74,12 @@ jobs:
       - name: Build and verify localized pages against published installers
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.screenshots.outputs.tag }}
         run: |
-          gh release view v1.0.4 --json tagName,isDraft,isPrerelease,assets > build/guide/release.json
+          gh release view --json tagName,isDraft,isPrerelease,assets > build/guide/release.json
+          test "$(jq -r .tagName build/guide/release.json)" = "$RELEASE_TAG"
           python3 site/build.py
+          python3 site/check_downloads.py
           node --check site/guide.js
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
         with:
