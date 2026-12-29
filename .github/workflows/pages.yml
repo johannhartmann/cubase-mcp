@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
     paths: ['.github/ISSUE_TEMPLATE/**', 'site/**', 'docs/images/**', '.github/workflows/pages.yml', '.github/workflows/website.yml']
+  # Releases created by GITHUB_TOKEN do not emit a second Actions run on release.published.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +15,11 @@ permissions:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v') &&
+       github.event.workflow_run.conclusion == 'success')
     uses: ./.github/workflows/website.yml
 
   deploy:
@@ -18,6 +27,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -27,3 +37,14 @@ jobs:
     steps:
       - id: publish
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the deployed pages and downloaded installer checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_URL: ${{ steps.publish.outputs.page_url }}
+        run: |
+          mkdir -p build/guide
+          gh release view --json tagName,isDraft,isPrerelease,assets > build/guide/release.json
+          python3 site/check_downloads.py "$SITE_URL"
