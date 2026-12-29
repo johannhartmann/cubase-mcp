@@ -21,9 +21,7 @@ defaults:
 
 jobs:
   changes:
-    # A pull request that only touches the website skips the plug-in jobs, and one that touches it at all builds
-    # it. Pushes to main always run every plug-in job: a release needs a full run of its commit. pages.yml builds
-    # and publishes the website there.
+    # Use the entire push range on main, including pushes with multiple commits.
     runs-on: ubuntu-latest
     outputs:
       website: ${{ steps.paths.outputs.website }}
@@ -31,28 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2 # the pull request's merge commit and its first parent, main
+          fetch-depth: 0
           persist-credentials: false
       - name: Look for changes inside and outside the website
         id: paths
         env:
           EVENT: ${{ github.event_name }}
-        run: |
-          website=false
-          website_only=false
-          if [ "$EVENT" = pull_request ]; then
-            # --no-renames: a file moved out of source/ still counts as a change there
-            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
-            echo "$files"
-            if grep -qE '^(site/|docs/images/|\.github/ISSUE_TEMPLATE/|\.github/workflows/(pages|website)\.yml$)' <<<"$files"; then
-              website=true
-            fi
-            # README.md counts as website: no plug-in job reads or packages it
-            if [ -n "$files" ] && ! grep -qvE '^(site/|docs/images/|\.github/ISSUE_TEMPLATE/|README\.md$)' <<<"$files"; then
-              website_only=true
-            fi
-          fi
-          printf 'website=%s\nwebsite-only=%s\n' "$website" "$website_only" | tee -a "$GITHUB_OUTPUT"
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_paths.py | tee -a "$GITHUB_OUTPUT"
 
   website:
     needs: changes
@@ -78,6 +62,7 @@ jobs:
         run: scripts/precommit.sh --all
       - name: Check registry and audit fixtures without SDK
         run: |
+          python3 tests/ci_paths_test.py
           python3 tests/interface_registry_test.py
           python3 scripts/sbom.py > bom.cdx.json
 

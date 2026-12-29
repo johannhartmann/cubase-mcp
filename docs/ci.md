@@ -1,14 +1,16 @@
 # CI and release checks
 
-Open a pull request against main. The required check waits for every platform and quality job.
+Open a pull request against main. The required check waits for all applicable jobs.
 Hosted runners use portable tests and the standalone MCP test host. They have no Cubase installation
 or access to a maintainer workstation. Only the runner-shortage workflow retries a job automatically,
 at most twice, when the runner never acquired the job.
 
-A pull request that only changes site/, docs/images/, .github/ISSUE_TEMPLATE/ or README.md skips the plug-in,
-platform and quality jobs. The pre-commit checks still run. A pull request that changes the website also has to pass
-its build (website.yml). Every push to main runs all plug-in, platform and quality jobs, and pages.yml publishes the
-website when it changed.
+Website-only changes skip native builds on pull requests, pushes to main and in the local pre-push hook.
+The shared rule in scripts/ci_paths.py covers site/, docs/images/, .github/ISSUE_TEMPLATE/, README.md
+and the pages.yml and website.yml workflows. File checks still run. Pull requests build the guide
+when it changes. On main, Pages builds and verifies it before deployment. Mixed changes and unknown
+comparisons run the full suite. Tag pushes keep local regression tests. Release verification requires
+successful platform jobs for the exact revision.
 
 * Linux checks workflows, shell, Python, PowerShell and selected Clang diagnostics, builds portable
   C++17 tests and runs ASan, UBSan and leak detection. The coverage artifact includes Cobertura and

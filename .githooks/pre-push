@@ -1,2 +1,2 @@
 #!/bin/bash
-exec "$(git rev-parse --show-toplevel)/scripts/prepush.sh"
+exec "$(git rev-parse --show-toplevel)/scripts/prepush.sh" --refs

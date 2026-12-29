@@ -40,6 +40,10 @@ if __name__ == "__main__":
         path = f"{base}/workflows/{workflow}.yml/runs?branch=main&event={event}&head_sha={sha}&per_page=100"
         run = verified(api(path)["workflow_runs"], repo, sha, event)
         jobs = api(f"{base}/runs/{run}/jobs?per_page=100")["jobs"]
-        if not any(j["name"] == job and j["conclusion"] == "success" for j in jobs):
-            raise ValueError(f"Missing successful {job} in run {run}")
+        required = {job}
+        if workflow == "ci":
+            required.update({"build-and-test", "windows", "windows-arm", "portable"})
+        missing = required - {j["name"] for j in jobs if j["conclusion"] == "success"}
+        if missing:
+            raise ValueError(f"Missing successful jobs {sorted(missing)} in run {run}")
         print(f"Verified {workflow} run {run} for {sha}")
