@@ -1,7 +1,7 @@
 # Releasing
 
 Releases are built by GitHub Actions ([.github/workflows/release.yml](../.github/workflows/release.yml)) from a
-version tag. Every push to `main` runs the same build, the tests that need no Cubase and the packaging
+version tag. Every product change on `main` runs the same build, the tests that need no Cubase and the packaging
 ([ci.yml](../.github/workflows/ci.yml)); the files are attached to the run as an artifact.
 
 ## Steps
