@@ -3,6 +3,7 @@
 from html import escape
 from html.parser import HTMLParser
 import json
+import re
 from pathlib import Path
 import shutil
 
@@ -10,14 +11,15 @@ site = Path("site")
 inputs = Path("build/guide")
 public = Path("build/public")
 public.mkdir(exist_ok=True, parents=True)
-released = Path("build/contract104")
+released = Path("build/published-guide")
 images = Path("docs/images")
 repo = "https://github.com/johannhartmann/cubase-mcp"
-version = "1.0.4"
-docs = f"{repo}/blob/v{version}/docs"
 release = json.loads((inputs / "release.json").read_text())
-if release["tagName"] != "v" + version or release["isDraft"] or release["isPrerelease"]:
+tag = release["tagName"]
+if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag) or release["isDraft"] or release["isPrerelease"]:
     raise ValueError("Check guide against the public release")
+version = tag[1:]
+docs = f"{repo}/blob/{tag}/docs"
 assets = {a["name"]: a for a in release["assets"]}
 files = {"windows": "CubaseMCP-windows-x64-Setup.exe", "mac": "CubaseMCP-macos-arm64.pkg",
          "arm": "CubaseMCP-windows-arm64-Setup.exe"}
@@ -76,7 +78,7 @@ def download(os):
     size = f'{assets[files[os]]["size"] / 1000000:.1f}'
     caption = {"windows": "Intel / AMD", "mac": t("Apple-Chip", "Apple silicon"), "arm": "Arm64"}[os]
     icon = '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>'
-    return f'''<a href="{assets[files[os]]['url']}" class="download {os}" data-next="{page('mac' if os == 'mac' else 'windows')}">
+    return f'''<a href="{repo}/releases/latest/download/{files[os]}" class="download {os}" data-next="{page('mac' if os == 'mac' else 'windows')}">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">{icon}</svg>
     <span>{t("Für", "Get for")} {name}<em>{caption} · {t(size.replace(".", ","), size)} MB</em></span></a>'''
 
@@ -189,10 +191,12 @@ def report():
 
 def catalog():
     """Validate labels against both the released reference and the public MCP snapshot."""
-    import re
     reference = (released / "docs/tools.md").read_text(encoding="utf-8")
     titles = dict(re.findall(r"^## (\w+)\n\n\*\*(.*?)\*\*", reference, re.M))
-    public_names = set(json.loads(Path(f"tests/contracts/v{version}.json").read_text()))
+    # Patch releases can share an API baseline. Use the newest snapshot shipped with the tag.
+    snapshots = (released / "tests/contracts").glob("v*.json")
+    baseline = max(snapshots, key=lambda p: tuple(map(int, p.stem[1:].split("."))))
+    public_names = set(json.loads(baseline.read_text()))
     skill_names = {p.parent.name for p in (released / ".agents/skills").glob("cubase-*/SKILL.md")}
     extra = {"debug_windows", "debug_event", "debug_runloop", "debug_inspect", "raw_request"}
     if not skill_names or set(titles) != public_names | extra or extra & public_names:
@@ -358,7 +362,7 @@ def help_page():
         ("undo",t("Wie nehme ich eine Änderung zurück?","How do I take an edit back?"),
          t("Öffne die letzten Änderungen in der Begleit-App. Wähle den passenden Eintrag und prüfe die Vorschau zum Zurücknehmen. Speichere vor größeren Eingriffen eine Projektkopie. Überschriebene Dateien oder Einstellungen entfernter Plug-ins lassen sich unter Umständen nicht retten.", "Open recent changes in the companion. Select an edit and review the recovery preview. Save a project copy before large changes. Overwritten files and settings of removed plug-ins may be lost.") + shot("revert.png", t("Vorschau der Wiederherstellung","Recovery preview"),"macOS")),
         ("privacy", t("Wer kann auf meine Musik zugreifen?","Who can access my music?"),
-         t("Die Verbindung zu Cubase läuft auf deinem Rechner. Lokale Apps können bei Version 1.0.4 ohne Einschränkung vollen Zugriff haben. Prüfe die Berechtigungen und nutze anfangs „Nur zuhören“. Mit Pause stoppst du den Zugriff. Was deine KI-App an ihren Anbieter sendet, hängt von der App und deinen Einstellungen ab. Kläre vorab, ob du fremde Aufnahmen verwenden darfst.", "The connection to Cubase runs on your computer. With version 1.0.4 local apps can have full access by default. Review permissions and start with Only listen. Pause stops access. What your AI app sends to its provider depends on that app and your settings. Check before using other people’s recordings.") + f' <a href="{docs}/permissions.md">Details</a>'),
+         t("Die Verbindung zu Cubase läuft auf deinem Rechner. Neue Installationen starten im Assistenzmodus. Beim Update bleiben bestehende Berechtigungen erhalten. Prüfe die Berechtigungen und nutze anfangs „Nur zuhören“. Mit Pause stoppst du den Zugriff. Was deine KI-App an ihren Anbieter sendet, hängt von der App und deinen Einstellungen ab. Kläre vorab, ob du fremde Aufnahmen verwenden darfst.", "The connection to Cubase runs on your computer. New installations start in assist mode. Updates keep your existing permissions. Review permissions and start with Only listen. Pause stops access. What your AI app sends to its provider depends on that app and your settings. Check before using other people’s recordings.") + f' <a href="{docs}/permissions.md">Details</a>'),
         ("update", t("Wie aktualisiere oder entferne ich Cubase MCP?","How do I update or uninstall?"),
          t("Schließe Cubase. Für ein Update installierst du das neuere Paket. Die Einstellungen bleiben erhalten. Zum Entfernen unter Windows öffne Einstellungen → Apps → Installierte Apps → Cubase MCP. Beim Mac-Paket ist zur Entfernung ein Terminal-Befehl nötig.",
            "Quit Cubase and install the new package to update. Your settings are retained. To uninstall on Windows go to Settings → Apps → Installed apps → Cubase MCP. Removing the Mac package requires a Terminal command.") + f' <a href="{docs}/install.md#update-and-uninstall">{t("Anleitung","Instructions")}</a>')]
