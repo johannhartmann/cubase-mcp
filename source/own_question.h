@@ -15,16 +15,22 @@
 
 namespace CubaseMcp {
 
+void log (const char* fmt, ...); // host_bridge.h
+
 /** What to do about a question that stays open: confirm it a few times, then refuse it, then leave it to the user. */
 class AnswerPlan
 {
 public:
 	enum class Step { Confirm, Refuse, Leave };
 	Step next () const { return sent < 3 ? Step::Confirm : sent < 6 ? Step::Refuse : Step::Leave; }
-	void answered () { ++sent; }
+	/** Right after a start Cubase can take a while until its first dialog hears a key: the answers must not all be
+	 *  spent by then. */
+	bool due (long long now) const { return sent == 0 || now - last >= 1000; }
+	void answered (long long now) { ++sent, last = now; }
 
 private:
 	int sent = 0;
+	long long last = 0; // ms, of any steady clock
 };
 
 /** Confirms the question that Cubase asks while one host call runs. Only for an object
@@ -79,10 +85,12 @@ private:
 			{
 				MacUI::runOnMainAnyMode ([this] {
 					const bool confirm = plan.next () == AnswerPlan::Step::Confirm;
-					if (!open || !MacUI::answerNewWindow (before, confirm))
+					const long long now = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+					if (!open || !plan.due (now) || !MacUI::answerNewWindow (before, confirm))
 						return;
 					refusal = !confirm;
-					plan.answered ();
+					plan.answered (now);
+					log ("answered Cubase's question about a new object: %s", confirm ? "confirmed" : "refused");
 				}, 1000);
 			}
 			catch (...)

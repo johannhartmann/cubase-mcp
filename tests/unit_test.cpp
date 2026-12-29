@@ -138,7 +138,11 @@ static void answerPlan ()
 	using Step = AnswerPlan::Step;
 	AnswerPlan plan;
 	std::vector<Step> steps;
-	for (int i = 0; i < 7; ++i, plan.answered ())
+	check ("answer plan: the first answer is due at once", plan.due (0));
+	plan.answered (5000);
+	check ("answer plan: the next one a second later", !plan.due (5000) && !plan.due (5999) && plan.due (6000));
+	plan = {};
+	for (int i = 0; i < 7; ++i, plan.answered (0))
 		steps.push_back (plan.next ());
 	check ("answer plan: confirms, then refuses, then leaves the question to the user",
 	       steps == std::vector<Step> {Step::Confirm, Step::Confirm, Step::Confirm, Step::Refuse, Step::Refuse, Step::Refuse, Step::Leave});

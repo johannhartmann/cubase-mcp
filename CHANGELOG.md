@@ -17,6 +17,8 @@ release.
 - Validate mixer controls together and report recoverable partial changes as structured data on failure.
 - Keep tracks with unknown content on revert. Report selected tracks independently of selected events.
 - Apply command-specific permissions and start fresh installs in assist mode. Preserve existing policies.
+- Windows: `import_audio` answers Cubase's question about a new track's channel format at most once a second, so that its
+  tries are not used up before Cubase responds right after a start. Each answer is logged.
 - Require a Cubase restart after native faults. Distinguish unsent requests from uncertain timeouts, retry the configured listener port and join workers before unloading.
 
 ## [1.0.4] - 2026-12-27
