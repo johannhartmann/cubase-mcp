@@ -574,6 +574,35 @@ def scenario_nested_group_revert():
     report(initial == remaining, "nested automation undo leaves no group or new folder")
 
 
+def scenario_own_change_revert():
+    """Nobody touches Cubase here: time alone must not turn the suite's own change into a hand edit."""
+    def check(title, wait):
+        cs = tool("begin_changes", {"name": "own change"})["change_set"]
+        try:
+            tid = tool("add_track", {"type": "audio", "name": PREFIX + "Own"})["id"]
+            created.append(tid)
+        finally:
+            tool("end_changes")
+        wait()
+        plan = tool("revert_changes", {"change_set": cs})["plan"]
+        done = tool("revert_changes", {"change_set": cs, "confirm": True})["complete"]
+        left = [t["id"] for t in tool("project_overview")["tracks"]]
+        if tid not in left:
+            created.remove(tid)
+        report(done and tid not in left and [i["status"] for i in plan] == ["will do"] and plan[0]["action"].startswith("undo ("),
+               "own change is undone " + title, json.dumps(plan)[:400])
+
+    def unwatched():  # get_events counts as listening for 60 s; the one after the wait starts the watcher again
+        time.sleep(62)
+        tool("get_events", {"limit": 1})
+        time.sleep(1)
+
+    tool("get_events", {"limit": 1})
+    check("at once", lambda: None)
+    check("after Cubase's late reports of it", lambda: time.sleep(2.5))
+    check("when a listener starts after a minute without one", unwatched)
+
+
 def scenario_rollback_scope():
     def change(*calls):
         cs = tool("begin_changes", {"name": "restore scope"})["change_set"]
@@ -4791,6 +4820,8 @@ def main():
     step("rollback_sources_and_lanes", scenario_rollback_sources_and_lanes)
 
     step("nested_group_revert", scenario_nested_group_revert)
+
+    step("own_change_revert", scenario_own_change_revert)
 
     step("rollback_scope", scenario_rollback_scope)
 
