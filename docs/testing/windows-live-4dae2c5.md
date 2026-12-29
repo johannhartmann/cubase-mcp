@@ -71,3 +71,20 @@ separate UI observation supplies the additional live evidence.
 The opt-in `record_take` and `save_project` groups and the separate large-project
 scale suites were not part of this 77-group run. macOS and native Windows Arm
 execution require their own runners/workstations.
+
+## Follow-up after rebasing onto 46f5c8e
+
+During the final rebase, main gained the paced channel-format dialog responder
+and the `own_change_revert` live group. The resulting build reports source hash
+`a416b5201999`, installed plugin SHA-256
+`262279D3B75D63C6666F67DD2BDD3FD5919F3EE546A745399706315F14164514`.
+It built successfully, passed all 15 CTest groups and 13 live-harness offline
+tests, and was loaded after restarting Cubase.
+
+The focused live run of `own_change_revert`, `import_audio`, `stereo_import` and
+`render_contexts` passed all four groups in 124 seconds, with zero failures,
+zero warnings and verified cleanup. Own edits were undone immediately, after
+late host reports, and after 62 seconds without an event listener. Repeated
+stereo imports took about 0.5 seconds and needed no manual dialog response.
+This targeted follow-up covers the incoming changes; the earlier full run was
+not repeated on this new source hash. The default plan now has 78 groups.
