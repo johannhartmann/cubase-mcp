@@ -52,6 +52,7 @@ executed = {}
 initial = None
 optional = []
 marker_track = None
+pending_imports = []  # requests whose response may be lost after Cubase created the track
 
 
 def skip(name, reason):
@@ -105,6 +106,14 @@ def tool(name, args=None, timeout=180, client=None):
     if client:
         headers["User-Agent"] = client
     req = urllib.request.Request(URL, json.dumps(body).encode(), headers)
+    pending = None
+    if name == "import_audio" and initial and (args or {}).get("track_name"):
+        ensure_fixture_project()
+        tracks = tool("project_overview")["tracks"]
+        track_name = args["track_name"]
+        if not any(t["name"] == track_name for t in tracks):
+            pending = {"name": track_name, "before": {t["id"] for t in tracks}}
+            pending_imports.append(pending)
     r = json.load(urllib.request.urlopen(req, timeout=timeout))
     if "error" in r:
         raise ToolError(f"{name}: {r['error']}")
@@ -115,7 +124,42 @@ def tool(name, args=None, timeout=180, client=None):
         raise exc
     if first_markers:
         marker_track, = [t["id"] for t in tool("project_overview")["tracks"] if t["type"] == "marker"]
+    if pending is not None:
+        pending_imports.remove(pending)
     return r.get("structuredContent") or json.loads(r["content"][0]["text"])
+
+
+def ensure_fixture_project():
+    if initial and tool("cubase_status")["project"]["id"] != initial["project"]:
+        raise RuntimeError("active project changed; refusing cleanup in a different project")
+
+
+def recover_imports():
+    """Recover only a uniquely named new track from an interrupted import of this fixture."""
+    ensure_fixture_project()
+    if not pending_imports:
+        return
+    tracks = tool("project_overview")["tracks"]
+    for pending in list(pending_imports):
+        matches = [t for t in tracks if t["name"] == pending["name"] and t["id"] not in pending["before"]]
+        if len(matches) > 1:
+            raise RuntimeError(f"ambiguous interrupted import: {pending['name']}")
+        if matches and matches[0]["id"] not in created and pending["name"] not in created:
+            created.append(matches[0]["id"])
+        pending_imports.remove(pending)
+
+
+def stop_fixture():
+    ensure_fixture_project()
+    try:
+        tool("transport", {"action": "stop"})
+    finally:
+        recover_imports()
+
+
+def remove_fixture_track(name):
+    ensure_fixture_project()
+    tool("update_track", {"track": name, "delete": True})
 
 
 def tool_error(name, args=None, client=None):
@@ -159,8 +203,8 @@ def step(name, fn):
     before = failures, len(optional)
     failed = False
     fixture = GroupFixture(created,
-                           lambda name: tool("update_track", {"track": name, "delete": True}),
-                           lambda: tool("transport", {"action": "stop"}),
+                           remove_fixture_track,
+                           stop_fixture,
                            lambda: failures)
     try:
         fixture.run(name, fn)
@@ -5341,8 +5385,7 @@ def cleanup():
         return
     if not initial:
         return
-    if tool("cubase_status")["project"]["id"] != initial["project"]:
-        raise RuntimeError("active project changed; refusing cleanup in a different project")
+    recover_imports()
     if marker_track and not tool("get_markers")["markers"]:
         if marker_track in {t["id"] for t in tool("project_overview")["tracks"]}:
             created.insert(0, marker_track)
@@ -5350,7 +5393,7 @@ def cleanup():
         if not name:
             continue
         try:
-            tool("update_track", {"track": name, "delete": True})
+            remove_fixture_track(name)
         except Exception as e:  # noqa: BLE001
             report(False, "cleanup", f"could not delete {name}: {e}")
 

@@ -88,6 +88,61 @@ class Checks(unittest.TestCase):
                 live.cleanup()
             call.assert_called_once_with("cubase_status")
 
+    def test_interrupted_import_recovers_only_its_new_track(self):
+        tracks = [{"id": "old", "name": "LiveTestAudio Row0"},
+                  {"id": "new", "name": "LiveTestAudio Row0"},
+                  {"id": "unrelated", "name": "LiveTestOther"}]
+        def fake(name, *args):
+            return {"project": {"id": "p"}} if name == "cubase_status" else {"tracks": tracks}
+        pending = {"name": "LiveTestAudio Row0", "before": {"old"}}
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "created", []), \
+                patch.object(live, "pending_imports", [pending]), patch.object(live, "tool", side_effect=fake):
+            live.recover_imports()
+            self.assertEqual(live.created, ["new"])
+            self.assertEqual(live.pending_imports, [])
+            live.recover_imports()
+            self.assertEqual(live.created, ["new"])
+
+    def test_interrupted_import_ambiguity_is_not_deleted(self):
+        tracks = [{"id": n, "name": "LiveTestAudio"} for n in ("one", "two")]
+        def fake(name, *args):
+            return {"project": {"id": "p"}} if name == "cubase_status" else {"tracks": tracks}
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "created", []), \
+                patch.object(live, "pending_imports", [{"name": "LiveTestAudio", "before": set()}]), \
+                patch.object(live, "tool", side_effect=fake):
+            with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+                live.recover_imports()
+            self.assertEqual(live.created, [])
+            self.assertEqual(len(live.pending_imports), 1)
+
+    def test_import_timeout_is_registered_before_sending(self):
+        from io import BytesIO
+        def reply(request, **kwargs):
+            name = json.loads(request.data)["params"]["name"]
+            if name == "import_audio":
+                self.assertEqual(live.pending_imports, [{"name": "LiveTestLost", "before": {"old"}}])
+                raise TimeoutError("response lost")
+            value = {"project": {"id": "p"}} if name == "cubase_status" else {"tracks": [{"id": "old", "name": "Old"}]}
+            return BytesIO(json.dumps({"result": {"structuredContent": value}}).encode())
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "pending_imports", []), \
+                patch.object(live.urllib.request, "urlopen", side_effect=reply):
+            with self.assertRaises(TimeoutError):
+                live.tool("import_audio", {"track_name": "LiveTestLost"})
+            self.assertEqual(len(live.pending_imports), 1)
+
+    def test_failed_group_does_not_clean_a_switched_project(self):
+        def fake(name, *args):
+            return {"project": {"id": "other"}}
+        with patch.object(live, "initial", {"project": "p"}), patch.object(live, "created", []), \
+                patch.object(live, "planned", {"import"}), patch.object(live, "executed", {}), \
+                patch.object(live, "tool", side_effect=fake) as call:
+            def fail():
+                live.created.append("owned")
+                raise TimeoutError("lost response")
+            with self.assertRaisesRegex(RuntimeError, "different project"):
+                live.step("import", fail)
+            self.assertTrue(all(x.args == ("cubase_status",) for x in call.call_args_list))
+
     def test_silent_success(self):
         self.assertFalse(c.reverted({"plan": [{"status": "will do"}]}))
         self.assertFalse(c.conflict({"change_set": "a", "plan": []}, "a"))
