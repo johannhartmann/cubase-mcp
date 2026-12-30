@@ -18,6 +18,15 @@ project with no affiliation with or endorsement from Steinberg or Yamaha.
 
 Upgrading from **Cubase MCP**? Keep your existing assistant settings. The server ID is still `cubase-mcp`. If Cubase shows an old name, see [Update and uninstall](docs/install.md#update-and-uninstall).
 
+## Why I built MCP for Cubase
+
+I’ve used Cubase for years, and I’m a big fan. I built this extension for one reason — I wanted to work
+with an AI assistant right inside the music software I love.
+
+This is a temporary project. **As soon as Cubase supports MCP natively, I’ll retire MCP for Cubase.**
+
+— Johann-Peter Hartmann
+
 ## What you can ask for
 
 - **Write and edit:** melodies, bass lines, drum parts, chords, countermelodies, lyrics set to a melody, orchestration
@@ -179,11 +188,16 @@ flowchart LR
     end
 ```
 
-MCP for Cubase is a VST3 extension that Cubase loads as a Project Plug-in. It uses Cubase's own internal project and edit
-functions, worked out by reverse engineering ([docs/internals.md](docs/internals.md)); no MIDI Remote script is needed.
-Because these functions are not documented, a Cubase update can disable a feature: `diagnostics` then says which, and
-the [compatibility table](docs/compatibility.md) lists what has been verified on which build. It is not made or
-endorsed by Steinberg.
+MCP for Cubase is an independently developed VST3 Project Plug-in. It uses the
+[public VST3 SDK](docs/sdk-integration.md) and undocumented Cubase interfaces. No MIDI Remote script is needed.
+
+Our interface research focused on interoperability. We identified which calls each operation requires and what data they expect.
+For example, when you ask to add a note, the plug-in sends the edit to the running copy of Cubase.
+Cubase performs the edit using its own project model. Our [research notes](docs/research/README.md)
+describe how we identified and checked those interfaces, including live observation and static binary analysis.
+
+A Cubase update can change an undocumented interface. Use `diagnostics` to see which features are available
+and the [compatibility table](docs/compatibility.md) to see which builds have been verified.
 
 ## More documentation
 

@@ -280,12 +280,17 @@ rebuild before `tests/skills_test.py`.
 - Add a case to `tests/listening_eval_cases.json` (a skill that judges sound) and to `tests/routing_cases.json`,
   and a row to [docs/skills.md](docs/skills.md).
 
-## Reverse engineering
+## Interface discovery for interoperability
+
+Start with the [public SDK](docs/sdk-integration.md). If a needed operation is undocumented,
+record the interface, the required call contract and the evidence for it. Distinguish observations
+from verified behavior. Write independent integration code and keep host binaries and decompiler
+output out of contributions.
 
 See the [research guide](docs/research/README.md) for the offline ABI generators, manual research tools and historical observations.
 
-- Never call a vtable slot or function you have not decompiled and understood. A wrong call crashes Cubase and can
-  damage an open project.
+- Only call a native method after verifying its identity, signature, object lifetime and calling convention.
+  An incorrect call can crash Cubase and damage an open project.
 - New internals are located by fingerprints (`tools/abi/macos/gen_abi_fingerprints.py`, `source/abi_resolver.cpp`), not by
   fixed addresses, so they survive Cubase updates. `cubase_status` shows how each one was found.
 - The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_event`) are for this work only and are off unless enabled
@@ -305,7 +310,7 @@ These need no new Cubase internals and can be worked on independently:
 
 - Tests and docs: more reference signals in `tests/audio_test.py`, clearer tool descriptions measured with the agent evaluation
 
-These need reverse engineering first ([docs/internals.md](docs/internals.md)):
+These require further interface research ([docs/internals.md](docs/internals.md)):
 
 - The cursor position for transport events, and plug-in parameter changes by hand: Cubase sends no
   change notification for them; `IProjectNotification` and `IEventHookRegistry` are unexplored (internals section 6b)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// Cubase 16 "Project Plugin" interfaces, reconstructed by reverse engineering Cubase 16.0.5.174.
+// Independent declarations for interoperability with the Project Plugin interfaces observed in Cubase 16.0.5.174.
 // Not an official Steinberg API. Names follow Cubase RTTI; method names are our own.
 #pragma once
 

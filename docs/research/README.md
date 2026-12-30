@@ -1,8 +1,20 @@
 # Cubase interface research
 
-Start with the [SDK integration guide](../sdk-integration.md) for public interfaces and reviewed IDs.
+## Scope and methods
+
+MCP for Cubase implements the connection between an MCP client and a running instance of Cubase.
+The research goal is interoperability. We identify the interfaces a particular operation requires,
+the arguments they accept, the lifetime of returned objects and the behavior visible in Cubase.
+The extension calls the host to perform project operations. It does not implement a replacement for Cubase.
+
+Start with the [public SDK declarations](../sdk-integration.md). For undocumented interfaces,
+the work included observing live objects and calls, examining type information, and disassembling
+or decompiling selected routines to understand calling conventions and object layouts.
+The [technical notes](../internals.md) distinguish static findings from behavior checked in Cubase.
 The [compatibility guide](../robustness.md) explains how the extension identifies methods across builds.
-The tools below run separately from the plug-in and are excluded from release packages.
+
+The research scripts run separately from the plug-in and are excluded from release packages.
+The extension uses the resulting interface declarations and compatibility data at runtime.
 
 ## Maintaining the ABI catalogs
 

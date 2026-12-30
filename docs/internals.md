@@ -1,8 +1,10 @@
 # Cubase 16 internals used by MCP for Cubase
 
-Reverse-engineering reference for Cubase Pro **16.0.5.174** on macOS (arm64 slice), worked out with radare2,
-r2ghidra, the scripts in [the research guide](research/README.md) and live inspection through `debug_inspect`. The project API and object layouts are
-reconstructed. Public VST3 interfaces include FUnknown, IUpdateHandler, IDependent and IEditController.
+This reference describes how MCP for Cubase calls interfaces in Cubase Pro **16.0.5.174** on macOS (arm64).
+We identified the required calling conventions and object layouts through live inspection with
+`debug_inspect` and static analysis, including disassembly and targeted decompilation with radare2
+and r2ghidra. The [research guide](research/README.md) describes the scope and tools.
+Public VST3 interfaces include FUnknown, IUpdateHandler, IDependent and IEditController.
 See [SDK integration](sdk-integration.md) and the [interface index](interface-index.md). Vtable slots, offsets and addresses can change with any Cubase update.
 
 For the public VST3 editor path traced in 16.0.10, see [native project plug-in settings](testing/project-plugin-editor.md).

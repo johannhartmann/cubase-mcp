@@ -83,7 +83,7 @@ def download(os):
 def warning():
     return f'''<aside class="notice">
     <strong>Before installing</strong>
-    MCP for Cubase relies on undocumented Cubase interfaces discovered through reverse engineering. Cubase updates can break features. Crashes are possible. Try an empty project first.
+    MCP for Cubase calls undocumented interfaces in your installed copy of Cubase. Cubase updates can break features. Crashes are possible. Try an empty project first.
     <a href="{page('diagnosis')}#limits">Risks and known issues →</a></aside>'''
 
 
@@ -100,7 +100,8 @@ def diagnosis():
     return f'''<div class="wrap short support">{top}<div class="jump">{jumps}</div>
     {link("report","Go to problem reports")}
     <section id="limits"><h2>What can change after an update</h2>
-    <p>MCP for Cubase is an independent project. Steinberg does not develop or endorse it. The extension runs inside Cubase. For operations like editing notes and reading mixer levels, it also uses internal functions that Steinberg does not document publicly. The project identified how they work through <b>reverse engineering</b>.</p>
+    <p>MCP for Cubase is an independent project. Steinberg does not develop or endorse it. The plug-in uses the public VST3 SDK and calls undocumented interfaces in Cubase to edit notes and read mixer levels.</p>
+    <p>We studied how to call these interfaces so the plug-in can work with Cubase. Cubase itself performs the requested edits. Our <a href="{docs}/internals.md">technical notes</a> describe the live observations and binary analysis behind these calls.</p>
     <p>There is no guarantee these interfaces will stay the same after a Cubase update. Export may stop working while reading tracks still works. Even with checks in place, a fault can affect Cubase itself, including a crash and loss of unsaved work.</p>
     <ol><li>Keep a separate project backup before major changes. If possible, schedule updates after important recording sessions.</li>
     <li>After updating, start in an empty project with Only listen. Then test the operation you rely on most, such as a short export, on a copy.</li>
@@ -255,7 +256,12 @@ def home():
     <div class="studio-panel"><img src="{companion_image('menu-dark')}" alt="Menu with pause and recent edits" loading="lazy"></div></section>
     <section class="line"><div><small>Try it</small><h2>Ask your project.</h2>
     {link("ideas","Musical examples")}</div>
-    <div>{first_prompt()}<p>Check the answer against your project name and the tempo at bar 1.</p></div></section></div>'''
+    <div>{first_prompt()}<p>Check the answer against your project name and the tempo at bar 1.</p></div></section>
+    <section class="line" id="about"><div><small>A note from the developer</small>
+    <h2>Why I built MCP for Cubase</h2></div>
+    <div><p>I’ve used Cubase for years, and I’m a big fan. I built this extension for one reason — I wanted to work with an AI assistant right inside the music software I love.</p>
+    <p>This is a temporary project. <strong>As soon as Cubase supports MCP natively, I’ll retire MCP for Cubase.</strong></p>
+    <p>— Johann-Peter Hartmann</p></div></section></div>'''
 
 
 def first_prompt():

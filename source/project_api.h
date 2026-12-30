@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// Musical project API on top of Cubase's internal project model (reverse engineered, see docs).
+// Musical project API on top of Cubase's internal project model (see docs/internals.md for the interface analysis).
 // Exposes tracks, parts and notes in musical terms (bars/beats, note names); every change is one
 // named undo step in Cubase. Internal interfaces, vtable slots and object lifetimes stay in here.
 #pragma once
