@@ -1,6 +1,6 @@
 # Robustness against Cubase updates
 
-cubase-mcp drives undocumented Cubase internals, and any Cubase update can move or change them. Pinning
+MCP for Cubase drives undocumented Cubase internals, and any Cubase update can move or change them. Pinning
 the plug-in to tested builds would not help: it would switch features off on every update, including the
 many where nothing relevant changed. So the plug-in does not trust version numbers, slot numbers or addresses.
 It **recognizes the code it needs** in whatever Cubase build is running:
@@ -28,7 +28,7 @@ It **recognizes the code it needs** in whatever Cubase build is running:
 
 The ARM64 baseline in `source/abi_fingerprints.inc` comes from 16.0.5.174. It covers 111 virtual
 methods and 140 code patterns. To reproduce the additional normalized sequences from the thin
-16.0.10.208 image, run `python3 scripts/gen_abi_variants.py cubase_arm64 > source/abi_variants.inc`.
+16.0.10.208 image, run `python3 tools/abi/macos/gen_abi_variants.py cubase_arm64 > source/abi_variants.inc`.
 The analysis addresses stay in the generator. The resolver searches the loaded code for either
 sequence and checks for ambiguity across both. The parameter host load changed register (x20 to x19).
 The MIDI expression device moved from +0x4d8 to +0x4e0. Its offset is still decoded at runtime.
@@ -41,10 +41,10 @@ conflicting sequences disable these two getters only.
 
 ## 2. Virtual methods: fingerprints and anchors
 
-`scripts/gen_abi_fingerprints.py` reads a Cubase executable (RTTI, vtables; `scripts/abi_scan.py`) and writes
+`tools/abi/macos/gen_abi_fingerprints.py` reads a Cubase executable (RTTI, vtables; `tools/abi/macos/abi_scan.py`) and writes
 `source/abi_fingerprints.inc`:
 
-- for every method cubase-mcp calls, the **normalized fingerprints** of its implementations in *all* classes
+- for every method MCP for Cubase calls, the **normalized fingerprints** of its implementations in *all* classes
   derived from the declaring class (Binding::Value: 241 classes). Normalized means: the instructions up to the
   first `ret`, with PC-relative and call immediates masked (`adrp`, `add`/`ldr` on an adrp page, `b`, `bl`,
   `cbz`, `tbz`, `b.cond`, literal loads), so the same code at another address, or calling functions that
@@ -104,7 +104,7 @@ this very build. Nothing is switched on or off by it. Bug reports name the build
   `cubase_status` resolution table. Run it on each
   Cubase update, ideally on beta builds.
 - Checks that need a second project (it is opened in Cubase by hand, as the suite does not open projects; never
-  saved). Last done on 16.0.5.174 with cubase-mcp `3ec2780` (2026-12-17):
+  saved). Last done on 16.0.5.174 with MCP for Cubase `3ec2780` (2026-12-17):
   1. In the first project: a channel with Compressor (Threshold −24 dB), DeEsser, a send at −12 dB to an FX
      track and level −3 dB / pan −20; `capture_mix_setup` saves it; `create_variations` proposes for a part.
   2. In a new empty project: an FX track of the same name and an empty audio track; `apply_mix_setup` with the
@@ -158,7 +158,7 @@ Only the address bits of branches, pages and their low parts are masked; opcodes
 match counts only at an instruction boundary. A method that is nothing but a jump matches any other jump, so it is
 accepted only with two agreeing neighbours in its table.
 
-`scripts/gen_windows_abi.py` generates the catalog for the architecture of a local reference PE: x64 using Capstone,
+`tools/abi/windows/gen_windows_abi.py` generates the catalog for the architecture of a local reference PE: x64 using Capstone,
 Arm64EC with the decoder in `windows_abi_arm64ec.py` and the standard library.
 `windows_abi_reference.json` contains offline discovery locations only and is never compiled into
 the plug-in. Generator caches are bound to their input image and manifest, not used as runtime gates.

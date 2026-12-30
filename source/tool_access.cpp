@@ -210,15 +210,15 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 	std::string unproven;
 	Access mode = accessFor (c, Tools::client (), tClientKey, &unproven);
 	std::string who = "the access mode '" + std::string (accessName (mode)) + "' the user set for this client (" + Tools::client () + ")";
-	std::string fix = " Nothing was changed. The user decides this in Cubase MCP editor > Permissions." + (unproven.empty () ? "" : " Note: " + unproven + ".");
+	std::string fix = " Nothing was changed. The user decides this in MCP for Cubase editor > Permissions." + (unproven.empty () ? "" : " Note: " + unproven + ".");
 	if (mode == Access::Paused)
-		return std::string ("cubase-mcp is paused") + (c.paused ? " by the user" : " for this client (" + Tools::client () + ")") + "." + fix;
+		return std::string ("MCP for Cubase is paused") + (c.paused ? " by the user" : " for this client (" + Tools::client () + ")") + "." + fix;
 	bool reads = !effects.changesProject;
 	if (debug && mode != Access::Full) // arbitrary calls into Cubase: as much as any change, and more
 		return "Refused by " + who + ": the debug tools need the mode full." + fix;
 	if (mode == Access::Observe && !reads)
 		return "Refused by " + who + ": " + name + " changes the project; this client may only read and listen." + fix;
-	// files written where the client says (not cubase-mcp's own caches): the user's files, so not for observe
+	// files written where the client says (not MCP for Cubase's own caches): the user's files, so not for observe
 
 	if (mode == Access::Observe && effects.writesFiles)
 		return "Refused by " + who + ": " + name + " writes files into a folder of yours; this client may only read and listen." + fix;
@@ -226,7 +226,7 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 	{
         if (effects.saveOver && !c.allow.count ("save"))
 			saveRefusal = "Refused by " + who + ": 'path' names the project's own file, and saving over it needs the user's consent (add \"save\" "
-			                   "to \"allow\", or mode full). The user decides this in Cubase MCP editor > Permissions.";
+			                   "to \"allow\", or mode full). The user decides this in MCP for Cubase editor > Permissions.";
 		for (const auto& need : effects.consent)
 			if (!c.allow.count (need))
 				return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;

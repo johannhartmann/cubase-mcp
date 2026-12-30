@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// MCP tools of cubase-mcp: definitions (name, schema, annotations) and handlers.
+// MCP tools of MCP for Cubase: definitions (name, schema, annotations) and handlers.
 #pragma once
 
 #include "nlohmann/json.hpp"
@@ -68,9 +68,9 @@ bool rendering (int graceMs);
  *  window.sinceMs is a time of steadyMs, the watcher's previous read: a change it notices late is still that call's. */
 TransportClaims::Owner takeTransportClaim (bool running, const TransportClaims::Window& window);
 long long steadyMs ();
-/** Whether the user paused Cubase MCP (access.json). */
+/** Whether the user paused MCP for Cubase (access.json). */
 bool paused ();
-/** Whether this client may do nothing (the user paused Cubase MCP, or set this client to "paused"). */
+/** Whether this client may do nothing (the user paused MCP for Cubase, or set this client to "paused"). */
 bool pausedFor (const std::string& client);
 
 /** Server instructions returned by initialize. */

@@ -6,7 +6,7 @@
 Check the installer signature for **Mayflower GmbH** and compare the SHA-256 hash with `SHA256SUMS`.
 Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe**, or **CubaseMCP-windows-arm64-Setup.exe** on Windows on Arm,
 and select any clients to configure. The installer targets Cubase 16 and skips experimental Cubase 15.
-Open a project and add **Cubase MCP** under Project Plug-ins in the right zone.
+Open a project and add **MCP for Cubase** under Project Plug-ins in the right zone.
 Local applications have edit access by default. Setup offers a read-only option.
 See the [Windows instructions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/windows.md).
 
@@ -28,7 +28,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
   `--rollback` goes back to the version it replaced, `--uninstall` removes it, `--connect claude-code,codex,antigravity,gemini-cli`
   also adds the server to these clients, and `--skills` links the Agent Skills (both after the `.pkg` too).
 
-Open a project before using the puzzle icon in the right zone. Choose **+ Add Extension > Cubase MCP**.
+Open a project before using the puzzle icon in the right zone. Choose **+ Add Extension > MCP for Cubase**.
 Use the editor to pause access or choose the default. **Settings** opens the companion. Under **Permissions**,
 review access, then under **Assistants** connect the app you want. Connecting all assistants at installation
 is optional. Restart your assistant and open a new chat. See the

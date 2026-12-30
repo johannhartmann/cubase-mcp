@@ -1,4 +1,4 @@
-// Every Cubase internal that cubase-mcp depends on: vtable slots, field offsets (functions and data are
+// Every Cubase internal that MCP for Cubase depends on: vtable slots, field offsets (functions and data are
 // looked up by id in abi_fingerprints.inc).
 // Worked out for Cubase Pro 16.0.5.174, macOS arm64 (docs/internals.md). Nothing else in the code may hard-code
 // such a number. Each group names its stability tier (docs/robustness.md, section 1); compat.cpp lists which
@@ -18,7 +18,7 @@ namespace CubaseAbi {
 // analysed build's and only a starting point.
 //------------------------------------------------------------------------
 namespace Slot {
-// SKIAudioExport and FNPath. See docs/re/audio-export.md.
+// SKIAudioExport and FNPath. See docs/research/audio-export.md.
 constexpr Abi::Method ConfigureExport {"IAudioExport::configure", 3};
 constexpr Abi::Method RenderExport {"IAudioExport::render", 4};
 constexpr Abi::Method SetPathType {"IPath::setType", 12};
@@ -131,7 +131,7 @@ constexpr Abi::Method TrackFor {"IAutomation::trackFor", 4};      // (int kind, 
 constexpr Abi::Method SetRead {"IAutomation::setRead", 9};
 constexpr Abi::Method IsRead {"IAutomation::isRead", 10};
 // (const char* device path below the channel device, "Sends\\Slot 2", ParamID tag, int create) -> IAutomationTrack;
-// finds the lane of that device and tag, or creates it (docs/re/automation-lanes-sends-plugins.md)
+// finds the lane of that device and tag, or creates it (docs/research/automation-lanes-sends-plugins.md)
 constexpr Abi::Method LaneFor {"IAutomationEx::laneFor", 3};
 constexpr Abi::Method GetValue {"ICurvePoint::getValue", 7};      // normalized double
 constexpr Abi::Method SetValue {"ICurvePoint::setValue", 8};
@@ -167,7 +167,7 @@ constexpr Abi::Method GetGain {"VSTVolumeValue::getGain", 116};
 constexpr Abi::Method SetGain {"VSTVolumeValue::setGain", 118};
 } // namespace MixSlot
 
-// GApplication (the application object) and PArrangement (a project's document): docs/re/save-project.md
+// GApplication (the application object) and PArrangement (a project's document): docs/research/save-project.md
 namespace DocSlot {
 constexpr Abi::Method ActiveDocument {"GApplication::activeDocument", 57}; // () -> GDocument*
 constexpr Abi::Method SaveDocument {"GApplication::saveDocument", 58};     // (document, FNPath* or null) -> bool
@@ -220,7 +220,7 @@ constexpr size_t ParamUnits = 0xb0;
 constexpr size_t ParamTitle = 0x90; // VstParamValue: Steinberg::String title
 constexpr size_t ParamUnits = 0xa8; // VstParamValue: Steinberg::String units
 #endif
-// Automation lanes (issue #57, docs/re/automation-lanes-sends-plugins.md); each pointer is checked by its RTTI class
+// Automation lanes (issue #57, docs/research/automation-lanes-sends-plugins.md); each pointer is checked by its RTTI class
 constexpr size_t AutoLaneHead = 0xb0;   // MAutomationNode: first MAutomationTrackEvent (its lanes)
 constexpr size_t LaneNext = 0x10;       // MAutomationTrackEvent: the next lane, nullptr at the end
 constexpr size_t LaneEntry = 0x50;      // MAutomationTrackEvent: its MAutomationTrack (the device entry)
@@ -243,7 +243,7 @@ constexpr size_t DeviceParent = 0x30;    // PDeviceNode: the parent device
 //------------------------------------------------------------------------
 // Tier "class" and "address" items are located by their code at run time (abi_resolver.h):
 // the slot numbers above are those of the analysed build; non-virtual functions and data are
-// looked up by id in source/abi_fingerprints.inc (scripts/gen_abi_fingerprints.py).
+// looked up by id in source/abi_fingerprints.inc (tools/abi/macos/gen_abi_fingerprints.py).
 //------------------------------------------------------------------------
 
 } // namespace CubaseAbi

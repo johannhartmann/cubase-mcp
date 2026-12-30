@@ -1,11 +1,11 @@
-# Installing Cubase MCP in detail
+# Installing MCP for Cubase in detail
 
 The [README](../README.md#install) has the short way. This page has everything else: supported versions, what
 the installers put where, the per-user script, checking signatures, updating, uninstalling and building from source.
 
 ## Supported versions
 
-On **Cubase 16**, enable **Cubase MCP** in the right zone under Project Plug-ins. No mixer insert is
+On **Cubase 16**, enable **MCP for Cubase** in the right zone under Project Plug-ins. No mixer insert is
 required. Windows and macOS share the MCP tools, HTTP server and stdio bridge. Each platform has its own
 adapter for Cubase's internal interfaces.
 
@@ -31,7 +31,7 @@ tracks ...), which `cubase_status` reports ([Cubase editions](compatibility.md#c
 
 ## Check from a terminal
 
-With Cubase running, a project open and Cubase MCP switched on, one read-only call (it changes nothing; the answer
+With Cubase running, a project open and MCP for Cubase switched on, one read-only call (it changes nothing; the answer
 contains `"running_in_cubase": true`):
 
 ```bash
@@ -52,10 +52,10 @@ On Windows, use `curl.exe` in PowerShell with the same arguments.
    Gemini for Windows is detected separately and did not pick up Antigravity's local tools in testing.
    Codex CLI and Claude Code remain optional.
    Starting with 1.0.2, setup also offers the [Windows companion](windows.md#windows-companion).
-   Open **Cubase MCP** from Start and click its logo in the notification area to check the
+   Open **MCP for Cubase** from Start and click its logo in the notification area to check the
    connection, pause assistants, listen to changes or take them back.
    Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
-3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **Cubase MCP**
+3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **MCP for Cubase**
    if it is not already active. Setup leaves this Cubase preference to you.
 4. Restart your assistant and ask it to call `cubase_status`. Check for `connected: true`, `cubase.entry: "project"`
    and `project.open: true`. Then ask for `diagnostics` to check feature availability on your build.
@@ -87,7 +87,7 @@ Compare the hash with the matching entry in the release's `SHA256SUMS`. For a si
 
 Run setup again to update. Existing access settings are preserved. For manual connections,
 `%LOCALAPPDATA%\cubase-mcp\runtime\hosts.json` contains the bridge command and arguments.
-Remove setup installations under **Settings → Apps → Installed apps → Cubase MCP**.
+Remove setup installations under **Settings → Apps → Installed apps → MCP for Cubase**.
 For the PowerShell installer in `CubaseMCP-windows-x64.zip`, use `.\install.ps1 -ProjectOnly`
 to install and `.\install.ps1 -Uninstall` to remove it. See [updates and uninstallation](windows.md#updates-and-uninstallation)
 for the files and client entries that remain.
@@ -99,8 +99,8 @@ or the absolute path in `CUBASE_MCP_FFMPEG`. Adding FFmpeg to the shell's PATH a
 ## macOS installer package
 
 Quit Cubase first. Keep the setup utility selected to manage individual assistants.
-After installation, open **Cubase MCP** in Applications. Review permissions and connect one app.
-Open a project in Cubase and choose the puzzle icon in the right zone, then **+ Add Extension > Cubase MCP**.
+After installation, open **MCP for Cubase** in Applications. Review permissions and connect one app.
+Open a project in Cubase and choose the puzzle icon in the right zone, then **+ Add Extension > MCP for Cubase**.
 The [illustrated Mac guide](companion.md#macos-controls) shows how to open the editor, pause AI access and check the connection.
 
 
@@ -128,12 +128,12 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   ```
 
 - **Connect all installed assistants** (off by default, opt in under **Customize**, choice `connect`): for the
-  user who runs the installer, every supported assistant that is installed gets Cubase MCP, through its own
-  command where it has one: Codex and the ChatGPT app (`codex mcp add`, also next to the Cubase MCP plugin, which
+  user who runs the installer, every supported assistant that is installed gets MCP for Cubase, through its own
+  command where it has one: Codex and the ChatGPT app (`codex mcp add`, also next to the MCP for Cubase plugin, which
   in Codex brings only the skills), Antigravity and Gemini for Mac
   (`agy mcp add`), Gemini CLI and Claude Code (their `mcp add`), and Claude Desktop (the bridge, merged into
   `claude_desktop_config.json`; restart Claude Desktop once). It links the [Agent Skills](skills.md) into
-  `~/.agents/skills` and `~/.claude/skills`, where no Cubase MCP plugin brings them already. An assistant that
+  `~/.agents/skills` and `~/.claude/skills`, where no MCP for Cubase plugin brings them already. An assistant that
   already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
   (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
   uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
@@ -169,7 +169,7 @@ curl -fsSL https://github.com/johannhartmann/cubase-mcp/releases/latest/download
 `SHA256SUMS` and installs the same parts for your user only: the extension to `~/Library/Audio/Plug-Ins/VST3/`,
 the bridge to `~/Library/Application Support/cubase-mcp/bin/`, the companion to `~/Applications/`, the license
 texts to `~/Library/Application Support/cubase-mcp/licenses/`. It refuses when the `.pkg` already installed
-Cubase MCP for all users. The `FlowMCPBridge.vst3` of versions before 0.6.0 goes to the Trash. Options:
+MCP for Cubase for all users. The `FlowMCPBridge.vst3` of versions before 0.6.0 goes to the Trash. Options:
 
 | Option | What it does |
 |---|---|
@@ -188,9 +188,9 @@ macOS quarantines the plug-in and Cubase will not load it; install it with `inst
 
 ## Update and uninstall
 
-**Still seeing “Flow MCP Bridge” on macOS?** Quit Cubase before updating. The
+**Still seeing “Cubase MCP” or “Flow MCP Bridge” on macOS?** Quit Cubase before updating. The
 package and per-user installers check the current user's Cubase 16 preferences
-in `~/Library/Preferences/Cubase 16/`. They also scan other numbered Cubase preferences folders. They change the old label to “Cubase MCP”
+in `~/Library/Preferences/Cubase 16/`. They also scan other numbered Cubase preferences folders. They change the old label to “MCP for Cubase”
 only for this plug-in's ID in `Defaults.xml` and `VstPlugInfoV4.xml`. Each changed
 file gets a separate backup named `<filename>.before-cubase-mcp-XXXXXX` in the
 same folder. Custom labels are preserved. If Cubase was open, quit it and rerun
@@ -200,7 +200,7 @@ warnings if the Mac lacks Perl or XML::Parser. Restoration requires quitting
 Cubase and copying the backup over the corresponding original file. This
 restores the entire preferences file, including other settings from that time.
 
-- **Windows:** run the newer setup; uninstall under **Settings → Apps → Installed apps → Cubase MCP** ([details](#windows-check-update-uninstall)).
+- **Windows:** run the newer setup; uninstall under **Settings → Apps → Installed apps → MCP for Cubase** ([details](#windows-check-update-uninstall)).
 - **macOS:** install the newer `.pkg`; uninstall with `sudo "/Library/Application Support/cubase-mcp/uninstall"` ([details](#macos-installer-package)).
 
 ## Build from source

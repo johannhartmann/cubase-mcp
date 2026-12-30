@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import re
@@ -16,9 +17,16 @@ class RegistryTest(unittest.TestCase):
     def test_inventory(self):
         rows = load()
         merged = inventory(rows)
-        for key, file in [('observed_interface', 'iid_names'), ('host_class', 'hostclasses_named')]:
-            source = (ROOT / f'docs/re/{file}.txt').read_text(encoding="utf-8").splitlines()
-            self.assertEqual({line.split()[0] for line in source}, {r['uid'] for r in merged if key in r})
+        evidence = json.loads((ROOT / 'interfaces/evidence/observations.json').read_text(encoding='utf-8'))
+        observed = {r['uid']: r for r in merged if 'observed_interface' in r or 'host_class' in r}
+        self.assertCountEqual([entry['uid'] for entry in evidence], observed.keys())
+        for entry in evidence:
+            for field, value in entry.items():
+                self.assertEqual(value, observed[entry['uid']][field])
+        part = observed['6B73C0E8553144F3A9BB4038949E9F95']
+        self.assertEqual(part['host_class'], 'Steinberg::MAudioPartEvent')
+        self.assertIn('IAudioPart', part['host_interfaces'])
+        self.assertEqual(observed['1FCF7D41443C4127820B0B389B712F39']['host_class'], '?')
         for path, data in outputs(rows).items():
             self.assertEqual((ROOT / path).read_text(encoding="utf-8"), data, path)
 

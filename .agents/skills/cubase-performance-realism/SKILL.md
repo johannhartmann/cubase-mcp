@@ -1,7 +1,7 @@
 ---
 name: cubase-performance-realism
 description: Make programmed MIDI parts in Cubase sound played (velocity shapes, timing feel, note lengths, CC 1 and CC 11 dynamics, articulations) by first finding what sounds mechanical, then trying the smallest changes and hearing them against the original. Use when the musician says a part sounds stiff, robotic, quantized or "MIDI", or before bouncing an orchestral or band mock-up. Not for writing new parts (use cubase-orchestrate or cubase-rhythm-section) or tightening recorded audio (use cubase-tool-guide).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Make a part sound played

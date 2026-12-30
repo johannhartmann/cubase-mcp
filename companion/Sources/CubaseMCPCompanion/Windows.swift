@@ -28,15 +28,15 @@ struct SetupWindow: View {
         let active = [.ready, .noProject].contains(model.state)
         let connected = model.activity.verified || model.assistants.contains { $0.state == .connected || $0.state == .plugin }
         return [
-            Step(id: 1, title: L("Cubase MCP is installed"),
-                 detail: installed ? L("Everything Cubase needs is in place.") : L("Run the Cubase MCP installer."), done: installed),
+            Step(id: 1, title: L("MCP for Cubase is installed"),
+                 detail: installed ? L("Everything Cubase needs is in place.") : L("Run the MCP for Cubase installer."), done: installed),
             Step(id: 2, title: L("Start Cubase"),
                  detail: L("If Cubase was running during the installation, quit it and start it again."), done: running,
                  action: running ? nil : (L("Open Cubase"), { model.openCubase() })),
             Step(id: 3, title: L("Open a project"),
                  detail: L("Open an empty project first. The Hub alone is not enough."), done: model.state == .ready),
-            Step(id: 4, title: L("Switch Cubase MCP on once"),
-                 detail: L("In the right zone, choose the puzzle icon, then + Add Extension and Cubase MCP."),
+            Step(id: 4, title: L("Switch MCP for Cubase on once"),
+                 detail: L("In the right zone, choose the puzzle icon, then + Add Extension and MCP for Cubase."),
                  done: active),
             Step(id: 5, title: L("Connect your assistant"),
                  detail: connected ? L("Connected. Ask it, for example: “%@”", L(Self.firstCheck))
@@ -51,7 +51,7 @@ struct SetupWindow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48).accessibilityHidden(true)
-                Text(L("Set up Cubase MCP")).font(.title2.bold())
+                Text(L("Set up MCP for Cubase")).font(.title2.bold())
             }
             Text(L("Five steps, once. This window shows only until everything is done."))
                 .font(.callout).foregroundStyle(.secondary)
@@ -104,7 +104,7 @@ struct SetupGuide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             guide("project", L("1. Open the right zone and select the puzzle icon"), 32, 178)
-            guide("extensions", L("2. Add Cubase MCP with the + button"), 108, 94)
+            guide("extensions", L("2. Add MCP for Cubase with the + button"), 108, 94)
         }.padding(20)
     }
 

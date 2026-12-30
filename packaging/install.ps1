@@ -65,7 +65,7 @@ function Test-StatusBridge {
 }
 
 if ($Check) {
-    if (-not (Test-Path -LiteralPath $installed) -or -not $state) { throw 'Install Cubase MCP first.' }
+    if (-not (Test-Path -LiteralPath $installed) -or -not $state) { throw 'Install MCP for Cubase first.' }
     $any = $false
     foreach ($h in $hostsFound) {
         if (Test-StatusBridge $bridge $h.major -RequireLive) { $any = $true }
@@ -83,7 +83,7 @@ if ($clients) {
 function Assert-CompanionClosed {
     if (Get-Process 'Cubase MCP' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq "$runtime\companion\Cubase MCP.exe" }) {
-        throw 'Quit Cubase MCP from the notification area first.'
+        throw 'Quit MCP for Cubase from the notification area first.'
     }
 }
 
@@ -120,7 +120,7 @@ if (-not (Test-Path -LiteralPath "$sourceBundle\$binary" -PathType Leaf)) {
 }
 $pluginHash = (Get-FileHash -LiteralPath "$sourceBundle\$binary").Hash
 $bridgeHash = (Get-FileHash -LiteralPath $sourceBridge).Hash
-if (Test-Path -LiteralPath "$env:CommonProgramFiles\VST3\CubaseMCP.vst3") { throw 'A system-wide Cubase MCP is already installed. Avoid duplicate VST3 classes.' }
+if (Test-Path -LiteralPath "$env:CommonProgramFiles\VST3\CubaseMCP.vst3") { throw 'A system-wide MCP for Cubase is already installed. Avoid duplicate VST3 classes.' }
 if ((Test-Path -LiteralPath $runtime) -and ($state.product -ne 'cubase-mcp' -or
     (Get-FileHash -LiteralPath $bridge).Hash -ne $state.bridgeHash)) { throw "Unknown or changed runtime at $runtime." }
 $oldHash = if (Test-Path -LiteralPath $installed) { (Get-FileHash -LiteralPath $installed).Hash }
@@ -202,7 +202,7 @@ if ($replacePlugin -or $replaceRuntime) {
 } else { Write-Host 'The installed files and configuration are current.' }
 Write-Host "Installed $bundle and $bridge"
 foreach ($h in $hostsFound) {
-    Write-Host 'Activate Cubase MCP under Project Plug-ins if your host offers it. Run the live check to verify its capabilities.'
+    Write-Host 'Activate MCP for Cubase under Project Plug-ins if your host offers it. Run the live check to verify its capabilities.'
     foreach ($client in $clients) { Set-ClientConnection $client $h.server $h.major }
     $null = Test-StatusBridge $bridge $h.major
 }

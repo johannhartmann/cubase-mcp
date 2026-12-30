@@ -8,13 +8,13 @@ Version, Rename Version, Delete Version, Next Version, Previous Version, Create 
 Versions of Selected Tracks / of All Tracks, Move Selection to New TrackVersion. Every one acts on the **selected
 track(s)** of the focused project window.
 
-## Why cubase-mcp does not use them
+## Why MCP for Cubase does not use them
 - **Targeting:** get_selection can now read selected track IDs on supported hosts (#107). That read does
   not bind the target of a later TrackVersions command. The focused window or its selection can change
   between the read and command dispatch.
 - **Identification:** no interface is known that lists a track's versions, names them or says which one is active.
   So a version switch could not be verified, and a restore after a failed preview could not be checked.
-- **Restore:** switching versions puts no step into the undo history that cubase-mcp could attribute to itself.
+- **Restore:** switching versions puts no step into the undo history that MCP for Cubase could attribute to itself.
 
 ## What is used instead (the issue's fallback)
 `create_variations` previews each candidate in the part addressed by its explicit part id (`_part`, never by a time
@@ -49,7 +49,7 @@ The command handler for the `TrackVersions` category (0x101c7df30) shows a way a
 - `MListNode` copies its versions as an array: count at +0xd8, pointers at +0xe0 (0x1008bc060).
 
 What this changes: listing a track's versions and the active one is a read of known objects, without the selection.
-Still open before cubase-mcp uses it: the version's name (not located yet), a live check of the offsets above, and
+Still open before MCP for Cubase uses it: the version's name (not located yet), a live check of the offsets above, and
 whether `Switch to Version` builds an undo step: 0x101d58804 builds an `MSwitchToVariation` (an
 `IFunctor<MTrackEvent>`, vtable 0x104186298) with the undo name, the version id and a mode; the group's vslot 0x30
 applies it to each of its tracks. Applying the functor to one explicit track would switch that track only.
@@ -65,9 +65,9 @@ command), through `debug_inspect`:
 
 So a read-only listing (name, id, active) is possible for any track, without the selection. Switching one explicit
 track is the next step: `MSwitchToVariation` applied to that track alone; its undo behaviour still has to be checked
-live before cubase-mcp offers it.
+live before MCP for Cubase offers it.
 
-## In cubase-mcp
+## In MCP for Cubase
 `project_overview` lists the versions of every track that has more than one (`TrackVersions::count`, `::active`,
 `::at` in the ABI table; each version checked as `MTrackVariation` with an `FString` at +0x10 before it is read).
 Checked live: three versions v1..v3, the active one following `Previous Version`.
@@ -80,7 +80,7 @@ executes it through the command manager, which records the undo step). For a tra
 another track's, the command is `0x10092dbb0 (cmd, track, index)` (0x30 bytes, vtable 0x103f82798: track at +0x20,
 index at +0x28). The undo name is the ResourceString "Switch to Version" (0x104acdd70) the command handler passes.
 
-cubase-mcp does the same for one track (`update_track` with `version`): a new macro, the activate command for that
+MCP for Cubase does the same for one track (`update_track` with `version`): a new macro, the activate command for that
 track and index, `MMacroCommand::add` (0x100869180, only appends), `registerExecuted`. Checked live: v3 → v1 switched
 the notes the track plays, the result reported one undo step, `revert_changes` of it made v3 active again with its
 notes; a second call with the active version changes nothing; an index out of range is refused with the list.

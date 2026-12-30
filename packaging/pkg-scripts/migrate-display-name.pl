@@ -13,12 +13,12 @@ for ('Library', 'Preferences') {
     exit 0 if -l $dir || !-d $dir;
 }
 my $uid = '5B7E2A116C4D4F0A9E3B1C770F1A2B3C';
-my $old = 'Flow MCP Bridge';
+my %legacy = map { $_ => 1 } ('Flow MCP Bridge', 'Cubase MCP');
 
 # Walk complete quoted attributes, so text inside e.g. a note can never
 # masquerade as another attribute. Offsets refer to the raw UTF-8 bytes.
 sub value_offset {
-    my ($p) = @_;
+    my ($p, $old) = @_;
     my $tag = $p->original_string;
     $tag =~ /\A<string\b/gc or die "unexpected element\n";
     while ($tag =~ /\G\s+([^\s=]+)\s*=\s*(["'])(.*?)\2/gcs) {
@@ -31,7 +31,7 @@ sub value_offset {
 
 sub migrated {
     my ($xml, $cache) = @_;
-    return $xml if index($xml, $old) < 0;
+    return $xml if !grep { index($xml, $_) >= 0 } keys %legacy;
     die "unexpected DTD\n" if $xml =~ /<!DOCTYPE/i;
     require XML::Parser;
     my (@stack, @offsets);
@@ -62,7 +62,7 @@ sub migrated {
                 push @{$outer->{ids}}, uc $value;
             } elsif (defined $parent->{label} && $key eq $parent->{label}) {
                 my $pos;
-                $pos = value_offset($p) if $value eq $old;
+                $pos = [value_offset($p, $value), $value] if $legacy{$value};
                 push @{$parent->{names}}, $pos;
             }
         },
@@ -72,9 +72,10 @@ sub migrated {
                 && @{$f->{names}} == 1 && defined $f->{names}[0];
         }
     })->parse($xml);
-    for my $pos (sort { $b <=> $a } @offsets) {
+    for my $entry (sort { $b->[0] <=> $a->[0] } @offsets) {
+        my ($pos, $old) = @$entry;
         die "unexpected attribute position\n" unless substr($xml, $pos, length $old) eq $old;
-        substr($xml, $pos, length $old) = 'Cubase MCP';
+        substr($xml, $pos, length $old) = 'MCP for Cubase';
     }
     return $xml;
 }
@@ -128,7 +129,7 @@ sub migrate {
     die "preferences changed during installation\n" unless @now && $now[0] == $stat[0] &&
         $now[1] == $stat[1] && $now[3] == 1 && read_file($path) eq $before;
     rename $tmp, $path or die "$!";
-    print "Updated Cubase MCP display name in $name (backup: $backup)\n";
+    print "Updated MCP for Cubase display name in $name (backup: $backup)\n";
 }
 
 my $failed = 0;

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Johann-Peter Hartmann
 #
-# Runs after the .pkg has installed Cubase MCP for all users (issue #3). A copy that install.sh put in the home folder
+# Runs after the .pkg has installed MCP for Cubase for all users (issue #3). A copy that install.sh put in the home folder
 # of the user who runs the installer would load the same extension twice, so it goes to that user's Trash:
 #   ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 (and FlowMCPBridge.vst3 from versions before 0.6.0)
 #   ~/Applications/Cubase MCP.app (the menu bar companion; the .pkg installs it to /Applications)
@@ -28,7 +28,7 @@ SYSTEM_BRIDGE="$ROOT/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio
 APP_ID="io.github.johannhartmann.cubase-mcp.companion"
 COMPONENT="${CUBASE_MCP_PKG_COMPONENT:-$(cat "$(dirname "$0")/component" 2>/dev/null || echo all)}"
 
-say() { printf 'cubase-mcp postinstall: %s\n' "$*"; }
+say() { printf 'MCP for Cubase postinstall: %s\n' "$*"; }
 
 if [ -n "${CUBASE_MCP_PKG_HOME:-}" ]; then
     HOME_DIR="$CUBASE_MCP_PKG_HOME"

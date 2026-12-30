@@ -65,7 +65,7 @@ stage_licenses() { # stage_licenses DIR extension|bridge|app : the texts that ap
     esac
 }
 
-echo "Packaging Cubase MCP $VERSION"
+echo "Packaging MCP for Cubase $VERSION"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 STAGE="$(mktemp -d)"
@@ -224,7 +224,7 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         cat <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Cubase MCP $VERSION</title>
+    <title>MCP for Cubase $VERSION</title>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_localSystem="true"/>
     <welcome file="welcome.html"/>

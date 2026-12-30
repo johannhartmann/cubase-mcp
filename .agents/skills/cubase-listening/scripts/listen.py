@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Johann-Peter Hartmann
-"""Local listening helpers for Cubase MCP skills (issue #79). Python standard library only: no models, no downloads,
+"""Local listening helpers for MCP for Cubase skills (issue #79). Python standard library only: no models, no downloads,
 nothing leaves this machine. They give candidates to check by ear, never the answer.
 
   listen.py notes FILE.wav [--from S] [--to S]     onsets, releases and MIDI pitch candidates of isolated notes

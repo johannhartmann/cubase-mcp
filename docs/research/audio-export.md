@@ -20,7 +20,7 @@ directly. Using IAudioExport keeps engine setup and teardown in Cubase.
 
 ProjectApi::nativeExport uses the host main thread, the active project's rate,
 a single unambiguous output, and a fresh FNPath inside a reserved cache directory.
-The three new method fingerprints are generated with scripts/gen_abi_fingerprints.py.
+The three new method fingerprints are generated with tools/abi/macos/gen_abi_fingerprints.py.
 If any method cannot be resolved, export stops. No dialog command is dispatched.
 The host WAV header must agree with the project rate before any delivery
 processing. A native WAV from export_mix is moved unchanged. Delivery can still

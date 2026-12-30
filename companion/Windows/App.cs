@@ -19,9 +19,9 @@ using System.Windows.Controls.Primitives;
 using Forms = System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyTitle("Cubase MCP")]
-[assembly: System.Reflection.AssemblyProduct("Cubase MCP")]
-[assembly: System.Reflection.AssemblyDescription("Cubase MCP companion for Windows")]
+[assembly: System.Reflection.AssemblyTitle("MCP for Cubase")]
+[assembly: System.Reflection.AssemblyProduct("MCP for Cubase")]
+[assembly: System.Reflection.AssemblyDescription("MCP for Cubase companion for Windows")]
 
 namespace CubaseCompanion
 {
@@ -170,8 +170,8 @@ namespace CubaseCompanion
             }, primary);
             return b;
         }
-        void Error(Exception e) => MessageBox.Show(e.Message, "Cubase MCP", MessageBoxButton.OK, MessageBoxImage.Warning);
-        bool Confirm(string msg) => MessageBox.Show(msg, "Cubase MCP", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        void Error(Exception e) => MessageBox.Show(e.Message, "MCP for Cubase", MessageBoxButton.OK, MessageBoxImage.Warning);
+        bool Confirm(string msg) => MessageBox.Show(msg, "MCP for Cubase", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
         void Pair(Panel p, string name, UIElement right, string detail = null)
         {
             var box = new DockPanel(); DockPanel.SetDock(right, Dock.Right); box.Children.Add(right);
@@ -202,7 +202,7 @@ namespace CubaseCompanion
             finally { scanning = false; }
         }
         string State() => status.Yes("restart_required") ? T("Restart Cubase", "Cubase neu starten") : badPolicy ? T("Check permissions", "Rechte prüfen") : paused ? T("Paused", "Pausiert") :
-            !running ? T("Cubase is closed", "Cubase ist geschlossen") : !status.Yes("connected") ? T("Waiting for Cubase MCP", "Warte auf Cubase MCP") :
+            !running ? T("Cubase is closed", "Cubase ist geschlossen") : !status.Yes("connected") ? T("Waiting for MCP for Cubase", "Warte auf MCP for Cubase") :
             status.Obj("project").S("error") != "" ? T("Cannot read project", "Projekt nicht lesbar") :
             project == "" ? T("Open a project", "Projekt öffnen") : !Connected ? T("Connect an assistant", "Assistent verbinden") : T("Ready", "Bereit");
     }

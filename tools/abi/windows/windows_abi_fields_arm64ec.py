@@ -59,8 +59,8 @@ def candidates(image, functions, field, value, extra=()):
 
 if __name__ == '__main__':
     image = Image(sys.argv[1])
-    root = Path(__file__).resolve().parents[1]
-    ref = json.loads((root / 'scripts/windows_abi_reference.json').read_text(encoding='utf-8'))
+    root = Path(__file__).resolve().parents[3]
+    ref = json.loads(Path(__file__).with_name('windows_abi_reference.json').read_text(encoding='utf-8'))
     out = {}
     for name, value in ref['fields'].items():
         if name.endswith('Size') or name.endswith('::size'):

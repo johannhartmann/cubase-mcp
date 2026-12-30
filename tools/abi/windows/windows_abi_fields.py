@@ -45,10 +45,12 @@ def candidates(image,functions,field,value):
 
 if __name__=='__main__':
     image=Image(sys.argv[1])
-    ref=json.loads(Path('scripts/windows_abi_reference.json').read_text())
+    root = Path(__file__).resolve().parents[3]
+    ref=json.loads(Path(__file__).with_name('windows_abi_reference.json').read_text(encoding='utf-8'))
     out={}
     for id,value in ref['fields'].items():
         if id.endswith('Size') or id.endswith('::size'): continue
         out[id]=candidates(image,ref['x64']['functions'],id,value)
         print(id,len(out[id]),out[id][:2],flush=True)
-    Path('build/windows-field-candidates.json').write_text(json.dumps(out,indent=2))
+    (root / 'build').mkdir(exist_ok=True)
+    (root / 'build/windows-field-candidates.json').write_text(json.dumps(out,indent=2))

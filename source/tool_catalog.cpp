@@ -554,7 +554,7 @@ static std::vector<Tool> makeTools ()
 	              "Take back a change set while keeping what the user did since. First call without confirm: a plan, "
 	              "per change: restore (mixer, sends, EQ, plug-in values: only where the value is still what the set "
 	              "left; a value the user changed since is a conflict and stays), undo (only if nothing else changed "
-	              "since: the project's content is compared with how the set left it, and later cubase-mcp undo steps "
+	              "since: the project's content is compared with how the set left it, and later MCP for Cubase undo steps "
 	              "block it; never a guessed number of steps), or, when the undo history has other edits on top, "
 	              "deleting just the notes, parts and tracks the set created. Discarded plug-in settings cannot come "
 	              "back. confirm: true applies the plan and reports what was done, refused or skipped. A confirm applies "

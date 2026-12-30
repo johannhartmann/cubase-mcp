@@ -1,4 +1,4 @@
-# Contributing to cubase-mcp
+# Contributing to MCP for Cubase
 
 Thanks for helping. Most of the code can be built and tested without Cubase: the MCP server, the protocol, the
 audio analysis and the stdio bridge all run in a test host. Only the editing tools themselves need Cubase 16 (tested with Pro, Artist and Elements).
@@ -78,7 +78,7 @@ Run from the repository root. Without a live flag no profile edits a project.
 For live testing, start Cubase with the current source build and a new empty 48 kHz, 120 BPM,
 4/4 project at bar 1 in a disposable folder. Prepare the companion once with
 `scripts/build_companion.sh` or pass `--companion PATH` to an existing companion-live-test.
-The load tests use Retrologue and briefly play audio. All project operations use Cubase MCP.
+The load tests use Retrologue and briefly play audio. All project operations use MCP for Cubase.
 Saving and microphone recording remain opt-in. The full run includes the focused tests once.
 A live failure stops later phases. Use `--live-only` for prebuilt clients after offline testing.
 Use `--base REV` to select the comparison revision for regression. Unmapped changes and central
@@ -180,7 +180,7 @@ you close it without saving. Never run the suites in a real song: they add and d
    ditto build/VST3/Release/CubaseMCP.vst3 ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3
    ```
 
-2. Create an empty project and activate **Cubase MCP** under Project Plug-ins (right zone).
+2. Create an empty project and activate **MCP for Cubase** under Project Plug-ins (right zone).
 3. Run the live suite on a disposable empty project at 120 BPM. Keep Cubase in front.
    The runner checks MCP readbacks, audio, cancellation and recovery. It verifies the original tracks,
    mixer, tempo, markers and locators after cleanup. Do not count individual log lines as scenarios.
@@ -216,7 +216,7 @@ you close it without saving. Never run the suites in a real song: they add and d
 
 ### Agent evaluation (optional, costs model usage)
 
-`tests/agent_eval.py` hands 29 musicians' requests to Claude Code with only the cubase-mcp tools and checks the
+`tests/agent_eval.py` hands 29 musicians' requests to Claude Code with only the MCP for Cubase tools and checks the
 result in Cubase. Run it before you change tool descriptions or merge tools; compare success, tool calls and errors
 with the previous run. It needs a signed-in Claude Code CLI and spends model usage (`--max-budget` caps each task):
 
@@ -282,9 +282,11 @@ rebuild before `tests/skills_test.py`.
 
 ## Reverse engineering
 
+See the [research guide](docs/research/README.md) for the offline ABI generators, manual research tools and historical observations.
+
 - Never call a vtable slot or function you have not decompiled and understood. A wrong call crashes Cubase and can
   damage an open project.
-- New internals are located by fingerprints (`scripts/gen_abi_fingerprints.py`, `source/abi_resolver.cpp`), not by
+- New internals are located by fingerprints (`tools/abi/macos/gen_abi_fingerprints.py`, `source/abi_resolver.cpp`), not by
   fixed addresses, so they survive Cubase updates. `cubase_status` shows how each one was found.
 - The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_event`) are for this work only and are off unless enabled
   ([internals.md](docs/internals.md#8-debug-tools)).

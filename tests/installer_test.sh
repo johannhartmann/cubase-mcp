@@ -81,16 +81,16 @@ name_fixture() {
 </member></member></root>
 XML
     tr '\n' '\r' <"$T/defaults" >"$prefs/Defaults.xml"
-    sed '/wide="true"/s/value="Flow MCP Bridge" wide/value="Cubase MCP" wide/' "$T/defaults" | tr '\n' '\r' >"$T/expected-defaults"
+    sed '/wide="true"/s/value="Flow MCP Bridge" wide/value="MCP for Cubase" wide/' "$T/defaults" | tr '\n' '\r' >"$T/expected-defaults"
     cat >"$prefs/VstPlugInfoV4.xml" <<XML
 <root>
-<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="name" value="Flow MCP Bridge"/></obj>
-<obj class="VstPlugInfo"><string name="uid" value="other"/><string name="name" value="Flow MCP Bridge"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="name" value="Cubase MCP"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="other"/><string name="name" value="Cubase MCP"/></obj>
 <obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="name" value="Custom"/></obj>
-<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="uid" value="other"/><string name="name" value="Flow MCP Bridge"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="uid" value="other"/><string name="name" value="Cubase MCP"/></obj>
 </root>
 XML
-    sed '2s/Flow MCP Bridge/Cubase MCP/' "$prefs/VstPlugInfoV4.xml" >"$T/expected-cache"
+    sed '2s/Cubase MCP/MCP for Cubase/' "$prefs/VstPlugInfoV4.xml" >"$T/expected-cache"
     cp "$prefs/Defaults.xml" "$T/before-defaults"
     cp "$prefs/VstPlugInfoV4.xml" "$T/before-cache"
 }
@@ -302,7 +302,7 @@ BEFORE="$(snapshot)"
 CINSTALL --connect cursor >"$T/out" 2>&1
 check "--connect with an unsupported client is refused before anything changes" bash -c "test $? -ne 0 && grep -q 'supported: claude-code' '$T/out' && test '$(snapshot)' = '$BEFORE' && test ! -e '$CLAUDE_LOG'"
 CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
-check "--connect claude-code installs and adds the server with claude mcp add (user scope, HTTP)" bash -c "test $? -eq 0 && grep -qx 'mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q 'Added Cubase MCP to Claude Code' '$T/out'"
+check "--connect claude-code installs and adds the server with claude mcp add (user scope, HTTP)" bash -c "test $? -eq 0 && grep -qx 'mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q 'Added MCP for Cubase to Claude Code' '$T/out'"
 CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
 check "--connect claude-code again leaves the existing entry alone" bash -c "test $? -eq 0 && test \$(grep -c '^mcp add' '$CLAUDE_LOG') -eq 1 && grep -q 'left as it is' '$T/out'"
 HOME="$H" PATH="/usr/bin:/bin" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1

@@ -162,7 +162,7 @@ check silence and known musical changes, then transcribe an exposed phrase and r
 Restore the scratch project and verify its state. Report misses separately. These checks cover one workflow
 and do not establish how models rank or how musicians would rate the arrangement.
 
-#### Cubase MCP and Codex Desktop, 2026-12-27, seed 1
+#### MCP for Cubase and Codex Desktop, 2026-12-27, seed 1
 
 Cubase Pro build `7d15b3efd370`, plugin 1.0.4, HTTP, Code Mode, 48 kHz, 100 BPM. Import the nine synthetic
 fixtures with `import_audio`, solo each via `export_mix` over 0–19.7 s, then pass the pinned revision to
@@ -215,7 +215,7 @@ agent claims. Runs stop at the budget (`--budget-usd`, default 2, priced by `CUB
 times out after `CUBASE_MCP_EVAL_TIMEOUT_S`, default 900); the skipped
 runs are listed in the report. `CUBASE_MCP_EVAL_AGENT` is the client's non-interactive command
 as a JSON list with `{prompt}` (and `{dir}` if the client wants the folder named); it runs in the run's folder, with
-Cubase MCP connected and its tools allowed. For example:
+MCP for Cubase connected and its tools allowed. For example:
 `CUBASE_MCP_EVAL_LIVE=1 CUBASE_MCP_EVAL_AGENT='["my-agent", "{prompt}"]' python3 tests/listening_eval.py live --budget-usd 2`. The report names the client's executable. `--only`, `--conditions` and `--out` narrow a run and keep
 the report.
 

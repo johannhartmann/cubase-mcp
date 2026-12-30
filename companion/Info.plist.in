@@ -9,8 +9,8 @@
     </dict></array>
 	<key>CFBundleExecutable</key><string>Cubase MCP</string>
 	<key>CFBundleIdentifier</key><string>io.github.johannhartmann.cubase-mcp.companion</string>
-	<key>CFBundleName</key><string>Cubase MCP</string>
-	<key>CFBundleDisplayName</key><string>Cubase MCP</string>
+	<key>CFBundleName</key><string>MCP for Cubase</string>
+	<key>CFBundleDisplayName</key><string>MCP for Cubase</string>
 	<key>CFBundleIconFile</key><string>Cubase-MCP</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
@@ -18,7 +18,7 @@
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><false/>
 	<key>LSApplicationCategoryType</key><string>public.app-category.music</string>
-	<key>NSHumanReadableCopyright</key><string>Copyright 2026 Johann-Peter Hartmann. Apache-2.0. Not affiliated with Steinberg.</string>
+	<key>NSHumanReadableCopyright</key><string>Copyright 2026 Johann-Peter Hartmann. Apache-2.0. Independent project. Cubase is a trademark of Steinberg Media Technologies GmbH.</string>
 	<key>NSSupportsAutomaticTermination</key><false/>
 </dict>
 </plist>

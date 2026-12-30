@@ -226,7 +226,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mapfile -t files < <(awk '{print "dist/" $2}' dist/SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --title "Cubase MCP ${{ needs.release.outputs.version }}" --notes-file notes.md dist/SHA256SUMS "${files[@]}"
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --title "MCP for Cubase ${{ needs.release.outputs.version }}" --notes-file notes.md dist/SHA256SUMS "${files[@]}"
 
   mcp-registry:
     # Lists the release in the official MCP Registry (registry.modelcontextprotocol.io), authenticated with this

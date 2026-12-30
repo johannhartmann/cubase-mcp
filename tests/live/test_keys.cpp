@@ -125,7 +125,7 @@ public:
 	}
 };
 
-BEGIN_FACTORY_DEF ("Cubase MCP Tests", "https://github.com/johannhartmann/cubase-mcp", "")
+BEGIN_FACTORY_DEF ("MCP for Cubase Tests", "https://github.com/johannhartmann/cubase-mcp", "")
 	DEF_CLASS2 (INLINE_UID (0xEF784950, 0xC71940A1, 0x981CA72C, 0xA1BCF30D), PClassInfo::kManyInstances,
 	            kVstAudioEffectClass, "MCP Test Keys", Vst::kSimpleModeSupported, "Instrument|Synth",
 	            "1.0.0", kVstVersionString, TestKeys::make)

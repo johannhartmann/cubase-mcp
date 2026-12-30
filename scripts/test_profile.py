@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Local macOS profiles. Live runs are explicit and use the Cubase MCP clients."""
+"""Local macOS profiles. Live runs are explicit and use the MCP for Cubase clients."""
 import argparse
 import hashlib
 import json
@@ -83,9 +83,9 @@ def fingerprint(paths, metadata):
 
 # Offline suites read these trees; generated documentation is a test input too.
 # Build products are hashed separately, after a successful incremental build.
-INPUT_TREES = ("source", "tests", "scripts", "cmake", "interfaces", "packaging", "companion", ".agents")
+INPUT_TREES = ("source", "tests", "scripts", "tools/abi", "cmake", "interfaces", "packaging", "companion", ".agents")
 INPUT_FILES = ("CMakeLists.txt", "README.md", "docs/tools.md", "docs/compatibility.md", "docs/sdk-integration.md",
-               "docs/interface-index.md", "docs/re/iid_names.txt", "docs/re/hostclasses_named.txt")
+               "docs/interface-index.md")
 SDK_SUFFIXES = {".h", ".hpp", ".hxx", ".c", ".cpp", ".cxx", ".cc", ".m", ".mm", ".inc", ".inl", ".cmake"}
 ENV_NAMES = {"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "TMP", "TEMP", "LANG", "TZ",
              "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "LIBRARY_PATH",

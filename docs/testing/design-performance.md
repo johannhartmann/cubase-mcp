@@ -149,7 +149,7 @@ The sequential-collection limitation above remains; this is not an unlimited-siz
 
 ## Repeating the live scale regression
 
-Run `python3 -u tests/live_scale.py` with Cubase MCP connected to a new, empty, unsaved project
+Run `python3 -u tests/live_scale.py` with MCP for Cubase connected to a new, empty, unsaved project
 at 48 kHz, 4/4, 120 BPM. Use a disposable project directory. Allow six seconds of audible playback.
 The test uses the same MCP client as the live suite and restores the tracked project state.
 It creates 150 simultaneous stereo audio events with separate frequencies and one MIDI part with

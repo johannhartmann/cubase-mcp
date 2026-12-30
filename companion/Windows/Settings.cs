@@ -25,7 +25,7 @@ namespace CubaseCompanion
         void Setup()
         {
             if (setupWindow != null) { setupWindow.Activate(); return; }
-            setupWindow = Shell(T("Set up Cubase MCP", "Cubase MCP einrichten"), 506, 604);
+            setupWindow = Shell(T("Set up MCP for Cubase", "MCP for Cubase einrichten"), 506, 604);
             setupBody = Page(22); setupWindow.Content = Scroll(setupBody);
             setupWindow.Closed += (_, __) => { setupWindow = null; setupSignature = null; };
             RefreshSetup(); setupWindow.Show(); _ = Poll();
@@ -37,7 +37,7 @@ namespace CubaseCompanion
             setupSignature = key; setupBody.Children.Clear();
             setupBody.Children.Add(Text(T("Get started", "Erste Schritte"), 24, true));
             setupBody.Children.Add(Text(T("Five steps to your first session.", "In fünf Schritten zur ersten Session."), 14, false, Muted));
-            setupBody.Children.Add(Text(T("Manage permissions in the Cubase MCP editor inside Cubase.", "Verwalte Berechtigungen im Cubase-MCP-Editor in Cubase."), 13, false, Muted));
+            setupBody.Children.Add(Text(T("Manage permissions in the MCP for Cubase editor inside Cubase.", "Verwalte Berechtigungen im Editor von MCP for Cubase in Cubase."), 13, false, Muted));
             void Step(int n, bool ok, string note, Button b = null, string more = null)
             {
                 var pane = Card(setupBody, !ok && b != null);
@@ -49,7 +49,7 @@ namespace CubaseCompanion
             Step(1, File.Exists(Bridge), T("Installed", "Installiert"), null, T("Run the Windows installer.", "Starte das Windows-Setup."));
             Step(2, running, T("Cubase is running", "Cubase läuft"), Btn(T("Open Cubase", "Cubase öffnen"), OpenCubase, true));
             Step(3, status.Yes("connected"), T("Project plug-in active", "Projekt-Plug-in aktiv"), AsyncBtn(T("Check", "Prüfen"), async () => { busy = false; await Poll(); }),
-                paused ? T("Resume in the Cubase MCP editor.", "Im Cubase-MCP-Editor fortsetzen.") : T("Enable Cubase MCP in the right zone and check its local port. The listener retries every 10 seconds.", "Aktiviere Cubase MCP in der rechten Zone und prüfe den lokalen Port. Neuer Versuch alle 10 Sekunden."));
+                paused ? T("Resume in the MCP for Cubase editor.", "Im Editor von MCP for Cubase fortsetzen.") : T("Enable MCP for Cubase in the right zone and check its local port. The listener retries every 10 seconds.", "Aktiviere MCP for Cubase in der rechten Zone und prüfe den lokalen Port. Neuer Versuch alle 10 Sekunden."));
             Step(4, project != "", T("Project open", "Projekt geöffnet"), null, T("Open a project in Cubase.", "Öffne ein Projekt in Cubase."));
             Step(5, Connected, T("Assistant connected", "Assistent verbunden"), Btn(T("Assistants", "Assistenten"), () => Settings(0), true));
             setupBody.Children.Add(Btn(T("Done", "Fertig"), () => setupWindow.Close()));
@@ -66,7 +66,7 @@ namespace CubaseCompanion
         {
             if (settings == null)
             {
-                settings = Shell("Cubase MCP   ·   " + T("Settings", "Einstellungen"), 732, 574);
+                settings = Shell("MCP for Cubase   ·   " + T("Settings", "Einstellungen"), 732, 574);
                 settings.MinWidth = 600;
                 settings.Content = SettingsBody();
                 settings.Closed += (_, __) => settings = null;
@@ -92,7 +92,7 @@ namespace CubaseCompanion
             selected = index;
             nav.Children.Clear();
             nav.Children.Add(new Image { Source = logo, Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 10, 0, 6) });
-            nav.Children.Add(Text("Cubase MCP", 17, true));
+            nav.Children.Add(Text("MCP for Cubase", 17, true));
             nav.Children.Add(Text("v" + AppVersion, 12, false, Muted));
             foreach (var i in Enumerable.Range(0, 3))
             {
@@ -135,7 +135,7 @@ namespace CubaseCompanion
         void Updates()
         {
             var c = Card(content);
-            c.Children.Add(Text("Cubase MCP " + AppVersion, 18, true));
+            c.Children.Add(Text("MCP for Cubase " + AppVersion, 18, true));
             c.Children.Add(Text(T("Close Cubase and the companion before installing an update.", "Beende Cubase und die Companion-App vor dem Update."), 13, false, Muted));
             var output = Text("");
             c.Children.Add(AsyncBtn(T("Check for updates", "Nach Updates suchen"), async () =>
@@ -178,7 +178,7 @@ namespace CubaseCompanion
         void Diagnose()
         {
             var box = Card(content);
-            box.Children.Add(Text("Cubase MCP " + AppVersion + "\n" + Endpoint + "\n" + Bridge, 13));
+            box.Children.Add(Text("MCP for Cubase " + AppVersion + "\n" + Endpoint + "\n" + Bridge, 13));
             var result = Text(diagnostic, 13, false, Muted);
             box.Children.Add(AsyncBtn(T("Check connection", "Verbindung prüfen"), async () => { diagnostic = result.Text = await Probe(); }, true));
             box.Children.Add(result);

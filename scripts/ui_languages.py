@@ -46,6 +46,8 @@ for code, words in catalog.items():
         raise ValueError(f"{code}: missing {missing}")
     for key, value in words.items():
         tokens = r'%[@dn]?|\{0\}|https?://\S+|CUBASE_MCP_KEY'
+        if "MCP for Cubase" in key and "MCP for Cubase" not in value:
+            raise ValueError(f"{code}: keep the product name in {key}")
         if not value.strip() or re.findall(tokens, key) != re.findall(tokens, value) or "▁" in value:
             raise ValueError(f"{code}: invalid translation for {key}")
     for key in sorted(editor):

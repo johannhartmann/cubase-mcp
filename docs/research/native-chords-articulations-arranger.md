@@ -133,7 +133,7 @@ dialog and is not used.
 - One mode to another: the notes are computed again from the reference Cubase took when following started, no undo
   step. Root notes and chords switch back and forth exactly.
 - Voicings and single voice keep state of their own: switching to or from them and back is not exact (an octave off).
-  cubase-mcp therefore switches off and on again for those transitions (`restarted`). That is one undo step, and undo
+  MCP for Cubase therefore switches off and on again for those transitions (`restarted`). That is one undo step, and undo
   plus the previous mode gives the notes exactly.
 - Off and on again takes the current notes as the new reference. A track that still follows when its transposition
   is undone can get the transposed notes back from that reference, so the recovery switches it off first

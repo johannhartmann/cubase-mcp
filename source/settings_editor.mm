@@ -145,7 +145,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     };
     modes = @[@"observe", @"assist", @"full", @"paused"];
     NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
-    NSTextField* title = label (@"Cubase MCP");
+    NSTextField* title = label (@"MCP for Cubase");
     title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
     status = label (@"");
     status.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
@@ -208,7 +208,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     problem.textColor = NSColor.systemRedColor;
     NSButton* settings = navigation (tr (@"Assistants", @"Assistenten"), @"gearshape", @"assistants", self);
     NSButton* help = navigation (tr (@"Troubleshooting", @"Fehlersuche"), @"stethoscope", @"troubleshooting", self);
-    header.toolTip = [@"Cubase MCP " stringByAppendingString:@CUBASE_MCP_VERSION_STR];
+    header.toolTip = [@"MCP for Cubase " stringByAppendingString:@CUBASE_MCP_VERSION_STR];
     NSBox *middle = divider (), *bottom = divider ();
     stack = [NSStackView stackViewWithViews:@[header, client, middle, pauseRow,
         accessLabel, mode, notice, bottom, label (tr (@"Project", @"Projekt")),
@@ -287,7 +287,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     formStack = [[NSStackView alloc] init]; formStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     formStack.alignment = NSLayoutAttributeLeading; formStack.spacing = 8;
     NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
-    NSTextField* brand = label (@"Cubase MCP"); brand.font = [NSFont boldSystemFontOfSize:14];
+    NSTextField* brand = label (@"MCP for Cubase"); brand.font = [NSFont boldSystemFontOfSize:14];
     NSStackView* identity = [NSStackView stackViewWithViews:@[brand]];
     if (logo) { NSImageView* icon = [NSImageView imageViewWithImage:logo]; icon.imageScaling = NSImageScaleProportionallyUpOrDown; [icon.widthAnchor constraintEqualToConstant:34].active = YES; [icon.heightAnchor constraintEqualToConstant:34].active = YES; [identity insertArrangedSubview:icon atIndex:0]; }
     [formStack addArrangedSubview:identity]; [formStack setCustomSpacing:16 afterView:identity];

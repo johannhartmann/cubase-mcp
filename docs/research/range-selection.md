@@ -89,7 +89,7 @@ output format; it never substitutes raw endpoint fields or transport locators.
 Invalid layouts, unexpected units and incomplete conversions produce an unavailable
 range. Temporary native objects are destroyed on success and on C++ error paths.
 
-`scripts/windows_abi_reference.json` holds generator inputs only. The generated
+`tools/abi/windows/windows_abi_reference.json` holds generator inputs only. The generated
 x64 catalog contains masked code patterns and RTTI evidence. Per-architecture field
 recipes prevent these Windows x64 layouts from becoming Arm64EC assumptions.
 The Arm64EC evidence was read separately and is described below.

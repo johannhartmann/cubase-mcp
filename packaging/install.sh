@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Johann-Peter Hartmann
 #
-# Installs Cubase MCP for the current user:
+# Installs MCP for Cubase in your home folder:
 #   - CubaseMCP.vst3     -> ~/Library/Audio/Plug-Ins/VST3/   (the extension Cubase loads)
 #   - cubase-mcp-stdio   -> ~/Library/Application Support/cubase-mcp/bin/   (bridge for stdio clients)
 #
@@ -23,7 +23,7 @@
 #   --skills           also link the Agent Skills into ~/.agents/skills (Codex, Antigravity, Gemini CLI and others) and,
 #                      if there is a ~/.claude, into ~/.claude/skills. The links lead into the installed extension, so
 #                      updates change the skills too. A skill of the same name that is not ours is left alone.
-#                      --uninstall removes the links. Not together with the Cubase MCP plugin, which has the same skills
+#                      --uninstall removes the links. Not together with the MCP for Cubase plugin, which has the same skills
 # The version it replaces (extension, bridge and companion with its MCP bundle) is kept in
 # ~/Library/Application Support/cubase-mcp/previous for --rollback. While Cubase runs, nothing is replaced: quit Cubase
 # first. The optional menu bar companion goes to ~/Applications; the license texts to
@@ -53,7 +53,7 @@ PORT="${CUBASE_MCP_PORT:-7720}"
 URL="http://127.0.0.1:$PORT/mcp"
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'cubase-mcp install: %s\n' "$*" >&2; exit 1; }
+die() { printf 'MCP for Cubase install: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -72,15 +72,15 @@ while [ $# -gt 0 ]; do
             shift 2 ;;
         --skills) SKILLS=1; shift ;;
         -h|--help)
-            say "Installs Cubase MCP for the current user (no admin rights)."
+            say "Installs MCP for Cubase in your home folder (no admin rights)."
             say "options: --version vX.Y.Z | --from CubaseMCP-macos-arm64.zip | --rollback | --uninstall | --connect claude-code,codex,antigravity,gemini-cli | --skills"
             exit 0 ;;
         *) die "unknown option $1 (see --help)" ;;
     esac
 done
 
-[ "$(uname -s)" = "Darwin" ] || die "Cubase MCP runs on macOS only"
-[ "$(uname -m)" = "arm64" ] || die "Cubase MCP needs a Mac with Apple silicon (arm64)"
+[ "$(uname -s)" = "Darwin" ] || die "MCP for Cubase runs on macOS only"
+[ "$(uname -m)" = "arm64" ] || die "MCP for Cubase needs a Mac with Apple silicon (arm64)"
 
 trash() { # move to the Trash instead of deleting, so nothing is lost by accident
     local target="$1" name dest
@@ -140,7 +140,7 @@ connect_client() { # through the client's own command; no configuration file is 
     label="$(client_label "$1")"
     say ""
     cli="$(find_cli "$(client_cli "$1")")" || {
-        say "$label ($(client_cli "$1")) was not found, so Cubase MCP was not added to it. Once it is installed:"
+        say "$label ($(client_cli "$1")) was not found, so MCP for Cubase was not added to it. Once it is installed:"
         say "  $(add_command "$1")"
         return 1
     }
@@ -156,7 +156,7 @@ connect_client() { # through the client's own command; no configuration file is 
         gemini-cli) "$cli" mcp add --transport http --scope user cubase-mcp "$URL" >/dev/null 2>&1 || ok=0 ;;
     esac
     if [ "$ok" = 1 ]; then
-        say "Added Cubase MCP to $label for this user ($URL)."
+        say "Added MCP for Cubase to $label for this user ($URL)."
     else
         say "$label did not accept the server; add it yourself: $(add_command "$1")"
         return 1
@@ -229,13 +229,13 @@ if [ "$UNINSTALL" = 1 ]; then
     [ -e "$LICENSE_DIR" ] && trash "$LICENSE_DIR"
     rmdir "$PREV_DIR" "$BIN_DIR" 2>/dev/null || true
     if [ -e "$SYSTEM_VST3" ]; then
-        say "Cubase MCP is also installed for all users (the .pkg); removing that copy needs an administrator:"
+        say "MCP for Cubase is also installed for all users (the .pkg); removing that copy needs an administrator:"
         say "  sudo rm -rf \"$SYSTEM_VST3\" \"/Library/Application Support/cubase-mcp\" \"/Applications/Cubase MCP.app\""
         say "  sudo pkgutil --forget io.github.johannhartmann.cubase-mcp"
     fi
     say "Your settings (access.json) and comparisons stay in $SUPPORT_DIR."
-    [ -n "$CONNECT" ] || say "Cubase MCP is uninstalled. Remove it from your MCP clients too (claude mcp remove cubase-mcp, codex mcp remove cubase-mcp, or this script with --uninstall --connect and the clients)."
-    [ -z "$CONNECT" ] || say "Cubase MCP is uninstalled."
+    [ -n "$CONNECT" ] || say "MCP for Cubase is uninstalled. Remove it from your MCP clients too (claude mcp remove cubase-mcp, codex mcp remove cubase-mcp, or this script with --uninstall --connect and the clients)."
+    [ -z "$CONNECT" ] || say "MCP for Cubase is uninstalled."
     cubase_running && say "Cubase is running: it unloads the extension at its next start."
     exit 0
 fi
@@ -309,7 +309,7 @@ if [ "$ROLLBACK" = 1 ]; then
             rmdir "$SWAP" 2>/dev/null || true
             die "rollback failed: $WHY. Everything was put back: the installed version is unchanged ($FROM_V)."
         fi
-        say "cubase-mcp install: rollback failed: $WHY, and the files could not all be put back. Now:" >&2
+        say "MCP for Cubase install: rollback failed: $WHY, and the files could not all be put back. Now:" >&2
         state >&2
         die "to recover, keep Cubase closed and install a complete version again: install.sh --from CubaseMCP-macos-arm64.zip (or move the files above back by hand)."
     done
@@ -321,14 +321,14 @@ fi
 
 cubase_running && die "Cubase is running: quit it first, then run the installer again (the extension is replaced only while Cubase is closed). Nothing was changed."
 if [ -e "$SYSTEM_VST3" ] && [ -n "$CONNECT$([ "$SKILLS" = 0 ] || echo skills)" ]; then
-    say "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer); nothing to install."
+    say "MCP for Cubase is installed for all users ($SYSTEM_VST3, from the .pkg installer); nothing to install."
     rc=0
     connect_all || rc=1
     [ "$SKILLS" = 0 ] || link_skills || rc=1
     exit $rc
 fi
 if [ -e "$SYSTEM_VST3" ]; then
-    die "Cubase MCP is installed for all users ($SYSTEM_VST3, from the .pkg installer). Update it with the .pkg, or remove that copy first (it needs an administrator); two copies would load the same extension twice. Nothing was changed."
+    die "MCP for Cubase is installed for all users ($SYSTEM_VST3, from the .pkg installer). Update it with the .pkg, or remove that copy first (it needs an administrator); two copies would load the same extension twice. Nothing was changed."
 fi
 
 WORK="$(mktemp -d)"
@@ -346,7 +346,7 @@ else
     else
         BASE="https://github.com/$REPO/releases/latest/download"
     fi
-    say "Downloading Cubase MCP ${VERSION:-(latest)} ..."
+    say "Downloading MCP for Cubase ${VERSION:-(latest)} ..."
     curl -fsSL --proto '=https' -o "$WORK/$ASSET" "$BASE/$ASSET" || die "download failed: $BASE/$ASSET"
     curl -fsSL --proto '=https' -o "$WORK/SHA256SUMS" "$BASE/SHA256SUMS" || die "download failed: $BASE/SHA256SUMS"
 fi
@@ -421,7 +421,7 @@ migrate_display_name || echo "Could not migrate all display names. Quit Cubase a
 BRIDGE="$BIN_DIR/cubase-mcp-stdio"
 cat <<EOF
 
-Cubase MCP $NEW_VERSION is installed.
+MCP for Cubase $NEW_VERSION is installed.
   Extension: $VST3_DIR/CubaseMCP.vst3
   Bridge:    $BRIDGE
 ${APP_NOTE:-}
@@ -429,7 +429,7 @@ ${APP_NOTE:-}
 
 Next steps
   1. $(cubase_running && echo "Restart Cubase (it is running now)." || echo "Start Cubase.")
-     The first time: open the right zone and activate "Cubase MCP" among the Project Plug-ins.
+     The first time: open the right zone and activate "MCP for Cubase" among the Project Plug-ins.
      Cubase loads it at every start from then on.
   2. Connect your MCP client to $URL
 

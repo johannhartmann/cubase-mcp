@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Live Cubase MCP scale regression with 150 Retrologue instances.
+"""Live MCP for Cubase scale regression with 150 Retrologue instances.
 
 Run python3 -u tests/live_instrument_scale.py in a fresh 48 kHz, 120 BPM
 scratch project. Playback is audible. See docs/testing/design-performance.md.

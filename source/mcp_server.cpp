@@ -108,7 +108,7 @@ static json allVersions ()
 		v.push_back (s);
 	return v;
 }
-static json serverInfo () { return {{"name", "cubase-mcp"}, {"title", "Cubase MCP"}, {"version", CUBASE_MCP_VERSION_STR}}; }
+static json serverInfo () { return {{"name", "cubase-mcp"}, {"title", "MCP for Cubase"}, {"version", CUBASE_MCP_VERSION_STR}}; }
 
 //------------------------------------------------------------------------
 // JSON-RPC
@@ -121,7 +121,7 @@ static json rpcError (const json& id, int code, const std::string& msg)
 
 static json rpcErrorData (const json& id, const json& error) { return {{"jsonrpc", "2.0"}, {"id", id}, {"error", error}}; }
 
-/** events/poll and events/stream: name and arguments known and valid, the user has not paused Cubase MCP */
+/** events/poll and events/stream: name and arguments known and valid, the user has not paused MCP for Cubase */
 static bool eventsRequest (const json& params, std::string& name, json& args, json& err)
 {
 	name = params.value ("name", "");
@@ -139,7 +139,7 @@ static bool eventsRequest (const json& params, std::string& name, json& args, js
 	if (Tools::pausedFor (Tools::client ()))
 	{
 		err = {{"code", kForbidden}, {"message", "Forbidden"},
-		       {"data", {{"reason", Tools::paused () ? "the user paused Cubase MCP" : "the user paused Cubase MCP for this client"}}}};
+		       {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}};
 		return false;
 	}
 	return true;
@@ -694,7 +694,7 @@ static bool peerGone (Socket fd)
 }
 
 /** events/stream (Events extension, push): one subscription per request, as an SSE response that stays open:
- *  active, then each event, heartbeats in between; terminated when the user pauses Cubase MCP. */
+ *  active, then each event, heartbeats in between; terminated when the user pauses MCP for Cubase. */
 static void streamEvents (Socket fd, const json& msg, bool sseOk)
 {
 	const json id = msg["id"];
@@ -751,7 +751,7 @@ static void streamEvents (Socket fd, const json& msg, bool sseOk)
 		{
 			note ("notifications/events/terminated",
 			      {{"error", {{"code", kForbidden}, {"message", "Forbidden"},
-			                  {"data", {{"reason", Tools::paused () ? "the user paused Cubase MCP" : "the user paused Cubase MCP for this client"}}}}}});
+			                  {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}}}});
 			break;
 		}
 		Events::wait (cursor, 1000, filter, [&] { return gone = gone || peerGone (fd); });

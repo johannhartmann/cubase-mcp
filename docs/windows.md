@@ -1,4 +1,4 @@
-# Cubase MCP on Windows x64
+# MCP for Cubase on Windows x64
 
 Cubase 16 on Windows x64 runs the shared MCP server, tool registry, project API, event
 watcher and audio analysis in the project plug-in. The Windows adapter supplies the UI
@@ -11,8 +11,8 @@ The current development build also reads the project editor's range through
 `get_selection`, independently of the transport locators. The adapters and the
 shared selection logic have offline tests, and the range was checked in a running Cubase on
 x64 and Arm64EC. Missing native evidence leaves `selection_range` in `unsupported`, rather than returning guessed bounds. See the range-selection implementation
-notes for [x64](re/range-selection.md#windows-x64-evidence-offline) and
-[Arm64EC](re/range-selection.md#windows-arm64ec-evidence).
+notes for [x64](research/range-selection.md#windows-x64-evidence-offline) and
+[Arm64EC](research/range-selection.md#windows-arm64ec-evidence).
 
 ## Connect a Windows client
 
@@ -29,7 +29,7 @@ notes for [x64](re/range-selection.md#windows-x64-evidence-offline) and
    copy the entire `build/win/VST3/Release/CubaseMCP.vst3` bundle to
    `%LOCALAPPDATA%\Programs\Common\VST3`.
 2. Open a scratch project in Cubase 16. Click the puzzle icon in the right zone and choose
-   **Erweiterung hinzufügen → Cubase MCP** in the German UI. No mixer insert or probe is required.
+   **Erweiterung hinzufügen → MCP for Cubase** in the German UI. No mixer insert or probe is required.
    The installer does not change this Cubase preference.
 3. Restart the selected apps. For a manual connection use `http://127.0.0.1:7720/mcp` or launch the installed
    `%LOCALAPPDATA%\cubase-mcp\runtime\cubase-mcp-stdio.exe` without version arguments. Use `["--cubase", "MAJOR"]` only to select a particular host;
@@ -53,7 +53,7 @@ run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnost
 
 The on-demand companion has three pages: **Assistants**, **Updates**, and **Troubleshooting**. It lives at `%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe` and can be opened from the Start menu or editor. Closing its last window quits it; there is no tray menu, background project polling or automatic post-install launch.
 
-Permissions, change review, reference approvals, blind comparisons and language selection live in the embedded Cubase MCP editor. Both platforms share the workflow implementation. See [the editor and utility guide](companion.md).
+Permissions, change review, reference approvals, blind comparisons and language selection live in the embedded MCP for Cubase editor. Both platforms share the workflow implementation. See [the editor and utility guide](companion.md).
 
 ### Desktop connections
 
@@ -90,7 +90,7 @@ Keep backups private. They may contain credentials from other servers.
 Run a new setup with Cubase closed to update. The installer backs up replaced
 files in `%LOCALAPPDATA%\cubase-mcp\backup-*`. It preserves existing access settings,
 including on upgrades. The read-only task creates a policy only if none exists.
-Remove the wizard installation under **Settings → Apps → Installed apps → Cubase MCP**.
+Remove the wizard installation under **Settings → Apps → Installed apps → MCP for Cubase**.
 The wizard removes its own unchanged desktop entries when the original client and profile
 are available. It keeps existing or edited entries, CLI-only registrations, settings, backups
 and projects. For a ZIP installation run `.\install.ps1 -Uninstall`. The ZIP does not
@@ -332,11 +332,11 @@ Generate the evidence from a local reference executable. Its architecture select
 Capstone, a generator-only dependency; Arm64EC needs only Python:
 
 ```powershell
-python scripts/gen_windows_abi.py 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe'
+python tools/abi/windows/gen_windows_abi.py 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe'
 ```
 
 This writes `source/windows_x64_fingerprints.inc` or `source/windows_arm64ec_fingerprints.inc`. Reference RVAs in
-`scripts/windows_abi_reference.json` are offline input; no reference address is used
+`tools/abi/windows/windows_abi_reference.json` are offline input; no reference address is used
 by the plug-in. Functions use unique code/RTTI evidence, fields use decoded instruction
 operands, and virtual methods use code with unique neighbours when needed. Partial
 generation (`--only code`, `methods` or `fields`; x64 only) requires a cache from the same inputs.
@@ -351,7 +351,7 @@ the synthetic update tests are not a guarantee for every future executable.
 The Windows build also makes `cubase-mcp-windows-image-test`. It needs an installed Cubase, so CI does not run it:
 
 ```powershell
-./build/arm/arm64ec/bin/Release/cubase-mcp-windows-image-test.exe 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe' scripts/windows_abi_reference.json
+./build/arm/arm64ec/bin/Release/cubase-mcp-windows-image-test.exe 'C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe' tools/abi/windows/windows_abi_reference.json
 ```
 
 It maps the program privately, runs none of its code, never writes to the file, and compares the result with the

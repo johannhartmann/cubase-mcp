@@ -32,15 +32,24 @@ def load():
 
 def inventory(rows):
     by_id = {r['uid']: dict(r) for r in rows if 'uid' in r}
-    for filename, key in [('iid_names', 'observed_interface'), ('hostclasses_named', 'host_class')]:
-        for line in (ROOT / f'docs/re/{filename}.txt').read_text(encoding="utf-8").splitlines():
-            uid, _, *names = line.partition('|')[0].split()
-            if not re.fullmatch('[A-F0-9]{32}', uid):
-                raise ValueError(line)
-            row = by_id.setdefault(uid, dict(uid=uid, provenance='RE_STATIC'))
-            if key in row and row[key] != (' '.join(names) or '?'):
-                raise ValueError(f'duplicate {uid} in {filename}')
-            row[key] = ' '.join(names) or '?'
+    evidence = ROOT / 'interfaces/evidence/observations.json'
+    seen = set()
+    for entry in json.loads(evidence.read_text(encoding="utf-8")):
+        uid = entry['uid']
+        if not re.fullmatch('[A-F0-9]{32}', uid) or uid in seen:
+            raise ValueError(f'Invalid or duplicate observation ID {uid}')
+        seen.add(uid)
+        if entry.keys() - {'uid', 'observed_interface', 'host_class', 'host_interfaces'}:
+            raise ValueError(f'Unexpected observation fields for {uid}')
+        if not (entry.get('observed_interface') or entry.get('host_class')):
+            raise ValueError(f'Missing observation for {uid}')
+        names = entry.get('host_interfaces', [])
+        if not isinstance(names, list) or len(names) != len(set(names)) or (names and not entry.get('host_class')):
+            raise ValueError(f'Invalid host interface list for {uid}')
+        for label in [entry.get('observed_interface', '?'), entry.get('host_class', '?'), *names]:
+            if not isinstance(label, str) or not label or label != label.strip() or re.search(r'0x[0-9a-fA-F]+|#\d+|FUnknownImpl::', label):
+                raise ValueError(f'Invalid observation label for {uid}')
+        by_id.setdefault(uid, dict(uid=uid, provenance='RE_STATIC')).update(entry)
     return list(by_id.values()) + [r for r in rows if 'uid' not in r]
 
 
@@ -71,7 +80,7 @@ def index(rows):
         lines.append(f'| {method} | {slot} | {level} |')
 
     lines.extend(['', '## Historical observations', '',
-                  'A question mark denotes an unnamed IID. Empty cells indicate no matching observation.', '',
+                  'A question mark denotes an unknown name. Empty cells indicate no matching observation. See [host interface mappings](../interfaces/evidence/observations.json).', '',
                   '| UID | Observed interface | Host class | Reviewed name |', '|---|---|---|---|'])
     for row in sorted(merged, key=lambda x: x.get('uid', '')):
         if 'observed_interface' in row or 'host_class' in row:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Johann-Peter Hartmann
 #
-# Connects the assistants installed for this user to Cubase MCP, or takes those connections back. The .pkg runs it
+# Connects the assistants installed for this user to MCP for Cubase, or takes those connections back. The .pkg runs it
 # after installing (its choice "Connect installed assistants", opt in under Customize) as the user logged in at the console;
 # "/Library/Application Support/cubase-mcp/uninstall" runs it with "disconnect". It can also be run by hand:
 #
@@ -18,8 +18,8 @@
 #                               claude_desktop_config.json; everything else in that file is kept as it is
 # The Agent Skills: links into the installed extension (so updates change them too) in ~/.agents/skills (Codex,
 # Antigravity, Gemini CLI) and ~/.claude/skills (Claude Code). Claude Desktop takes skills only through its own
-# settings (the Cubase MCP plugin there).
-# An assistant that already has a server named cubase-mcp, or the Cubase MCP plugin, is left as it is: no second
+# settings (the MCP for Cubase plugin there).
+# An assistant that already has a server named cubase-mcp, or the MCP for Cubase plugin, is left as it is: no second
 # entry, no tools twice. Codex is the exception: it shows a plugin's tools only up to 64 KB (23 of ours), so it always
 # gets the server entry, which takes the place of the plugin's server of the same name (the plugin keeps the skills). What was added is recorded in ~/Library/Application Support/cubase-mcp/installer-connections,
 # so "disconnect" removes exactly that. Never fails: what it cannot do is said in its output (the install log).
@@ -47,7 +47,7 @@ CLAUDE_DIR="$HOME/Library/Application Support/Claude"
 CLAUDE_CONFIG="$CLAUDE_DIR/claude_desktop_config.json"
 MODE="${1:-connect}"
 
-say() { printf 'cubase-mcp connect: %s\n' "$*"; }
+say() { printf 'MCP for Cubase connect: %s\n' "$*"; }
 
 find_cli() { # a client's command: on PATH, or where its installers put it
     local c
@@ -81,7 +81,7 @@ label() {
 }
 cli_of() { case "$1" in codex) echo codex ;; antigravity) echo agy ;; gemini-cli) echo gemini ;; claude-code) echo claude ;; esac; }
 
-has_plugin() { # the Cubase MCP plugin: it brings the server and the skills itself
+has_plugin() { # the MCP for Cubase plugin: it brings the server and the skills itself
     case "$1" in
         codex) grep -Eq '^[[:space:]]*\[plugins\."cubase-mcp@' "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null ;;
         antigravity) [ -d "$HOME/.gemini/config/plugins/$NAME" ] ;;
@@ -237,9 +237,9 @@ for c in $CLIENTS; do
     case "$c" in codex|antigravity|gemini-cli) agents_skills=1 ;; claude-code) claude_skills=1 ;; esac
     if has_plugin "$c"; then
         case "$c" in codex|antigravity|gemini-cli) agents_plugin=1 ;; claude-code) claude_plugin=1 ;; esac
-        if [ "$c" != codex ]; then say "$l has the Cubase MCP plugin: left as it is"; continue; fi
+        if [ "$c" != codex ]; then say "$l has the MCP for Cubase plugin: left as it is"; continue; fi
         # Codex shows a plugin's tools only up to 64 KB: the server entry replaces the plugin's server
-        has_entry codex || say "$l has the Cubase MCP plugin (its skills stay); adding the server so all tools are there"
+        has_entry codex || say "$l has the MCP for Cubase plugin (its skills stay); adding the server so all tools are there"
     fi
     if has_entry "$c"; then say "$l already has a server named $NAME: left as it is"; continue; fi
     if add "$c" "$cli" && has_entry "$c"; then
@@ -249,7 +249,7 @@ for c in $CLIENTS; do
             *) say "$l: added $NAME ($URL)" ;;
         esac
     else
-        say "$l did not take the server: connect it in the Cubase MCP menu bar app (Settings > Assistants), or see docs/clients.md"
+        say "$l did not take the server: connect it in the MCP for Cubase menu bar app (Settings > Assistants), or see docs/clients.md"
     fi
 done
 [ "$found" = 1 ] || say "no supported assistant found for this user: connect one later in the menu bar app (Connect)"

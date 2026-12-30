@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read branch targets, image addresses and layout operands from A64 instructions.
-// scripts/windows_abi_arm64ec.py decodes the same forms offline. An instruction of any other form has no operand:
+// tools/abi/windows/windows_abi_arm64ec.py decodes the same forms offline. An instruction of any other form has no operand:
 // the evidence that names it is then missing, never guessed.
 #pragma once
 #include <cstdint>

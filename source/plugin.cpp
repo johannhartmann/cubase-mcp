@@ -297,7 +297,7 @@ BEGIN_FACTORY_DEF (CUBASE_MCP_VENDOR, "https://github.com/johannhartmann/cubase-
 	            CubaseMcp::CubaseMcpPlugin::createInstance)
 
 	DEF_CLASS2 (INLINE_UID (0x48B8B8A0, 0x7FBF43C3, 0xAD197924, 0x61C40C5D),
-	            PClassInfo::kManyInstances, kVstAudioEffectClass, "Cubase MCP Insert", 0, "Fx|Tools",
+	            PClassInfo::kManyInstances, kVstAudioEffectClass, "MCP for Cubase Insert", 0, "Fx|Tools",
 	            CUBASE_MCP_VERSION_STR, kVstVersionString, CubaseMcp::CubaseMcpPlugin::createInsert)
 
 END_FACTORY

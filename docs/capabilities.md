@@ -1,4 +1,4 @@
-# What Cubase MCP can do
+# What MCP for Cubase can do
 
 The tools an assistant gets, how changes come back, and the protocol details. The full reference with every
 parameter is [tools.md](tools.md); the [README](../README.md) has the short version.

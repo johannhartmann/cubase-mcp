@@ -1,10 +1,10 @@
 # Cubase editor and setup utility
 
-The project controls live in Cubase MCP's editor on Windows and macOS. The companion is an on-demand utility for connecting assistants, installing their skills, checking updates and diagnosing connections. It has no tray or menu-bar surface, does not subscribe to project events and does not poll the project in the background. Closing its last window quits it. Installers do not launch it automatically.
+The project controls live in MCP for Cubase's editor on Windows and macOS. The companion is an on-demand utility for connecting assistants, installing their skills, checking updates and diagnosing connections. It has no tray or menu-bar surface, does not subscribe to project events and does not poll the project in the background. Closing its last window quits it. Installers do not launch it automatically.
 
 ## macOS controls
 
-Open a Cubase project, select the puzzle icon in the right zone and add **Cubase MCP**. Use its arrow to open the editor in a floating window. The same controls are available on Windows; narrow views scroll vertically.
+Open a Cubase project, select the puzzle icon in the right zone and add **MCP for Cubase**. Use its arrow to open the editor in a floating window. The same controls are available on Windows; narrow views scroll vertically.
 
 - **Pause AI** and **Default access** apply across projects.
 - **Permissions** manages extra permissions and individual assistant keys. Existing policy entries are preserved.
@@ -17,7 +17,7 @@ Audio comparisons play through the operating system's default output, independen
 
 ## Setup and diagnosis
 
-Open **Cubase MCP** from Applications or the Windows Start menu, or use **Settings** / **Troubleshooting** in the editor.
+Open **MCP for Cubase** from Applications or the Windows Start menu, or use **Settings** / **Troubleshooting** in the editor.
 
 **Assistants** detects supported local clients and connects them with the existing installer scripts, including skills. **Updates** checks GitHub when requested. **Troubleshooting** checks HTTP and the installed stdio bridge and can copy a diagnosis or connection configuration. **Show setup** explains how to activate the extension in Cubase.
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
-// cubase-mcp-stdio: the MCP stdio transport for cubase-mcp. Some clients (Claude Desktop, .mcpb bundles) start
+// cubase-mcp-stdio: the MCP stdio transport for MCP for Cubase. Some clients (Claude Desktop, .mcpb bundles) start
 // local servers as processes and talk to them over stdin/stdout; the server itself lives inside Cubase and speaks
 // Streamable HTTP on 127.0.0.1:7720. This bridge forwards every message as one POST and writes what comes back
 // (a JSON answer or the events of an SSE stream: progress, then the result) to stdout, one message per line.
@@ -71,7 +71,7 @@ static void logLine (const std::string& s)
 static std::string offlineText ()
 {
 	return "Cubase is not reachable on 127.0.0.1:" + std::to_string (gPort) +
-	       ". Start Cubase and activate Cubase MCP under Project Plug-ins (right zone); the tools appear then.";
+	       ". Start Cubase and activate MCP for Cubase under Project Plug-ins (right zone); the tools appear then.";
 }
 
 static json rpcError (const json& id, int code, const std::string& msg)
@@ -170,7 +170,7 @@ static void answerOffline (const json& msg, bool modern)
 		       {"result",
 		        {{"protocolVersion", v},
 		         {"capabilities", capabilities},
-		         {"serverInfo", {{"name", "cubase-mcp"}, {"title", "Cubase MCP"}, {"version", CUBASE_MCP_VERSION_STR}}},
+		         {"serverInfo", {{"name", "cubase-mcp"}, {"title", "MCP for Cubase"}, {"version", CUBASE_MCP_VERSION_STR}}},
 		         {"instructions", offlineText ()}}}});
 		watchForServer ();
 	}
@@ -474,7 +474,7 @@ static void forwardMessage (json msg)
 
 static void usage ()
 {
-	printf ("cubase-mcp-stdio %s: connects an MCP client that speaks stdio to Cubase MCP inside Cubase.\n\n"
+	printf ("cubase-mcp-stdio %s: connects an MCP client that speaks stdio to MCP for Cubase inside Cubase.\n\n"
 	        "usage: cubase-mcp-stdio [--port N]\n\n"
 	        "  --port N    port of the extension (default: CUBASE_MCP_PORT or 7720)\n"
 	        "  CUBASE_MCP_KEY  the client's key from access.json, for a mode above the default\n"

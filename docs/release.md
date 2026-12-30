@@ -22,11 +22,11 @@ version tag. Every product change on `main` runs the same build, the tests that 
    [CONTRIBUTING.md](../CONTRIBUTING.md#changing-tools)).
 5. Before the first signed release, and when packaging changed: run the workflow by hand (Actions > Release > Run
    workflow, or `gh workflow run release.yml`). It builds, signs and notarizes exactly as a release would but
-   publishes nothing; its artifact `trial-release` holds the files. On a Mac without Cubase MCP (a clean macOS user
+   publishes nothing; its artifact `trial-release` holds the files. On a Mac without MCP for Cubase (a clean macOS user
    account will do), download `CubaseMCP-macos-arm64.pkg` from it with a browser and check:
    - `spctl --assess --type install -vv CubaseMCP-macos-arm64.pkg` says `accepted`, `source=Notarized Developer ID`
    - double-click installs it without a Gatekeeper warning
-   - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
+   - Cubase lists and activates **MCP for Cubase**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
 6. Merge the changes by pull request and wait for CI on the resulting main commit.
@@ -34,7 +34,7 @@ version tag. Every product change on `main` runs the same build, the tests that 
    After both workflows succeed, tag that commit from an up-to-date main checkout.
 
    ```bash
-   git tag -a vx.y.z -m "Cubase MCP x.y.z"
+   git tag -a vx.y.z -m "MCP for Cubase x.y.z"
    ```
 
    ```bash

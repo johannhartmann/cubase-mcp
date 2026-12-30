@@ -170,10 +170,10 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
             wchar_t path[32768] {}; OPENFILENAMEW dialog {sizeof dialog}; dialog.hwndOwner = panel; dialog.lpstrFile = path; dialog.nMaxFile = 32768;
             dialog.lpstrFilter = L"Audio\0*.wav;*.wave;*.aif;*.aiff\0\0"; dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
             if (!GetOpenFileNameW (&dialog)) return;
-            if (MessageBoxW (panel, (tr ("Allow excerpts for ", "Ausschnitte erlauben für ") + std::wstring (path) + L"?").c_str (), L"Cubase MCP", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+            if (MessageBoxW (panel, (tr ("Allow excerpts for ", "Ausschnitte erlauben für ") + std::wstring (path) + L"?").c_str (), L"MCP for Cubase", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             action = "reference"; data = {{"path", utf8 (path)}, {"label", std::filesystem::path (path).filename ().u8string ()}};
         }
-        if (action == "choose" && MessageBoxW (panel, (tr ("Choose take ", "Take wählen  ") + std::wstring (1, wchar_t ('A' + data.value ("take", 0))) + L"?").c_str (), L"Cubase MCP", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        if (action == "choose" && MessageBoxW (panel, (tr ("Choose take ", "Take wählen  ") + std::wstring (1, wchar_t ('A' + data.value ("take", 0))) + L"?").c_str (), L"MCP for Cubase", MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
         launch (action, data);
     }
 
@@ -508,13 +508,13 @@ public:
         if (!parent || panel || !IsWindow (HWND (parent)) || isPlatformTypeSupported (type) != Steinberg::kResultTrue ||
             GetWindowThreadProcessId (HWND (parent), nullptr) != GetCurrentThreadId ()) return Steinberg::kInvalidArgument;
         auto& wc = windowClass ();
-        if (!wc.atom || !CreateWindowExW (WS_EX_CONTROLPARENT, MAKEINTATOM (wc.atom), L"Cubase MCP", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+        if (!wc.atom || !CreateWindowExW (WS_EX_CONTROLPARENT, MAKEINTATOM (wc.atom), L"MCP for Cubase", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
             0, 0, rect.getWidth (), rect.getHeight (), HWND (parent), nullptr, wc.module, this)) return Steinberg::kResultFalse;
         control (Logo, L"STATIC", L"", SS_ICON);
         control (FormTitle, L"STATIC", L"", SS_NOPREFIX); ShowWindow (child (FormTitle), SW_HIDE);
         control (ProjectHeading, L"STATIC", tr ("Project", "Projekt"));
         control (SettingsHeading, L"STATIC", tr ("Settings", "Einstellungen"));
-        control (Title, L"STATIC", L"Cubase MCP"); control (Status, L"STATIC", L""); control (Client, L"STATIC", L"", SS_NOPREFIX);
+        control (Title, L"STATIC", L"MCP for Cubase"); control (Status, L"STATIC", L""); control (Client, L"STATIC", L"", SS_NOPREFIX);
         control (Pause, L"BUTTON", tr ("Pause AI", "KI pausieren"), WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE);
         control (Access, L"STATIC", tr ("Default access", "Standardzugriff"));
         control (Mode, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL);

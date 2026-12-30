@@ -76,7 +76,7 @@ final class AppModel: ObservableObject {
                     self.nameNotice = !result.output.isEmpty ? L("Display name updated. A backup was saved.") :
                         (manual ? L("No old display name found.") : "")
                 } else if let result, String(decoding: result.output, as: UTF8.self).contains("close Cubase") {
-                    self.nameNotice = L("Still seeing Flow MCP Bridge? Quit Cubase, then retry here.")
+                    self.nameNotice = L("Still seeing the old plug-in name? Quit Cubase, then retry here.")
                 } else {
                     self.nameNotice = L("Could not check the display name. Check access to Cubase preferences and the installer log.")
                 }
@@ -194,13 +194,13 @@ final class AppModel: ObservableObject {
 
     func connectAssistant(_ assistant: String) {
         guard !simulated, !connecting else { return }
-        guard let script = Self.connectScript() else { connectLog = [L("The connect script is missing: install Cubase MCP again.")]; return }
+        guard let script = Self.connectScript() else { connectLog = [L("The connect script is missing: install MCP for Cubase again.")]; return }
         guard mcp.port == MCPClient.defaultPort else { connectLog = [L("Works with the standard address only: see Troubleshooting.")]; return }
         connecting = true
         connectLog = []
         let bridge = bridgeChoice.bridge
         Task.detached {
-            let lines = AssistantConnector.run("connect", script: script, bridge: bridge, assistant: assistant).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
+            let lines = AssistantConnector.run("connect", script: script, bridge: bridge, assistant: assistant).map { $0.replacingOccurrences(of: "MCP for Cubase connect: ", with: "") }
             await MainActor.run {
                 self.connectLog = lines.isEmpty ? [L("Nothing to do.")] : lines
                 self.connecting = false
@@ -223,7 +223,7 @@ final class AppModel: ObservableObject {
 
     /** versions, state and the last check as text, for a bug report (no paths of the user's projects) */
     var diagnosis: String {
-        var l = ["Cubase MCP diagnosis", "state: \(state.title)", "Cubase: \(cubaseVersion)", "extension loaded: \(extensionVersion)",
+        var l = ["MCP for Cubase diagnosis", "state: \(state.title)", "Cubase: \(cubaseVersion)", "extension loaded: \(extensionVersion)",
                  "extension installed: \(install.extensionVersion ?? "-")", "companion: \(appVersion)", "endpoint: \(mcp.url.absoluteString)",
                  "access: \(effectiveAccess.summary)", "assistant: \(activity.describe(currentProject: projectId))"]
         l += assistants.map { "assistant \($0.id): \($0.state.rawValue)" }

@@ -23,16 +23,16 @@ struct StatusText {
             (title, sentence, symbol, tint) = (L("Cubase is not running"), L("Start Cubase, then your assistant can work with it."), "moon.zzz", .secondary)
         case .extensionInactive:
             (title, sentence, symbol, tint) = (L("No connection"),
-                                               L("Check that Cubase MCP is enabled and its local port is available. The extension retries every 10 seconds."), "puzzlepiece.extension", .orange)
+                                               L("Check that MCP for Cubase is enabled and its local port is available. The extension retries every 10 seconds."), "puzzlepiece.extension", .orange)
         case let .connectionFailed(why):
-            (title, sentence, symbol, tint) = (L("No connection"), L("Cubase MCP answered with an error: %@. If it stays, restart Cubase.", why), "exclamationmark.triangle", .orange)
+            (title, sentence, symbol, tint) = (L("No connection"), L("MCP for Cubase answered with an error: %@. If it stays, restart Cubase.", why), "exclamationmark.triangle", .orange)
         case .noProject:
             (title, sentence, symbol, tint) = (L("No project open"), L("Open a project in Cubase, or create an empty one."), "doc.badge.plus", .secondary)
         case .ready:
             if model.effectiveAccess.mode == .paused {
                 (title, sentence, symbol, tint) = (L("Paused"), L("No assistant can read or change anything right now."), "pause.circle", .orange)
             } else if let w = model.updateWaiting {
-                (title, sentence, symbol, tint) = (L("Restart Cubase"), L("Cubase MCP %@ is installed, Cubase still uses %@. After a restart the new version is active.", w.installed, w.loaded),
+                (title, sentence, symbol, tint) = (L("Restart Cubase"), L("MCP for Cubase %@ is installed, Cubase still uses %@. After a restart the new version is active.", w.installed, w.loaded),
                                                    "arrow.clockwise.circle", .orange)
             } else if model.noAssistantConnected {
                 (title, sentence, symbol, tint) = (L("Connect your assistant"), L("“%@” is open, but no assistant is connected yet.", model.projectName),

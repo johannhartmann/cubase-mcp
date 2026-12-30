@@ -1,7 +1,7 @@
 ---
 name: cubase-take-coach
 description: After a recorded take, listen to the confirmed passage in context and give one concrete performance note (or none for a clean take). Use when the musician records and wants feedback per take. Observational only. Not for preparing the recording or editing the take (use cubase-tool-guide).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # One note per take
@@ -28,7 +28,7 @@ edits stay with the musician unless they ask separately.
 - A `check` whose `wait_s` runs out returns `idle`. The watch stays armed: check again, or ask if the musician is
   done.
 - The watch ends (`state: "stopped"`, with `why`) when another project opens, the track is deleted or the musician
-  pauses Cubase MCP. Say so and do not re-arm on your own. When the musician says stop, call `action: "disarm"`.
+  pauses MCP for Cubase. Say so and do not re-arm on your own. When the musician says stop, call `action: "disarm"`.
 - Edits by any MCP client, yours included, and your renders are not takes: the review takes them as the new
   starting state. You cannot make a take yourself.
 - Look at `provenance`. Coach a `recording`. For an `edit` or `uncertain` one, ask whether it is a take first.

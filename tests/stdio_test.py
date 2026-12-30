@@ -104,6 +104,7 @@ def main():
     r = b.request({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                    "params": {"protocolVersion": "2025-11-25", "capabilities": {},
                               "clientInfo": {"name": "stdio_test", "version": "1"}}})
+    check("server display title", r and r.get("result", {}).get("serverInfo", {}).get("title") == "MCP for Cubase", r)
     check("initialize answered by the server", r and r.get("result", {}).get("serverInfo", {}).get("name") == "cubase-mcp", r)
     check("initialize negotiates 2025-11-25", r and r["result"].get("protocolVersion") == "2025-11-25", r)
     b.send({"jsonrpc": "2.0", "method": "notifications/initialized"})

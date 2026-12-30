@@ -1,6 +1,6 @@
 # Architecture
 
-cubase-mcp is a VST3 plug-in that Cubase loads as an **extension** (a "project plug-in"). It runs an MCP server
+MCP for Cubase is a VST3 plug-in that Cubase loads as an **extension** (a "project plug-in"). It runs an MCP server
 inside the Cubase process and edits the open project through Cubase's own internal interfaces. The edits are
 the same ones Cubase's editors make and show up in the UI at once; each result says how to take the change back.
 
@@ -76,7 +76,7 @@ A timer on the main dispatch queue stamps the time every 250 ms (`Introspect::ma
 older than 10 s, the main thread is busy or blocked: a plug-in waiting for itself, a long export, Cubase loading. A
 new call that needs it is then refused at once with the reason ("nothing was sent to it and nothing was
 changed") instead of queueing behind it with no end, and `cubase_status` answers without the main thread
-(`main_thread.responding`, `silent_s`, and `own_operation_s` while one of cubase-mcp's own operations runs). A call
+(`main_thread.responding`, `silent_s`, and `own_operation_s` while one of MCP for Cubase's own operations runs). A call
 already waiting when the stall begins still waits: its work is queued and cannot be withdrawn safely. A call
 waiting for the change lock behind it does not: it gets the same refusal. The watcher skips its passes while
 Cubase renders or its main thread has been silent for a second, so it never holds the locks while it waits. The

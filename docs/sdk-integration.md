@@ -11,7 +11,12 @@ Edit [registry.json](../interfaces/registry.json) for reviewed identities. Use 3
     python3 tests/interface_registry_test.py
     python3 scripts/audit_steinberg_sdk.py
 
-The [generated index](interface-index.md) merges [historical IIDs](re/iid_names.txt) and [host classes](re/hostclasses_named.txt) by value. Labels in those files are observations. For example, 744BD8D2… is labelled IProjectObject in the original dump and IProjectObject2 by the current implementation. A host class ID can equal a public IID. FAttributes, VstAttributeList, CmString and VstMessage illustrate this. Their factory registrations are private.
+The [generated index](interface-index.md) joins reviewed identities with [observations](../interfaces/evidence/observations.json) by UID.
+Each observed ID appears once. `observed_interface` and `host_class` are independent labels. A question mark means the name is unknown.
+The optional `host_interfaces` array lists the interface names seen on the returned object. It makes no claim about inheritance.
+Keep raw addresses, temporary handles and diagnostic output out of this file.
+
+For example, 744BD8D2… is labelled IProjectObject in the observations and IProjectObject2 by the current implementation. A host class ID can equal a public IID. FAttributes, VstAttributeList, CmString and VstMessage illustrate this. Their factory registrations are private.
 
 - **SDK_PUBLIC** means a public declaration with an exact name and UID match. Include its SDK header directly.
 - **SDK_REFERENCED** means a name appears in SDK comments. See [iupdatehandler.h](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/base/iupdatehandler.h) and [ipersistent.h](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/base/ipersistent.h) for IHostClasses. Its signature is reconstructed.

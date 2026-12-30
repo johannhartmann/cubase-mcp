@@ -53,7 +53,7 @@ project (through the main thread, like a tool) once it has been quiet for 400 ms
 a pending user edit is recorded, and after it the tool's result becomes the new comparison state, so a tool's edits
 are never taken for the user's. Tests: `tests/events_test.py` (test host) and the `events` step of
 `tests/live_test.py` (in Cubase: another client's edits, no edit taken for the user's across the whole suite,
-renders, timeouts). The setup utility does not subscribe to project events. Open **Latest changes** in the Cubase MCP editor to refresh the change history.
+renders, timeouts). The setup utility does not subscribe to project events. Open **Latest changes** in the MCP for Cubase editor to refresh the change history.
 
 ## Background reads, pause and deactivation
 
@@ -101,7 +101,7 @@ instead of reporting changes from an unobserved interval as a precise user edit.
 
 **The toggle beside the extension name in Cubase's right zone is not a power switch.** In the installed Cubase
 16.0.10.208 UI resource, `FlowRackSlot` binds it to `ShowEditor`; it shows/hides the editor. It does not call VST
-deactivation or bypass. Use the Cubase MCP editor's Pause control to suspend MCP access, or remove the extension.
+deactivation or bypass. Use the MCP for Cubase editor's Pause control to suspend MCP access, or remove the extension.
 
 `cubase_status` and `diagnostics` expose `watcher` counters, including completed mixer sweeps, content-snapshot
 completion, background UI jobs, deferred passes and the maximum observed UI-job duration. Reading these

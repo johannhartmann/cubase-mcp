@@ -1,13 +1,13 @@
 # Connect your assistant
 
-How to connect an AI assistant to Cubase MCP, check that it works, keep it up to date and remove it again. One
+How to connect an AI assistant to MCP for Cubase, check that it works, keep it up to date and remove it again. One
 section per assistant; you need only yours.
 
 First install the extension on [Windows x64](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
-On macOS open **Cubase MCP** in Applications. Check **Cubase MCP editor > Permissions**, then choose
+On macOS open **MCP for Cubase** in Applications. Check **MCP for Cubase editor > Permissions**, then choose
 **Connect** next to the desired app under **Assistants**. The installer also offers **Connect all installed
 assistants** under **Customize**. Choose it only if you want to configure every supported app on this account.
-Open a Cubase project, then use the puzzle icon in the right zone to add **Cubase MCP**. Restart the
+Open a Cubase project, then use the puzzle icon in the right zone to add **MCP for Cubase**. Restart the
 assistant and begin a new chat. Use the manual instructions below for other clients or a custom setup.
 
 ![Mac assistant list with a separate Connect button for Claude Desktop](images/companion-assistants.png)
@@ -103,7 +103,7 @@ codex plugin add cubase-mcp@cubase-mcp
 Restart the ChatGPT app. `codex mcp list` shows `cubase-mcp … enabled`; the skills are named `cubase-mcp:cubase-…`.
 
 **Why the server is its own entry:** Codex shows the tools of a plugin only up to 64 KB in all and hides the rest
-without a message. That leaves out most of Cubase MCP's tools (it saw 23, up to `edit_time`). Its own entry has no
+without a message. That leaves out most of MCP for Cubase's tools (it saw 23, up to `edit_time`). Its own entry has no
 such limit and takes the place of the server of a plugin with the same name, so the plugin brings only
 the skills to Codex. An older plugin installed? Add the server entry: that is all. Check: ask the assistant how many
 `cubase-mcp` tools it has; `cubase_status` alone does not show it.
@@ -229,7 +229,7 @@ links. With `--uninstall` in addition it removes the entries and links, and an i
 
 ## Can the assistant hear the music?
 
-That depends on the client, not on Cubase MCP. The server sends a render as audio when the assistant asks for it
+That depends on the client, not on MCP for Cubase. The server sends a render as audio when the assistant asks for it
 (`preview_audio`), but a client may not pass it on to the model.
 
 | Assistant | Does it hear a render? |
@@ -246,12 +246,12 @@ others) and can see spectrograms. The skills tell it to say so then, instead of 
 | What you see | Why, and what to do |
 |---|---|
 | The assistant knows no Cubase tools | The chat is older than the installation: restart the assistant, start a new chat |
-| `Connection refused`, `Failed to connect` | Cubase is not running, or **Cubase MCP** is off in the right zone (Project Plug-ins). Test: [Check from a terminal](install.md#check-from-a-terminal) |
+| `Connection refused`, `Failed to connect` | Cubase is not running, or **MCP for Cubase** is off in the right zone (Project Plug-ins). Test: [Check from a terminal](install.md#check-from-a-terminal) |
 | It connects but finds no project | Open a project in Cubase |
 | Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
 | Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
-| The assistant says a tool from a skill is missing | Plugin and Cubase MCP are of different versions: update both |
-| A change is refused with the name of an access mode | Your own setting: the setup utility (Cubase MCP editor > Permissions), or `access.json` ([Security](permissions.md)) |
+| The assistant says a tool from a skill is missing | Plugin and MCP for Cubase are of different versions: update both |
+| A change is refused with the name of an access mode | Your own setting: the setup utility (MCP for Cubase editor > Permissions), or `access.json` ([Security](permissions.md)) |
 | Everything waits | Cubase shows a dialog: close it |
 
 More: [If something does not work](../README.md#if-something-does-not-work) in the README.

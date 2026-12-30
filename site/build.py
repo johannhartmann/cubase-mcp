@@ -83,7 +83,7 @@ def download(os):
 def warning():
     return f'''<aside class="notice">
     <strong>Before installing</strong>
-    Cubase MCP relies on undocumented Cubase interfaces discovered through reverse engineering. Cubase updates can break features. Crashes are possible. Try an empty project first.
+    MCP for Cubase relies on undocumented Cubase interfaces discovered through reverse engineering. Cubase updates can break features. Crashes are possible. Try an empty project first.
     <a href="{page('diagnosis')}#limits">Risks and known issues →</a></aside>'''
 
 
@@ -100,7 +100,7 @@ def diagnosis():
     return f'''<div class="wrap short support">{top}<div class="jump">{jumps}</div>
     {link("report","Go to problem reports")}
     <section id="limits"><h2>What can change after an update</h2>
-    <p>Cubase MCP is an independent project. Steinberg does not develop or endorse it. The extension runs inside Cubase. For operations like editing notes and reading mixer levels, it also uses internal functions that Steinberg does not document publicly. The project identified how they work through <b>reverse engineering</b>.</p>
+    <p>MCP for Cubase is an independent project. Steinberg does not develop or endorse it. The extension runs inside Cubase. For operations like editing notes and reading mixer levels, it also uses internal functions that Steinberg does not document publicly. The project identified how they work through <b>reverse engineering</b>.</p>
     <p>There is no guarantee these interfaces will stay the same after a Cubase update. Export may stop working while reading tracks still works. Even with checks in place, a fault can affect Cubase itself, including a crash and loss of unsaved work.</p>
     <ol><li>Keep a separate project backup before major changes. If possible, schedule updates after important recording sessions.</li>
     <li>After updating, start in an empty project with Only listen. Then test the operation you rely on most, such as a short export, on a copy.</li>
@@ -115,12 +115,12 @@ def diagnosis():
     <li><a href="{repo}/issues/98">Windows · #98</a> — After playback delays in 1.0.3, a user reported improvement with 1.0.4 in two projects.</li></ul></section>
 
     <section id="check"><h2>Can the companion reach Cubase?</h2>
-    <p>Open an empty project and enable Cubase MCP in the puzzle tab. Use Check connection in the companion. This only reads status. There is no need to build the demo song.</p>
+    <p>Open an empty project and enable MCP for Cubase in the puzzle tab. Use Check connection in the companion. This only reads status. There is no need to build the demo song.</p>
     {faq("Windows · Settings → Troubleshooting",
          shot(f"diagnosis-windows-en.png", "Windows connection check and Copy diagnosis","Example before running the check"))}
     {faq("Mac · Settings → Troubleshooting",
          shot(f"diagnosis-mac-en.png", "Mac connection check and Copy diagnosis", "Cubase is reachable. Expand Technical details to see each check."))}
-    <p>On Mac, Troubleshooting in the Cubase editor opens the same check as the companion. Ready means Cubase MCP is running. Ask your assistant for the project name to verify its connection.</p>
+    <p>On Mac, Troubleshooting in the Cubase editor opens the same check as the companion. Ready means MCP for Cubase is running. Ask your assistant for the project name to verify its connection.</p>
     <h3>If the check fails</h3>
     <p>Make sure a project window is open. The Hub alone is not enough. After installing, quit Cubase completely and restart it. If the extension is missing, check your setup guide. <a href="{page('windows')}#step-3">Windows</a> · <a href="{page('mac')}#step-3">Mac</a></p>
     <h3>If the check passes but chat still fails</h3>
@@ -130,7 +130,7 @@ def diagnosis():
 
     <section id="features"><h2>Just one feature failing?</h2>
     <p>If the connection works, check which features are available in your Cubase version. Copy this text into your AI app. No terminal or developer mode is needed.</p>
-    {prompt("Only call the Cubase MCP diagnostics tool. Explain which features are untested or unavailable and why. Then show the original diagnostic report separately. Do not edit or save anything.")}
+    {prompt("Only call the MCP for Cubase diagnostics tool. Explain which features are untested or unavailable and why. Then show the original diagnostic report separately. Do not edit or save anything.")}
     <dl><dt>verified</dt><dd>This Cubase build, edition and extension have a recorded test result. Your project can still behave differently.</dd>
     <dt>untested</dt><dd>The required interfaces were found, but this exact combination has no recorded verification. Try it on a copy.</dd>
     <dt>unavailable</dt><dd>A requirement is missing or a check failed. Read the reported reason. More permissions cannot repair a missing interface.</dd></dl>
@@ -164,7 +164,7 @@ def report():
     <section><h2>What helps us investigate?</h2>
     <p>A short description in your own words is enough. For example, “In an empty project the cursor starts moving two seconds after I click Play.”</p>
     <ol><li>What were you trying to do? Include clicks or the question you asked, the last successful step and the exact error.</li>
-    <li>Include the edition and every digit shown in About Cubase. Find the Cubase MCP version under Updates in the companion. Add your OS, processor and AI app.</li>
+    <li>Include the edition and every digit shown in About Cubase. Find the MCP for Cubase version under Updates in the companion. Add your OS, processor and AI app.</li>
     <li>Did it work before the update? Does it happen in an empty project too? Skip any test that could put your work at risk.</li></ol>
     <p>The Diagnostic report field is optional. Leave it empty if you cannot connect. If you can run <code>diagnostics</code>, review the original output before pasting. The companion connection check produces different text.</p>
     {link("diagnosis","Check your connection and find the report")}</section>
@@ -217,7 +217,7 @@ def catalog():
         if kind == "debug":
             warning_text = '<p>' + "These five extra tools are disabled by default. You do not need them to report a problem." + '</p>'
         sections.append(f'<section data-kind="{kind}"><h2>{escape(group)}</h2>{warning_text}<ul>{"".join(row for _,row in rows)}</ul></section>')
-    intro = heading(f"Cubase MCP {version}","Tools and skills",
+    intro = heading(f"MCP for Cubase {version}","Tools and skills",
                     f"{len(public_names)} tools perform individual tasks. The {len(skill_names)} skills are working instructions for your AI assistant. Their use depends on the app and its setup.")
     example = "Try asking “Can we try two bass lines under the chorus?” The <a href='#cubase-rhythm-section'>rhythm section skill</a> describes the process. The <a href='#write_notes'>write_notes</a> tool can put the notes into your project."
     options = "".join(f'<option value="{k}">{v}</option>' for k,v in labels_by_kind.items())
@@ -269,9 +269,9 @@ def step(number, title, body, picture):
 def setup(mac):
     system = "macOS" if mac else "Windows"
     other = "windows" if mac else "mac"
-    opening = heading(system,"Set up Cubase MCP",
+    opening = heading(system,"Set up MCP for Cubase",
                       "Save your work and quit Cubase completely.")
-    installer = "Open the package and approve the administrator prompt. Keep the companion. To connect just one AI app, leave the option for all assistants unchecked under Customize. Open Cubase MCP in Applications." if mac else "Run the downloaded installer. The publisher is Mayflower GmbH. Select your detected AI app and the companion. Open Cubase MCP from Start and find its icon near the clock, possibly under the small arrow."
+    installer = "Open the package and approve the administrator prompt. Keep the companion. To connect just one AI app, leave the option for all assistants unchecked under Customize. Open MCP for Cubase in Applications." if mac else "Run the downloaded installer. The publisher is Mayflower GmbH. Select your detected AI app and the companion. Open MCP for Cubase from Start and find its icon near the clock, possibly under the small arrow."
     options = download("mac" if mac else "windows") + ("" if mac else download("arm"))
     first = shot(companion_image("setup"),"Mac setup window","macOS") if mac else f'''<div class="choice">
     <h3>Which installer?</h3>
@@ -281,23 +281,23 @@ def setup(mac):
         privacy = "Under <b>Settings → Permissions</b> start with <b>Read only</b>. Check individual rights too. Under <b>Assistants</b> click <b>Connect</b> next to your app. Codex and ChatGPT share a connection."
     privacy += " To match Cubase, choose <b>Language</b> in the settings sidebar and restart the companion."
     perm = "permissions.png" if mac else f"permissions-windows-en.png"
-    puzzle = "Start Cubase and open an empty project. Show the right zone using the top right toolbar. Select the <b>puzzle icon</b> on the far right, then <b>+ Add Extension</b> and <b>Cubase MCP</b>. Skip this if already active."
+    puzzle = "Start Cubase and open an empty project. Earlier releases and screenshots may show the name “Cubase MCP”. Show the right zone using the top right toolbar. Select the <b>puzzle icon</b> on the far right, then <b>+ Add Extension</b> and <b>MCP for Cubase</b>. Skip this if already active."
     shots = """<figure class="zone-guide"><div>
     <div>Right zone <svg width="26" height="22" viewBox="0 0 26 22" aria-hidden="true">
     <rect x="1" y="1" width="24" height="20" rx="3" fill="none" stroke="currentColor"/>
     <path d="M17 3h6v16h-6z" fill="#ffbc54"/></svg></div>
     <div>Extensions <span aria-hidden="true">🧩</span></div>
-    <div><strong>＋ Add Extension</strong></div><div>↳ Cubase MCP</div></div>
-    <figcaption>Where to find Cubase MCP in the Project window</figcaption></figure>"""
+    <div><strong>＋ Add Extension</strong></div><div>↳ MCP for Cubase</div></div>
+    <figcaption>Where to find MCP for Cubase in the Project window</figcaption></figure>"""
     editor = ""
     if mac:
-        editor = f"""<section class="line" id="editor"><div><small>macOS · Cubase MCP</small>
+        editor = f"""<section class="line" id="editor"><div><small>macOS · MCP for Cubase</small>
         <h2>Control AI access inside Cubase</h2>
-        <p>The right zone shows connection status and the last active assistant. Use the arrow next to Cubase MCP to open a separate window. Close it to return to the right zone.</p>
+        <p>The right zone shows connection status and the last active assistant. Use the arrow next to MCP for Cubase to open a separate window. Close it to return to the right zone.</p>
         <p><b>Pause AI</b> stops assistants across all projects. Previous edits stay in place. <b>Default access</b> sets the general permissions. Individual permissions can differ.</p>
         <p><b>Settings</b> opens the assistant list and <b>Troubleshooting</b> opens the connection checks. You can also reach both from the menu bar companion.</p>
         </div>
-        {shot("cubase-editor.jpg", "Floating Cubase MCP editor showing server status, assistant, pause and default permissions",
+        {shot("cubase-editor.jpg", "Floating MCP for Cubase editor showing server status, assistant, pause and default permissions",
               "Cubase Pro on Mac · Full access is shown as an example. Start with Read only.", "live-editor")}</section>"""
     verify = "Quit and reopen your desktop AI app. Start a <b>new chat</b> and paste the question. If the project name and starting tempo match, you’re connected. An empty project works too."
     return f'''<div class="wrap">{opening}<a href="{page(other)}">Switch to {other.title()} →</a>
@@ -341,9 +341,9 @@ def help_page():
         ("activate", "I can’t find the puzzle icon",
          "Open the project window and show the right zone from the toolbar at the upper right. The puzzle is the last tab on the right. Look in the project window, outside the insert effects list." +
          link("windows#step-3","Windows") + link("mac#step-3","Mac")),
-        ("old-name", "Why do I still see “Flow MCP Bridge”?",
+        ("old-name", "Why do I still see “Cubase MCP” or “Flow MCP Bridge”?",
          "Cubase may have remembered the old name. Quit Cubase. On Mac open <b>Settings → Troubleshooting → Check display name</b> in the companion and restart Cubase. You can also rerun the installer with Cubase closed. The repair saves a backup before each change."),
-        ("missing","Cubase MCP is missing from the list",
+        ("missing","MCP for Cubase is missing from the list",
          "Quit Cubase completely and restart. Is the extension already active? Otherwise check you installed the right package for Cubase 16. On Mac, run Cubase without Rosetta."),
         ("audio","I see notes but hear nothing",
          "Check that an instrument and sound are loaded. MIDI needs a sound source. Check mute and let the samples finish loading."),
@@ -354,7 +354,7 @@ def help_page():
         ("privacy", "Who can access my music?",
          "The connection to Cubase runs on your computer. New installations start in assist mode. Updates keep your existing permissions. Start with read-only permissions. Pause stops editing, while diagnostics remain available. What your AI app sends to its provider depends on that app and your settings. Check before using other people’s recordings." + f' <a href="{docs}/permissions.md">Details</a>'),
         ("update", "How do I update or uninstall?",
-         "Quit Cubase and install the new package to update. Your settings are retained. To uninstall on Windows go to Settings → Apps → Installed apps → Cubase MCP. Removing the Mac package requires a Terminal command." + f' <a href="{docs}/install.md#update-and-uninstall">Instructions</a>')]
+         "Quit Cubase and install the new package to update. Your settings are retained. To uninstall on Windows go to Settings → Apps → Installed apps → MCP for Cubase. Removing the Mac package requires a Terminal command." + f' <a href="{docs}/install.md#update-and-uninstall">Instructions</a>')]
     head = heading("Help", "What’s going wrong?",
                    "Choose what you see. You can also check your connection in the companion settings.")
     return f'''<div class="wrap short">{head}{link("diagnosis","Diagnostics and known issues")}{link("report","Report a problem on GitHub")}{"".join(faq(a,b,k) for k,a,b in sections)}
@@ -371,15 +371,15 @@ def render(key, title, content):
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} · Cubase MCP</title>
+<title>{title} · MCP for Cubase</title>
 <meta name="description" content="Free download, setup and musical ideas with your desktop AI assistant in Cubase 16 on Windows and Mac.">
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
 <script src="guide.js" defer></script></head>
 <body><a class="skip" href="#content">Skip to content</a>
-<header><div class="wrap bar"><a class="brand" href="{page('index')}"><img src="mark.svg" width="36" height="36" alt="">Cubase MCP</a>
+<header><div class="wrap bar"><a class="brand" href="{page('index')}"><img src="mark.svg" width="36" height="36" alt="">MCP for Cubase</a>
 <nav>{links}</nav><a class="report" href="{page('report')}">{labels['report']} ↗</a></div></header>
 <main id="content">{content}</main><footer><div class="wrap">
-<p>Cubase MCP · Independent open-source project. Not a Steinberg product.</p>
+<p>MCP for Cubase is an independent open-source project. Steinberg does not develop or endorse it.<br>Cubase is a trademark of Steinberg Media Technologies GmbH.</p>
 <a href="{page("diagnosis")}">{labels["diagnosis"]}</a><a href="{page("report")}">{labels["report"]}</a>
 <a href="{page("help")}#privacy">Access & privacy</a>
 <a href="{repo}/releases/tag/v{version}">Version {version}</a><a href="{repo}">GitHub ↗</a>
@@ -389,7 +389,7 @@ def render(key, title, content):
 def moved(target):
     """Keep links to the former localized addresses working, including their section."""
     return f'''<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Cubase MCP</title>
+<html lang="en"><head><meta charset="utf-8"><title>MCP for Cubase</title>
 <link rel="canonical" href="{target}">
 <script>location.replace("{target}" + location.hash)</script>
 <noscript><meta http-equiv="refresh" content="0; url={target}"></noscript></head>

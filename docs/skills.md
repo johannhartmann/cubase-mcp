@@ -6,7 +6,7 @@ with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening`
 them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and every client
 is assumed to receive audio the same way. `cubase-tool-guide` is the map: which tool for which task, the rules
 every change follows, and which skill takes over. The other skills are workflows: they decide what to
-listen for, how to read what it hears, and which alternative to try. cubase-mcp itself only provides project
+listen for, how to read what it hears, and which alternative to try. MCP for Cubase itself only provides project
 state, renders, previews, auditions, edits and recovery. No model, credentials or music-analysis dependencies
 run inside Cubase.
 
@@ -21,7 +21,7 @@ for d in ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills/
 
 (`/Library/Audio/…` after the `.pkg`.) Take `cubase-tool-guide` and `cubase-listening` with any other skill: they
 rely on their rules. The agent
-also needs cubase-mcp connected as an MCP server.
+also needs MCP for Cubase connected as an MCP server.
 
 ### The listening helper
 

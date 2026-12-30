@@ -1,11 +1,11 @@
 ---
 name: cubase-reference-intelligence
 description: Compare a Cubase passage with a reference by musical role and matched listening windows. Not for recreating the arrangement, use cubase-rebuild-reference.
-compatibility: Requires cubase-tool-guide and Cubase MCP. Use cubase-listening for audible judgments.
+compatibility: Requires cubase-tool-guide and MCP for Cubase. Use cubase-listening for audible judgments.
 ---
 # Referenzanalyse
 
-Nur Cubase MCP. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über Cubase MCP nutzen. Vor dem ersten Test das [gemeinsame Verfahren](../cubase-creative-director/references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
+Nur MCP for Cubase. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über MCP for Cubase nutzen. Vor dem ersten Test das [gemeinsame Verfahren](../cubase-creative-director/references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
 
 ## Vergleich aufbauen
 

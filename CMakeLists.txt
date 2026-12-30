@@ -123,13 +123,13 @@ if(APPLE)
     target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
     smtg_target_set_bundle(CubaseMCP
         BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
-        COMPANY_NAME "cubase-mcp"
+        COMPANY_NAME "Johann-Peter Hartmann"
     )
     # the SDK sets the bundle identifier and name only for Xcode builds: an empty one leaves the extension unnamed in the
     # installer package (and its signature identified by the file name)
     set_target_properties(CubaseMCP PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER io.github.johannhartmann.cubase-mcp.extension
-        MACOSX_BUNDLE_BUNDLE_NAME CubaseMCP
+        MACOSX_BUNDLE_BUNDLE_NAME "MCP for Cubase"
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}

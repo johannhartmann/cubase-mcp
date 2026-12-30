@@ -120,6 +120,7 @@ d, v = sys.argv[1], sys.argv[2]
 m = json.load(open(os.path.join(d, "manifest.json")))
 assert m["version"] == v, ("version", m["version"])
 assert m["manifest_version"] == "0.3"
+assert m["name"] == "cubase-mcp" and m["display_name"] == "MCP for Cubase"
 s = m["server"]
 assert s["type"] == "binary"
 entry = os.path.join(d, s["entry_point"])
@@ -139,6 +140,7 @@ python3 - "$DIST/server.json" "$VERSION" "$MCPB_SHA" <<'EOF' && ok "server.json 
 import json, sys
 s = json.load(open(sys.argv[1])); v, sha = sys.argv[2], sys.argv[3]
 assert s["name"] == "io.github.johannhartmann/cubase-mcp"
+assert s["title"] == "MCP for Cubase"
 assert s["version"] == v
 assert len(s["description"]) <= 100
 assert "@" not in json.dumps(s), "unreplaced placeholder"

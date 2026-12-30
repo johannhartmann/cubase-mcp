@@ -25,7 +25,7 @@ struct CompanionApp: App {
     private var model: AppModel { delegate.model }
 
     init() {
-        // "Cubase MCP" --snapshot DIR: renders every view in simulated states to PNGs and quits (UI tests)
+        // "MCP for Cubase" --snapshot DIR: renders every view in simulated states to PNGs and quits (UI tests)
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             Snapshots.render(to: URL(fileURLWithPath: args[i + 1]))
@@ -34,12 +34,12 @@ struct CompanionApp: App {
     }
 
     var body: some Scene {
-        Window("Cubase MCP", id: "maintenance") {
+        Window("MCP for Cubase", id: "maintenance") {
             SettingsView().environmentObject(model)
                 .onAppear { model.refreshAssistants() }
         }
         .windowResizability(.contentSize)
-        Window(L("Set up Cubase MCP"), id: WindowID.setup) {
+        Window(L("Set up MCP for Cubase"), id: WindowID.setup) {
             SetupWindow().environmentObject(model)
         }
         .windowResizability(.contentSize)
@@ -50,7 +50,7 @@ struct BrandHeader: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26).accessibilityHidden(true)
-            Text("Cubase MCP").font(.headline)
+            Text("MCP for Cubase").font(.headline)
         }
     }
 }

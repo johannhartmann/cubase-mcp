@@ -18,7 +18,7 @@ states:
 
 | State | Meaning |
 |---|---|
-| **verified** | This Cubase build passed the live suite with this version of cubase-mcp (table below). |
+| **verified** | This Cubase build passed the live suite with this version of MCP for Cubase (table below). |
 | **untested** | The required interfaces were found, but the embedded verification table has no entry for this exact host build, edition, extension version and source revision. A separate live run does not update an installed binary. |
 | **unavailable** | Something the feature needs is missing or the read-only check failed. Its tools refuse to run instead of guessing; every other feature keeps working. The reason says what is missing. |
 
@@ -33,12 +33,12 @@ or error texts. Read it before you attach it to an issue.
 
 ## Cubase editions
 
-cubase-mcp checks no edition, and since Cubase 14 every edition is the same program (`Cubase 16.app`, one
+MCP for Cubase checks no edition, and since Cubase 14 every edition is the same program (`Cubase 16.app`, one
 installer; the license decides which edition starts). The internals the extension looks for are the same in every
 edition: all 190 the live suite uses were found in Pro, Artist and Elements. `cubase_status` names the edition that
 runs (`cubase.edition`).
 
-**Measured on 2026-12-18** with Cubase 16.0.5.174 (arm64), cubase-mcp 1.0.0 at 2c3d818, the full live suite in a
+**Measured on 2026-12-18** with Cubase 16.0.5.174 (arm64), MCP for Cubase 1.0.0 at 2c3d818, the full live suite in a
 new empty project per edition (Artist and Elements started from a Pro license, see below):
 
 | | Pro | Artist | Elements | AI / LE |
@@ -79,7 +79,7 @@ Machine.
 | Windows x64 | Pro 15.0.40.324, read-only status through a diagnostic insert. The setup wizard skips 15 | Pro 16.0.10.208, project plug-in with the shared MCP tool set. See [live coverage and limits](windows.md#cubase-pro-16010208-on-windows-11-x64) |
 | macOS arm64 | Experimental opt-in insert, live verification pending | Existing project plug-in and full MCP tool set, see the verified builds below |
 
-In Cubase 16, activate **Cubase MCP** in the right zone. No insert is required.
+In Cubase 16, activate **MCP for Cubase** in the right zone. No insert is required.
 Check `cubase_status.host_interfaces` before relying on host-specific
 features. `IHostClasses` supplies project objects. The JSON service requires `IProjectPluginHost`
 separately. A connection alone does not establish support for editing, transport or rendering.
@@ -101,15 +101,15 @@ there and report the result with
 Development builds before the first release (0.9.0) carried the version number 1.0.0; the commit and the sources tell
 them apart.
 
-| Cubase | Build UUID (arm64) | macOS | cubase-mcp | Commit | Sources | Date | Evidence |
+| Cubase | Build UUID (arm64) | macOS | MCP for Cubase | Commit | Sources | Date | Evidence |
 |---|---|---|---|---|---|---|---|
 | Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | `5b3656b` | `aae3fdc73e39` | 2026-12-15 | `tests/live_test.py`: 229 checks, 0 failures (every editing tool checked by its sound, recovery of every kind of change, events: no tool edit, mixer change or playback taken for the user's; one earlier run had a single undo-of-automation render at the old level, not reproduced in four repeats); edits by hand, mute by hand, play and stop by hand, selection, project open and close checked as events, also a switch to a second project and back with the change notification removed and its reference released; revert of two changes to one channel, write_notes replace over two parts, a tempo ramp against Cubase’s own positions in seconds, exact mixer and EQ restores; a revert removing the automation lane its call created (undo brings it back), `remove_lane` with undo; a hand undo and redo in Cubase (by menu) made a revert delete the written notes instead of undoing; protocol and stdio tests against the extension; `companion-live-test`: 17 checks, 0 failures (with `events/stream`) |
 | Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.0 | `2499a7a` | `46f16ef86094` | 2026-12-20 | `tests/live_test.py`: 586 checks, 0 failures, 0 warnings; protocol test against the extension |
 | Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.2 | `25f8263` | `5d5f1a738bd6` | 2026-12-20 | `tests/live_test.py`: 662 checks, 0 failures, 0 warnings; protocol test against the extension |
 
 "Verified" holds for exactly the pair in a row: that Cubase build in that edition (the first column, "Pro 16.0.5.174")
-with that build of cubase-mcp, its version and its sources (a hash over `source/` without `source/verified_builds.h`,
-which every build carries and `diagnostics` reports as `source_hash`). A newer cubase-mcp on the same Cubase build,
+with that build of MCP for Cubase, its version and its sources (a hash over `source/` without `source/verified_builds.h`,
+which every build carries and `diagnostics` reports as `source_hash`). A newer MCP for Cubase on the same Cubase build,
 also a development build under the same version number, reports the features as untested (naming the build that was
 checked) until it is checked itself. So does another edition of the same build, and an edition the extension does
 not recognise: every edition is the same program, so the build UUID alone does not tell them apart, but what they

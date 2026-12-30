@@ -1,4 +1,4 @@
-# Minimal client for the cubase-mcp debug tools (enable them first, see docs/internals.md).
+# Minimal client for the MCP for Cubase debug tools (enable them first, see docs/internals.md).
 # Usage from other scripts:  from insp import *;  I(action="describe", handle="context")
 import json, os, urllib.request
 

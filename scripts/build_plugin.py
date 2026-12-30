@@ -33,7 +33,7 @@ MAIN = "https://github.com/johannhartmann/cubase-mcp"
 REPO = "https://github.com/johannhartmann/cubase-mcp-plugin"
 SCHEMA = "https://agent-plugins.org/schemas/1.0.0/"
 DESCRIPTION = ("Work in the open Cubase 16 project: edit MIDI, tracks and the mix, render and listen, and take back what "
-               "got worse. Requires the Cubase MCP extension on Windows x64 or macOS with Apple silicon.")
+               "got worse. Requires the MCP for Cubase extension on Windows x64 or macOS with Apple silicon.")
 
 
 def version():
@@ -60,17 +60,17 @@ def files(v):
     return {
         "plugin.json": {"$schema": SCHEMA + "plugin.schema.json", **common,
                         "extensions": {"com.openai": {"interface": {
-                            "displayName": "Cubase MCP", "shortDescription": "Work in the open Cubase project",
+                            "displayName": "MCP for Cubase", "shortDescription": "Work in the open Cubase project",
                             "longDescription": DESCRIPTION, "developerName": author["name"],
                             "category": "Productivity", "capabilities": ["Read", "Write"], "websiteURL": MAIN}}}},
         "mcp_config.json": {"mcpServers": {NAME: {"serverUrl": URL}}},
-        ".claude-plugin/plugin.json": {"displayName": "Cubase MCP", **common},
+        ".claude-plugin/plugin.json": {"displayName": "MCP for Cubase", **common},
         ".mcp.json": {"mcpServers": {NAME: {"type": "http", "url": URL}}},
         ".claude-plugin/marketplace.json": {
-            "name": NAME, "owner": {"name": author["name"]}, "description": "Cubase MCP for AI assistants",
+            "name": NAME, "owner": {"name": author["name"]}, "description": "Connect AI assistants to Cubase with MCP for Cubase",
             "plugins": [{"name": NAME, "source": "./", "description": DESCRIPTION}]},
         ".agents/plugins/marketplace.json": {
-            "name": NAME, "interface": {"displayName": "Cubase MCP"},
+            "name": NAME, "interface": {"displayName": "MCP for Cubase"},
             "plugins": [{"name": NAME, "source": {"source": "local", "path": "./"},
                          "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
                          "category": "Productivity"}]},

@@ -1,7 +1,7 @@
-# Cubase 16 internals used by cubase-mcp
+# Cubase 16 internals used by MCP for Cubase
 
 Reverse-engineering reference for Cubase Pro **16.0.5.174** on macOS (arm64 slice), worked out with radare2,
-r2ghidra, the scripts in [re/](re/) and live inspection through `debug_inspect`. The project API and object layouts are
+r2ghidra, the scripts in [the research guide](research/README.md) and live inspection through `debug_inspect`. The project API and object layouts are
 reconstructed. Public VST3 interfaces include FUnknown, IUpdateHandler, IDependent and IEditController.
 See [SDK integration](sdk-integration.md) and the [interface index](interface-index.md). Vtable slots, offsets and addresses can change with any Cubase update.
 
@@ -54,7 +54,7 @@ commands `response_action`. All times are **seconds**.
 | `command` | Working request | Answer and notes (verified) |
 |---|---|---|
 | `CreateTracks` | `{"tracks":[{"type":"Audio","name":"X","clips":[{"type":"Audio","file_path":"/abs.wav","start_time":8.0,"length":1.0,"name":"Sine"}]}]}` | Creates tracks without a dialog. Track `type` is `Audio` only (`MIDI` silently makes an audio track; `folderGroup` is refused: projectplugin uses "folder"/"folderGroup" only to search folders for the chord track). Clips need `"type":"Audio"`, a numeric `start_time` and a `length` (otherwise the event has length 0); `auto_convert` makes the request fail. |
-| `ExportMix` | `{"file_type":"WAV","range":{"mode":"Seconds","start_time":7,"duration":3}}` | Renders the mix to `<project>/MixDown/audiopreview.wav` (then `-01`, `-02` …); answer has `file_path`, `file_type`, `file_length`. The service renders WAV. For AIFF, MCP writes big-endian 24-bit PCM from that render before publishing it. `range.mode` is `Seconds` or `Locators`. A `file_path` in the request is ignored, so cubase-mcp moves each render to `~/Library/Caches/cubase-mcp/renders` (newest 50 kept). The file is written as the render runs (header first), and Cubase shows a modal progress dialog ("Audio-Export durchführen") with a cancel button; a cancelled export still answers `Success` with the `file_path`, but the file is gone. The handler class is `Steinberg::Export::Audio::ProgressUIHandler` (a `ProgressDialogStrategy`); its progress update checks a flag behind the dialog object and notifies `AudioEngine::IProgress` listeners, which stop the export. cubase-mcp cancels through the dialog's button (see architecture, Threading). |
+| `ExportMix` | `{"file_type":"WAV","range":{"mode":"Seconds","start_time":7,"duration":3}}` | Renders the mix to `<project>/MixDown/audiopreview.wav` (then `-01`, `-02` …); answer has `file_path`, `file_type`, `file_length`. The service renders WAV. For AIFF, MCP writes big-endian 24-bit PCM from that render before publishing it. `range.mode` is `Seconds` or `Locators`. A `file_path` in the request is ignored, so MCP for Cubase moves each render to `~/Library/Caches/cubase-mcp/renders` (newest 50 kept). The file is written as the render runs (header first), and Cubase shows a modal progress dialog ("Audio-Export durchführen") with a cancel button; a cancelled export still answers `Success` with the `file_path`, but the file is gone. The handler class is `Steinberg::Export::Audio::ProgressUIHandler` (a `ProgressDialogStrategy`); its progress update checks a flag behind the dialog object and notifies `AudioEngine::IProgress` listeners, which stop the export. MCP for Cubase cancels through the dialog's button (see architecture, Threading). |
 | `Locators` | `{"action":"Get"}`, `{"action":"Set","left_locator_time":7,"right_locator_time":10}` | `action` is required. The answer to `Set` shows the old values; read with `Get` afterwards. |
 | `Transport` | `{"action":"Start","state":true}` | `action`: `Start`, `Stop`, `Record`, `Cycle`; `state` (bool) is required. |
 | `GetMusicalTrack` | `{"type":"Tempo","range":{"mode":"Seconds","start_time":0,"duration":30}}` | `type`: `Tempo`, `Key Signature`, `Chord`, `Bar Signature`. Answer `track[].events[]` with `start_time` and type-specific fields (`tempo`; `numerator`/`denominator` as strings; chord and key fields). |
@@ -65,8 +65,8 @@ Request classes (RTTI): `CreateTracksRequest`, `MixExportRequest`, `TransportReq
 ## 3. Host classes
 
 `IHostClasses` has one method: slot 3 `tresult createInstance(const TUID cid, FUnknown** obj)`. It looks the
-cid up in a global hash table of 253 classes (registry static 0x1049f6bf0; list in
-[re/hostclasses_named.txt](re/hostclasses_named.txt)). **Class ids are interface IIDs**: asking for
+cid up in a global hash table. The [observations](../interfaces/evidence/observations.json)
+record the host class associated with each ID where known. Some class IDs also appear as interface IIDs. For example, asking for
 `IProjectEdit` yields a `PProjectEdit`.
 
 | cid | Class | Notes |
@@ -81,7 +81,7 @@ cid up in a global hash table of 253 classes (registry static 0x1049f6bf0; list 
 | `F5246D56-86544D60-B026AFB5-7B697B37` | `Steinberg::UpdateHandler` | `IUpdateHandler` (also `IUpdateManager`): change notifications, see [section 6b](#6b-change-notifications--verified). |
 | `D9014178-1B1A-4C99-961F-84B8035F8E09` | `PTrackCreator` | `ITrackCreator` (not used yet). |
 
-IIDs live in Cubase as global `FUID` objects that are filled at start-up; [re/iid_names.txt](re/iid_names.txt)
+Cubase initializes global `FUID` objects at startup. The [interface index](interface-index.md#historical-observations)
 maps them to interface names.
 
 > **Warning.** On a *primary* vtable, slots 4 and 5 are the destructors. Calling them on the `MProject`
@@ -274,7 +274,7 @@ list under the key `PitF` (1.0 = original): factor = 2^((100 · semitones + cent
 nearest semitone and the rest in cents (within ±50). Cubase plays it with real-time pitch shifting, the length stays.
 Read: 0x10011e11c(MAudioEvent*) → double. `IAudioEvent2` has no setter; the info line (MAudioEventController,
 field 0x22879) builds `PAudioPitchCommand` (0x38 bytes, ctor 0x1001469d0(this, event, edit target, d0 factor);
-+0x20 edit target, +0x28 event, +0x30 factor). cubase-mcp sets it with the recipe of `IAudioEvent2::setVolume`
++0x20 edit target, +0x28 event, +0x30 factor). MCP for Cubase sets it with the recipe of `IAudioEvent2::setVolume`
 (0x1001202bc), which does the same for the volume: edit target = the MContext's virtual at vtable byte offset 0xd8,
 `new` + command constructor, then 0x1008801c0(edit's CmObject, command) appends it to the IProjectEdit. The change
 is part of the edit's undo step like volume and fades. All of it is found by code: the setVolume body and the
@@ -286,7 +286,7 @@ original audio, 1.0 = none; read 0x100120f58) and `PAudioStretchCommand` (0x38 b
 same arguments and layout as the pitch command; its do-slot swaps the factor in and out for undo). Cubase's own user
 is "Sizing applies time stretch" (0x1000f1454): it clamps the factor to 0.1..10 (the algorithm's limits) and adds,
 in the same macro, the stretch command and a sizing command that scales the event's length and clip offset by the
-same ratio, and scales the fades. cubase-mcp does the same in one edit: stretch command, offset, end, fades. A 1 kHz
+same ratio, and scales the fades. MCP for Cubase does the same in one edit: stretch command, offset, end, fades. A 1 kHz
 / 500 Hz test file stretched ×2 plays 1000.0 Hz and 500.0 Hz in twice the time; ×0.5 halves it; undo restores it.
 
 **Edit setters work on the event as it was.** In one IProjectEdit, `setStart` moves an event as a whole, and a later
@@ -321,7 +321,7 @@ commit. `IProject4` slot 12 returns the marker track used for new markers (a hid
 The arranger track is `createTrack("arranger")` → MPlayRangeTrackEvent. Its events (MPlayRangeEvent) are not a
 host class, but the class's own factory (code pattern `MPlayRangeEvent::create`) builds one. It is set and inserted
 like a marker, because `IProjectEdit::insert` takes any MEvent. This is verified (`write_arranger`; details in
-docs/re/native-chords-articulations-arranger.md).
+docs/research/native-chords-articulations-arranger.md).
 
 Arranger chains are read in memory and written through the arranger editor's own functions (code patterns
 `PlayOrder::*`). Each of those registers one undo step of its own, so `write_arranger_chain` reports several. The
@@ -362,8 +362,8 @@ Names come from a table of global `const char*` (around static 0x104220150): `vo
   plug-in window's side-chain button; set through the edit protocol). Once on, every other channel's send and
   output menus offer the input as `Side-Chain-Eingänge/<track>: Ins. <n> - <plug-in> [Mono]` (strip modules:
   `<track>: Strip <n> - <module>`); a channel's own menus never list its own inputs. Cubase accepts the switch
-  for plug-ins without a side-chain bus too (DJ-Eq) but then offers no input, so cubase-mcp checks the menu of
-  another channel and switches back. Switching off leaves sends pointing at the input; cubase-mcp clears them.
+  for plug-ins without a side-chain bus too (DJ-Eq) but then offers no input, so MCP for Cubase checks the menu of
+  another channel and switches back. Switching off leaves sends pointing at the input; MCP for Cubase clears them.
 * `solo` reads 1 also on output (and input) buses while anything routed to them is soloed (implicit solo). Switching
   a bus's solo explicitly makes everything feeding it audible, so renders of single tracks (`tracks` in
   `export_mix`/`analyze_audio`, `compare_tracks`) solo only track channels, never buses, and put every solo button
@@ -373,7 +373,7 @@ Names come from a table of global `const char*` (around static 0x104220150): `vo
 The setters above (29, 37, 118) only change the model: the button lights up, the audio does not change.
 A UI control drives a value with **51 beginEdit, set, 50 performEdit, 52 endEdit(false)**. performEdit notifies the
 global edit observer and the owner (`*(value+0x28)` slot 18, paramChanged), which hands the value to the audio
-engine, the plug-in or the automation state. cubase-mcp wraps this as `editValue()` and uses it for volume, pan,
+engine, the plug-in or the automation state. MCP for Cubase wraps this as `editValue()` and uses it for volume, pan,
 mute, solo, insert bypass, plug-in parameters and sends. Verified by rendering: mute → silence, −6 dB → −26 LUFS
 (from −20), pan −100 → empty right channel, DJ-Eq gain cuts audible.
 
@@ -394,7 +394,7 @@ while something is registered with its spectrum display. The EQ view registers w
 VstCtrlEQ `paramChanged` → "enableSpectrum"); after one processed block the EQ follows every change, also after the
 view closes. Channels created in the session were awake already (their EQ is shown in the inspector). With the
 transport stopped Cubase processes nothing on a silent channel, so registering and unregistering at once does not
-wake it. cubase-mcp registers (edit protocol on `eqs:fftUseCount`) when set_channel_eq changes a channel and
+wake it. MCP for Cubase registers (edit protocol on `eqs:fftUseCount`) when set_channel_eq changes a channel and
 unregisters after the next render (`export_mix`/`analyze_audio`), which has run audio through the EQ. Found in a real
 project: edits became audible only after the channel settings had been open once; `eqs:active`, `eqs:changed` and the
 band switches alone did not wake the EQ.
@@ -403,7 +403,7 @@ Strip modules: `strips:slot<n>:effectType` (`VstEffectTypeValue`, menu as for in
 `strips:slot<n>:param:<i>` (`VstParamValue`, named through the plug-in's IEditController), `strips:bypass` for all.
 In the default order slot 1 offers Noise Gate, 2 Standard/Tube/VintageCompressor, 3 is the EQ position (empty menu),
 4 DeEsser/EnvelopeShaper, 5 Magneto II/Tape/Tube Saturation, 6 Brickwall Limiter/Maximizer/Standard Limiter. The
-slots can be reordered by the user, so cubase-mcp finds a module kind by the modules a slot offers, not by number.
+slots can be reordered by the user, so MCP for Cubase finds a module kind by the modules a slot offers, not by number.
 Loading/unloading is `IValue2::setInt(tag)` as for inserts. None of this is an undo step.
 
 Instrument parameters (issue #64): an instrument track's channel (`VstInstrumentChannel`) resolves only
@@ -411,7 +411,7 @@ Instrument parameters (issue #64): an instrument track's channel (`VstInstrument
 plug-in's own controller, `VstCtrlInternalEffect`, whose `IController::lookup("param:<i>")` returns the same
 `VstParamValue`s an insert exposes (for an insert, `inserts:slot<n>:param:<i>` on the channel resolves to exactly
 these objects). It is reached from the instrument's `VstEffectTypeValue`: the value points to its `ASynthSlot`
-(inserts: `APluginSlot`), and the slot holds the `VstCtrlInternalEffect`. cubase-mcp follows that chain by RTTI class
+(inserts: `APluginSlot`), and the slot holds the `VstCtrlInternalEffect`. MCP for Cubase follows that chain by RTTI class
 name (the first field of that class), not by offset (found at +40 and +600 in 16.0.5). Found live with the debug-only
 `_lookup`/`_scan`/`_on` arguments of `get_plugin_params`, and by the `VstCtrlInternalEffect` lookup function, which
 compares the name with "param" and "title" and resolves units by index.
@@ -428,7 +428,7 @@ which is itself an `MTrackList` (IAutomation at +272). Creating one (`IAutomatio
 and a new audio track already has its empty volume lane. `PProjectEdit::remove` (`0x100880628`) builds, for a track
 event, `MTrackList::removeCommand(event, list)` (`0x100912a88`, returns a new `MMacroCommand`) with the edit context's
 track list and hands it to `ProjectEdit::addCommand`; but the context of a lane (`IProject4::editContext`) only gives
-the project's own track list (`MEditContext +0x28`). cubase-mcp calls the same two functions with the lane's
+the project's own track list (`MEditContext +0x28`). MCP for Cubase calls the same two functions with the lane's
 `MAutomationNode` as the list, in its own edit: one undo step "MCP: Automationsspur entfernen". Undo brings the lane
 back with its points, redo removes it again (checked live). `write_automation remove_lane` uses it, and a revert of a
 call that created a lane runs it after all undo batches, only while the lane is empty.
@@ -444,15 +444,15 @@ written the same way (`MParamEvent` through the lane's edit context, one undo st
 
 A missing lane is created with `IAutomationEx::laneFor` (the node's interface at +0x118, slot 3, located by its
 fingerprint): `(const char* path, ParamID tag, int create)`. The path is the device's below the channel device, its
-names joined with a backslash ("Sends\Slot 2", "Inserts\Slot\<class id>-0"); cubase-mcp reads it from the devices
+names joined with a backslash ("Sends\Slot 2", "Inserts\Slot\<class id>-0"); MCP for Cubase reads it from the devices
 themselves (name: `Steinberg::String` at +0x18, parent at +0x30) up to the first entry's owner, never builds it from
 assumptions, and accepts the new lane only when the walk finds it by owner and tag. Creating a lane is no undo step.
-`IAutomation` slots 12/13 (the FUID search) are not called. Details: docs/re/automation-lanes-sends-plugins.md.
+`IAutomation` slots 12/13 (the FUID search) are not called. Details: docs/research/automation-lanes-sends-plugins.md.
 
 ### Undo history and hand edits — verified
 The project's undo manager is `*(*(project + 0x178) + 0xd0)` (`0x1008c7fd4`), the `IUndoManager<GAction>` subobject
 (+16) of `GUndoManager`; its slot 4 (`0x102beeffc`) takes a new action and forwards to the primary vtable slot 27
-(`0x102beb29c`). cubase-mcp does not read the stack itself: whether the user edited since a change set comes from the
+(`0x102beb29c`). MCP for Cubase does not read the stack itself: whether the user edited since a change set comes from the
 watcher, which counts every change notification of the project root (`IUpdateHandler`, see events.md) that arrives
 while no tool changes the project. Cubase sends one for every step in the undo history, including an undo or redo
 from the Edit menu, so an edit that leaves the content as it was (moved and moved back) still counts. Notifications
@@ -510,7 +510,7 @@ AddTrack with a configuration. The dialog-free path is `FolderGroup::Services::c
 3. register the macro as one undo step: 0x100866d70(macro, resourceString(0x104b46f60), projectOf(folder) 0x1008a7f14)
    — the same sequence as the folder context menu (0x100a61de4)
 
-These functions are not virtual: cubase-mcp finds them by their code (docs/robustness.md, §3) in whatever build
+These functions are not virtual: MCP for Cubase finds them by their code (docs/robustness.md, §3) in whatever build
 runs, and refuses when a pattern is not found exactly once. The folder is an existing folder that already holds group channels, otherwise a new folder "Gruppen". The name is set
 directly (no undo step of its own) before the macro is registered, so a group is one undo step (two with a new folder).
 Cubase names a folder group after its folder by default.
@@ -526,7 +526,7 @@ dropped on empty space (0x1003a1cf8): it builds a `GAction` (FObject + IObjectMe
 "Action" to the command interpreter, synchronous). The project window's AddTrack handler (0x10178fbdc) then creates
 the channel with the default configuration and no effect (no `FxRuntimeID` / `SourceInsertSlot` / `VstPreset`),
 puts it into Cubase's FX folder ("Effekt", created on demand) and registers one undo step itself.
-`NoAutoSelect` = 1 keeps the selection. cubase-mcp finds the drop handler by its code and the three callees through
+`NoAutoSelect` = 1 keeps the selection. MCP for Cubase finds the drop handler by its code and the three callees through
 its calls (`FUNCTION_VIAS` in the generator: each callee's own code is checked, not searched), and the size from the
 `mov w0, #0xc0` before `operator new`. The new channel is the `fx` track that was not there before; Cubase names it
 "FX 01-" (the plug-in name would follow the dash). A name is set in a second undo step.
@@ -545,7 +545,7 @@ title via item slot 4) may be set.
 ### Plug-in identity (class ID) — verified (issue #61)
 A plug-in instance (`Steinberg::VstCtrlEffect`, reached from any of its parameters through `VstParamValue::plugin`)
 embeds its VST3 class ID as a `Steinberg::FUID` member: vtable pointer, then the 16 bytes of the TUID, at +0x460 on
-16.0.5.174. A second `FUID` member later in the object (+0x998) stays empty. cubase-mcp finds the member by its RTTI
+16.0.5.174. A second `FUID` member later in the object (+0x998) stays empty. MCP for Cubase finds the member by its RTTI
 (the first non-empty embedded `Steinberg::FUID` in the first 0x800 bytes), not by the offset. The 32 hex digits are
 the same as the `cid` in Cubase's VST3 cache (`Cubase Pro VST3 Cache (arm64)/vst3plugins.xml`): checked for Raum and
 Dirt (Native Instruments) and StereoDelay (Steinberg, not in the cache: `001DCD3345D14A13B59DAECF75A37536`).
@@ -649,7 +649,7 @@ returns Cubase's `Steinberg::UpdateHandler`, the dependency mechanism of the VST
 returns its `ITransportDevice3` subobject at +696): slot 5 `isRunning()` returns a byte field (true while playing or
 recording; verified by comparing the object's memory stopped and playing, and live with play and stop by hand and
 through the `transport` tool). `ITransportRegistry` (subobject +720) has two methods that set and clear a single
-pointer: not a listener list, so cubase-mcp does not register there.
+pointer: not a listener list, so MCP for Cubase does not register there.
 
 The notification says only that something changed; what changed comes from comparing a digest of the project
 (tracks, parts, note count and hash, markers, tempo) with the one taken after the last tool call. Not explored yet:
@@ -698,7 +698,7 @@ slot or static `function` address; arguments: numbers, `'#N'` handles, `'str:..'
 probe dependent on a handle through the update handler and list the notifications it received). `debug_event`
 puts an event into the journal, for testing clients. Roots: `context`, `host`, `plugin`, `handler`.
 Calls are guarded against `SIGSEGV`/`SIGBUS`, but a wrong call can still corrupt Cubase's state or delete
-objects. [re/insp.py](re/insp.py) is a small Python client.
+objects. [insp.py](../tools/research/macos/insp.py) is a small Python client.
 
 ## Project access, selection and insert recovery
 
@@ -770,7 +770,7 @@ MCP operation exposes a verified processor state round trip. A parameter replay 
 is distinct from event selection. The registered RangeMarker class describes a project marker. Locators/Get
 returns transport limits. Neither identifies a selection made with the Range Selection tool. A command that
 copies the selection to the locators would mutate the project and cannot serve as a read-only implementation.
-The shared [native range reader](re/range-selection.md) follows the active document to its
+The shared [native range reader](research/range-selection.md) follows the active document to its
 arrangement editor. macOS uses the range accessor returning two doubles; Windows x64 uses
 native TTime output objects and context conversion. Neither the event watcher nor project_summary
 requests window data. Windows x64 and Arm64EC each have their own evidence, and both were

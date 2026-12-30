@@ -35,9 +35,9 @@ git config user.email "$(git -C "$ROOT" config user.email)"
 git add -A
 git diff --cached --stat | tail -40
 [ "$DRY" = 0 ] || { echo "Dry run: nothing was pushed."; exit 0; }
-git diff --cached --quiet || git commit -q -m "Cubase MCP $VERSION (johannhartmann/cubase-mcp@$(git -C "$ROOT" rev-parse --short HEAD))"
+git diff --cached --quiet || git commit -q -m "MCP for Cubase $VERSION (johannhartmann/cubase-mcp@$(git -C "$ROOT" rev-parse --short HEAD))"
 if [ "$TAG" = 1 ]; then
-    git tag -a "v$VERSION" -m "Cubase MCP $VERSION"
+    git tag -a "v$VERSION" -m "MCP for Cubase $VERSION"
     git push -q --atomic origin main "refs/tags/v$VERSION"
 else
     git push -q origin main

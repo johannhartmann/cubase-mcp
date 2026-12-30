@@ -1,4 +1,4 @@
-# A native settings view for the Cubase MCP project plug-in
+# A native settings view for the MCP for Cubase project plug-in
 
 ## Implementation and design
 

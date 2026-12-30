@@ -1,7 +1,7 @@
 # Permissions and security
 
-What assistants may do in Cubase, and how to set it. The Cubase MCP editor on both platforms sets
-the same file under **Cubase MCP editor > Permissions**. In the Mac project editor, **Default access** changes the
+What assistants may do in Cubase, and how to set it. The MCP for Cubase editor on both platforms sets
+the same file under **MCP for Cubase editor > Permissions**. In the Mac project editor, **Default access** changes the
 fallback for all projects. **Pause AI** pauses all assistants, including those with individual grants.
 Status and diagnostics remain available. Changing the default does not clear individual grants.
 Review **Individual assistants** and **Extra permissions for editing** before allowing changes.
@@ -10,7 +10,7 @@ The server listens on 127.0.0.1 and rejects non-local web origins. Any local pro
 New installations start in assist mode. Updates preserve existing settings, including an absent file (full access).
 A malformed client mode restricts that client to observe. An invalid clients container falls back to observe. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
 on Windows or `~/Library/Application Support/cubase-mcp/access.json` on macOS. Changes apply on the next
-call. On macOS the setup utility sets it under Cubase MCP editor > Permissions. Here is an example policy.
+call. On macOS the setup utility sets it under MCP for Cubase editor > Permissions. Here is an example policy.
 
 ```json
 {
@@ -34,7 +34,7 @@ the longest match wins. A client chooses its name, so a name alone can only lowe
 A mode above the default counts only with the client's key from `"keys"` (at least 16 characters): sent as the
 header `X-Cubase-MCP-Key` (`claude mcp add ... --header "X-Cubase-MCP-Key: <key>"`, or `"headers"` in an HTTP
 entry), or as `CUBASE_MCP_KEY` in the stdio bridge's environment (`"env"`). Without it the client gets the
-default, and `cubase_status` says why (`access.unproven`). The editor makes and copies keys (Cubase MCP editor > Permissions > Individual assistants).
+default, and `cubase_status` says why (`access.unproven`). The editor makes and copies keys (MCP for Cubase editor > Permissions > Individual assistants).
 This keeps a client that reaches Cubase only through MCP (an assistant steered by text it read) to its own mode;
 a program that can read your files can read the key too.
 
@@ -48,7 +48,7 @@ The debug tools that can call arbitrary code in Cubase are off by default and ne
 
 ### Cubase commands in Assist
 
-Under Cubase MCP editor > Permissions, command execution requires `run_command`. File Save, Save As and Save New
+Under MCP for Cubase editor > Permissions, command execution requires `run_command`. File Save, Save As and Save New
 Version also require `save`, Transport recording commands require `record`, and File Revert requires
 `discard`. Macros need all four grants because their steps are opaque. Availability checks only require
 the command grant. Other commands can still affect the project. Grant command access only to trusted clients.

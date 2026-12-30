@@ -30,7 +30,7 @@ vfunc +0x540.
 ## What must be checked live (debug tools on, scratch project, nothing saved)
 
 1. Interface identity: query the secondary interface's IID on a track's IAutomation (`debug_inspect`, list the
-   interfaces of the object), and name it from `iid_names.txt`.
+   interfaces of the object), and name it from [the interface observations](../../interfaces/evidence/observations.json).
    **Checked live 2026-12-16:** `ITrack::automation` of an audio track returns a `MAutomationNode`; RTTI names
    `IAutomation2`/`IAutomation` at +0x110 (vtable 0x3e603e8) and `IAutomationEx` at +0x118 (vtable 0x3e60470), both
    vtables as found statically. The secondary interface is `IAutomationEx`. No unknown slot was called.
@@ -118,5 +118,5 @@ there is no lane, `create = 1` makes it, `create = 0` afterwards returns the sam
 list with the expected owner and tag (`Sends\Slot`, 0x1001; the DJ-Eq path, 0x1074 for HiCut), is named by Cubase
 ("X57 - Send-Effekte:1- X57fx - Pegel", "1 - DJ-Eq - HiCut"), and its points written through the lane's edit
 context are played back (live suite `send_plugin_lanes`: a MorphFilter cutoff lane changes the render by 8 LU; the
-revert removes both lanes). cubase-mcp reads the path from the devices, never composes it, and takes a created lane
+revert removes both lanes). MCP for Cubase reads the path from the devices, never composes it, and takes a created lane
 only when the list walk finds it by owner and tag.

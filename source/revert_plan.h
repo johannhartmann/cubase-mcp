@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 // Whether a change set may be taken back by undoing its steps in Cubase (revert_changes). Pure data, no Cubase: the
-// records come from cubase-mcp's change history (tests/unit_test.cpp calls it directly, issue #46).
+// records come from MCP for Cubase's change history (tests/unit_test.cpp calls it directly, issue #46).
 #pragma once
 #include "nlohmann/json.hpp"
 #include <climits>

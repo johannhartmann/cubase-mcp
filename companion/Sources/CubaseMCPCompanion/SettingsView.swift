@@ -147,7 +147,7 @@ struct AssistantsPane: View {
 
     var body: some View {
         PaneSection(title: L("Assistants on this Mac"), primary: true,
-                note: L("Choose which apps can work with Cubase. Connecting adds Cubase MCP and its skills to the selected app.")) {
+                note: L("Choose which apps can work with Cubase. Connecting adds MCP for Cubase and its skills to the selected app.")) {
             VStack(spacing: 0) {
                 ForEach(Array(model.assistants.enumerated()), id: \.element.id) { i, a in
                     if i > 0 { Divider() }
@@ -194,7 +194,7 @@ struct AssistantsPane: View {
             if !model.connectLog.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(model.connectLog, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                    Text(L("Restart an assistant that was open, so it loads Cubase MCP.")).font(.caption.weight(.semibold))
+                    Text(L("Restart an assistant that was open, so it loads MCP for Cubase.")).font(.caption.weight(.semibold))
                 }
             }
         }
@@ -246,7 +246,7 @@ struct UpdatesPane: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         let installed = model.install.extensionVersion ?? (model.simulated ? model.extensionVersion : "")
-        PaneSection(title: L("Cubase MCP %@", installed.isEmpty ? "" : installed), primary: true) {
+        PaneSection(title: L("MCP for Cubase %@", installed.isEmpty ? "" : installed), primary: true) {
             if let w = model.updateWaiting {
                 Label(L("Cubase still uses %@. Restart Cubase to use %@.", w.loaded, w.installed), systemImage: "arrow.clockwise.circle").font(.callout)
             }
@@ -302,7 +302,7 @@ struct TroubleshootingPane: View {
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
             if !model.nameNotice.isEmpty { Text(model.nameNotice) }
         }
-        PaneSection(title: L("Check the connection"), note: L("Test whether Cubase MCP responds. Your project stays unchanged.")) {
+        PaneSection(title: L("Check the connection"), note: L("Test whether MCP for Cubase responds. Your project stays unchanged.")) {
             HStack {
                 Button(L("Check connection")) { model.testConnections() }.buttonStyle(.borderedProminent).disabled(model.busy != nil)
                 Button(L("Reconnect")) { model.reconnect() }
@@ -312,7 +312,7 @@ struct TroubleshootingPane: View {
             }
             if !model.testResult.isEmpty {
                 let ok = model.testOK
-                Label(ok ? L("Cubase MCP is reachable. Check your assistant separately.") : L("Open a project, enable Cubase MCP and check again. See Technical details."),
+                Label(ok ? L("MCP for Cubase is reachable. Check your assistant separately.") : L("Open a project, enable MCP for Cubase and check again. See Technical details."),
                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(.primary)
                     .padding(9).frame(maxWidth: .infinity, alignment: .leading)
@@ -343,7 +343,7 @@ struct TroubleshootingPane: View {
         } label: { Text(L("Technical details")).font(.headline) }
         DisclosureGroup(isExpanded: $uiOther.v) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L("For an assistant that Cubase MCP does not connect by itself: paste one of these where it expects MCP servers."))
+                Text(L("For an assistant that MCP for Cubase does not connect by itself: paste one of these where it expects MCP servers."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 CopyBox(text: ClientSetup.snippet(ClientSetup.httpEntry(port: port)), hint: L("Over the network on this Mac (Streamable HTTP)"))
                 if let bridge = choice.bridge {

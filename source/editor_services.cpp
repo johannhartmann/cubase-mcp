@@ -104,7 +104,7 @@ void submit (const std::shared_ptr<WorkflowResult>& result, const std::shared_pt
         std::lock_guard<std::mutex> guard (result->mutex);
         result->form = std::move (form); result->ready = true; result->busy = false;
     })) {
-        result->busy = false; result->ready = true; result->form = Form {"Cubase MCP is not running"};
+        result->busy = false; result->ready = true; result->form = Form {"MCP for Cubase is not running"};
     }
 }
 } // namespace CubaseMcp::Editor

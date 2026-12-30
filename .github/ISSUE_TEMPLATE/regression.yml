@@ -1,5 +1,5 @@
-name: Report a Cubase MCP problem
-description: Trouble installing, connecting or using Cubase MCP, unexpected changes, delays or crashes.
+name: Report a MCP for Cubase problem
+description: Trouble installing, connecting or using MCP for Cubase, unexpected changes, delays or crashes.
 labels: ["bug"]
 body:
   - type: markdown
@@ -23,7 +23,7 @@ body:
       label: Minimal steps
       description: Describe what you clicked or asked your assistant. Include the last step that worked. Do not retry a crash in your original project.
       placeholder: |
-        1. Open a new project and enable Cubase MCP.
+        1. Open a new project and enable MCP for Cubase.
         2. Ask the assistant to read the tempo.
     validations:
       required: true
@@ -38,8 +38,8 @@ body:
     id: versions
     attributes:
       label: Versions now
-      description: Cubase MCP, Cubase edition and full build number, Windows or macOS version, processor type and assistant app.
-      placeholder: e.g. Cubase MCP 1.0.4, Cubase Pro 16.0.10.208, Windows 11 x64, Claude Desktop
+      description: MCP for Cubase, Cubase edition and full build number, Windows or macOS version, processor type and assistant app.
+      placeholder: e.g. MCP for Cubase 1.0.4, Cubase Pro 16.0.10.208, Windows 11 x64, Claude Desktop
     validations:
       required: true
   - type: dropdown
@@ -60,7 +60,7 @@ body:
     id: last-good
     attributes:
       label: Last version where it worked
-      placeholder: e.g. Cubase MCP 0.9.0 with Cubase 16.0.5
+      placeholder: e.g. MCP for Cubase 0.9.0 with Cubase 16.0.5
   - type: textarea
     id: diagnostics
     attributes:

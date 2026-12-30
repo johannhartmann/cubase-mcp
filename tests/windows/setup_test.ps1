@@ -12,7 +12,7 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\JohannHartmann
 $dir = (Resolve-Path -LiteralPath $Output).Path
 $setup = Join-Path $dir "CubaseMCP-windows-$Architecture-Setup.exe"
 $registered = Test-Path -LiteralPath $key
-if ($TestBuild -and (Get-Item -LiteralPath $setup).VersionInfo.FileDescription.Trim() -ne 'Cubase MCP isolated setup test') {
+if ($TestBuild -and (Get-Item -LiteralPath $setup).VersionInfo.FileDescription.Trim() -ne 'MCP for Cubase isolated setup test') {
     throw 'Expected an isolated setup test build.'
 }
 if ($registered -and !$TestBuild) { throw 'Existing setup registration. Refusing test.' }

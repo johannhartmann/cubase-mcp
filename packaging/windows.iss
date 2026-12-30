@@ -3,11 +3,11 @@
 [Setup]
 #ifdef TestBuild
 AppId=JohannHartmann.CubaseMCP.Test
-VersionInfoDescription=Cubase MCP isolated setup test
+VersionInfoDescription=MCP for Cubase isolated setup test
 #else
 AppId=JohannHartmann.CubaseMCP
 #endif
-AppName=Cubase MCP
+AppName=MCP for Cubase
 AppPublisher=Johann-Peter Hartmann
 AppPublisherURL=https://github.com/johannhartmann/cubase-mcp
 AppVersion={#Version}
@@ -56,14 +56,14 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 ; End generated
 [CustomMessages]
-en.Companion=Cubase MCP in the notification area
-de.Companion=Cubase MCP im Infobereich
-en.Launch=Open Cubase MCP
-de.Launch=Cubase MCP öffnen
+en.Companion=MCP for Cubase in the notification area
+de.Companion=MCP for Cubase im Infobereich
+en.Launch=Open MCP for Cubase
+de.Launch=MCP for Cubase öffnen
 en.Title=Connect Cubase
 de.Title=Cubase verbinden
-en.Subtitle=Quit Cubase and Cubase MCP before installing. Only your Windows account will be changed.
-de.Subtitle=Bitte Cubase und Cubase MCP vor der Installation beenden. Die Installation gilt nur für dein Benutzerkonto.
+en.Subtitle=Quit Cubase and MCP for Cubase before installing. Only your Windows account will be changed.
+de.Subtitle=Bitte Cubase und MCP for Cubase vor der Installation beenden. Die Installation gilt nur für dein Benutzerkonto.
 en.Details=Setup detects installed Cubase versions. The running host determines which interfaces and functions are available.
 de.Details=Setup erkennt installierte Cubase-Versionen. Der laufende Host bestimmt, welche Schnittstellen und Funktionen verfügbar sind.
 en.Browse=Choose Cubase folder...
@@ -84,18 +84,18 @@ en.Access=Local applications can edit projects by default. Existing access setti
 de.Access=Lokale Programme dürfen standardmäßig Projekte bearbeiten. Vorhandene Zugriffsregeln bleiben erhalten.
 en.Observe=Start with read-only access
 de.Observe=Mit reinem Lesezugriff starten
-en.Finish=Start Cubase and open a project. In the right zone, choose the puzzle icon, Add Extension and Cubase MCP. No mixer insert is needed.%n%nLocal MCP address%nhttp://127.0.0.1:7720/mcp
-de.Finish=Starte Cubase und öffne ein Projekt. Wähle in der rechten Zone das Puzzle-Symbol, dann Erweiterung hinzufügen und Cubase MCP. Ein Mixer-Insert ist nicht nötig.%n%nLokale MCP-Adresse%nhttp://127.0.0.1:7720/mcp
+en.Finish=Start Cubase and open a project. In the right zone, choose the puzzle icon, Add Extension and MCP for Cubase. No mixer insert is needed.%n%nLocal MCP address%nhttp://127.0.0.1:7720/mcp
+de.Finish=Starte Cubase und öffne ein Projekt. Wähle in der rechten Zone das Puzzle-Symbol, dann Erweiterung hinzufügen und MCP for Cubase. Ein Mixer-Insert ist nicht nötig.%n%nLokale MCP-Adresse%nhttp://127.0.0.1:7720/mcp
 en.Warning=Installation succeeded. Check the following client connections.
 de.Warning=Die Installation war erfolgreich. Bitte diese Client-Verbindungen prüfen.
 en.Error=Could not run the installation helper. Check the setup log.
 de.Error=Das Installationsskript konnte nicht ausgeführt werden. Bitte das Setup-Protokoll prüfen.
 
 ; Generated languages
-fr.Companion=Cubase MCP dans la zone de notification
-fr.Launch=Ouvrir Cubase MCP
+fr.Companion=MCP for Cubase dans la zone de notification
+fr.Launch=Ouvrir MCP for Cubase
 fr.Title=Connecter Cubase
-fr.Subtitle=Quittez Cubase et Cubase MCP avant d'installer. Seul votre compte Windows sera modifié.
+fr.Subtitle=Quittez Cubase et MCP for Cubase avant d'installer. Seul votre compte Windows sera modifié.
 fr.Details=La configuration détecte les versions Cubase installées. L'hôte en cours d'exécution détermine quelles interfaces et fonctions sont disponibles.
 fr.Browse=Choisissez le dossier Cubase...
 fr.NotFound=Cubase n'a pas été détectée. Sélectionnez le dossier contenant Cubase.exe.
@@ -106,13 +106,13 @@ fr.Restart=Redémarrer les applications de bureau connectées pour charger leurs
 fr.Disconnect=Vérifiez ces entrées client après la suppression:
 fr.Access=Par défaut, les apps locales peuvent modifier vos projets. Les autorisations existantes sont conservées.
 fr.Observe=Commencer en lecture seule
-fr.Finish=Commencez Cubase et ouvrez un projet. Dans la zone de droite, choisissez l'icône puzzle, Add Extension et Cubase MCP. Aucun insert de mixeur n'est nécessaire.%n%nAdresse locale du MCP%nhttp://127.0.0.1:7720/mcp
+fr.Finish=Commencez Cubase et ouvrez un projet. Dans la zone de droite, choisissez l'icône puzzle, Add Extension et MCP for Cubase. Aucun insert de mixeur n'est nécessaire.%n%nAdresse locale du MCP%nhttp://127.0.0.1:7720/mcp
 fr.Warning=L'installation a réussi. Vérifiez les connexions client suivantes.
 fr.Error=Impossible d'exécuter l'aide à l'installation. Vérifiez le journal de configuration.
-es.Companion=Cubase MCP en el área de notificación
-es.Launch=Open Cubase MCP
+es.Companion=MCP for Cubase en el área de notificación
+es.Launch=Open MCP for Cubase
 es.Title=Conectar Cubase
-es.Subtitle=Dejar de Cubase y Cubase MCP antes de instalar. Sólo tu cuenta de Windows será cambiada.
+es.Subtitle=Dejar de Cubase y MCP for Cubase antes de instalar. Sólo tu cuenta de Windows será cambiada.
 es.Details=Configuración detecta versiones instaladas en Cubase. El host en ejecución determina qué interfaces y funciones están disponibles.
 es.Browse=Elija la carpeta Cubase...
 es.NotFound=Cubase no fue detectada. Seleccione la carpeta que contiene Cubase.exe.
@@ -123,13 +123,13 @@ es.Restart=reiniciar aplicaciones de escritorio conectadas para cargar sus servi
 es.Disconnect=Compruebe estas entradas del cliente después de la eliminación:
 es.Access=Las apps locales pueden editar proyectos por defecto. Se conservan los permisos existentes.
 es.Observe=Iniciar en modo de solo lectura
-es.Finish=Iniciar Cubase y abrir un proyecto. En la zona correcta, elija el icono del rompecabezas, Añadir Extension y Cubase MCP. No es necesario insertar mezclador.%n%nDirección local del MCP%nhttp://127.0.0.1:7720/mcp
+es.Finish=Iniciar Cubase y abrir un proyecto. En la zona correcta, elija el icono del rompecabezas, Añadir Extension y MCP for Cubase. No es necesario insertar mezclador.%n%nDirección local del MCP%nhttp://127.0.0.1:7720/mcp
 es.Warning=La instalación tuvo éxito. Compruebe las siguientes conexiones con el cliente.
 es.Error=No pudo ejecutar el ayudante de instalación. Revisa el registro de configuración.
-it.Companion=Cubase MCP nell'area di notifica
-it.Launch=Aprire Cubase MCP
+it.Companion=MCP for Cubase nell'area di notifica
+it.Launch=Aprire MCP for Cubase
 it.Title=Collegare Cubase
-it.Subtitle=Smettere Cubase e Cubase MCP prima di installare. Solo il tuo account Windows verrà modificato.
+it.Subtitle=Smettere Cubase e MCP for Cubase prima di installare. Solo il tuo account Windows verrà modificato.
 it.Details=Setup rileva le versioni Cubase installate. L'host in esecuzione determina quali interfacce e funzioni sono disponibili.
 it.Browse=Scegli la cartella Cubase...
 it.NotFound=Cubase non è stato rilevato. Selezionare la cartella contenente Cubase.exe.
@@ -140,13 +140,13 @@ it.Restart=Riavviare applicazioni desktop connesse per caricare i loro server MC
 it.Disconnect=Controllare queste voci client dopo la rimozione:
 it.Access=Le app locali possono modificare i progetti per impostazione predefinita. I permessi esistenti sono mantenuti.
 it.Observe=Inizia in sola lettura
-it.Finish=Inizia Cubase e apri un progetto. Nella zona giusta, scegliere l'icona puzzle, aggiungere estensione e Cubase MCP. Non è necessario inserire mixer.%n%nIndirizzo MCP locale%nhttp://127.0.0.1:7720/mcp
+it.Finish=Inizia Cubase e apri un progetto. Nella zona giusta, scegliere l'icona puzzle, aggiungere estensione e MCP for Cubase. Non è necessario inserire mixer.%n%nIndirizzo MCP locale%nhttp://127.0.0.1:7720/mcp
 it.Warning=L'installazione è riuscita. Controlla le seguenti connessioni client.
 it.Error=Non è possibile eseguire l'helper di installazione. Controlla il registro delle impostazioni.
-pt.Companion=Cubase MCP na área de notificação
-pt.Launch=Abrir MCP Cubase
+pt.Companion=MCP for Cubase na área de notificação
+pt.Launch=Abrir MCP for Cubase
 pt.Title=Conectar Cubase
-pt.Subtitle=Saia Cubase e Cubase MCP antes de instalar. Somente sua conta do Windows será alterada.
+pt.Subtitle=Saia Cubase e MCP for Cubase antes de instalar. Somente sua conta do Windows será alterada.
 pt.Details=A configuração detecta versões Cubase instaladas. A máquina em execução determina quais interfaces e funções estão disponíveis.
 pt.Browse=Escolha a pasta Cubase...
 pt.NotFound=Cubase não foi detectado. Selecione a pasta que contém Cubase.exe.
@@ -157,13 +157,13 @@ pt.Restart=Reinicie aplicativos de desktop conectados para carregar seus servido
 pt.Disconnect=Verifique estes itens do cliente após a remoção:
 pt.Access=Por predefinição, as apps locais podem editar projetos. Mantêm-se as permissões existentes.
 pt.Observe=Iniciar em modo só de leitura
-pt.Finish=Iniciar Cubase e abrir um projeto. Na zona direita, escolha o ícone do quebra-cabeça, Adicione Extensão e Cubase MCP. Não é necessária a inserção do misturador.%n%nEndereço MCP local%nhttp://127.0.0.1:7720/mcp
+pt.Finish=Iniciar Cubase e abrir um projeto. Na zona direita, escolha o ícone do quebra-cabeça, Adicione Extensão e MCP for Cubase. Não é necessária a inserção do misturador.%n%nEndereço MCP local%nhttp://127.0.0.1:7720/mcp
 pt.Warning=A instalação foi bem sucedida. Verifique as seguintes conexões com o cliente.
 pt.Error=Não foi possível executar o helper de instalação. Verifica o registo de instalação.
-ja.Companion=通知エリアのCubase MCP
-ja.Launch=オープニング Cubase MCP
+ja.Companion=通知エリアのMCP for Cubase
+ja.Launch=オープニング MCP for Cubase
 ja.Title=Cubase を接続する
-ja.Subtitle=インストール前にCubaseとCubase MCPを終了します。 Windowsアカウントのみが変更されます。
+ja.Subtitle=インストール前にCubaseとMCP for Cubaseを終了します。 Windowsアカウントのみが変更されます。
 ja.Details=セットアップは、インストールされたCubaseバージョンを検出します。 実行中のホストは、どのインターフェイスと関数が利用できるかを決定します。
 ja.Browse=Cubase フォルダーを選択します。
 ja.NotFound=Cubase 検出されませんでした。 含まれているフォルダーを選択します。 Cubase.exe.
@@ -174,13 +174,13 @@ ja.Restart=接続されたデスクトップアプリを再起動して、ロー
 ja.Disconnect=削除後のクライアントエントリをチェック:
 ja.Access=初期設定ではローカルアプリによる編集が可能です。既存の権限は維持されます。
 ja.Observe=読み取り専用で開始
-ja.Finish=Cubase を起動し、プロジェクトを開きます。 右側のゾーンで、パズルアイコンを選択し、拡張機能とCubase MCPを追加します。 ミキサーインサートは必要ありません。%n%nローカルMCPアドレス%nhttp://127.0.0.1:7720/mcp
+ja.Finish=Cubase を起動し、プロジェクトを開きます。 右側のゾーンで、パズルアイコンを選択し、拡張機能とMCP for Cubaseを追加します。 ミキサーインサートは必要ありません。%n%nローカルMCPアドレス%nhttp://127.0.0.1:7720/mcp
 ja.Warning=インストールが成功しました。 以下のクライアントの接続を確認してください。
 ja.Error=インストールヘルパーを実行できません。 セットアップログを確認します。
-zh.Companion=Cubase MCP 通知区域中
-zh.Launch=打开 Cubase MCP
+zh.Companion=MCP for Cubase 通知区域中
+zh.Launch=打开 MCP for Cubase
 zh.Title=连接 Cubase
-zh.Subtitle=在安装前退出Cubase和Cubase MCP. 只有您的 Windows 账户会被更改 。
+zh.Subtitle=在安装前退出Cubase和MCP for Cubase. 只有您的 Windows 账户会被更改 。
 zh.Details=安装了Cubase版本的安装探测器. 运行中的主机决定了哪些接口和函数是可用的.
 zh.Browse=选择 Cubase 文件夹...
 zh.NotFound=Cubase  未检测到。选择包含 Cubase.exe.
@@ -191,13 +191,13 @@ zh.Restart=重新启动连接的桌面应用程序来加载本地的MCP服务器
 zh.Disconnect=删除后检查这些客户端条目 :
 zh.Access=本地应用默认可以编辑项目。保留现有权限设置。
 zh.Observe=以只读方式启动
-zh.Finish=启动Cubase项目 在正确的区域中,选择拼图图标,添加扩展和Cubase MCP. 不需要搅拌器插入 。%n%n本地 MCP 地址%nhttp://127.0.0.1:7720/mcp
+zh.Finish=启动Cubase项目 在正确的区域中,选择拼图图标,添加扩展和MCP for Cubase. 不需要搅拌器插入 。%n%n本地 MCP 地址%nhttp://127.0.0.1:7720/mcp
 zh.Warning=安装成功 。 检查以下客户端连接 。
 zh.Error=无法运行安装助手 。 检查设置日志 。
-ru.Companion=Cubase MCP в области уведомлений
-ru.Launch=Открыть Cubase MCP
+ru.Companion=MCP for Cubase в области уведомлений
+ru.Launch=Открыть MCP for Cubase
 ru.Title=Соединить Cubase
-ru.Subtitle=Бросить Cubase и Cubase MCP Перед установкой изменится только ваша учетная запись Windows.
+ru.Subtitle=Бросить Cubase и MCP for Cubase Перед установкой изменится только ваша учетная запись Windows.
 ru.Details=Установка обнаружения установленных Cubase Запуск хоста определяет, какие интерфейсы и функции доступны.
 ru.Browse=Выбрать Cubase папка...
 ru.NotFound=Cubase не было обнаружено. Выберите папку, содержащую Cubase.exe.
@@ -208,7 +208,7 @@ ru.Restart=Перезагрузите подключенные настольн�
 ru.Disconnect=Проверьте эти записи клиента после удаления:
 ru.Access=По умолчанию локальные приложения могут менять проекты. Текущие права сохраняются.
 ru.Observe=Начать в режиме чтения
-ru.Finish=Начинать Cubase и открыть проект. В нужной зоне выберите значок головоломки, добавьте расширение и Cubase MCPВставка смесителя не требуется.%n%nместный MCP адрес%nhttp://127.0.0.1:7720/mcp
+ru.Finish=Начинать Cubase и открыть проект. В нужной зоне выберите значок головоломки, добавьте расширение и MCP for CubaseВставка смесителя не требуется.%n%nместный MCP адрес%nhttp://127.0.0.1:7720/mcp
 ru.Warning=Установка удалась. Проверьте следующие клиентские соединения.
 ru.Error=Не удалось запустить установщик. Проверь журнал установки.
 ; End generated
@@ -235,7 +235,7 @@ Source: "{#Payload}\*"; Excludes: "install.ps1"; DestDir: "{tmp}"; Flags: dontco
 
 #ifndef TestBuild
 [Icons]
-Name: "{userprograms}\Cubase MCP"; Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Tasks: companion
+Name: "{userprograms}\MCP for Cubase"; Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Tasks: companion
 #endif
 
 [Code]

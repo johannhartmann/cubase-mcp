@@ -65,7 +65,7 @@ bool runGuarded (const std::function<void ()>& fn, std::string& error);
 bool onMain (void (*fn) (void*), void* ctx);
 
 /** How long Cubase's main thread has been silent (ms; 0 = it answered within the last half second, or not watched
- *  yet), and for how long one of cubase-mcp's own operations has been running on it (0 = none). Never block. */
+ *  yet), and for how long one of MCP for Cubase's own operations has been running on it (0 = none). Never block. */
 struct MainThreadState
 {
 	int64_t silentMs = 0;
@@ -78,7 +78,7 @@ std::string mainThreadRefusal ();
 /** The heartbeat timer on the main queue: off with the last plug-in instance (no timer may point into code Cubase
  *  can unload), on again with the next. */
 void heartbeat (bool on);
-/** Main thread: one of cubase-mcp's own operations begins or ends (a refusal then says so instead of blaming Cubase). */
+/** Main thread: one of MCP for Cubase's own operations begins or ends (a refusal then says so instead of blaming Cubase). */
 void ownOperation (bool begin);
 
 } // namespace CubaseMcp::Introspect

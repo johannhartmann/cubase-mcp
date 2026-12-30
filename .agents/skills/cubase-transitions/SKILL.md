@@ -1,7 +1,7 @@
 ---
 name: cubase-transitions
 description: Design and audition ways into a section (drum fills, breaks, rests, delay or reverb throws) and check the landing by ear in Cubase. Use when the musician wants alternative transitions into a chorus, drop or ending. Not for making the section itself land harder (use cubase-arrange-by-ear) or hits at picture cue times (use cubase-score-to-picture).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent, and the cubase-tool-guide and cubase-listening skills.
 ---
 
 # Fills, breaks and throws across a boundary

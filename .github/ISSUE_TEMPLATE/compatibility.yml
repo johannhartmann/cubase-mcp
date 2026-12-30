@@ -1,5 +1,5 @@
 name: Cubase version report
-description: Report how Cubase MCP works with a Cubase build, including builds that work fine and builds where it does not load at all.
+description: Report how MCP for Cubase works with a Cubase build, including builds that work fine and builds where it does not load at all.
 labels: ["compatibility"]
 body:
   - type: markdown
@@ -14,8 +14,8 @@ body:
   - type: input
     id: extension
     attributes:
-      label: Cubase MCP version
-      description: From `cubase_status`, the companion's Updates page, or the installer's last message (`install.sh` prints "Cubase MCP X is installed").
+      label: MCP for Cubase version
+      description: From `cubase_status`, the companion's Updates page, or the installer's last message (`install.sh` prints "MCP for Cubase X is installed").
       placeholder: e.g. 0.9.0
     validations:
       required: true
@@ -80,7 +80,7 @@ body:
       description: For a load or connection failure, the first step that does not work.
       options:
         - Nothing stops (it works)
-        - Cubase MCP is not listed among the Project Plug-ins
+        - MCP for Cubase is not listed among the Project Plug-ins
         - It is listed but cannot be switched on, or switches itself off
         - It is on, but nothing answers on http://127.0.0.1:7720/mcp
         - It answers, but cubase_status says it is not running inside Cubase
