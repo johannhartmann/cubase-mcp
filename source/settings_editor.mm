@@ -101,6 +101,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     button.imagePosition = NSImageLeading;
     button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
     button.cell.wraps = YES; button.cell.lineBreakMode = NSLineBreakByWordWrapping;
+    [button setContentCompressionResistancePriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:30].active = YES;
     return button;
 }
@@ -230,6 +231,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     // The VST host owns the frame through onSize. A flexible autoresizing mask lets
     // Auto Layout enlarge the panel to translated controls' intrinsic widths.
     self.autoresizingMask = NSViewNotSizable;
+    [self setFrameSize:frame.size];
     [self refresh];
     __weak CubaseMCPSettingsPanel* weakSelf = self;
     timer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf poll]; }];
@@ -344,6 +346,13 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     for (NSView* item in stack.arrangedSubviews) {
         if ([item isKindOfClass:NSTextField.class])
             ((NSTextField*)item).preferredMaxLayoutWidth = MAX (100, size.width - 28);
+        if ([item isKindOfClass:NSButton.class]) {
+            NSButton* button = (NSButton*)item;
+            NSSize fit = [button.cell cellSizeForBounds:NSMakeRect (0, 0, MAX (1, size.width - 26), 10000)];
+            for (NSLayoutConstraint* constraint in button.constraints)
+                if (constraint.firstAttribute == NSLayoutAttributeHeight && constraint.secondItem == nil)
+                    constraint.constant = MAX (30, ceil (fit.height) + 8);
+        }
     }
 }
 

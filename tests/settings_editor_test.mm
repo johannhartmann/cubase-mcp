@@ -84,7 +84,9 @@ int main (int argc, char** argv)
                         else if ([row isKindOfClass:NSButton.class]) {
                             NSButton* button = (NSButton*)row;
                             assert (button.target == panel && button.action == @selector(open:));
-                            assert (button.intrinsicContentSize.width <= button.frame.size.width + 1);
+                            assert (button.cell.wraps);
+                            NSSize fit = [button.cell cellSizeForBounds:NSMakeRect (0, 0, button.bounds.size.width, 10000)];
+                            assert (fit.height <= button.bounds.size.height + 1);
                             [routes addObject:button.identifier];
                         }
                     }
@@ -108,6 +110,11 @@ int main (int argc, char** argv)
                             if (row.hidden) continue;
                             NSRect r = [row convertRect:row.bounds toView:panel];
                             assert (NSMinX (r) >= 0 && NSMaxX (r) <= width);
+                            if ([row isKindOfClass:NSButton.class]) {
+                                NSButton* button = (NSButton*)row;
+                                NSSize fit = [button.cell cellSizeForBounds:NSMakeRect (0, 0, button.bounds.size.width, 10000)];
+                                assert (fit.height <= button.bounds.size.height + 1);
+                            }
                         }
                         NSString* name = [NSString stringWithFormat:@"editor%@%@%@.png", suffix,
                             n ? @"-dark" : @"", width == 188 ? @"" : [NSString stringWithFormat:@"-%d",width]];
