@@ -6,4 +6,7 @@ mkdir -p "$out"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 clang++ -std=c++17 -fobjc-arc -framework AppKit -Ithird_party/vst3sdk tests/settings_editor_test.mm -o "$tmp/editor"
-HOME="$tmp" "$tmp/editor" build/VST3/Release/CubaseMCP.vst3/Contents/MacOS/CubaseMCP "$out"
+unset CUBASE_MCP_ACCESS
+for language in de en; do
+    HOME="$tmp" "$tmp/editor" "${2:-build}/VST3/Release/CubaseMCP.vst3/Contents/MacOS/CubaseMCP" "$out" -AppleLanguages "($language)"
+done

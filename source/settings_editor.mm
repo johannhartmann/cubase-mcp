@@ -77,6 +77,26 @@ NSTextField* label (NSString* text)
     field.preferredMaxLayoutWidth = 160;
     return field;
 }
+
+NSBox* divider ()
+{
+    NSBox* line = [[NSBox alloc] init];
+    line.boxType = NSBoxSeparator;
+    return line;
+}
+
+NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, id target)
+{
+    NSButton* button = [NSButton buttonWithTitle:text target:target action:@selector(open:)];
+    button.identifier = destination;
+    button.bordered = NO;
+    button.alignment = NSTextAlignmentLeft;
+    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+    button.imagePosition = NSImageLeading;
+    button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    [button.heightAnchor constraintEqualToConstant:26].active = YES;
+    return button;
+}
 } // namespace
 
 @interface CubaseMCPSettingsPanel : NSView
@@ -86,7 +106,8 @@ NSTextField* label (NSString* text)
 @implementation CubaseMCPSettingsPanel {
     NSStackView* stack;
     NSTextField *status, *project, *client, *notice, *problem;
-    NSButton* pause;
+    NSSwitch* pause;
+    NSImageView* indicator;
     NSPopUpButton* mode;
     NSTimer* timer;
     NSArray<NSString*>* modes;
@@ -98,22 +119,49 @@ NSTextField* label (NSString* text)
     modes = @[@"observe", @"assist", @"full", @"paused"];
     NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
     NSTextField* title = label (@"Cubase MCP");
-    title.font = [NSFont boldSystemFontOfSize:15];
-    NSStackView* header = [NSStackView stackViewWithViews:@[title]];
+    title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+    status = label (@"");
+    status.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    indicator = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"circle.fill" accessibilityDescription:nil]];
+    indicator.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [indicator.widthAnchor constraintEqualToConstant:8].active = YES;
+    [indicator.heightAnchor constraintEqualToConstant:8].active = YES;
+    NSStackView* state = [NSStackView stackViewWithViews:@[indicator, status]];
+    state.spacing = 5;
+    NSStackView* identity = [NSStackView stackViewWithViews:@[title, state]];
+    identity.orientation = NSUserInterfaceLayoutOrientationVertical;
+    identity.alignment = NSLayoutAttributeLeading;
+    identity.spacing = 2;
+    NSStackView* header = [NSStackView stackViewWithViews:@[identity]];
+    header.spacing = 9;
     if (logo) {
         NSImageView* icon = [NSImageView imageViewWithImage:logo];
         icon.imageScaling = NSImageScaleProportionallyUpOrDown;
-        [icon.widthAnchor constraintEqualToConstant:24].active = YES;
-        [icon.heightAnchor constraintEqualToConstant:24].active = YES;
+        [icon.widthAnchor constraintEqualToConstant:33].active = YES;
+        [icon.heightAnchor constraintEqualToConstant:33].active = YES;
         [header insertArrangedSubview:icon atIndex:0];
     }
-    status = label (@"");
     project = label (@"");
-    project.font = [NSFont boldSystemFontOfSize:13];
+    project.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
+    project.maximumNumberOfLines = 1;
+    project.lineBreakMode = NSLineBreakByTruncatingMiddle;
     client = label (@"");
-    pause = [NSButton checkboxWithTitle:tr (@"Pause AI", @"KI pausieren")
-                                target:self action:@selector(change:)];
+    client.font = [NSFont systemFontOfSize:12];
+    client.textColor = NSColor.secondaryLabelColor;
+    client.maximumNumberOfLines = 1;
+    client.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSString* pauseTitle = tr (@"Pause AI", @"KI pausieren");
+    pause = [[NSSwitch alloc] init];
+    pause.controlSize = NSControlSizeSmall;
+    pause.target = self;
+    pause.action = @selector(change:);
+    pause.accessibilityLabel = pauseTitle;
     pause.toolTip = tr (@"Pause all assistants across projects", @"Alle Assistenten in allen Projekten pausieren");
+    NSTextField* pauseLabel = label (pauseTitle);
+    pauseLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+    [pauseLabel setContentHuggingPriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSStackView* pauseRow = [NSStackView stackViewWithViews:@[pauseLabel, pause]];
+    [pauseRow setHuggingPriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
     mode = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [mode addItemsWithTitles:@[tr (@"Read only", @"Nur lesen"), tr (@"Edit together", @"Mitarbeiten"),
                               tr (@"Full access", @"Vollzugriff"), tr (@"Blocked", @"Gesperrt")]];
@@ -121,34 +169,40 @@ NSTextField* label (NSString* text)
     mode.action = @selector(change:);
     NSString* policy = tr (@"Default access", @"Standardzugriff");
     mode.accessibilityLabel = policy;
+    NSTextField* accessLabel = label (policy);
+    accessLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     notice = label (@"");
-    notice.maximumNumberOfLines = 4;
+    notice.maximumNumberOfLines = 3;
     notice.font = [NSFont systemFontOfSize:12];
     problem = label (@"");
     problem.hidden = YES;
-    NSButton* settings = [NSButton buttonWithTitle:tr (@"Settings…", @"Einstellungen …")
-                                        target:self action:@selector(open:)];
-    NSButton* help = [NSButton buttonWithTitle:tr (@"Troubleshooting…", @"Fehlersuche …")
-                                        target:self action:@selector(open:)];
-    settings.tag = 0;
-    help.tag = 1;
-    stack = [NSStackView stackViewWithViews:@[header, status, project, client, pause, label (policy), mode,
-                                            notice, settings, help, problem, label (@CUBASE_MCP_VERSION_STR)]];
+    problem.font = [NSFont systemFontOfSize:12];
+    problem.textColor = NSColor.systemRedColor;
+    NSButton* settings = navigation (tr (@"Settings", @"Einstellungen"), @"gearshape", @"assistants", self);
+    NSButton* help = navigation (tr (@"Troubleshooting", @"Fehlersuche"), @"stethoscope", @"troubleshooting", self);
+    NSTextField* version = label ([@"v" stringByAppendingString:@CUBASE_MCP_VERSION_STR]);
+    version.font = [NSFont systemFontOfSize:11];
+    version.textColor = NSColor.secondaryLabelColor;
+    NSBox *top = divider (), *middle = divider (), *bottom = divider ();
+    stack = [NSStackView stackViewWithViews:@[header, top, project, client, middle, pauseRow,
+        accessLabel, mode, notice, bottom, settings, help, problem, version]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
-    stack.spacing = 9;
+    stack.spacing = 4;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:stack];
-    for (NSView* item in stack.arrangedSubviews)
-        [item.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
+    for (NSView* item in stack.arrangedSubviews) {
+        if (item == header) continue;
+        [item.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
+    }
     [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:14],
-        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13],
+        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-13],
         [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:14]]];
-    [stack setCustomSpacing:16 afterView:header];
-    [stack setCustomSpacing:16 afterView:client];
-    [stack setCustomSpacing:16 afterView:pause];
-    [stack setCustomSpacing:16 afterView:notice];
+    for (NSView* item in @[header, top, client, middle, pauseRow, notice])
+        [stack setCustomSpacing:13 afterView:item];
+    [stack setCustomSpacing:8 afterView:bottom];
+    [stack setCustomSpacing:8 afterView:help];
     self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self refresh];
     __weak CubaseMCPSettingsPanel* weakSelf = self;
@@ -181,14 +235,17 @@ NSTextField* label (NSString* text)
 {
     using namespace CubaseMcp;
     try {
-        status.stringValue = mcpServerListening () ? tr (@"Server ready", @"Server bereit")
-            : tr (@"Server unavailable", @"Server nicht erreichbar");
+        const bool online = mcpServerListening ();
+        status.stringValue = online ? tr (@"Ready", @"Bereit") : @"Offline";
+        indicator.contentTintColor = online ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
+        notice.textColor = NSColor.secondaryLabelColor;
         if (Compat::build ().inCubase && mcpServerListening ()) {
             auto info = ProjectApi::projectBrief ();
             project.stringValue = info.contains ("name") && info["name"].is_string ()
                 ? @(info["name"].get_ref<const std::string&> ().c_str ())
                 : tr (@"No project available", @"Kein Projekt verfügbar");
         } else project.stringValue = tr (@"No project available", @"Kein Projekt verfügbar");
+        project.toolTip = project.stringValue;
         auto names = Tools::clientActivity ();
         client.toolTip = nil;
         client.stringValue = tr (@"No recent activity", @"Keine aktuelle Aktivität");
@@ -217,12 +274,25 @@ NSTextField* label (NSString* text)
         if (!mode.enabled) current = @(getenv ("CUBASE_MCP_ACCESS"));
         NSUInteger index = [modes indexOfObject:current];
         if (mode.indexOfSelectedItem != (NSInteger)index) [mode selectItemAtIndex:index == NSNotFound ? -1 : (NSInteger)index];
-        if (pause.state == NSControlStateValueOn)
-            notice.stringValue = tr (@"Paused. Diagnostics remain available.", @"Pausiert. Diagnose bleibt verfügbar.");
-        else if (index == 2 || (index == 1 && permissions.contains ("allow")))
-            notice.stringValue = tr (@"Some actions cannot be undone.",
-                                     @"Einige Aktionen sind endgültig.");
-        else notice.stringValue = tr (@"Individual permissions may differ.", @"Einzelrechte können abweichen.");
+        if (pause.state == NSControlStateValueOn) {
+            if (online) {
+                status.stringValue = tr (@"Paused", @"Pausiert");
+                indicator.contentTintColor = NSColor.systemOrangeColor;
+            }
+            notice.stringValue = tr (@"Paused for all projects. Diagnostics stay available.",
+                                     @"Alle Projekte pausiert. Diagnose bleibt verfügbar.");
+        } else if (index == 2 || (index == 1 && permissions.contains ("allow"))) {
+            notice.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* appearance) {
+                return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
+                        isEqual:NSAppearanceNameDarkAqua] ? [NSColor colorWithSRGBRed:1 green:.79 blue:.45 alpha:1]
+                        : [NSColor colorWithSRGBRed:.53 green:.29 blue:.04 alpha:1];
+            }];
+            notice.stringValue = tr (@"Some actions cannot be undone.", @"Einige Aktionen sind endgültig.");
+        } else if (index == 0) {
+            notice.stringValue = tr (@"Read and listen without editing.", @"Lesen und anhören, ohne Änderungen.");
+        } else if (index == 1) {
+            notice.stringValue = tr (@"Edit notes, mix and arrangement.", @"Noten, Mix und Arrangement bearbeiten.");
+        } else notice.stringValue = tr (@"Check individual permissions.", @"Einzelrechte prüfen.");
     } catch (...) {
         mode.enabled = pause.enabled = NO;
         notice.stringValue = tr (@"Settings unavailable", @"Einstellungen nicht verfügbar");
@@ -250,7 +320,7 @@ NSTextField* label (NSString* text)
         problem.hidden = NO;
         return;
     }
-    NSURL* url = [NSURL URLWithString:button.tag == 1 ? @"cubase-mcp-settings://troubleshooting" : @"cubase-mcp-settings://assistants"];
+    NSURL* url = [NSURL URLWithString:[@"cubase-mcp-settings://" stringByAppendingString:button.identifier]];
     [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:app
         configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];
 }
@@ -263,7 +333,7 @@ class SettingsEditor final : public CPluginView
 {
     CubaseMCPSettingsPanel* panel = nil;
 public:
-    SettingsEditor () { setRect (ViewRect (0, 0, 300, 410)); }
+    SettingsEditor () { setRect (ViewRect (0, 0, 288, 400)); }
     ~SettingsEditor () override { removed (); }
 
     tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override
@@ -291,7 +361,7 @@ public:
     {
         if (!size) return kInvalidArgument;
         size->right = size->left + std::max<int32> (188, size->getWidth ());
-        size->bottom = size->top + std::max<int32> (410, size->getHeight ());
+        size->bottom = size->top + std::max<int32> (400, size->getHeight ());
         return kResultTrue;
     }
     tresult PLUGIN_API onSize (ViewRect* size) override

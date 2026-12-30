@@ -18,11 +18,11 @@ The screenshots show Cubase Pro on macOS with an empty project and German labels
 
 <img src="images/cubase-editor.jpg" alt="Floating editor showing the project, most recent assistant, pause, default access and links to the companion" width="260">
 
-- **Server ready** means the local server is listening. Ask your assistant for the project name to test the whole connection.
+- **Ready** means the local server is listening. Ask your assistant for the project name to test the whole connection.
 - **Last active** shows the last assistant to complete a request. It can remain visible after the app closes.
 - **Pause AI** applies across all projects. Status and diagnostics remain available. Earlier edits stay in place.
 - **Default access** changes the fallback for this user. Individual grants can differ. The image shows a full-access installation. Start with **Read only** for a first test.
-- **Settings…** opens the companion on **Assistants**. **Troubleshooting…** opens the connection checks.
+- **Settings** opens the companion on **Assistants**. **Troubleshooting** opens the connection checks.
   If the companion is missing, install the optional menu bar app. If the editor is absent, open **Cubase MCP** in Applications.
 
 The editor uses the public VST3 view interfaces. See the [editor notes](testing/project-plugin-editor.md).

@@ -64,8 +64,11 @@ r2 -n -a arm -b 64 -q -c 'pd 48 @ 0x18a5d88; pd 20 @ 0x189d60c; psz @ 0x33c7442;
 On macOS arm64, Cubase Pro 16.0.10.208 displayed the project editor both in the right
 zone and as a separate floating window. The zone can provide only 197 logical points
 even if the view requests a larger minimum. The standalone SDK harness therefore
-checks a narrow 188-point view, including button widths and distinct navigation
-targets, pause persistence in an isolated home, resizing and reattachment.
+checks German and English at 188, 197, 288 and 416 points in light and dark mode.
+It checks row bounds, distinct navigation targets, pause and permission persistence
+in an isolated home, resizing and reattachment. Run
+`bash tests/settings_editor_test.sh build/editor-shots build` after building the plug-in.
+The harness renders the actual VST3 view. Host placement still needs a Cubase check.
 The [docked editor](../images/cubase-zone.jpg) and [floating window](../images/cubase-editor.jpg)
 were captured in the same empty Cubase project with the final local build. Both links to
 the companion were tested, including switching from Assistants to Troubleshooting.

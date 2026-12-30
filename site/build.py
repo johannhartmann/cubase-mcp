@@ -136,8 +136,8 @@ def diagnosis():
          shot(f"diagnosis-windows-{language}.png", t("Windows mit Verbindung prüfen und Diagnose kopieren","Windows connection check and Copy diagnosis"),t("Beispielansicht vor der Prüfung","Example before running the check")))}
     {faq(t("Mac · Einstellungen → Fehlersuche", "Mac · Settings → Troubleshooting"),
          shot(f"diagnosis-mac-{language}.png", t("Mac mit Verbindung prüfen und Diagnose kopieren","Mac connection check and Copy diagnosis"), t("Die Verbindung zu Cubase funktioniert. Unter „Technische Details“ findest du die einzelnen Prüfergebnisse.","Cubase is reachable. Expand Technical details to see each check.")))}
-    <p>{t("Auf dem Mac öffnet „Fehlersuche …“ im Cubase-Editor denselben Test wie die Begleit-App. „Server bereit“ sagt dir, dass Cubase MCP läuft. Ob deine KI-App verbunden ist, prüfst du mit einer Frage nach dem Projektnamen.",
-          "On Mac, Troubleshooting in the Cubase editor opens the same check as the companion. Server ready means Cubase MCP is running. Ask your assistant for the project name to verify its connection.")}</p>
+    <p>{t("Auf dem Mac öffnet „Fehlersuche“ im Cubase-Editor denselben Test wie die Begleit-App. „Bereit“ sagt dir, dass Cubase MCP läuft. Ob deine KI-App verbunden ist, prüfst du mit einer Frage nach dem Projektnamen.",
+          "On Mac, Troubleshooting in the Cubase editor opens the same check as the companion. Ready means Cubase MCP is running. Ask your assistant for the project name to verify its connection.")}</p>
     <h3>{t("Wenn die Prüfung scheitert", "If the check fails")}</h3>
     <p>{t("Kontrolliere, ob ein Projektfenster offen ist. Der Hub allein reicht nicht. Beende Cubase nach einer Installation vollständig und starte es erneut. Wenn die Erweiterung fehlt, prüfe die passende Anleitung.",
        "Make sure a project window is open. The Hub alone is not enough. After installing, quit Cubase completely and restart it. If the extension is missing, check your setup guide.")} <a href="{page('windows')}#step-3">Windows</a> · <a href="{page('mac')}#step-3">Mac</a></p>
@@ -332,8 +332,8 @@ def setup(mac):
               "The right zone shows the project name and the last active assistant. Use the arrow next to Cubase MCP to open a separate window. Close it to return to the right zone.")}</p>
         <p>{t("Mit <b>KI pausieren</b> stoppst du die Arbeit aller Assistenten in allen Projekten. Bereits gemachte Änderungen bleiben erhalten. Unter <b>Standardzugriff</b> legst du die allgemeinen Rechte fest. Einzelrechte können abweichen.",
               "<b>Pause AI</b> stops assistants across all projects. Previous edits stay in place. <b>Default access</b> sets the general permissions. Individual permissions can differ.")}</p>
-        <p>{t("Über <b>Einstellungen …</b> erreichst du die Assistenten, über <b>Fehlersuche …</b> den Verbindungstest. Du kannst beides auch über die Begleit-App in der Menüleiste öffnen.",
-              "<b>Settings…</b> opens the assistant list and <b>Troubleshooting…</b> opens the connection checks. You can also reach both from the menu bar companion.")}</p>
+        <p>{t("Über <b>Einstellungen</b> erreichst du die Assistenten, über <b>Fehlersuche</b> den Verbindungstest. Du kannst beides auch über die Begleit-App in der Menüleiste öffnen.",
+              "<b>Settings</b> opens the assistant list and <b>Troubleshooting</b> opens the connection checks. You can also reach both from the menu bar companion.")}</p>
         <a href="cubase-zone.jpg" target="_blank" rel="noopener">{t("Ganzes Projektfenster ansehen","View the full project window")} ↗</a></div>
         {shot("cubase-editor.jpg", t("Cubase MCP mit Serverstatus, Projekt, KI-Pause und Standardzugriff","Floating Cubase MCP editor showing server status, project, pause and default permissions"),
               t("Cubase Pro auf dem Mac · Vollzugriff ist hier ein Beispiel. Starte mit „Nur lesen“.","Cubase Pro on Mac in German · Full access is shown as an example. Start with Read only."), "live-editor")}</section>"""

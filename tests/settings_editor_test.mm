@@ -4,6 +4,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/gui/iplugview.h"
 #include <cassert>
+#include <initializer_list>
 #include <dlfcn.h>
 
 using namespace Steinberg;
@@ -21,8 +22,11 @@ static void snapshot (NSView* view, NSString* path)
 int main (int argc, char** argv)
 {
     @autoreleasepool {
-        assert (argc == 3);
+        assert (argc == 5);
+        BOOL german = [@(argv[4]) isEqual:@"(de)"];
+        NSString* suffix = german ? @"" : @"-en";
         [NSApplication sharedApplication];
+        assert ([NSLocale.preferredLanguages.firstObject hasPrefix:german ? @"de" : @"en"]);
         NSString* home = @(getenv ("HOME"));
         assert ([home isEqual:@(argv[0]).stringByDeletingLastPathComponent]);
         NSString* policy = [home stringByAppendingPathComponent:@"Library/Application Support/cubase-mcp/access.json"];
@@ -65,30 +69,71 @@ int main (int argc, char** argv)
                     assert ([stack isKindOfClass:NSStackView.class]);
                     [host layoutSubtreeIfNeeded];
                     assert (NSContainsRect (panel.bounds, stack.frame));
-                    snapshot (host, [@(argv[2]) stringByAppendingPathComponent:n ? @"editor-dark.png" : @"editor.png"]);
-                    int links = 0, toggles = 0;
-                    for (NSView* control in stack.arrangedSubviews) {
-                        if ([control isKindOfClass:NSButton.class] && ![control isKindOfClass:NSPopUpButton.class]) {
-                            NSButton* button = (NSButton*)control;
+                    NSSwitch* toggle = nil;
+                    NSPopUpButton* access = nil;
+                    NSMutableArray* routes = [NSMutableArray array];
+                    for (NSView* row in stack.arrangedSubviews) {
+                        if ([row isKindOfClass:NSStackView.class])
+                            for (NSView* item in ((NSStackView*)row).arrangedSubviews)
+                                if ([item isKindOfClass:NSSwitch.class]) toggle = (NSSwitch*)item;
+                        if ([row isKindOfClass:NSPopUpButton.class]) access = (NSPopUpButton*)row;
+                        else if ([row isKindOfClass:NSButton.class]) {
+                            NSButton* button = (NSButton*)row;
+                            assert (button.target == panel && button.action == @selector(open:));
                             assert (button.intrinsicContentSize.width <= button.frame.size.width + 1);
-                            if ([NSStringFromSelector (button.action) isEqual:@"open:"]) {
-                                assert (button.tag == links);
-                                ++links;
-                            }
+                            [routes addObject:button.identifier];
                         }
-                        if ([control isKindOfClass:NSPopUpButton.class] || ![control isKindOfClass:NSButton.class] || ![NSStringFromSelector ([(NSButton*)control action]) isEqual:@"change:"]) continue;
-                        NSButton* toggle = (NSButton*)control;
-                        ++toggles;
-                        toggle.state = toggle.state == NSControlStateValueOn ? NSControlStateValueOff : NSControlStateValueOn;
-                        assert ([toggle sendAction:toggle.action to:toggle.target]);
-                        NSData* bytes = [NSData dataWithContentsOfFile:policy];
-                        NSDictionary* file = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
-                        assert ([file[@"custom"] intValue] == 42 && [file[@"paused"] boolValue] == !n);
-                        assert ([[NSFileManager.defaultManager attributesOfItemAtPath:policy error:nil] filePosixPermissions] == 0600);
                     }
-                    assert (links == 2 && toggles == 1);
-                    size.right = 416;
-                    assert (view->onSize (&size) == kResultTrue && panel.frame.size.width == 416);
+                    assert (toggle && access && routes.count == 2);
+                    assert ([routes[0] isEqual:@"assistants"] && [routes[1] isEqual:@"troubleshooting"]);
+                    assert ([toggle.accessibilityLabel isEqual:german ? @"KI pausieren" : @"Pause AI"]);
+                    assert ([access.accessibilityLabel isEqual:german ? @"Standardzugriff" : @"Default access"]);
+                    assert (toggle.state == n && access.indexOfSelectedItem == 1);
+                    for (int width : {188, 197, 288, 416}) {
+                        size.right = width;
+                        [window setContentSize:NSMakeSize (width, 410)];
+                        assert (view->onSize (&size) == kResultTrue && panel.frame.size.width == width);
+                        [host layoutSubtreeIfNeeded];
+                        assert (NSContainsRect (panel.bounds, stack.frame));
+                        assert (access.bounds.size.width >= width - 32);
+                        assert (NSMaxX ([toggle convertRect:toggle.bounds toView:panel]) <= width);
+                        for (NSView* row in stack.arrangedSubviews) {
+                            if (row.hidden) continue;
+                            assert (NSContainsRect (panel.bounds, [row convertRect:row.bounds toView:panel]));
+                        }
+                        NSString* name = [NSString stringWithFormat:@"editor%@%@%@.png", suffix,
+                            n ? @"-dark" : @"", width == 188 ? @"" : [NSString stringWithFormat:@"-%d",width]];
+                        snapshot (host, [@(argv[2]) stringByAppendingPathComponent:name]);
+                    }
+                    [access selectItemAtIndex:0];
+                    assert ([access sendAction:access.action to:access.target]);
+                    auto read = ^NSDictionary* {
+                        return [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:policy] options:0 error:nil];
+                    };
+                    assert ([read ()[@"default"] isEqual:@"observe"]);
+                    // A concurrent edit from the companion must survive the next user action.
+                    NSMutableDictionary* external = [read () mutableCopy];
+                    external[@"default"] = @"assist";
+                    external[@"allow"] = @[@"record"];
+                    assert ([[NSJSONSerialization dataWithJSONObject:external options:0 error:nil]
+                        writeToFile:policy atomically:YES]);
+                    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+                    while (access.indexOfSelectedItem != 1 && deadline.timeIntervalSinceNow > 0)
+                        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+                    assert (access.indexOfSelectedItem == 1);
+                    toggle.state = n ? NSControlStateValueOff : NSControlStateValueOn;
+                    assert ([toggle sendAction:toggle.action to:toggle.target]);
+                    NSDictionary* file = read ();
+                    assert ([file[@"custom"] intValue] == 42 && [file[@"paused"] boolValue] == !n);
+                    assert ([file[@"allow"] isEqual:@[@"record"]] && [file[@"default"] isEqual:@"assist"]);
+                    assert ([[NSFileManager.defaultManager attributesOfItemAtPath:policy error:nil] filePosixPermissions] == 0600);
+                    if (n) {
+                        assert ([@"{" writeToFile:policy atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+                        [access selectItemAtIndex:2];
+                        assert ([access sendAction:access.action to:access.target]);
+                        assert (!toggle.enabled && !access.enabled);
+                        assert ([[NSString stringWithContentsOfFile:policy encoding:NSUTF8StringEncoding error:nil] isEqual:@"{"]);
+                    }
                     assert (view->removed () == kResultTrue && !host.subviews.count);
                     size.right = 188;
                     view->onSize (&size);
