@@ -201,6 +201,17 @@ if ($replacePlugin -or $replaceRuntime) {
     [IO.Directory]::Delete($stage, $false)
 } else { Write-Host 'The installed files and configuration are current.' }
 Write-Host "Installed $bundle and $bridge"
+# Cubase keeps the plug-in name from the first activation. An old label must not fail the installation.
+try {
+    if (-not ('CubaseCompanion.DisplayName' -as [type])) {
+        $xml = if ($PSVersionTable.PSVersion.Major -le 5) { @{ReferencedAssemblies='System.Xml'} } else { @{} }
+        Add-Type -Path (Join-Path $Source 'DisplayName.cs') @xml
+    }
+    $names = [CubaseCompanion.DisplayName]::Update($env:APPDATA, [Func[bool]] { [CubaseCompanion.HostDiscovery]::Running() })
+    foreach ($copy in $names.Backups) { Write-Host "Updated the plug-in name in the Cubase preferences. Backup: $copy" }
+    foreach ($message in $names.Errors) { Write-Warning "Could not update the plug-in name. $message" }
+    if ($names.CubaseOpen) { Write-Warning 'Cubase still shows the old plug-in name. Quit Cubase and use Check display name under Troubleshooting.' }
+} catch { Write-Warning "Could not update the plug-in name. $($_.Exception.Message)" }
 foreach ($h in $hostsFound) {
     Write-Host 'Activate MCP for Cubase under Project Plug-ins if your host offers it. Run the live check to verify its capabilities.'
     foreach ($client in $clients) { Set-ClientConnection $client $h.server $h.major }

@@ -200,6 +200,10 @@ warnings if the Mac lacks Perl or XML::Parser. Restoration requires quitting
 Cubase and copying the backup over the corresponding original file. This
 restores the entire preferences file, including other settings from that time.
 
+**Old name on Windows?** Setup and **Check display name** under **Troubleshooting** make the same change in the
+numbered Cubase folders under `%APPDATA%\Steinberg`. Quit Cubase first. Backups use the same naming, next to
+the original file.
+
 - **Windows:** run the newer setup; uninstall under **Settings → Apps → Installed apps → MCP for Cubase** ([details](#windows-check-update-uninstall)).
 - **macOS:** install the newer `.pkg`; uninstall with `sudo "/Library/Application Support/cubase-mcp/uninstall"` ([details](#macos-installer-package)).
 

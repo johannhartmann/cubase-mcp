@@ -644,7 +644,8 @@ with automatic selection and with `--cubase 15`. Selecting 16 with only 15 prese
 
 ## Review corrections and validation
 
-The installer and Windows companion compile the same `packaging/HostDiscovery.cs`.
+The installer and Windows companion compile the same `packaging/HostDiscovery.cs`
+and `packaging/DisplayName.cs`, which replaces old plug-in names in the Cubase preferences.
 Version numbers identify hosts; actual interface and runtime code evidence determine
 capability. New desktop connections use the version-neutral bridge. Existing managed
 and manual connections are retained. The companion displays registration failures

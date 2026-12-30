@@ -19,7 +19,7 @@ Audio comparisons play through the operating system's default output, independen
 
 Open **MCP for Cubase** from Applications or the Windows Start menu, or use **Settings** / **Troubleshooting** in the editor.
 
-**Assistants** detects supported local clients and connects them with the existing installer scripts, including skills. **Updates** checks GitHub when requested. **Troubleshooting** checks HTTP and the installed stdio bridge and can copy a diagnosis or connection configuration. **Show setup** explains how to activate the extension in Cubase.
+**Assistants** detects supported local clients and connects them with the existing installer scripts, including skills. **Updates** checks GitHub when requested. **Troubleshooting** checks HTTP and the installed stdio bridge and can copy a diagnosis or connection configuration. **Show setup** explains how to activate the extension in Cubase. **Check display name** replaces an old plug-in name in the Cubase preferences.
 
 The utility is useful while Cubase is closed or the extension is unavailable. It is not required for normal MCP operation: assistants connect directly to the extension.
 

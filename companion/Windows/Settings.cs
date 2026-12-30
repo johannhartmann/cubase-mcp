@@ -211,6 +211,20 @@ namespace CubaseCompanion
             box.Children.Add(Btn(T("Copy diagnosis", "Diagnose kopieren"), () => Clipboard.SetText("Companion " + AppVersion + "\n" + diagnostic)));
             box.Children.Add(Btn(T("Copy MCP configuration", "MCP-Konfiguration kopieren"), () => Clipboard.SetText(Encode(new { mcpServers = Read(@"runtime\hosts.json").Obj("mcpServers") }))));
             box.Children.Add(Btn(T("Show setup", "Einrichtung anzeigen"), Setup));
+            var name = Text("", 13, false, Muted);
+            box.Children.Add(AsyncBtn(T("Check display name", "Anzeigenamen prüfen"), async () => { name.Text = ""; name.Text = await RepairName(); }));
+            box.Children.Add(name);
+        }
+        // Cubase keeps the plug-in name from the first activation in its preferences.
+        static async Task<string> RepairName()
+        {
+            var names = await Task.Run(() => DisplayName.Update(Environment.GetEnvironmentVariable("APPDATA"), HostDiscovery.Running));
+            if (names.Errors.Count > 0) return T("Could not check the display name. Check access to Cubase preferences and the installer log.",
+                "Anzeigename konnte nicht geprüft werden. Prüfe die Zugriffsrechte auf die Cubase-Einstellungen und das Installationsprotokoll.");
+            if (names.CubaseOpen) return T("Still seeing the old plug-in name? Quit Cubase, then retry here.",
+                "Wird noch der alte Plug-in-Name angezeigt? Beende Cubase und prüfe hier den Anzeigenamen erneut.");
+            return names.Backups.Count > 0 ? T("Display name updated. A backup was saved.", "Anzeigename aktualisiert. Eine Sicherung wurde angelegt.") :
+                T("No old display name found.", "Kein alter Anzeigename gefunden.");
         }
     }
 }
