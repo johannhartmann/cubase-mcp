@@ -184,3 +184,45 @@ Evidence and installer logs are under `build/gui-live/editor-*`. The local packa
 is a development build of the GUI branch, not a new signed release. No release
 was triggered. macOS and native Windows ARM execution must be verified by their
 own CI runners; these local results are Windows x64 evidence only.
+
+
+## Embedded workflows and Windows layout (2026-12-30)
+
+The preceding results describe the initial editor. Project workflows now use a
+shared C++ model in the embedded editor on both platforms. The setup utility only
+contains assistants, updates and diagnostics; it no longer has a tray/menu-bar
+project interface or recurring project polling. Installers do not launch it.
+
+Windows follows the macOS visual structure: product logo and status, a pause
+switch and access selector, then separate Project and Settings navigation groups.
+Controls use measured wrapping and DPI scaling, with readable dark-theme checkbox
+labels and native high-contrast rendering.
+
+Local Windows x64 validation with Cubase Pro 16.0.10.208:
+
+- All 18 CTest groups pass, including the nine-language, three-scale native editor
+  harness and portable workflow guards for changed projects/records, malformed
+  recovery previews, reference revisions and blind choices.
+- An empty MIDI track created for the test appeared in Latest changes. The editor
+  displayed the recovery preview, applied it on confirmation and showed Reverted.
+  A subsequent project overview confirmed the test track was gone.
+- A comparison of two silent two-second PCM WAV fixtures opened inside Cubase.
+  Play and Pause completed without output errors. Choosing A required confirmation;
+  the server accepted the exact revision and only then revealed the fixture names.
+  Silence tests the playback path, not audible switching or loudness matching.
+- Assistants opened the installed setup utility. Both its on-demand connection
+  button and CLI live check reported HTTP + stdio, 98 tools and the open project.
+  Closing the utility terminated its process. Installing the development package
+  did not launch it.
+- The comparison record, choice and generated silent files were removed after the
+  test. The empty test project was closed without saving; existing user data and
+  access/language preferences were retained.
+
+The final installed Windows plugin reports source hash `3c9c6d7914d4`. The final
+live screenshot is `build/gui-live/editor-final-main.png`; a fresh view also
+confirmed readable permission checkboxes and correctly rendered native dropdowns.
+
+Local build, CTest, installer and connection logs are in `build/gui-live/editor-*`.
+The installed package is a local development build, not a signed release. macOS
+layout and native Windows ARM execution are checked separately in CI; this live
+run establishes Windows x64 behavior only.

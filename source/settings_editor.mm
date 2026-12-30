@@ -237,6 +237,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 - (NSScrollView*)wrap:(NSStackView*)content
 {
     NSScrollView* scroll = [[NSScrollView alloc] init]; scroll.hasVerticalScroller = YES;
+    scroll.scrollerStyle = NSScrollerStyleOverlay; scroll.autohidesScrollers = YES;
     scroll.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:scroll];
     CubaseMCPDocument* doc = [[CubaseMCPDocument alloc] init]; doc.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.documentView = doc; [doc addSubview:content]; content.translatesAutoresizingMaskIntoConstraints = NO;
@@ -246,7 +247,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
         [scroll.topAnchor constraintEqualToAnchor:self.topAnchor], [scroll.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
         [doc.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
         [doc.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
-        [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+        [doc.widthAnchor constraintEqualToAnchor:self.widthAnchor],
         [content.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:13], [content.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor constant:-13],
         [content.topAnchor constraintEqualToAnchor:doc.topAnchor constant:14], [content.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor constant:-14]]];
     return scroll;
