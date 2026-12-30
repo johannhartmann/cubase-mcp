@@ -79,7 +79,7 @@ signed build).
 | `CubaseMCP-macos-arm64.zip` | `package_release.sh` | `install.sh`, manual installs |
 | `install.sh` | copy of `packaging/install.sh` | `curl … | bash` (always the latest release) |
 | `cubase-mcp.mcpb` | `packaging/mcpb/manifest.json.in` + bridge | Claude Desktop and other MCPB clients |
-| `cubase-mcp-plugin.zip` | `build_plugin.py` from `.agents/skills` and `packaging/plugin` | the plugin repository has the same files (`publish_plugin.sh`) |
+| `cubase-mcp-plugin.zip` | `build_plugin.py` from `.agents/skills`, `packaging/plugin`, `packaging/icons/icon.png` and `docs/images/logo/E4-white.svg` | the plugin repository has the same files (`publish_plugin.sh`) |
 | `server.json` | `packaging/server.json.in` + the `.mcpb` checksum | MCP Registry |
 | `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`. A distribution package (`productbuild`) of two components: `core` (extension, bridge, license texts; required) and `companion` (the setup utility; selected by default, can be deselected under Customize). Each runs its own copy of `postinstall` (`packaging/pkg-scripts`) for its part: per-user copies of the installing user go to the Trash |
 | `SHA256SUMS` | | `install.sh` verifies the zip against it |

@@ -9,7 +9,9 @@ def classify(paths):
     """Return (website touched, safe to omit the native build)."""
     guide = {p for p in paths if p.startswith(("site/", "docs/images/", ".github/ISSUE_TEMPLATE/"))
              or p in {".github/workflows/pages.yml", ".github/workflows/website.yml"}}
-    return bool(guide), bool(paths) and not (set(paths) - guide - {"README.md"})
+    # The plugin package also ships the dark logo. Keep the website job and run package checks.
+    website_only = guide - {"docs/images/logo/E4-white.svg"}
+    return bool(guide), bool(paths) and not (set(paths) - website_only - {"README.md"})
 
 
 def changed(base, head):

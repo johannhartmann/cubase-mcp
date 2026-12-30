@@ -85,7 +85,7 @@ def fingerprint(paths, metadata):
 # Build products are hashed separately, after a successful incremental build.
 INPUT_TREES = ("source", "tests", "scripts", "tools/abi", "cmake", "interfaces", "packaging", "companion", ".agents")
 INPUT_FILES = ("CMakeLists.txt", "README.md", "docs/tools.md", "docs/compatibility.md", "docs/sdk-integration.md",
-               "docs/interface-index.md")
+               "docs/interface-index.md", "docs/images/logo/E4-white.svg")
 SDK_SUFFIXES = {".h", ".hpp", ".hxx", ".c", ".cpp", ".cxx", ".cc", ".m", ".mm", ".inc", ".inl", ".cmake"}
 ENV_NAMES = {"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "TMP", "TEMP", "LANG", "TZ",
              "CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "CPATH", "LIBRARY_PATH",

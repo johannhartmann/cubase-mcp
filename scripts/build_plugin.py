@@ -17,6 +17,7 @@ Gemini CLI and Antigravity expect the manifest at the root of the repository:
     .claude-plugin/plugin.json, .mcp.json    Claude Code
     .claude-plugin/marketplace.json, .agents/plugins/marketplace.json    catalogs with this one plugin
     gemini-extension.json                Gemini CLI
+    assets/                              Shared product logo and dark-theme variant
     skills/                              .agents/skills, unchanged
 """
 import json
@@ -28,6 +29,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILLS = os.path.join(ROOT, ".agents", "skills")
 NAME = "cubase-mcp"
+LOGO = "./assets/logo.png"
+LOGO_DARK = "./assets/logo-dark.svg"
 URL = "http://127.0.0.1:7720/mcp"
 MAIN = "https://github.com/johannhartmann/cubase-mcp"
 REPO = "https://github.com/johannhartmann/cubase-mcp-plugin"
@@ -62,9 +65,11 @@ def files(v):
                         "extensions": {"com.openai": {"interface": {
                             "displayName": "MCP for Cubase", "shortDescription": "Work in the open Cubase project",
                             "longDescription": DESCRIPTION, "developerName": author["name"],
+                            "logo": LOGO, "logoDark": LOGO_DARK,
+                            "composerIcon": LOGO, "composerIconDark": LOGO_DARK,
                             "category": "Productivity", "capabilities": ["Read", "Write"], "websiteURL": MAIN}}}},
         "mcp_config.json": {"mcpServers": {NAME: {"serverUrl": URL}}},
-        ".claude-plugin/plugin.json": {"displayName": "MCP for Cubase", **common},
+        ".claude-plugin/plugin.json": {"displayName": "MCP for Cubase", "icon": LOGO, **common},
         ".mcp.json": {"mcpServers": {NAME: {"type": "http", "url": URL}}},
         ".claude-plugin/marketplace.json": {
             "name": NAME, "owner": {"name": author["name"]}, "description": "Connect AI assistants to Cubase with MCP for Cubase",
@@ -88,6 +93,9 @@ def build(out):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w", encoding="utf-8") as f:
             f.write(json.dumps(content, indent=2, ensure_ascii=False) + "\n")
+    os.makedirs(os.path.join(out, "assets"), exist_ok=True)
+    shutil.copyfile(os.path.join(ROOT, "packaging", "icons", "icon.png"), os.path.join(out, LOGO))
+    shutil.copyfile(os.path.join(ROOT, "docs", "images", "logo", "E4-white.svg"), os.path.join(out, LOGO_DARK))
     names = skill_names()
     for n in names:
         shutil.copytree(os.path.join(SKILLS, n), os.path.join(out, "skills", n),

@@ -105,7 +105,7 @@ fi
 mkdir "$WORK/plugin"
 unzip -q "$DIST/cubase-mcp-plugin.zip" -d "$WORK/plugin"
 for f in plugin.json mcp_config.json .mcp.json .claude-plugin/plugin.json .claude-plugin/marketplace.json \
-    .agents/plugins/marketplace.json gemini-extension.json README.md LICENSE NOTICE; do
+    .agents/plugins/marketplace.json gemini-extension.json assets/logo.png assets/logo-dark.svg README.md LICENSE NOTICE; do
     check "plugin: $f" test -s "$WORK/plugin/$f"
 done
 check "plugin version $VERSION" grep -q "\"version\": \"$VERSION\"" "$WORK/plugin/plugin.json"

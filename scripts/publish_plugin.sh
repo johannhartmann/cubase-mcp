@@ -15,7 +15,7 @@ for a in "$@"; do
     case "$a" in --dry-run) DRY=1 ;; --no-tag) TAG=0 ;; *) echo "usage: $0 [--dry-run] [--no-tag]" >&2; exit 2 ;; esac
 done
 cd "$ROOT"
-[ -z "$(git status --porcelain -- .agents/skills packaging/plugin scripts/build_plugin.py CMakeLists.txt LICENSE NOTICE)" ] || {
+[ -z "$(git status --porcelain -- .agents/skills packaging/plugin packaging/icons/icon.png docs/images/logo/E4-white.svg scripts/build_plugin.py CMakeLists.txt LICENSE NOTICE)" ] || {
     echo "Uncommitted changes in what the plugin is built from; commit them first." >&2; exit 1; }
 VERSION="$(sed -nE 's/^project\(CubaseMCP VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
 WORK="$(mktemp -d)"
