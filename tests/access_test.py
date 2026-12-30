@@ -88,7 +88,7 @@ try:
 
     write({"default": "observe"})
     r, text = refused("set_tempo", {"bpm": 120})
-    report(r and "Nothing was changed" in text and "Settings > Permissions" in text, "observe: a change is refused and says where to change it", text[:160])
+    report(r and "Nothing was changed" in text and "Cubase MCP editor > Permissions" in text, "observe: a change is refused and says where to change it", text[:160])
     report(not refused("get_notes", {"track": 1})[0], "observe: reading is allowed")
     report(not refused("analyze_audio", {"from": 1, "to": 2})[0], "observe: listening (render, analysis) is allowed")
     report(not refused("list_changes")[0], "observe: the change history can be read")
