@@ -257,7 +257,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
     }
     static LRESULT CALLBACK controlProcedure (HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto self = reinterpret_cast<SettingsEditor*> (data);
-        if ((GetWindowLongPtrW (hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+        if (id == 2 && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
             PAINTSTRUCT paint {}; HDC dc = message == WM_PAINT ? BeginPaint (hwnd, &paint) : HDC (w); RECT r {}; GetClientRect (hwnd, &r);
             self->drawButton (hwnd, dc, r, false, GetFocus () == hwnd, false); if (message == WM_PAINT) EndPaint (hwnd, &paint); return 0;
         }
@@ -279,7 +279,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
                          panel, reinterpret_cast<HMENU> (INT_PTR (id)), windowClass ().module, nullptr);
         if (wcscmp (type, L"COMBOBOX") == 0 || wcscmp (type, L"EDIT") == 0) SetWindowTheme (item, L"", L"");
         controls.push_back (id);
-        if (style & WS_TABSTOP) SetWindowSubclass (item, controlProcedure, 1, DWORD_PTR (this));
+        if (style & WS_TABSTOP) SetWindowSubclass (item, controlProcedure, wcscmp (type, L"BUTTON") == 0 && (style & BS_TYPEMASK) == BS_AUTOCHECKBOX ? 2 : 1, DWORD_PTR (this));
     }
     void fonts () {
         HFONT old = font, oldHeading = heading, oldSmall = small, oldSymbols = symbols;
@@ -321,7 +321,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
             bool combo = wcscmp (kind, L"ComboBox") == 0, input = wcscmp (kind, L"Edit") == 0, button = wcscmp (kind, L"Button") == 0;
             bool nav = (id >= Permissions && id <= Help) || id == Back;
             bool caption = id == ProjectHeading || id == SettingsHeading || id == Client || id == Notice;
-            int height = measure (id, width - px (nav ? 48 : id == Pause ? 46 : (GetWindowLongPtrW (child (id), GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX ? 26 : button ? 24 : 0), caption ? small : id == FormTitle ? heading : font);
+            int height = measure (id, width - px (nav ? 48 : id == Pause ? 46 : button && (GetWindowLongPtrW (child (id), GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX ? 26 : button ? 24 : 0), caption ? small : id == FormTitle ? heading : font);
             if (combo || input) height = px (28);
             else if (button) height = std::max (px (30), height + px (10));
             if (!height) { move (id, px (14), y, width, 0); return; }
