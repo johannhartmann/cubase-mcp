@@ -186,7 +186,7 @@ json accessJson ()
 	json j = {{"client", Tools::client ()}, {"mode", accessName (mode)}, {"paused", c.paused}, {"set_in", c.source},
 	          {"modes", {{"paused", "nothing but cubase_status and diagnostics"},
 	                     {"observe", "read and listen (renders, analysis); no changes"},
-	                     {"assist", "changes that can be taken back (undo or restore); arbitrary Cubase commands, recording, "
+	                     {"assist", "editing with undo or restore support; arbitrary Cubase commands, recording, "
 	                                "throwing settings away (discard) and saving over the project's file (save) only with the user's consent in 'allow'"},
 	                     {"full", "everything"}}}};
 	if (!c.allow.empty ())

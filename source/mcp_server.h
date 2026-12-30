@@ -8,6 +8,7 @@ namespace CubaseMcp {
 constexpr int kDefaultPort = 7720; // override with env CUBASE_MCP_PORT
 
 /** Start/stop are reference counted: the first plug-in instance starts the server. */
+bool mcpServerListening ();
 void mcpServerAcquire ();
 void mcpServerRelease ();
 

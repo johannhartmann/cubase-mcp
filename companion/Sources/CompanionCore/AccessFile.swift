@@ -4,6 +4,7 @@
 // README, Security). The companion is the user's own editor for it; keys it does not know are kept.
 import Foundation
 import Security
+import Darwin
 
 public enum AccessMode: String, CaseIterable, Identifiable {
     case paused, observe, assist, full
@@ -22,7 +23,7 @@ public enum AccessMode: String, CaseIterable, Identifiable {
         switch self {
         case .paused: return "Nothing, not even reading."
         case .observe: return "Read the project, render and analyze. No changes."
-        case .assist: return "Changes that can be taken back. Cubase commands, recording, discarding plug-in settings and saving over your project file only if you allow them."
+        case .assist: return "Edit the project with undo support. Cubase commands, recording, discarding plug-in settings and saving over your project file only if you allow them."
         case .full: return "Everything."
         }
     }
@@ -62,6 +63,19 @@ public struct AccessFile {
             throw MCPError.protocolError("access.json is not a JSON object")
         }
         return AccessFile(raw: obj)
+    }
+
+    /// Serialize edits with the native editor. Reload after locking to preserve unrelated changes.
+    public static func update(at url: URL = defaultURL, _ edit: (inout AccessFile) -> Void) throws -> AccessFile {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fd = open(url.path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw MCPError.protocolError("Cannot access settings lock") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw MCPError.protocolError("Settings busy. Try again.") }
+        var file = try load(from: url) ?? AccessFile()
+        edit(&file)
+        try file.save(to: url)
+        return file
     }
 
     public func save(to url: URL = defaultURL) throws {

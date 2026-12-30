@@ -5,6 +5,8 @@ r2ghidra, the scripts in [re/](re/) and live inspection through `debug_inspect`.
 reconstructed. Public VST3 interfaces include FUnknown, IUpdateHandler, IDependent and IEditController.
 See [SDK integration](sdk-integration.md) and the [interface index](interface-index.md). Vtable slots, offsets and addresses can change with any Cubase update.
 
+For the public VST3 editor path traced in 16.0.10, see [native project plug-in settings](testing/project-plugin-editor.md).
+
 Addresses are static addresses of the arm64 slice of the `Cubase 16` executable (image base 0x100000000), or
 offsets in the named bundle. The live address is the static address plus the ASLR slide of the session.
 **Slot numbers** count vtable entries; slots 0–2 are `queryInterface`, `addRef`, `release`.

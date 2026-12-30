@@ -1,0 +1,6 @@
+"coreTitle" = "Cubase-Erweiterung";
+"coreDescription" = "Erforderlich, damit Cubase mit deinen KI-Assistenten zusammenarbeiten kann.";
+"companionTitle" = "Begleit-App für die Menüleiste";
+"companionDescription" = "Berechtigungen, Verbindungen, Hörvergleiche und Hilfe. Empfohlen.";
+"connectTitle" = "Alle installierten KI-Assistenten verbinden";
+"connectDescription" = "Optional. Verbindet alle unterstützten Assistenten dieses Benutzers und installiert die zugehörigen Skills. Für einzelne Assistenten diese Option auslassen.";

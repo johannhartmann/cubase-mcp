@@ -13,7 +13,7 @@
 # The package has two components, each with a copy of this script and a file "component" next to it: "core"
 # (extension, bridge) handles the extension and the bridge, "companion" (optional, can be deselected in the
 # Installer) the menu bar app. Without that file (run from the source) it does both.
-# A third component, "connect" (no files; on by default, can be deselected), runs connect-clients for that user:
+# A third component, "connect" (no files; opt in under Customize), runs connect-clients for that user:
 # it connects the assistants installed there (Codex and the ChatGPT app, Antigravity and Gemini for Mac, Gemini CLI,
 # Claude Code, Claude Desktop) and links the Agent Skills; see that script.
 # Never fails the installation: what it cannot move is reported in the install log.
@@ -39,7 +39,7 @@ else
         say "no user logged in at the console: per-user copies (install.sh) are left as they are"
         exit 0 ;;
     esac
-    HOME_DIR="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+    HOME_DIR="$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | cut -d' ' -f2-)"
     [ -d "$HOME_DIR" ] || { say "no home folder for $USER_NAME"; exit 0; }
 fi
 
@@ -77,6 +77,12 @@ trash() { # into the user's Trash, never deleted
     p="$HOME_DIR/Library/Audio/Plug-Ins/VST3/$f"
     [ -e "$p" ] && { trash "$p" || say "could not move $p: remove it, or Cubase loads two copies"; }
 done
+
+if [ "$COMPONENT" != companion ]; then
+    # Installer's Scripts directory need not be readable by the console user.
+    as_user /usr/bin/perl - "$HOME_DIR" <"$(dirname "$0")/migrate-display-name.pl" ||
+        say "could not migrate all display names; quit Cubase and rerun the installer"
+fi
 
 APP="$HOME_DIR/Applications/Cubase MCP.app"
 if [ "$COMPONENT" != core ] && [ -e "$APP" ]; then

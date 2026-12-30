@@ -38,7 +38,7 @@ enum Snapshots {
             let cubase: JSON = ["version": "16.0.5.174", "running_in_cubase": true]
             let project: JSON = state == .ready ? ["open": true, "name": "Demo Song", "id": "prj_1", "tracks": 5] : ["open": false]
             let access: JSON = ["mode": "full", "client": "cubase mcp companion"]
-            m.status = ["version": "0.9.0", "cubase": cubase, "project": project, "access": access]
+            m.status = ["version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", "cubase": cubase, "project": project, "access": access]
         }
         m.access = AccessFile(raw: ["default": "assist", "clients": ["claude-code": "full", "old-script": "paused"], "allow": ["run_command"]])
         let records: [JSON] = [["summary": "Set volume, pan … track=Demo Drums volume_db=2.0", "recovery": "restore", "undo_steps": 0],
@@ -49,13 +49,13 @@ enum Snapshots {
                            "records": [["summary": "Write notes track=Demo Bass start=1.1.1.0", "recovery": "delete"]]]
         let set0: JSON = ["change_set": "cs_4", "name": "Wider pads", "client": "codex-mcp-client 0.179.0", "started": "2026-12-15T10:09:30", "status": "finished", "changes": 1, "project": "prj_1",
                           "records": [["summary": "Set stereo width track=Demo Pads", "recovery": "restore"]]]
-        m.changeSets = [set0, set1, set2]
+        m.changeSets = state == .ready ? [set0, set1, set2] : []
         m.handEdits.ingest(["name": "project.edited", "timestamp": "2026-12-15T10:06:40.120Z",
                             "data": ["by": "user", "project": ["id": "prj_1"], "may_conflict_with": ["cs_3"],
                                      "summary": "The user edited \"Demo Song\" in Cubase: Demo Keys (touches change set cs_3)"]])
         m.assistants = [AssistantConnection(id: "codex", label: "Codex and the ChatGPT app", state: .connected),
                         AssistantConnection(id: "claude-code", label: "Claude Code", state: .connected),
-                        AssistantConnection(id: "claude-desktop", label: "Claude Desktop", state: .connected),
+                        AssistantConnection(id: "claude-desktop", label: "Claude Desktop", state: .notConnected),
                         AssistantConnection(id: "antigravity", label: "Antigravity and Gemini for Mac", state: .plugin),
                         AssistantConnection(id: "gemini-cli", label: "Gemini CLI", state: .notInstalled)]
         m.assistantsChecked = true
@@ -64,13 +64,13 @@ enum Snapshots {
             ["file": tones.appendingPathComponent("\(f).wav").path, "revision": renderRevision(tones.appendingPathComponent("\(f).wav").path), "label": l, "candidate": NSNull(),
              "metrics": ["integrated_lufs": lufs, "true_peak_dbtp": -1.0, "length_s": 8.0, "silent": false]]
         }
-        if let au = try? Audition(record: ["id": "aud_5f2c9e01aa", "created": { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; return f.string(from: Date().addingTimeInterval(-600)) }(), "blind": true, "revealed": false,
+        if state == .ready, let au = try? Audition(record: ["id": "aud_5f2c9e01aa", "created": { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; return f.string(from: Date().addingTimeInterval(-600)) }(), "blind": true, "revealed": false,
                                            "takes": [take("a", "original", -14), take("b", "var 1", -12), take("c", "var 2", -13)],
                                            "order": [1, 2, 0], "gain_db": [-2.0, -1.0, 0.0],
                                            "level_note": "Matched by turning take 1 down 2.0 dB and take 2 down 1.0 dB.", "votes": [JSON]()]) {
             m.auditions = [au]
         }
-        m.testResult = state == .ready ? [ConnectionCheck("HTTP", passed: true, detail: "HTTP: 63 tools, cubase_status from Cubase"), ConnectionCheck("stdio", passed: true, detail: "stdio bridge: 63 tools, cubase_status from Cubase")] : []
+        m.testResult = state == .ready ? [ConnectionCheck("HTTP", passed: true, detail: "HTTP: cubase_status"), ConnectionCheck("stdio", passed: true, detail: "stdio: cubase_status")] : []
         return m
     }
 
@@ -103,6 +103,9 @@ enum Snapshots {
                 let d = dark ? "-dark" : ""
                 shot(MainView(fixedRoute: .revertSet("cs_3")).environmentObject(model(.ready)), dir.appendingPathComponent("revert\(sfx)\(d).png"), dark: dark)
             }
+            shot(SetupGuide(), dir.appendingPathComponent("guide\(sfx).png"))
+            shot(SettingsView(fixedTab: .permissions).environmentObject(model(.ready)),
+                 dir.appendingPathComponent("settings-permissions\(sfx)-dark.png"), dark: true)
             for tab in SettingsTab.allCases {
                 shot(SettingsView(fixedTab: tab).environmentObject(model(.ready)), dir.appendingPathComponent("settings-\(tab.rawValue)\(sfx).png"))
             }
@@ -155,6 +158,22 @@ enum Snapshots {
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        // Static SwiftUI text is not always in an off-screen AX tree. Check
+        // the actual blue logo pixels separately from the segmented control labels.
+        let name = url.lastPathComponent
+        if ["menu-ready", "settings-", "setup-"].contains(where: { name.hasPrefix($0) }) {
+            var blue = 0
+            let scale = CGFloat(rep.pixelsHigh) / max(1, size.height)
+            for y in 0..<min(rep.pixelsHigh, Int(52 * scale)) {
+                for x in 0..<rep.pixelsWide {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if c.blueComponent - c.redComponent > 0.18 && c.greenComponent > c.redComponent {
+                        blue += 1
+                    }
+                }
+            }
+            precondition(blue > 45, "Missing app mark in " + name)
+        }
         if !dark { // what assistive technology reaches on this page (#39): next to the picture
             var lines: [String] = []
             axLines(host, &lines)

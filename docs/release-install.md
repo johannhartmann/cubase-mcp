@@ -28,8 +28,13 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
   `--rollback` goes back to the version it replaced, `--uninstall` removes it, `--connect claude-code,codex,antigravity,gemini-cli`
   also adds the server to these clients, and `--skills` links the Agent Skills (both after the `.pkg` too).
 
-Then start (or restart) Cubase, open the right zone and activate **Cubase MCP** among the Project Plug-ins, and
-connect your client:
+Open a project before using the puzzle icon in the right zone. Choose **+ Add Extension > Cubase MCP**.
+Use the editor to pause access or choose the default. **Settings…** opens the companion. Under **Permissions**,
+review access, then under **Assistants** connect the app you want. Connecting all assistants at installation
+is optional. Restart your assistant and open a new chat. See the
+[Mac editor and troubleshooting guide](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/companion.md#macos-controls).
+
+Other connection options
 
 - **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 32 Agent Skills. The steps for
   each: [Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md).

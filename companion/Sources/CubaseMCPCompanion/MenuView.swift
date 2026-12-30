@@ -48,7 +48,8 @@ struct StatusText {
                                                    "person.badge.plus", .orange)
                 action = (model.connecting ? L("Connecting…") : L("Connect assistants"), .connectAssistants)
             } else {
-                (title, sentence, symbol, tint) = (L("Ready"), L("“%@” is open. %@", model.projectName, accessSentence(model.effectiveAccess.mode)), "checkmark.circle", .green)
+                (title, sentence, symbol, tint) = (L("Ready"), (model.effectiveAccess.mode == .assist && model.access?.allowed.isEmpty == false
+                    ? L("Extra permissions active. Some actions cannot be undone.") : accessSentence(model.effectiveAccess.mode)), "checkmark.circle", .green)
                 action = nil
             }
         }
@@ -59,7 +60,7 @@ func accessSentence(_ m: AccessMode) -> String {
     switch m {
     case .paused: return L("No assistant can read or change anything right now.")
     case .observe: return L("Assistants can listen, not change.")
-    case .assist: return L("Assistants can make changes that can be taken back.")
+    case .assist: return L("Editing with undo support.")
     case .full: return L("Assistants can change everything.")
     }
 }
@@ -107,6 +108,18 @@ struct HomeView: View {
     var body: some View {
         let st = StatusText(model: model)
         VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                BrandHeader()
+                Spacer()
+                if model.state.isReady { Text(model.projectName).font(.headline).lineLimit(1).truncationMode(.middle) }
+            }
+            if !model.nameNotice.isEmpty {
+                Banner(symbol: "info.circle", text: model.nameNotice, button: L("Troubleshooting")) {
+                    model.requestedTab = .troubleshooting
+                    openSettings()
+                    bringToFront()
+                }
+            }
             StatusHeader(st: st, act: act)
             if let au = model.waitingAudition {
                 Banner(symbol: "square.stack", text: L("A blind comparison with %d takes is waiting for you.", au.takes.count), button: L("Open")) {
@@ -116,7 +129,7 @@ struct HomeView: View {
             if let a = model.newAssistants.first {
                 Banner(symbol: "person.badge.plus", text: L("%@ found. Connect it so it can work with Cubase.", a.label),
                        button: model.connecting ? L("Connecting…") : L("Connect"), disabled: model.connecting) {
-                    model.connectAssistants()
+                    model.connectAssistant(a.id)
                 }
             }
             changes
@@ -169,7 +182,7 @@ struct HomeView: View {
         case .showSetup: openWindow(id: WindowID.setup); bringToFront()
         case .retry: model.reconnect()
         case .resume: model.updateAccess { $0.paused = false }
-        case .connectAssistants: model.connectAssistants()
+        case .connectAssistants: model.requestedTab = .assistants; openSettings(); bringToFront()
         }
     }
 }
@@ -190,7 +203,7 @@ struct StatusHeader: View {
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 4)
                 if model.access != nil && model.accessError == nil {
-                    Toggle(L("Pause"), isOn: Binding(get: { model.access?.paused ?? false }, set: { v in model.updateAccess { $0.paused = v } }))
+                    Toggle(L("Pause AI"), isOn: Binding(get: { model.access?.paused ?? false }, set: { v in model.updateAccess { $0.paused = v } }))
                         .toggleStyle(.switch).controlSize(.small)
                         .help(L("Every assistant stops at once. A render that is running is cancelled. Edits already made stay."))
                 }
@@ -273,7 +286,7 @@ struct ChangeCard: View {
                 .filter { !$0.isEmpty }.joined(separator: " · ") + statusSuffix(status))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !byHand.isEmpty && status != "reverted" {
-                Text(L("You edited it yourself afterwards. Taking it back keeps your edits."))
+                Text(L("You edited it yourself afterwards. Review your later edits before taking this back."))
                     .font(.caption).padding(6).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
                     .help(byHand.map(\.summary).joined(separator: "\n"))

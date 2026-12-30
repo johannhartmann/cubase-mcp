@@ -410,6 +410,14 @@ if [ -d "$WORK/x/Cubase MCP.app" ]; then
     APP_NOTE="  Companion: $APP_DIR/Cubase MCP.app (optional menu bar app: setup, access, activity, A/B listening)"
 fi
 
+# package_release.sh embeds the helper for curl | bash.
+migrate_display_name() {
+    # BEGIN EMBED MIGRATION
+    [ -f "$0" ] && /usr/bin/perl - "$HOME" <"$(dirname "$0")/pkg-scripts/migrate-display-name.pl"
+    # END EMBED MIGRATION
+}
+migrate_display_name || echo "Could not migrate all display names. Quit Cubase and rerun the installer." >&2
+
 BRIDGE="$BIN_DIR/cubase-mcp-stdio"
 cat <<EOF
 

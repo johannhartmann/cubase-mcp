@@ -40,14 +40,21 @@ Quit Cubase first.
 
 1. Download **[CubaseMCP-macos-arm64.pkg](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-macos-arm64.pkg)**
    and double-click it. It is signed and notarized by Apple and asks for your Mac password.
-2. The installer connects the assistants it finds on your Mac. Then open **Cubase MCP** from your Applications folder:
-   it sits in the menu bar and shows a setup window that walks you through the rest.
+2. Open **Cubase MCP** from Applications and review **Settings > Permissions**.
+   Under **Assistants**, choose **Connect** next to the app you want to use.
+   Connecting all supported apps in the installer is optional. Existing connections are preserved.
 
    ![Cubase MCP setup window](docs/images/companion-setup.png)
 
-3. **Switch Cubase MCP on — once.** Start Cubase and open a project. Open the right zone of the project window, go to
-   **Project Plug-ins** and switch **Cubase MCP** on. From then on Cubase starts it by itself.
+3. **Switch Cubase MCP on once.** Start Cubase and open a project. In the right zone choose the puzzle icon,
+   **+ Add Extension** and **Cubase MCP**. If it is already listed, leave it enabled.
 4. **Restart your assistant** and start a new chat.
+
+The Mac editor shows the server, project and last active assistant. Use the arrow beside **Cubase MCP** to
+open it in a floating window. **Pause AI** applies across projects. **Settings…** and **Troubleshooting…**
+open the companion. [See both layouts and the setup steps](docs/companion.md#macos-controls).
+
+[![Cubase MCP in the right zone of an empty Cubase Pro project](docs/images/cubase-zone.jpg)](docs/images/cubase-zone.jpg)
 
 ### Windows x64
 
@@ -62,7 +69,7 @@ Quit Cubase first.
 4. **Restart your assistant** and start a new chat.
 
 **An assistant you install later:** in the menu bar app (macOS) or the companion (Windows), open
-**Settings > Assistants** and click **Connect all**. The macOS app also offers it by itself when it finds a new one.
+**Settings > Assistants** and click **Connect** next to the app on macOS, or **Connect all** on Windows.
 To connect by hand, or for another app: [Connect your assistant](docs/clients.md).
 
 More options — installing without administrator rights on macOS, checking the download's signature, what goes
@@ -97,9 +104,9 @@ Save your project before a bigger session, as you would before any larger edit.
 
 ## Review or take back changes
 
-Every change an assistant makes shows up in the menu bar app (on Windows: the companion) with who made it and which
-tracks and bars it touched. **Take back…** previews what can be restored and what must be kept because it was
-changed again. Review the plan before confirming. Musical editing and listening to the project stay in Cubase.
+The companion lists recent assistant changes and affected tracks and bars when available.
+**Take back…** shows what can be restored. Check the plan for unsupported actions and conflicts with
+later edits before confirming. Save a separate project version before a large edit.
 
 <img src="docs/images/companion-revert.png" width="340" alt="Taking a change back: what happens to each part of it, said in plain words">
 
@@ -116,12 +123,13 @@ You can also just tell the assistant *"take back the last change"*. Details: [do
 
 ## Permissions
 
-You decide what assistants may do. Under **Settings > Permissions**: **only listen** (read and render, no changes),
-**change with a way back** (default for new installations), or **everything**; and **Pause** stops all assistants at once.
+Open **Settings > Permissions**. Start with **Read only** for a first check. **Edit together** is the
+default for new Mac installations and supports undo and restoration. Extra permissions and full access
+can allow irreversible actions. Check individual permissions too. Updates keep existing settings.
 
-<img src="docs/images/companion-permissions.png" width="420" alt="Settings > Permissions: pause, only listen, change with a way back (recommended) or everything, the extras and each assistant">
+<img src="docs/images/companion-permissions.png" width="520" alt="Mac permissions with Read only, Edit together, Everything and a warning about extra permissions">
 
-Only apps on your own computer can reach Cubase MCP; web pages cannot. Details and the settings file:
+The server accepts local connections. What your assistant sends to its provider depends on that app. See
 [Permissions and security](docs/permissions.md).
 
 ## Skills: the assistant's know-how

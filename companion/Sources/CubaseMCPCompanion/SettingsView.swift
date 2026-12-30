@@ -33,11 +33,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     var fixedTab: SettingsTab? = nil // snapshots
-    @StateObject private var tab = Box<SettingsTab>(.assistants)
+    @StateObject private var tab: Box<SettingsTab>
+    init(fixedTab: SettingsTab? = nil, initial: SettingsTab = .assistants) {
+        self.fixedTab = fixedTab
+        _tab = StateObject(wrappedValue: Box(initial))
+    }
 
     var body: some View {
         let current = fixedTab ?? tab.v
         VStack(spacing: 0) {
+            BrandHeader().padding(.top, 12)
             Picker(L("Section"), selection: Binding(get: { current }, set: { tab.v = $0 })) {
                 ForEach(SettingsTab.allCases) { t in Label(t.title, systemImage: t.symbol).tag(t) }
             }
@@ -57,6 +62,9 @@ struct SettingsView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        .onChange(of: model.requestedTab, initial: true) { _, value in
+            if let value { tab.v = value; model.requestedTab = nil }
         }
         .frame(width: 620)
         .frame(minHeight: fixedTab == nil ? 460 : nil)
@@ -83,6 +91,16 @@ struct AssistantsPane: View {
     let show: (SettingsTab) -> Void
     @StateObject private var uiNote = Box<String>("")
 
+    private func appIcon(_ id: String) -> NSImage? {
+        let names = ["codex": ["Codex", "ChatGPT"], "antigravity": ["Antigravity", "Gemini"],
+                     "claude-desktop": ["Claude"]]
+        for name in names[id] ?? [] {
+            let path = "/Applications/" + name + ".app"
+            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.icon(forFile: path) }
+        }
+        return nil
+    }
+
     var mcpb: URL? { Bundle.main.url(forResource: "cubase-mcp", withExtension: "mcpb") }
 
     var body: some View {
@@ -92,13 +110,21 @@ struct AssistantsPane: View {
                 ForEach(Array(model.assistants.enumerated()), id: \.element.id) { i, a in
                     if i > 0 { Divider() }
                     HStack {
+                        if !model.simulated, let icon = appIcon(a.id) {
+                            Image(nsImage: icon).resizable().frame(width: 20, height: 20).accessibilityHidden(true)
+                        }
                         Image(systemName: symbol(a.state)).foregroundStyle(tint(a.state)).frame(width: 20).accessibilityHidden(true)
                         Text(Lang.german ? labelDE(a.label) : a.label)
                         Spacer()
                         Text(words(a.state)).foregroundStyle(.secondary)
+                        if a.state == .notConnected {
+                            Button(L("Connect")) { model.connectAssistant(a.id) }
+                                .disabled(model.connecting)
+                                .accessibilityLabel(L("Connect %@", a.label))
+                        }
                     }
                     .padding(.vertical, 7)
-                    .accessibilityElement(children: .combine)
+                    .accessibilityElement(children: .contain)
                 }
                 if model.assistants.isEmpty {
                     Text(model.assistantsChecked ? L("No supported assistant was found.") : L("Looking for assistants…"))
@@ -108,9 +134,6 @@ struct AssistantsPane: View {
             .padding(.horizontal, 10)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
             HStack {
-                Button(model.connecting ? L("Connecting…") : L("Connect all")) { model.connectAssistants() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.connecting || !model.assistants.contains { $0.state == .notConnected })
                 Button(L("Check again")) { model.refreshAssistants() }.disabled(model.connecting)
                 Spacer()
                 Button(L("Another assistant…")) { show(.troubleshooting) }.buttonStyle(.link)
@@ -192,7 +215,11 @@ struct PermissionsPane: View {
             }
         }
         if a.defaultMode == .assist || a.clients.contains(where: { $0.mode == .assist }) {
-            PaneSection(title: L("Also allow, when changes can be taken back")) {
+            PaneSection(title: L("Extra permissions for editing")) {
+                if !a.allowed.isEmpty {
+                    Label(L("Extra permissions active. Some actions cannot be undone."), systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                }
                 ForEach(Consent.allCases) { c in
                     Toggle(consentWords(c), isOn: Binding(get: { a.allowed.contains(c) }, set: { on in
                         model.updateAccess { f in if on { f.allowed.insert(c) } else { f.allowed.remove(c) } }
@@ -241,10 +268,10 @@ struct PermissionsPane: View {
 
     func consentWords(_ c: Consent) -> String {
         switch c {
-        case .runCommand: return L("Run Cubase commands (save, record and discard require separate permission)")
-        case .record: return L("Start recording")
+        case .runCommand: return L("Run commands that may change the project outside the undo history")
+        case .record: return L("Start recording and create new takes")
         case .discard: return L("Replace or remove plug-ins (their settings are lost)")
-        case .save: return L("Save over your project file")
+        case .save: return L("Overwrite the saved version of your project")
         }
     }
 }
@@ -252,8 +279,8 @@ struct PermissionsPane: View {
 func modeTitle(_ m: AccessMode) -> String {
     switch m {
     case .paused: return L("Nothing (blocked)")
-    case .observe: return L("Only listen")
-    case .assist: return L("Change, with a way back")
+    case .observe: return L("Read only")
+    case .assist: return L("Edit together")
     case .full: return L("Everything")
     }
 }
@@ -262,8 +289,8 @@ func modeExplanation(_ m: AccessMode) -> String {
     switch m {
     case .paused: return L("Not even reading.")
     case .observe: return L("Read the project, play it and listen. Nothing is changed.")
-    case .assist: return L("Edit notes, mix and arrangement; every change can be taken back.")
-    case .full: return L("Also record, run any command, replace plug-ins and save, without asking.")
+    case .assist: return L("Edit notes, mix and arrangement with undo support.")
+    case .full: return L("Recording, commands, replacement and saving without asking. Some actions cannot be undone.")
     }
 }
 
@@ -420,6 +447,12 @@ struct TroubleshootingPane: View {
     var body: some View {
         let port = model.mcp.port
         let choice = model.bridgeChoice
+        PaneSection(title: L("Connection status")) {
+            Label(StatusText(model: model).title, systemImage: model.state.symbol)
+            Text(StatusText(model: model).sentence).fixedSize(horizontal: false, vertical: true)
+            if !model.nameNotice.isEmpty { Text(model.nameNotice) }
+            Button(L("Check display name")) { model.repairNames(manual: true) }.disabled(model.checkingNames)
+        }
         PaneSection(title: L("Check the connection"), note: L("Reads only: asks Cubase MCP who it is, the way your assistants do.")) {
             HStack {
                 Button(L("Check connection")) { model.testConnections() }.disabled(model.busy != nil)
@@ -430,10 +463,10 @@ struct TroubleshootingPane: View {
             }
             if !model.testResult.isEmpty {
                 let ok = model.testOK
-                Label(ok ? L("HTTP and stdio reach Cubase MCP. Assistant configuration is checked separately.") : L("Something does not work. The details below say what."),
+                Label(ok ? L("Cubase MCP is reachable. Check your assistant separately.") : L("Open a project, enable Cubase MCP and check again. See Technical details."),
                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(ok ? Color.green : Color.orange)
-                ForEach(model.testResult) { Text($0.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+
             }
             if model.install.duplicate() || choice.warning {
                 Label(choice.explanation, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -441,6 +474,7 @@ struct TroubleshootingPane: View {
         }
         DisclosureGroup(isExpanded: $uiDetails.v) {
             VStack(alignment: .leading, spacing: 4) {
+                ForEach(model.testResult) { Text($0.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 Row(label: L("Project"), value: model.projectName)
                 Row(label: "Cubase", value: model.cubaseVersion)
                 Row(label: L("In Cubase"), value: model.extensionVersion)

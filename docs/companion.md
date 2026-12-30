@@ -1,11 +1,42 @@
 # The Cubase MCP companion
 
+## macOS controls
+
+The menu bar keeps the Cubase MCP mark in every state. An additional symbol
+indicates when Cubase is closed, no project is open, a connection failed or
+access is paused. Open a project before activating the extension in the right zone.
+In **Settings > Assistants**, connect only the apps you want. Codex and ChatGPT
+use one configuration. Existing connections are preserved.
+
+Open a Cubase project first. In the right zone click the puzzle icon, then **+ Add Extension** and
+**Cubase MCP**. If you already see the extension, use the existing instance.
+
+[![Right zone with the project editor in Cubase Pro](images/cubase-zone.jpg)](images/cubase-zone.jpg)
+
+Click the diagonal arrow next to **Cubase MCP** to open a separate window. Close it to return to the zone.
+The screenshots show Cubase Pro on macOS with an empty project and German labels.
+
+<img src="images/cubase-editor.jpg" alt="Floating editor showing the project, most recent assistant, pause, default access and links to the companion" width="260">
+
+- **Server ready** means the local server is listening. Ask your assistant for the project name to test the whole connection.
+- **Last active** shows the last assistant to complete a request. It can remain visible after the app closes.
+- **Pause AI** applies across all projects. Status and diagnostics remain available. Earlier edits stay in place.
+- **Default access** changes the fallback for this user. Individual grants can differ. The image shows a full-access installation. Start with **Read only** for a first test.
+- **Settings…** opens the companion on **Assistants**. **Troubleshooting…** opens the connection checks.
+  If the companion is missing, install the optional menu bar app. If the editor is absent, open **Cubase MCP** in Applications.
+
+The editor uses the public VST3 view interfaces. See the [editor notes](testing/project-plugin-editor.md).
+
+## Working with the companion
+
 The Windows notification-area app and macOS menu-bar app focus on controlling the assistant:
 connection and pause, setup and permissions, the assistant's changes and their recovery, and pending blind decisions.
 Music editing, transport, mixing, arranging and file export belong in Cubase or in the assistant's MCP workflow.
 Closing the companion leaves assistants connected directly to the extension in Cubase.
 
 ## Everyday workflow
+
+![Example menu with an active project, a blind comparison and recent changes](images/companion-menu.png)
 
 The main view shows:
 
@@ -32,6 +63,8 @@ Ask the assistant to prepare alternatives with `audition_takes`. Open the pendin
 3. The extension validates the choice against that exact file revision, then reveals the labels. The assistant
    receives your choice and can continue working in Cubase.
 
+![Three takes in a blind comparison with loudness matching](images/companion-listen.png)
+
 Missing or replaced renders cannot be accepted as the original take. Only recent pending decisions are offered;
 there is no history browser for completed auditions. The active decision stays visible while its choice is confirmed.
 The app reads `auditions.json` and writes `audition-choices/<id>.json` in the platform's cubase-mcp support folder.
@@ -46,10 +79,21 @@ The app reads `auditions.json` and writes `audition-choices/<id>.json` in the pl
 | Updates | Check installed/loaded versions and open the release installer; macOS also supports its staged rollback |
 | Troubleshooting | Check HTTP and stdio connectivity, copy diagnosis, and inspect connection details |
 
-The setup window guides installation, starting Cubase, enabling the project extension, opening a project and
-connecting an assistant. It does not create music or require an empty project.
+The setup window checks the installation, guides you through starting Cubase, opening a project and
+enabling the extension, then offers assistant selection. **Show the two steps** illustrates where to click.
 
-## A reference your assistant may hear
+![Right zone and Add Extension locations in the German Cubase interface](images/companion-guide-de.png)
+
+### Troubleshooting on Mac
+
+Click **Check connection** to test both local connections. Expand **Technical details** for individual results.
+If the test succeeds but the assistant cannot see Cubase, check its entry in **Assistants** and restart the app.
+If **Flow MCP Bridge** remains visible, quit Cubase, click **Check display name**, then reopen Cubase.
+See [backups and recovery](install.md#update-and-uninstall).
+
+![Troubleshooting page with connection status and display name repair](images/companion-diagnosis.png)
+
+## A reference## A reference your assistant may hear
 
 Choose a reference recording (WAV or AIFF) under Settings > References, **Add a reference…**. This approves
 the file for the open project and gives it an opaque id, for example `ref_3f09a1c2d4e5b6a7`. Tell your assistant that

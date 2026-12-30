@@ -32,6 +32,10 @@ using namespace Steinberg::Vst;
 
 namespace CubaseMcp {
 
+#ifdef __APPLE__
+IPlugView* makeSettingsEditor ();
+#endif
+
 static const FUID kPluginUID (0x5B7E2A11, 0x6C4D4F0A, 0x9E3B1C77, 0x0F1A2B3C);
 
 static void logIID (const char* what, const TUID iid)
@@ -45,6 +49,13 @@ class CubaseMcpPlugin : public SingleComponentEffect, public IProjectPlugin, pub
 {
     bool logging = false;
 public:
+#ifdef __APPLE__
+    IPlugView* PLUGIN_API createView (FIDString name) override
+    {
+        if (!projectPlugin || !name || std::strcmp (name, ViewType::kEditor) != 0) return nullptr;
+        return makeSettingsEditor ();
+    }
+#endif
 	explicit CubaseMcpPlugin (bool project) : projectPlugin (project) {}
 	tresult PLUGIN_API initialize (FUnknown* context) override
 	{

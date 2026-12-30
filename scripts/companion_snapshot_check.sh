@@ -15,9 +15,15 @@ need() { grep -qx "$2" "$OUT/$1" || { echo "FAIL $1: VoiceOver does not read '$2
 for t in Assistants Permissions References Updates Troubleshooting; do need settings-permissions.ax.txt "AXRadioButton: $t"; done
 for t in Assistenten Berechtigungen Referenzen Updates Fehlersuche; do need settings-permissions-de.ax.txt "AXRadioButton: $t"; done
 for png in menu-closed menu-inactive menu-failed menu-noproject menu-ready menu-ready-dark menu-paused menu-noassistant \
-           revert setup-start setup-done audition revert-long revert-short menu-ready-de \
+           guide guide-de settings-permissions-dark settings-permissions-de-dark revert setup-start setup-done audition revert-long revert-short menu-ready-de \
            settings-assistants settings-permissions settings-references settings-updates settings-troubleshooting settings-permissions-de; do
   [ -s "$OUT/$png.png" ] || { echo "FAIL $png.png was not rendered"; fail=1; }
+done
+for lang in "" "-de"; do
+    need "settings-troubleshooting$lang.ax.txt" "AXRadioButton: Updates"
+    if grep -Eq '127\.0\.0\.1|stdio bridge|63 tools' "$OUT/settings-troubleshooting$lang.ax.txt"; then
+        echo "FAIL technical detail exposed on first open"; fail=1
+    fi
 done
 [ $fail = 0 ] && echo "snapshot files generated and accessibility labels checked ($OUT)"
 exit $fail

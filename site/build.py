@@ -32,6 +32,10 @@ for name in ("studio.webp", "style.css", "guide.js", "project.jpg", "extensions.
     shutil.copy(site / name, public)
 for name in ("setup", "assistants", "listen", "menu-dark", "permissions", "revert"):
     shutil.copy(images / f"companion-{name}.png", public / f"{name}.png")
+    if name != "permissions":
+        shutil.copy(images / f"companion-{name}-de.png", public / f"{name}-de.png")
+for name in ("cubase-editor.jpg", "cubase-zone.jpg"):
+    shutil.copy(images / name, public)
 shutil.copy(images / "logo/E4.svg", public / "mark.svg")
 for lang in ("de", "en"):
     shutil.copy(inputs / f"permissions-windows-{lang}.png", public)
@@ -51,6 +55,10 @@ def page(key, other=False):
 def prompt(de, en):
     return f'''<div class="prompt"><p>{escape(t(de, en))}</p><button hidden type="button" aria-live="polite">
     {t("Text kopieren", "Copy prompt")}</button></div>'''
+
+
+def companion_image(name):
+    return name + t("-de.png", ".png")
 
 
 def shot(file, alt, label="", style=""):
@@ -93,7 +101,7 @@ def warning():
 
 def diagnosis():
     top = heading(t("Fehlersuche", "Troubleshooting"), t("Was funktioniert noch?", "What still works?"),
-        t("Stoppe bei unerwarteten Änderungen zuerst den Assistenten über „Pause“. Prüfe in Cubase, was schon passiert ist. Ein abgebrochener Auftrag kann teilweise ausgeführt worden sein.",
+        t("Pausiere bei unerwarteten Änderungen zuerst den KI-Zugriff. Prüfe in Cubase, was schon passiert ist. Ein abgebrochener Auftrag kann teilweise ausgeführt worden sein.",
           "If an edit goes wrong, pause the assistant first. Check what actually changed in Cubase. An interrupted request may have completed some edits."))
     nav = [("limits","Risiken & Updates","Risks & updates"),("check","Verbindung","Connection"),
            ("features","Diagnosebericht","Feature report"),("logs","Protokolle","Logs")]
@@ -106,7 +114,7 @@ def diagnosis():
     <p>{t("Es gibt keine Garantie, dass diese Schnittstellen beim nächsten Cubase-Update gleich bleiben. Fehlt eine benötigte Funktion, kann etwa der Export ausfallen, obwohl sich Spuren noch lesen lassen. Trotz Prüfungen können sich Fehler auf Cubase selbst auswirken, bis hin zu einem Absturz und dem Verlust ungesicherter Arbeit.",
           "There is no guarantee these interfaces will stay the same after a Cubase update. Export may stop working while reading tracks still works. Even with checks in place, a fault can affect Cubase itself, including a crash and loss of unsaved work.")}</p>
     <ol><li>{t("Sichere vor größeren Änderungen eine separate Projektkopie. Verschiebe Updates möglichst bis nach wichtigen Aufnahmen.","Keep a separate project backup before major changes. If possible, schedule updates after important recording sessions.")}</li>
-    <li>{t("Teste nach einem Update erst ein leeres Projekt mit „Nur zuhören“. Prüfe anschließend deinen wichtigsten Arbeitsschritt an einer Kopie, etwa einen kurzen Export.","After updating, start in an empty project with Only listen. Then test the operation you rely on most, such as a short export, on a copy.")}</li>
+    <li>{t("Teste nach einem Update erst ein leeres Projekt mit Leserechten. Prüfe anschließend deinen wichtigsten Arbeitsschritt an einer Kopie, etwa einen kurzen Export.","After updating, start in an empty project with Only listen. Then test the operation you rely on most, such as a short export, on a copy.")}</li>
     <li>{t("Wenn Cubase hängt oder abstürzt, wiederhole den Auftrag nicht am Original. Deaktiviere die Erweiterung im Puzzle-Reiter, sofern Cubase reagiert. Bei Startproblemen schließe Cubase vor einer Deinstallation.",
           "If Cubase hangs or crashes, do not repeat the action in your original project. Disable the extension in the puzzle tab if Cubase responds. For startup problems, quit Cubase before uninstalling.")} <a href="{page('help')}#update">{t("Deinstallation","Uninstall guide")}</a></li></ol>
     <p><a href="{docs}/compatibility.md">{t("Geprüfte Cubase-Versionen und Editionsgrenzen","Tested versions and edition limits")}</a> ·
@@ -127,7 +135,9 @@ def diagnosis():
     {faq(t("Windows · Einstellungen → Fehlerdiagnose", "Windows · Settings → Troubleshooting"),
          shot(f"diagnosis-windows-{language}.png", t("Windows mit Verbindung prüfen und Diagnose kopieren","Windows connection check and Copy diagnosis"),t("Beispielansicht vor der Prüfung","Example before running the check")))}
     {faq(t("Mac · Einstellungen → Fehlersuche", "Mac · Settings → Troubleshooting"),
-         shot(f"diagnosis-mac-{language}.png", t("Mac mit Verbindung prüfen und Diagnose kopieren","Mac connection check and Copy diagnosis"), t("Beispiel mit erfolgreicher Verbindung. Die Anzahl der Werkzeuge kann abweichen.","Example of a successful check. Tool counts can differ.")))}
+         shot(f"diagnosis-mac-{language}.png", t("Mac mit Verbindung prüfen und Diagnose kopieren","Mac connection check and Copy diagnosis"), t("Die Verbindung zu Cubase funktioniert. Unter „Technische Details“ findest du die einzelnen Prüfergebnisse.","Cubase is reachable. Expand Technical details to see each check.")))}
+    <p>{t("Auf dem Mac öffnet „Fehlersuche …“ im Cubase-Editor denselben Test wie die Begleit-App. „Server bereit“ sagt dir, dass Cubase MCP läuft. Ob deine KI-App verbunden ist, prüfst du mit einer Frage nach dem Projektnamen.",
+          "On Mac, Troubleshooting in the Cubase editor opens the same check as the companion. Server ready means Cubase MCP is running. Ask your assistant for the project name to verify its connection.")}</p>
     <h3>{t("Wenn die Prüfung scheitert", "If the check fails")}</h3>
     <p>{t("Kontrolliere, ob ein Projektfenster offen ist. Der Hub allein reicht nicht. Beende Cubase nach einer Installation vollständig und starte es erneut. Wenn die Erweiterung fehlt, prüfe die passende Anleitung.",
        "Make sure a project window is open. The Hub alone is not enough. After installing, quit Cubase completely and restart it. If the extension is missing, check your setup guide.")} <a href="{page('windows')}#step-3">Windows</a> · <a href="{page('mac')}#step-3">Mac</a></p>
@@ -274,7 +284,7 @@ def home():
     <h2>{t("Vom Download zum ersten Chat","From download to first chat")}</h2>
     <p>{t("Speichere deine Arbeit und beende Cubase. Wähle die Anleitung für deinen Rechner.", "Save your work and quit Cubase. Choose your computer to get started.")}</p>
     {link("windows",t("Windows einrichten","Set up Windows"))} {link("mac",t("Mac einrichten","Set up Mac"))}</div>
-    <div class="studio-panel"><img src="menu-dark.png" alt="{t('Menü mit Pause und letzten Änderungen', 'Menu with pause and recent edits')}" loading="lazy"></div></section>
+    <div class="studio-panel"><img src="{companion_image('menu-dark')}" alt="{t('Menü mit Pause und letzten Änderungen', 'Menu with pause and recent edits')}" loading="lazy"></div></section>
     <section class="line"><div><small>{t("Ausprobieren","Try it")}</small><h2>{t("Frag dein Projekt.","Ask your project.")}</h2>
     {link("ideas",t("Musikalische Beispiele","Musical examples"))}</div>
     <div>{first_prompt()}<p>{t("Vergleiche die Antwort mit dem Projektnamen und der Tempoanzeige bei Takt 1.", "Check the answer against your project name and the tempo at bar 1.")}</p></div></section></div>'''
@@ -294,22 +304,39 @@ def setup(mac):
     other = "windows" if mac else "mac"
     opening = heading(system,t("Cubase MCP einrichten","Set up Cubase MCP"),
                       t("Speichere deine Arbeit und beende Cubase vollständig.", "Save your work and quit Cubase completely."))
-    installer = t("Öffne das heruntergeladene Paket per Doppelklick. macOS fragt nach der Administratorfreigabe. Lass die Begleit-App und die Verbindung zu deinen installierten Assistenten ausgewählt. Öffne anschließend „Cubase MCP“ in Programme. Oben in der Menüleiste erscheint das App-Symbol.",
-                  "Double-click the package. Approve the Mac administrator prompt. Keep the companion and assistant connections selected. Open Cubase MCP in Applications and look for its icon in the menu bar.") if mac else t(
+    installer = t(
+        "Öffne das Paket und bestätige die Administratorfreigabe. Behalte die Begleit-App. Wenn du nur eine KI-App verbinden möchtest, lass unter „Anpassen“ die Option für alle Assistenten aus. Öffne anschließend „Cubase MCP“ im Ordner Programme.",
+        "Open the package and approve the administrator prompt. Keep the companion. To connect just one AI app, leave the option for all assistants unchecked under Customize. Open Cubase MCP in Applications.") if mac else t(
                   "Starte die heruntergeladene Setup-Datei. Der Herausgeber ist Mayflower GmbH. Wähle deine erkannte KI-App und die Begleit-App aus. Starte Cubase MCP über das Startmenü. Das Symbol findest du unten bei der Uhr, eventuell hinter dem kleinen Pfeil.",
                   "Run the downloaded installer. The publisher is Mayflower GmbH. Select your detected AI app and the companion. Open Cubase MCP from Start and find its icon near the clock, possibly under the small arrow.")
     options = download("mac" if mac else "windows") + ("" if mac else download("arm"))
-    first = shot("setup.png",t("Einrichtung der Mac-App", "Mac setup window"),"macOS") if mac else f'''<div class="choice">
+    first = shot(companion_image("setup"),t("Einrichtung der Mac-App", "Mac setup window"),"macOS") if mac else f'''<div class="choice">
     <h3>{t("Welches Paket?","Which installer?")}</h3>
     <p>{t("Unter Einstellungen → System → Info steht der Systemtyp. Für Intel und AMD nimm Windows 11. Die Arm-Version ist für natives Cubase auf Arm.", "Find System type in Settings → System → About. Pick Windows 11 for Intel or AMD. Use the Arm installer for native Cubase on Arm.")}</p>{options}</div>'''
     privacy = t("Öffne in der Begleit-App <b>Einstellungen → Berechtigungen</b>. Wähle für den ersten Test <b>Nur zuhören</b>. Mit „Pause“ stoppst du den Zugriff. Prüfe auch die Rechte einzelner Assistenten.",
                 "In the companion open <b>Settings → Permissions</b>. Select <b>Only listen</b> for the first check. Use Pause to stop access. Check individual assistant permissions too.")
+    if mac:
+        privacy = t("Wähle unter <b>Einstellungen → Berechtigungen</b> zuerst <b>Nur lesen</b>. Prüfe auch die Einzelrechte. Klicke unter <b>Assistenten</b> neben deiner App auf <b>Verbinden</b>. Codex und ChatGPT teilen sich eine Verbindung.",
+                    "Under <b>Settings → Permissions</b> start with <b>Read only</b>. Check individual rights too. Under <b>Assistants</b> click <b>Connect</b> next to your app. Codex and ChatGPT share a connection.")
     perm = t("permissions-mac-de.png", "permissions.png") if mac else f"permissions-windows-{language}.png"
     puzzle = t("Starte Cubase und öffne ein leeres Projekt. Blende oben rechts die rechte Zone ein. Klicke dort ganz rechts auf das <b>Puzzle-Symbol</b> und dann auf <b>+ Erweiterung hinzufügen</b>. Wähle <b>Cubase MCP</b>. Ist es schon aktiv, geht es direkt weiter.",
                "Start Cubase and open an empty project. Show the right zone using the top right toolbar. Select the <b>puzzle icon</b> on the far right, then <b>+ Add Extension</b> and <b>Cubase MCP</b>. Skip this if already active.")
     shots = '<div class="zones">' + ''.join(shot(f + ".jpg", alt, label, f) for f, alt, label in [
         ("project", t("Puzzle-Symbol am rechten Rand", "Puzzle icon on the far right"),t("1 · Rechte Zone und Puzzle-Symbol","1 · Right zone and puzzle icon")),
         ("extensions", t("Pluszeichen bei Erweiterung hinzufügen","Plus button next to Add Extension"),t("2 · Erweiterung hinzufügen","2 · Add Extension (German interface)"))]) + '</div>'
+    editor = ""
+    if mac:
+        editor = f"""<section class="line" id="editor"><div><small>macOS · Cubase MCP</small>
+        <h2>{t("Die KI direkt in Cubase steuern","Control AI access inside Cubase")}</h2>
+        <p>{t("In der rechten Zone siehst du den Projektnamen und den zuletzt aktiven Assistenten. Der Pfeil neben Cubase MCP öffnet ein eigenes Fenster. Schließe es, um zur rechten Zone zurückzukehren.",
+              "The right zone shows the project name and the last active assistant. Use the arrow next to Cubase MCP to open a separate window. Close it to return to the right zone.")}</p>
+        <p>{t("Mit <b>KI pausieren</b> stoppst du die Arbeit aller Assistenten in allen Projekten. Bereits gemachte Änderungen bleiben erhalten. Unter <b>Standardzugriff</b> legst du die allgemeinen Rechte fest. Einzelrechte können abweichen.",
+              "<b>Pause AI</b> stops assistants across all projects. Previous edits stay in place. <b>Default access</b> sets the general permissions. Individual permissions can differ.")}</p>
+        <p>{t("Über <b>Einstellungen …</b> erreichst du die Assistenten, über <b>Fehlersuche …</b> den Verbindungstest. Du kannst beides auch über die Begleit-App in der Menüleiste öffnen.",
+              "<b>Settings…</b> opens the assistant list and <b>Troubleshooting…</b> opens the connection checks. You can also reach both from the menu bar companion.")}</p>
+        <a href="cubase-zone.jpg" target="_blank" rel="noopener">{t("Ganzes Projektfenster ansehen","View the full project window")} ↗</a></div>
+        {shot("cubase-editor.jpg", t("Cubase MCP mit Serverstatus, Projekt, KI-Pause und Standardzugriff","Floating Cubase MCP editor showing server status, project, pause and default permissions"),
+              t("Cubase Pro auf dem Mac · Vollzugriff ist hier ein Beispiel. Starte mit „Nur lesen“.","Cubase Pro on Mac in German · Full access is shown as an example. Start with Read only."), "live-editor")}</section>"""
     verify = t("Beende deine KI-App vollständig, öffne sie wieder und beginne einen <b>neuen Chat</b>. Füge den Text ein. Stimmen Name und Anfangstempo? Dann steht die Verbindung. Auch ein leeres Projekt funktioniert.",
                "Quit and reopen your desktop AI app. Start a <b>new chat</b> and paste the question. If the project name and starting tempo match, you’re connected. An empty project works too.")
     return f'''<div class="wrap">{opening}<a href="{page(other)}">{t("Zur Anleitung für","Switch to")} {other.title()} →</a>
@@ -317,19 +344,20 @@ def setup(mac):
     {step(1,t("Installieren","Install"), f'<p>{installer}</p>' + (options if mac else ""), first)}
     {step(2,t("Zugriff wählen","Choose access"), f'<p>{privacy}</p>', shot(perm, t("Die Zugriffsmodi in der Begleit-App", "Companion app permission modes"),system + t(" · Beispielansicht", " · Example settings")))}
     {step(3,t("In Cubase aktivieren","Enable in Cubase"), f'<p>{puzzle}</p>' + link("help#activate",t("Das Symbol fehlt","Missing the icon?")),shots)}
+    {editor}
     {step(4,t("Verbindung prüfen","Check the connection"), f'<p>{verify}</p>' + link("ideas",t("Erste Ideen testen","Try some ideas")), "<div>"+first_prompt()+link("help#connect",t("Keine Verbindung?","No connection?"))+"</div>")}
     </div>'''
 
 def ideas():
     tasks = [
         (t("Arrangement lesen", "Explore your arrangement"),
-         t("Öffne einen Song mit Markern. „Nur zuhören“ reicht. Vergleiche die Antwort mit der Markerspur.", "Open a song with markers. Only listen is enough. Compare the answer with the marker track."),
+         t("Öffne einen Song mit Markern. Leserechte reichen. Vergleiche die Antwort mit der Markerspur.", "Open a song with markers. Read access is enough. Compare the answer with the marker track."),
          prompt("Welche Songteile sind markiert? Gib mir ihre Namen und Starttakte. Ändere nichts.", "Which sections have markers? List their names and starting bars. Leave everything unchanged.")),
         (t("Pegel prüfen","Check levels"),
-         t("Wähle einen Song mit Musik in Takt 9 bis 16. Auch das geht mit „Nur zuhören“. Du erhältst eine Messung des Exports.", "Use a song with audio in bars 9 through 16. Only listen is enough. You’ll get a measurement of the exported section."),
+         t("Wähle einen Song mit Musik in Takt 9 bis 16. Auch das geht mit Leserechten. Du erhältst eine Messung des Exports.", "Use a song with audio in bars 9 through 16. Read access is enough. You’ll get a measurement of the exported section."),
          prompt("Rendere Takt 9 bis einschließlich 16 und prüfe auf Übersteuerung. Lass den Mix unverändert.", "Render bars 9 through 16 and check the result for clipping. Leave the mix unchanged.")),
         (t("Eine Melodie ausprobieren", "Try a melody"),
-         t("Nimm ein Testprojekt. Lade einen Klavierklang auf eine leere Instrumentenspur „Piano“. Wähle in den Berechtigungen „Ändern mit Rückweg“. Spiele den neuen Part ab. Zum Aufräumen verwende den zweiten Text.", "Use a test project. Load a piano sound on an empty instrument track called Piano. Allow changes with a way back. Play the part, then use the second prompt to clean up."),
+         t("Nimm ein Testprojekt. Lade einen Klavierklang auf eine leere Instrumentenspur „Piano“. Wähle in den Berechtigungen den Modus zum Mitarbeiten. Spiele den neuen Part ab. Zum Aufräumen verwende den zweiten Text.", "Use a test project. Load a piano sound on an empty instrument track called Piano. Allow changes with a way back. Play the part, then use the second prompt to clean up."),
          prompt("Schreibe ab Takt 1 zwei Takte mit einer kleinen Melodie in C-Dur auf die Spur Piano. Ändere sonst nichts.", "Write a two-bar melody in C major on the Piano track starting at bar 1. Leave everything else alone.") +
          prompt("Nimm nur die gerade eingefügte Melodie zurück.", "Take back just the melody you added."))]
     intro = heading(t("Ausprobieren","Try it"),t("Drei Ideen für deine Session","Three ideas for your session"),
@@ -338,31 +366,34 @@ def ideas():
                      for i, (a, b, c) in enumerate(tasks, 1))
     return f'''<div class="wrap">{intro}{blocks}
     <section class="line"><div><small>A / B</small><h2>{t("Was klingt besser?","Which sounds better?")}</h2>
-    <p>{t("Öffne bei einem Hörvergleich in der Begleit-App die Versionen vor und nach der Änderung. Gleiche die Lautstärke an, wechsle beim Hören und entscheide dann, was bleibt.", "When a comparison is ready in the companion, open the before and after takes. Match loudness and switch between them before deciding what to keep.")}</p>
+    <p>{t("Bitte deine KI um einen Blindvergleich. Öffne die bereitgestellten Takes in der Begleit-App, wechsle beim Hören und wähle deinen Favoriten.", "Ask your assistant for a blind comparison. Open the takes in the companion, switch between them and choose your favorite.")}</p>
     {link('help#undo',t("Änderungen zurücknehmen","Taking back edits"))}</div>
-    {shot("listen.png", t("Vorher-Nachher-Vergleich bei gleicher Lautstärke", "Before and after comparison at matched loudness"), "macOS")}</section></div>'''
+    {shot(companion_image("listen"), t("Hörvergleich in der Begleit-App", "Listening comparison in the companion"), "macOS")}</section></div>'''
 
 
 def help_page():
     sections = [
         ("connect", t("Die KI kennt mein Projekt nicht","My assistant can’t see the project"),
-         t("Öffne ein Projekt in Cubase. Prüfe, ob das Projekt-Plug-in aktiv ist. Öffne in der Begleit-App Einstellungen → Assistenten. Falls die Verbindung fehlt, wähle „Alle verbinden“. Beende die KI-App, öffne sie neu und beginne einen neuen Chat. Unterwegs im Handy-Browser funktioniert nur diese Anleitung.",
-           "Open a Cubase project and check that the project extension is active. Open Settings → Assistants in the companion. Choose Connect all if disconnected. Quit and reopen your desktop assistant, then start a new chat. You can read this guide on a phone, but the assistant needs to run on your computer.") +
-         shot("assistants.png", t("Verbindungen der Assistenten am Mac", "Assistant connections on Mac"), "macOS") +
+         t("Öffne ein Projekt in Cubase. Prüfe, ob das Projekt-Plug-in aktiv ist. Öffne in der Begleit-App Einstellungen → Assistenten. Nutze dort die Schaltfläche zum Verbinden, falls die Verbindung fehlt. Beende die KI-App, öffne sie neu und beginne einen neuen Chat. Unterwegs im Handy-Browser funktioniert nur diese Anleitung.",
+           "Open a Cubase project and check that the project extension is active. Open Settings → Assistants in the companion. Use the connection button if disconnected. Quit and reopen your desktop assistant, then start a new chat. You can read this guide on a phone, but the assistant needs to run on your computer.") +
+         shot(companion_image("assistants"), t("Verbindungen der Assistenten am Mac", "Assistant connections on Mac"), "macOS") +
          f'<a href="{docs}/clients.md">{t("Anleitungen für einzelne Apps", "App-specific guides")}</a>'),
         ("activate", t("Ich finde das Puzzle-Symbol nicht","I can’t find the puzzle icon"),
          t("Öffne das Projektfenster und blende die rechte Zone oben rechts ein. Ganz rechts neben den anderen Reitern liegt das Puzzle-Symbol. Die Erweiterung gehört ins Projektfenster. In der Liste der Insert-Effekte taucht sie nicht auf.", "Open the project window and show the right zone from the toolbar at the upper right. The puzzle is the last tab on the right. Look in the project window, outside the insert effects list.") +
          link("windows#step-3","Windows") + link("mac#step-3","Mac")),
+        ("old-name", t("Warum steht dort noch „Flow MCP Bridge“?", "Why do I still see “Flow MCP Bridge”?"),
+         t("Cubase kann den früheren Namen gespeichert haben. Beende Cubase vollständig. Öffne auf dem Mac in der Begleit-App <b>Einstellungen → Fehlersuche → Anzeigenamen prüfen</b>. Starte Cubase erneut. Alternativ führe den Installer bei geschlossenem Cubase noch einmal aus. Die Korrektur legt vor jeder Änderung eine Sicherung an.",
+           "Cubase may have remembered the old name. Quit Cubase. On Mac open <b>Settings → Troubleshooting → Check display name</b> in the companion and restart Cubase. You can also rerun the installer with Cubase closed. The repair saves a backup before each change.")),
         ("missing",t("Cubase MCP fehlt in der Liste","Cubase MCP is missing from the list"),
          t("Beende Cubase vollständig und starte es erneut. Ist die Erweiterung bereits aktiv? Prüfe sonst, ob du das passende Paket für Cubase 16 installiert hast. Am Mac muss Cubase ohne Rosetta laufen.", "Quit Cubase completely and restart. Is the extension already active? Otherwise check you installed the right package for Cubase 16. On Mac, run Cubase without Rosetta.")),
         ("audio",t("Ich sehe Noten, höre aber nichts","I see notes but hear nothing"),
          t("Prüfe, ob ein Instrument mit einem Klang geladen ist. Eine MIDI-Spur allein erzeugt keinen Ton. Hebe eine versehentliche Stummschaltung auf und warte, bis die Samples geladen sind.", "Check that an instrument and sound are loaded. MIDI needs a sound source. Check mute and let the samples finish loading.")),
         ("wait",t("Der Assistent wartet oder darf nichts ändern","The assistant stalls or can’t edit"),
-         t("Sieh nach, ob Cubase auf einen Dialog hinter einem Plug-in wartet. Prüfe dann Pause und Berechtigungen. Für reine Abfragen reicht „Nur zuhören“. Bei doppelten Werkzeugen prüfe, ob die App zweimal verbunden wurde.", "Check for a Cubase dialog behind a plug-in window. Then check Pause and Permissions. Only listen is enough for reading. If every tool appears twice, check for duplicate connections.")),
+         t("Sieh nach, ob Cubase auf einen Dialog hinter einem Plug-in wartet. Prüfe dann Pause und Berechtigungen. Für reine Abfragen reichen Leserechte. Bei doppelten Werkzeugen prüfe, ob die App zweimal verbunden wurde.", "Check for a Cubase dialog behind a plug-in window. Then check Pause and Permissions. Read access is enough for reading. If every tool appears twice, check for duplicate connections.")),
         ("undo",t("Wie nehme ich eine Änderung zurück?","How do I take an edit back?"),
-         t("Öffne die letzten Änderungen in der Begleit-App. Wähle den passenden Eintrag und prüfe die Vorschau zum Zurücknehmen. Speichere vor größeren Eingriffen eine Projektkopie. Überschriebene Dateien oder Einstellungen entfernter Plug-ins lassen sich unter Umständen nicht retten.", "Open recent changes in the companion. Select an edit and review the recovery preview. Save a project copy before large changes. Overwritten files and settings of removed plug-ins may be lost.") + shot("revert.png", t("Vorschau der Wiederherstellung","Recovery preview"),"macOS")),
+         t("Öffne die letzten Änderungen in der Begleit-App. Wähle den passenden Eintrag und prüfe die Vorschau zum Zurücknehmen. Speichere vor größeren Eingriffen eine Projektkopie. Überschriebene Dateien oder Einstellungen entfernter Plug-ins lassen sich unter Umständen nicht retten.", "Open recent changes in the companion. Select an edit and review the recovery preview. Save a project copy before large changes. Overwritten files and settings of removed plug-ins may be lost.") + shot(companion_image("revert"), t("Vorschau der Wiederherstellung","Recovery preview"),"macOS")),
         ("privacy", t("Wer kann auf meine Musik zugreifen?","Who can access my music?"),
-         t("Die Verbindung zu Cubase läuft auf deinem Rechner. Neue Installationen starten im Assistenzmodus. Beim Update bleiben bestehende Berechtigungen erhalten. Prüfe die Berechtigungen und nutze anfangs „Nur zuhören“. Mit Pause stoppst du den Zugriff. Was deine KI-App an ihren Anbieter sendet, hängt von der App und deinen Einstellungen ab. Kläre vorab, ob du fremde Aufnahmen verwenden darfst.", "The connection to Cubase runs on your computer. New installations start in assist mode. Updates keep your existing permissions. Review permissions and start with Only listen. Pause stops access. What your AI app sends to its provider depends on that app and your settings. Check before using other people’s recordings.") + f' <a href="{docs}/permissions.md">Details</a>'),
+         t("Die Verbindung zu Cubase läuft auf deinem Rechner. Neue Installationen starten im Assistenzmodus. Beim Update bleiben bestehende Berechtigungen erhalten. Prüfe die Berechtigungen und nutze anfangs nur Leserechte. Bei pausiertem Zugriff bleiben Status und Diagnose verfügbar. Was deine KI-App an ihren Anbieter sendet, hängt von der App und deinen Einstellungen ab. Kläre vorab, ob du fremde Aufnahmen verwenden darfst.", "The connection to Cubase runs on your computer. New installations start in assist mode. Updates keep your existing permissions. Start with read-only permissions. Pause stops editing, while diagnostics remain available. What your AI app sends to its provider depends on that app and your settings. Check before using other people’s recordings.") + f' <a href="{docs}/permissions.md">Details</a>'),
         ("update", t("Wie aktualisiere oder entferne ich Cubase MCP?","How do I update or uninstall?"),
          t("Schließe Cubase. Für ein Update installierst du das neuere Paket. Die Einstellungen bleiben erhalten. Zum Entfernen unter Windows öffne Einstellungen → Apps → Installierte Apps → Cubase MCP. Beim Mac-Paket ist zur Entfernung ein Terminal-Befehl nötig.",
            "Quit Cubase and install the new package to update. Your settings are retained. To uninstall on Windows go to Settings → Apps → Installed apps → Cubase MCP. Removing the Mac package requires a Terminal command.") + f' <a href="{docs}/install.md#update-and-uninstall">{t("Anleitung","Instructions")}</a>')]

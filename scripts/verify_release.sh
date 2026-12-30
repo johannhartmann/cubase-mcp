@@ -162,7 +162,7 @@ if [ -f "$DIST/CubaseMCP-macos-arm64.pkg" ]; then
             check "pkg: a companion component" test -d "$APP_PKG/Payload/Applications/Cubase MCP.app"
             texts "pkg: companion" "$APP_PKG/Payload/Applications/Cubase MCP.app/Contents/Resources/licenses" $APP_TEXTS
         fi
-        # the choices: the core is always installed, the companion and connecting the assistants are selected by default
+        # the choices: the core is always installed, the companion is selected by default, connecting all assistants is opt-in
         # and can be deselected
         choices() { python3 - "$WORK/pkg/Distribution" "$1" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -173,7 +173,7 @@ if sys.argv[2] == "core":
     sys.exit(0 if "core" in c and c["core"].get("enabled") == "false" and c["core"].get("selected") == "true" else 1)
 if sys.argv[2] in ("companion", "connect"):
     e = c.get(sys.argv[2])
-    sys.exit(0 if e is not None and e.get("enabled") in (None, "true") and e.get("start_selected") == "true"
+    sys.exit(0 if e is not None and e.get("enabled") in (None, "true") and e.get("start_selected") == ("false" if sys.argv[2] == "connect" else "true")
              and opts is not None and opts.get("customize") == "allow" else 1)
 PY
         }
@@ -181,9 +181,18 @@ PY
         if [ -d "$WORK/zip/Cubase MCP.app" ]; then
             check "pkg: the companion is selected by default and can be deselected (Customize)" choices companion
         fi
-        check "pkg: connecting the installed assistants is selected by default and can be deselected" choices connect
+        check "pkg: connecting all installed assistants requires selection" choices connect
         CONNECT_PKG="$(find "$WORK/pkg" -maxdepth 1 -name 'connect.pkg' | head -1)"
         check "pkg connect: no files, only its postinstall and connect-clients" bash -c "test ! -e '$CONNECT_PKG/Payload/Library' && test -x '$CONNECT_PKG/Scripts/postinstall' && test -x '$CONNECT_PKG/Scripts/connect-clients' && test \"\$(cat '$CONNECT_PKG/Scripts/component')\" = connect"
+        check "pkg: display name migration is included" test -s "$CORE_PKG/Scripts/migrate-display-name.pl"
+        for lang in en de; do
+            for file in Localizable.strings welcome.html finish.html; do
+                check "pkg: $lang $file" test -s "$WORK/pkg/Resources/$lang.lproj/$file"
+                if [[ "$file" == *.html ]]; then
+                    check "pkg: $lang $file embeds logo" grep -q 'data:image/png;base64,iVBOR' "$WORK/pkg/Resources/$lang.lproj/$file"
+                fi
+            done
+        done
         check "pkg: connect-clients and the uninstaller are installed" bash -c "test -x '$CORE_PKG/Payload/Library/Application Support/cubase-mcp/connect-clients' && test -x '$CORE_PKG/Payload/Library/Application Support/cubase-mcp/uninstall'"
         check "pkg: the core is installed before connecting (connect-clients is there)" python3 -c "
 import sys, xml.etree.ElementTree as ET

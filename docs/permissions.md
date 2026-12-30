@@ -1,7 +1,10 @@
 # Permissions and security
 
 What assistants may do in Cubase, and how to set it. The menu bar app (macOS) and the companion (Windows) set
-the same file under **Settings > Permissions**.
+the same file under **Settings > Permissions**. In the Mac project editor, **Default access** changes the
+fallback for all projects. **Pause AI** pauses all assistants, including those with individual grants.
+Status and diagnostics remain available. Changing the default does not clear individual grants.
+Review **Individual assistants** and **Extra permissions for editing** before allowing changes.
 
 The server listens on 127.0.0.1 and rejects non-local web origins. Any local process can reach it.
 New installations start in assist mode. Updates preserve existing settings, including an absent file (full access).
@@ -23,7 +26,7 @@ call. On macOS the menu bar app sets it under Settings > Permissions. Here is an
 |---|---|
 | `paused` | nothing but `cubase_status` and `diagnostics` (a revoked client) |
 | `observe` | read, render and analyze, play and stop, dry runs and revert plans; no changes |
-| `assist` | changes that can be taken back (undo or restore); `run_command`, recording (`record`), `discard: true` and saving over the project's file (`save`) only if listed in `allow` |
+| `assist` | Editing supports undo and restoration where history permits. Grant `run_command`, recording (`record`), `discard: true` and saving over the project's file (`save`) via `allow` only if you accept their effects |
 | `full` | everything (the default without the file) |
 
 Clients are matched by the start of their name (from `initialize` `clientInfo`, otherwise the HTTP User-Agent),
@@ -35,9 +38,9 @@ default, and `cubase_status` says why (`access.unproven`). The menu bar app make
 This keeps a client that reaches Cubase only through MCP (an assistant steered by text it read) to its own mode;
 a program that can read your files can read the key too.
 
-<img src="images/companion-permissions.png" width="420" alt="Settings > Permissions: pause, only listen, change with a way back (recommended) or everything, the extras and each assistant">
+<img src="images/companion-permissions.png" width="420" alt="Read only, Edit together and Everything with separate permissions for recording, commands, plug-ins and saving">
 
-`"paused": true` stops every client, cancels a render that is running (Cubase removes the
+`"paused": true` blocks ordinary client operations, cancels a render that is running (Cubase removes the
 partial file) and stops delivering events. A file that is not valid JSON lets clients only read. Events
 ([docs/events.md](events.md)) tell every client that is not paused what you and other clients did in the open
 project, with track and client names. `CUBASE_MCP_ACCESS=observe` (etc.) sets the default for headless setups.

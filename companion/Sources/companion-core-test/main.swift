@@ -66,11 +66,17 @@ let file = tmp.appendingPathComponent("cubase-mcp/access.json")
 try? a.save(to: file)
 let back = try? AccessFile.load(from: file)
 check(back?.raw["note"] as? String == "mine" && back?.defaultMode == .assist, "access: save and load keep unknown keys")
+let nativeEdit = try? AccessFile.update(at: file) { $0.paused = true }
+let appEdit = try? AccessFile.update(at: file) { $0.defaultMode = .observe }
+check(nativeEdit?.paused == true && appEdit?.paused == true && appEdit?.defaultMode == .observe &&
+      appEdit?.raw["note"] as? String == "mine", "access: interleaved editor and app updates preserve unrelated fields")
 let noFile: AccessFile?? = try? AccessFile.load(from: tmp.appendingPathComponent("none.json"))
 check(noFile != nil && noFile! == nil, "access: no file = nil (the extension's default)")
 try? Data("{ broken".utf8).write(to: file)
 var brokenThrows = false
 do { _ = try AccessFile.load(from: file) } catch { brokenThrows = true }
+let brokenUpdate = try? AccessFile.update(at: file) { $0.defaultMode = .full }
+check(brokenUpdate == nil && (try? Data(contentsOf: file)) == Data("{ broken".utf8), "access: editing cannot silently reset invalid JSON")
 check(brokenThrows, "access: a broken file is an error, not an empty config")
 
 // --- client configurations -----------------------------------------------------------------------------------

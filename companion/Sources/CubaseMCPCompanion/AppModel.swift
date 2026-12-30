@@ -92,6 +92,7 @@ final class AppModel: ObservableObject {
         self.simulated = simulated
         if simulated { return }
         loadAccess()
+        repairNames()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.poll(coalesce: false) }
         }
@@ -116,6 +117,32 @@ final class AppModel: ObservableObject {
         }
     }
 
+    @Published var nameNotice = ""
+    @Published var checkingNames = false
+
+    func repairNames(manual: Bool = false) {
+        guard !simulated, !checkingNames else { return }
+        checkingNames = true
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = Bundle.main.path(forResource: "migrate-display-name", ofType: "pl")
+        Task.detached {
+            let result = path.flatMap { try? ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/perl"),
+                                                       arguments: [$0, home], timeout: 25) }
+            await MainActor.run {
+                self.checkingNames = false
+                if let result, result.status == 0, !result.timedOut {
+                    self.nameNotice = !result.output.isEmpty ? L("Display name updated. A backup was saved.") :
+                        (manual ? L("No old display name found.") : "")
+                } else if let result, String(decoding: result.output, as: UTF8.self).contains("close Cubase") {
+                    self.nameNotice = L("Still seeing Flow MCP Bridge? Quit Cubase, then retry here.")
+                } else {
+                    self.nameNotice = L("Could not check the display name. Check access to Cubase preferences and the installer log.")
+                }
+            }
+        }
+    }
+
+    @Published var requestedTab: SettingsTab?
     convenience init() { self.init(simulated: false) }
 
     static var cubaseRunning: Bool {
@@ -136,6 +163,7 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in await self?.poll() }
             }
         }
+        loadAccess() // Include changes made in the native project editor.
         lastPoll = Date()
         await loadAuditions() // files only: also while Cubase is closed
         if Date().timeIntervalSince(lastAssistantCheck) > 120 { refreshAssistants() }
@@ -275,24 +303,26 @@ final class AppModel: ObservableObject {
     }
 
     func updateAccess(_ change: (inout AccessFile) -> Void) {
-        var a = access ?? AccessFile()
-        change(&a)
-        a.ensureCompanion()
         do {
-            try a.save()
+            let a = try AccessFile.update { f in
+                change(&f)
+                f.ensureCompanion()
+            }
             access = a
             accessError = nil
             Task { await poll() }
         } catch {
-            accessError = "Could not save access.json: \(error)"
+            message = "Could not save access.json: \(error)"
         }
     }
 
     func resetAccess() {
-        var a = AccessFile()
+        var a = AccessFile(raw: ["default": "observe"])
         a.ensureCompanion()
-        try? a.save()
-        loadAccess()
+        do {
+            try a.save()
+            loadAccess()
+        } catch { message = error.localizedDescription }
     }
 
     /** clients seen in the change history and in access.json, for the client list */
@@ -359,8 +389,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /** adds Cubase MCP and its skills to every installed assistant that has neither (nothing else is touched) */
-    func connectAssistants() {
+    func connectAssistant(_ assistant: String) {
         guard !simulated, !connecting else { return }
         guard let script = Self.connectScript() else { connectLog = [L("The connect script is missing: install Cubase MCP again.")]; return }
         guard mcp.port == MCPClient.defaultPort else { connectLog = [L("Works with the standard address only: see Troubleshooting.")]; return }
@@ -368,12 +397,11 @@ final class AppModel: ObservableObject {
         connectLog = []
         let bridge = bridgeChoice.bridge
         Task.detached {
-            let lines = AssistantConnector.run("connect", script: script, bridge: bridge).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
+            let lines = AssistantConnector.run("connect", script: script, bridge: bridge, assistant: assistant).map { $0.replacingOccurrences(of: "cubase-mcp connect: ", with: "") }
             await MainActor.run {
                 self.connectLog = lines.isEmpty ? [L("Nothing to do.")] : lines
                 self.connecting = false
-                self.message = ([L("Connected.")] + lines.filter { $0.contains("did not take") || $0.contains("restart") }).joined(separator: "\n")
-                    + "\n" + L("Restart an assistant that was open, so it loads Cubase MCP.")
+                self.message = L("Check the assistant’s status and restart it if it was open.")
                 self.refreshAssistants()
             }
         }

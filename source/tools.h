@@ -12,6 +12,7 @@
 #include <string>
 
 namespace CubaseMcp::Tools {
+nlohmann::json clientActivity ();
 
 /** Tool definitions for tools/list. Debug tools need debug mode; sing_melody needs an installed Omnivocal binary. */
 nlohmann::json list ();

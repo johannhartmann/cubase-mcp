@@ -98,6 +98,12 @@ or the absolute path in `CUBASE_MCP_FFMPEG`. Adding FFmpeg to the shell's PATH a
 
 ## macOS installer package
 
+Quit Cubase first. Keep the menu bar companion selected to manage individual assistants.
+After installation, open **Cubase MCP** in Applications. Review permissions and connect one app.
+Open a project in Cubase and choose the puzzle icon in the right zone, then **+ Add Extension > Cubase MCP**.
+The [illustrated Mac guide](companion.md#macos-controls) shows how to open the editor, pause AI access and check the connection.
+
+
 `CubaseMCP-macos-arm64.pkg` from the [releases](https://github.com/johannhartmann/cubase-mcp/releases), signed
 with a Developer ID and notarized: double-click it, macOS asks for an administrator. It installs for all users:
 
@@ -121,7 +127,7 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   sudo installer -pkg CubaseMCP-macos-arm64.pkg -target / -applyChoiceChangesXML /tmp/no-companion.xml
   ```
 
-- **Connect installed assistants** (on by default; deselect it under **Customize**, choice `connect`): for the
+- **Connect all installed assistants** (off by default, opt in under **Customize**, choice `connect`): for the
   user who runs the installer, every supported assistant that is installed gets Cubase MCP, through its own
   command where it has one: Codex and the ChatGPT app (`codex mcp add`, also next to the Cubase MCP plugin, which
   in Codex brings only the skills), Antigravity and Gemini for Mac
@@ -131,7 +137,7 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
   (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
   uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
-  **Connect all** under Settings > Assistants in the menu bar app (it also offers a newly found assistant itself).
+  **Connect** next to the desired app under Settings > Assistants in the menu bar app (it also offers a newly found assistant itself).
 
 Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into
@@ -181,6 +187,18 @@ port. If you unpack `CubaseMCP-macos-arm64.zip` by hand from a browser download 
 macOS quarantines the plug-in and Cubase will not load it; install it with `install.sh --from` instead.
 
 ## Update and uninstall
+
+**Still seeing “Flow MCP Bridge” on macOS?** Quit Cubase before updating. The
+package and per-user installers check the current user's Cubase 16 preferences
+in `~/Library/Preferences/Cubase 16/`. They also scan other numbered Cubase preferences folders. They change the old label to “Cubase MCP”
+only for this plug-in's ID in `Defaults.xml` and `VstPlugInfoV4.xml`. Each changed
+file gets a separate backup named `<filename>.before-cubase-mcp-XXXXXX` in the
+same folder. Custom labels are preserved. If Cubase was open, quit it and rerun
+the installer or click **Check display name** under **Settings > Troubleshooting**.
+The companion checks at launch for each user. Check the installation log for
+warnings if the Mac lacks Perl or XML::Parser. Restoration requires quitting
+Cubase and copying the backup over the corresponding original file. This
+restores the entire preferences file, including other settings from that time.
 
 - **Windows:** run the newer setup; uninstall under **Settings → Apps → Installed apps → Cubase MCP** ([details](#windows-check-update-uninstall)).
 - **macOS:** install the newer `.pkg`; uninstall with `sudo "/Library/Application Support/cubase-mcp/uninstall"` ([details](#macos-installer-package)).

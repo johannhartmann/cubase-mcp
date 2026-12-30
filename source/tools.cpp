@@ -284,7 +284,7 @@ static json endChanges (const json& a);
 static json listChanges (const json& a);
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);
-static json clientActivity ();
+json clientActivity ();
 
 
 static json getEvents (const json& a);
@@ -4227,7 +4227,7 @@ static std::map<std::string, std::pair<int, int>> gToolStats;
 static std::map<std::string, std::pair<std::string, std::string>> gClientActivity; // client -> last successful call (UTC), its tool
 
 /** cubase_status "clients": who called successfully, newest first (names only, no arguments) */
-static json clientActivity ()
+json clientActivity ()
 {
 	std::lock_guard<std::mutex> lock (gStatsMutex);
 	json out = json::array ();
@@ -6256,7 +6256,7 @@ static json applyMixSetup (const json& a)
 
 static json revertChanges (const json& a);
 static std::string connectionOf (const std::string& label);
-static json clientActivity ();
+json clientActivity ();
 
 /** a snapshot without what moves by itself (meters and displays of plug-ins): only what a change set can leave */
 static json comparable (const json& j)

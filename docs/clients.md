@@ -4,10 +4,14 @@ How to connect an AI assistant to Cubase MCP, check that it works, keep it up to
 section per assistant; you need only yours.
 
 First install the extension on [Windows x64](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
-On macOS the installer package connects the assistants installed for you already
-([Connect installed assistants](install.md#macos-installer-package)); the steps below are for an assistant you
-install later, the plugin with its skills, or a per-user installation.
-Enable **Cubase MCP** in the right zone of Cubase 16 and open a project.
+On macOS open **Cubase MCP** in Applications. Check **Settings > Permissions**, then choose
+**Connect** next to the desired app under **Assistants**. The installer also offers **Connect all installed
+assistants** under **Customize**. Choose it only if you want to configure every supported app on this account.
+Open a Cubase project, then use the puzzle icon in the right zone to add **Cubase MCP**. Restart the
+assistant and begin a new chat. Use the manual instructions below for other clients or a custom setup.
+
+![Mac assistant list with a separate Connect button for Claude Desktop](images/companion-assistants.png)
+
 Starting in 1.0.1, the [Windows wizard](windows.md#desktop-connections) preselects ChatGPT Desktop,
 Claude Desktop and Google Antigravity when detected and bundles the skills. Gemini for Windows
 is a separate client. If setup registered `cubase-mcp-16` or `cubase-mcp` for your client,
@@ -78,8 +82,7 @@ Remove both where you added them, in Claude Desktop's settings.
 
 ## Codex and the ChatGPT desktop app
 
-Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac the installer package
-connects them, and the menu bar app does it later (Settings > Assistants, **Connect all**, or its offer when it finds a new assistant). By hand, in a
+Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac use **Settings > Assistants > Connect** in the menu bar app. You can also opt into connecting all assistants in the installer. By hand, in a
 terminal, first the server, then the plugin for the skills:
 
 ```bash

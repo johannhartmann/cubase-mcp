@@ -113,7 +113,10 @@ smtg_add_vst3plugin(CubaseMCP
 )
 target_include_directories(CubaseMCP PRIVATE third_party)
 if(APPLE)
-    target_sources(CubaseMCP PRIVATE source/macui.cpp source/abi_resolver.cpp)
+    target_sources(CubaseMCP PRIVATE source/macui.cpp source/abi_resolver.cpp source/settings_editor.mm)
+    set_source_files_properties(source/settings_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    smtg_target_add_plugin_resources(CubaseMCP RESOURCES packaging/icons/icon.png)
+    target_link_libraries(CubaseMCP PRIVATE "-framework AppKit")
     target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
     smtg_target_set_bundle(CubaseMCP
         BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp

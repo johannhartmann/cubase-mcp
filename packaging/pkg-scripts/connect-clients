@@ -3,7 +3,7 @@
 # Copyright 2026 Johann-Peter Hartmann
 #
 # Connects the assistants installed for this user to Cubase MCP, or takes those connections back. The .pkg runs it
-# after installing (its choice "Connect installed assistants", on by default) as the user logged in at the console;
+# after installing (its choice "Connect installed assistants", opt in under Customize) as the user logged in at the console;
 # "/Library/Application Support/cubase-mcp/uninstall" runs it with "disconnect". It can also be run by hand:
 #
 #   connect-clients [connect]     connect what is installed and not connected yet
@@ -225,6 +225,7 @@ fi
 
 found=0 agents_skills=0 agents_plugin=0 claude_skills=0 claude_plugin=0
 for c in $CLIENTS; do
+    [ -z "${2:-}" ] || [ "$c" = "$2" ] || continue
     cli=""
     if [ "$c" = claude-desktop ]; then
         claude_desktop_installed || continue

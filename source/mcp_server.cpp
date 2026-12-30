@@ -1026,6 +1026,8 @@ static Server& server ()
 }
 
 static bool serverRunning () { return server ().running; }
+static std::atomic<bool> listening {false};
+bool mcpServerListening () { return listening.load (); }
 
 static void acceptLoop (Socket fd)
 {
@@ -1145,7 +1147,9 @@ void mcpServerAcquire ()
 			if (fd != invalidSocket)
 			{
 				log ("MCP server %s listening on http://127.0.0.1:%d/mcp", CUBASE_MCP_VERSION_STR, gPort);
+				listening = true;
 				acceptLoop (fd);
+				listening = false;
 				return;
 			}
 #ifdef CUBASE_MCP_TESTHOST
