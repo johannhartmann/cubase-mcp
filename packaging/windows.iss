@@ -236,8 +236,6 @@ Source: "{#Payload}\*"; Excludes: "install.ps1"; DestDir: "{tmp}"; Flags: dontco
 #ifndef TestBuild
 [Icons]
 Name: "{userprograms}\Cubase MCP"; Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Tasks: companion
-[Run]
-Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Description: "{cm:Launch}"; Tasks: companion; Flags: nowait postinstall skipifsilent
 #endif
 
 [Code]

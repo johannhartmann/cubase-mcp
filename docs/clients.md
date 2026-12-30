@@ -4,7 +4,7 @@ How to connect an AI assistant to Cubase MCP, check that it works, keep it up to
 section per assistant; you need only yours.
 
 First install the extension on [Windows x64](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
-On macOS open **Cubase MCP** in Applications. Check **Settings > Permissions**, then choose
+On macOS open **Cubase MCP** in Applications. Check **Cubase MCP editor > Permissions**, then choose
 **Connect** next to the desired app under **Assistants**. The installer also offers **Connect all installed
 assistants** under **Customize**. Choose it only if you want to configure every supported app on this account.
 Open a Cubase project, then use the puzzle icon in the right zone to add **Cubase MCP**. Restart the
@@ -74,7 +74,7 @@ On Windows, use the [installed stdio bridge](#other-clients) for the server.
 The release's `.mcpb` bundles the macOS binary. On macOS, follow these steps.
 
 1. **Server:** open `cubase-mcp.mcpb` from the [release](https://github.com/johannhartmann/cubase-mcp/releases) and
-   confirm the installation. The menu bar app has a button for it: Settings > Assistants > **Install as a Claude Desktop extension…**
+   confirm the installation. The setup utility has a button for it: Settings > Assistants > **Install as a Claude Desktop extension…**
 2. **Skills:** in the plugin settings, add the marketplace `johannhartmann/cubase-mcp-plugin` and install
    `cubase-mcp`. The chat takes the skills from it and ignores its server entry, which is why step 1 is needed.
 
@@ -82,7 +82,7 @@ Remove both where you added them, in Claude Desktop's settings.
 
 ## Codex and the ChatGPT desktop app
 
-Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac use **Settings > Assistants > Connect** in the menu bar app. You can also opt into connecting all assistants in the installer. By hand, in a
+Both use the same configuration (`~/.codex`), so one installation serves both. On a Mac use **Settings > Assistants > Connect** in the setup utility. You can also opt into connecting all assistants in the installer. By hand, in a
 terminal, first the server, then the plugin for the skills:
 
 ```bash
@@ -251,7 +251,7 @@ others) and can see spectrograms. The skills tell it to say so then, instead of 
 | Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
 | Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
 | The assistant says a tool from a skill is missing | Plugin and Cubase MCP are of different versions: update both |
-| A change is refused with the name of an access mode | Your own setting: the menu bar app (Settings > Permissions), or `access.json` ([Security](permissions.md)) |
+| A change is refused with the name of an access mode | Your own setting: the setup utility (Cubase MCP editor > Permissions), or `access.json` ([Security](permissions.md)) |
 | Everything waits | Cubase shows a dialog: close it |
 
 More: [If something does not work](../README.md#if-something-does-not-work) in the README.

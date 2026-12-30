@@ -8,13 +8,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case assistants, permissions, references, updates, troubleshooting
+    case assistants, updates, troubleshooting
     var id: String { rawValue }
     var title: String {
         switch self {
         case .assistants: return L("Assistants")
-        case .permissions: return L("Permissions")
-        case .references: return L("References")
         case .updates: return L("Updates")
         case .troubleshooting: return L("Troubleshooting")
         }
@@ -22,8 +20,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .assistants: return "person.2"
-        case .permissions: return "hand.raised"
-        case .references: return "waveform"
         case .updates: return "arrow.down.circle"
         case .troubleshooting: return "stethoscope"
         }
@@ -69,7 +65,6 @@ private struct SidebarButton: NSViewRepresentable {
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
-    @AppStorage(Lang.preference) private var language = ""
     var fixedTab: SettingsTab? = nil // snapshots
     @StateObject private var tab: Box<SettingsTab>
     init(fixedTab: SettingsTab? = nil, initial: SettingsTab = .assistants) {
@@ -91,15 +86,7 @@ struct SettingsView: View {
                         .background(Color.accentColor.opacity(current == t ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 8))
                 }
                 Spacer(minLength: 20)
-                Label(L("Language"), systemImage: "globe").font(.callout)
-                Picker(L("Language"), selection: $language) {
-                    Text(L("System language")).tag("")
-                    ForEach(Lang.choices, id: \.0) { choice in Text(choice.1).tag(choice.0) }
-                }
-                .labelsHidden()
-                .accessibilityLabel(L("Language"))
-                Text(L("Restart the app to change language."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
             }
             .padding(.horizontal, 12).padding(.vertical, 18)
             .frame(width: 205)
@@ -109,8 +96,6 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     switch current {
                     case .assistants: AssistantsPane(show: { tab.v = $0 })
-                    case .permissions: PermissionsPane()
-                    case .references: ReferencesPane()
                     case .updates: UpdatesPane()
                     case .troubleshooting: TroubleshootingPane()
                     }
@@ -252,222 +237,6 @@ struct AssistantsPane: View {
             uiNote.v = L("Claude Desktop opened it: confirm the installation there.")
         } else {
             uiNote.v = L("Claude Desktop is not installed.")
-        }
-    }
-}
-
-// MARK: Permissions (#8)
-struct PermissionsPane: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var uiEach = Box<Bool>(false)
-    @StateObject private var uiNewClient = Box<String>("")
-
-    var body: some View {
-        let a = model.access ?? AccessFile()
-        if let e = model.accessError {
-            Label(e, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
-            Button(L("Reset permissions")) { model.resetAccess() }
-        }
-        Toggle(isOn: Binding(get: { a.paused }, set: { v in model.updateAccess { $0.paused = v } })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Pause all assistants")).font(.headline)
-                Text(L("Every assistant stops at once. A render that is running is cancelled. Edits already made stay."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .toggleStyle(.switch)
-        .padding(12)
-        .background(a.paused ? Color.orange.opacity(0.14) : Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-        PaneSection(title: L("What assistants may do"), primary: true) {
-            ForEach([AccessMode.observe, .assist, .full]) { m in
-                ModeChoice(mode: m, selected: a.defaultMode == m) { model.updateAccess { $0.defaultMode = m } }
-            }
-        }
-        if a.defaultMode == .assist || a.clients.contains(where: { $0.mode == .assist }) {
-            Divider()
-            PaneSection(title: L("Extra permissions for editing")) {
-                if !a.allowed.isEmpty {
-                    Label(L("Extra permissions active. Some actions cannot be undone."), systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                }
-                ForEach(Consent.allCases) { c in
-                    Toggle(consentWords(c), isOn: Binding(get: { a.allowed.contains(c) }, set: { on in
-                        model.updateAccess { f in if on { f.allowed.insert(c) } else { f.allowed.remove(c) } }
-                    }))
-                }
-            }
-        }
-        DisclosureGroup(isExpanded: $uiEach.v) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(model.knownClients, id: \.self) { name in
-                    HStack {
-                        Text(AssistantName.display(name)).lineLimit(1).help(name)
-                        Spacer()
-                        Picker(name, selection: Binding(get: { a.clients.first { $0.name == name }?.mode.rawValue ?? "default" },
-                                                        set: { v in model.updateAccess { $0.setClient(name, AccessMode(rawValue: v)) } })) {
-                            Text(L("As above")).tag("default")
-                            ForEach(AccessMode.allCases) { Text(modeTitle($0)).tag($0.rawValue) }
-                        }
-                        .labelsHidden().frame(width: 190)
-                    }
-                    if a.needsKey(name) {
-                        HStack {
-                            Text(a.key(for: name) == nil ? L("More than above needs a key for this assistant.")
-                                                         : L("Give this key to the assistant (see Troubleshooting)."))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button(a.key(for: name) == nil ? L("Make key") : L("Copy key")) {
-                                var k = ""
-                                model.updateAccess { k = $0.ensureKey(for: name) }
-                                copyToPasteboard(k)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                HStack {
-                    TextField(L("Name of another assistant"), text: $uiNewClient.v).textFieldStyle(.roundedBorder)
-                    Button(L("Add")) { model.updateAccess { $0.setClient(uiNewClient.v, .observe) }; uiNewClient.v = "" }.disabled(uiNewClient.v.isEmpty)
-                }
-                Text(L("Assistants cannot change these settings. Cubase MCP itself keeps the right to take changes back."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 6)
-        } label: { Text(L("Individual assistants")).font(.headline) }
-    }
-
-    func consentWords(_ c: Consent) -> String {
-        switch c {
-        case .runCommand: return L("Run commands that may change the project outside the undo history")
-        case .record: return L("Start recording and create new takes")
-        case .discard: return L("Replace or remove plug-ins (their settings are lost)")
-        case .save: return L("Overwrite the saved version of your project")
-        }
-    }
-}
-
-func modeTitle(_ m: AccessMode) -> String {
-    switch m {
-    case .paused: return L("Nothing (blocked)")
-    case .observe: return L("Read only")
-    case .assist: return L("Edit together")
-    case .full: return L("Everything")
-    }
-}
-
-func modeExplanation(_ m: AccessMode) -> String {
-    switch m {
-    case .paused: return L("Not even reading.")
-    case .observe: return L("Read the project, play it and listen. Nothing is changed.")
-    case .assist: return L("Edit notes, mix and arrangement with undo support.")
-    case .full: return L("Recording, commands, replacement and saving without asking. Some actions cannot be undone.")
-    }
-}
-
-struct ModeChoice: View {
-    let mode: AccessMode
-    let selected: Bool
-    let pick: () -> Void
-    var body: some View {
-        Button(action: pick) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? Color.accentColor : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(modeTitle(mode)).font(.body.weight(.semibold))
-                        if mode == .assist { Text(L("recommended")).font(.caption).padding(.horizontal, 5).background(.quaternary, in: Capsule()) }
-                    }
-                    Text(modeExplanation(mode)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-            }
-            .padding(10)
-            .contentShape(Rectangle())
-            .background(selected ? Color.accentColor.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.1)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-}
-
-// MARK: References (#77)
-/** a reference recording the assistant may hear excerpts of: chosen here, for the open project, revocable */
-struct ReferencesPane: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var uiList = Box<[ReferenceEntry]>([])
-    @StateObject private var uiError = Box<String?>(nil)
-    @StateObject private var uiCurrent = Box<[String: Bool]>([:])
-    @StateObject private var uiBusy = Box<Bool>(false)
-    let files = ReferenceFiles()
-
-    var body: some View {
-        PaneSection(title: L("Reference recordings"), primary: true,
-                note: L("Choose a song to compare with your project. Your assistant can request short excerpts while the project is open. The song stays outside the project.")) {
-            ForEach(uiList.v, id: \.id) { r in
-                HStack {
-                    Image(systemName: "waveform").accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(r.label).lineLimit(1).truncationMode(.middle)
-                        Text(uiCurrent.v[r.id] == true ? L("for “%@”", r.projectName) : L("The file was replaced: choose it again."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L("Remove")) { revoke(r.id) }.controlSize(.small).disabled(uiBusy.v).accessibilityLabel(L("Remove reference %@", r.label))
-                }
-            }
-            if uiList.v.isEmpty { Text(L("No reference yet.")).foregroundStyle(.secondary) }
-            Button(L("Add a reference…")) { choose() }.buttonStyle(.borderedProminent).disabled(model.projectId.isEmpty || uiBusy.v)
-            if model.projectId.isEmpty { Text(L("Open a project in Cubase first.")).font(.caption).foregroundStyle(.secondary) }
-            if let e = uiError.v { Text(e).font(.caption) }
-        }
-        .onAppear {
-            if !model.simulated && !uiBusy.v {
-                uiBusy.v = true
-                Task { await reload(); uiBusy.v = false }
-            }
-        } // snapshots read no user files
-    }
-
-    @MainActor func reload() async {
-        let source = files
-        let (list, current) = await Task.detached(priority: .utility) {
-            let list = source.load()
-            return (list, Dictionary(list.map { ($0.id, $0.current) }, uniquingKeysWith: { _, latest in latest }))
-        }.value
-        uiList.v = list; uiCurrent.v = current
-    }
-
-    func choose() {
-        guard !uiBusy.v else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.wav, .aiff]
-        panel.allowsMultipleSelection = false
-        panel.message = L("Choose a WAV or AIFF file your assistant may listen to while “%@” is open", model.projectName)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let project = model.projectId, name = model.projectName, source = files
-        uiBusy.v = true
-        Task { @MainActor in
-            defer { uiBusy.v = false }
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try source.add(path: url.path, projectId: project, projectName: name)
-                }.value
-                uiError.v = nil
-            } catch { uiError.v = "\(error)" }
-            await reload()
-        }
-    }
-
-    func revoke(_ id: String) {
-        guard !uiBusy.v else { return }
-        uiBusy.v = true
-        let source = files
-        Task { @MainActor in
-            defer { uiBusy.v = false }
-            do { try await Task.detached(priority: .userInitiated) { try source.revoke(id) }.value }
-            catch { uiError.v = "\(error)" }
-            await reload()
         }
     }
 }

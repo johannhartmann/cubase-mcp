@@ -8,7 +8,7 @@ import SwiftUI
 struct SetupWindow: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     struct Step: Identifiable {
         let id: Int
@@ -42,7 +42,7 @@ struct SetupWindow: View {
                  detail: connected ? L("Connected. Ask it, for example: “%@”", L(Self.firstCheck))
                                    : L("Choose which assistant to connect in Settings."),
                  done: connected,
-                 action: connected ? nil : (model.connecting ? L("Connecting…") : L("Connect assistants"), { model.requestedTab = .assistants; openSettings() })),
+                 action: connected ? nil : (model.connecting ? L("Connecting…") : L("Connect assistants"), { model.requestedTab = .assistants; openWindow(id: "maintenance") })),
         ]
     }
 
@@ -83,6 +83,7 @@ struct SetupWindow: View {
             }
             ForEach(model.connectLog, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             HStack {
+                Button(L("Check again")) { model.reconnect() }
                 Spacer()
                 Button(s.allSatisfy(\.done) ? L("Done") : L("Later")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
@@ -95,7 +96,7 @@ struct SetupWindow: View {
                 Button(L("Done")) { guideVisible.v = false }.keyboardShortcut(.defaultAction)
             }.padding(.bottom)
         }
-        .onAppear { model.refreshAssistants() }
+        .onAppear { model.refreshAssistants(); model.reconnect() }
     }
 }
 
@@ -114,13 +115,5 @@ struct SetupGuide: View {
                 .offset(y: -top).frame(width: 420, height: height, alignment: .topTrailing).clipped()
                 .accessibilityLabel(label)
         }
-    }
-}
-
-struct AuditionWindow: View {
-    var body: some View {
-        AuditionsPage()
-            .padding(20)
-            .frame(width: 520)
     }
 }

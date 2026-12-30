@@ -69,7 +69,7 @@ int wmain (int argc, wchar_t** argv)
                         ViewRect size (0, 0, int (width * scale), int (400 * scale));
                         check (view->onSize (&size) == kResultTrue, "resize");
                         RECT area {}; GetClientRect (panel, &area);
-                        for (int id = 100; id <= 109; ++id) {
+                        for (int id = 100; id <= 114; ++id) {
                             HWND control = GetDlgItem (panel, id); check (control, "control exists");
                             RECT r {}; GetWindowRect (control, &r); MapWindowPoints (nullptr, panel, reinterpret_cast<POINT*> (&r), 2);
                             check (r.left >= 0 && r.right <= area.right, "horizontal clipping");
@@ -83,7 +83,7 @@ int wmain (int argc, wchar_t** argv)
                     HANDLE lock = CreateFileW ((policy.wstring () + L".lock").c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr);
                     check (lock != INVALID_HANDLE_VALUE, "lock");
                     SendMessageW (GetDlgItem (panel, 103), BM_CLICK, 0, 0);
-                    check (!read (policy).value ("paused", false) && !text (GetDlgItem (panel, 109)).empty (), "locked save rejected");
+                    check (!read (policy).value ("paused", false) && !text (GetDlgItem (panel, 114)).empty (), "locked save rejected");
                     CloseHandle (lock);
                     SendMessageW (GetDlgItem (panel, 103), BM_CLICK, 0, 0);
                     check (read (policy).value ("paused", false), "pause saved");

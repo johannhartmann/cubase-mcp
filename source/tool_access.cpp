@@ -208,7 +208,7 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 	std::string unproven;
 	Access mode = accessFor (c, Tools::client (), tClientKey, &unproven);
 	std::string who = "the access mode '" + std::string (accessName (mode)) + "' the user set for this client (" + Tools::client () + ")";
-	std::string fix = " Nothing was changed. The user decides this in Settings > Permissions." + (unproven.empty () ? "" : " Note: " + unproven + ".");
+	std::string fix = " Nothing was changed. The user decides this in Cubase MCP editor > Permissions." + (unproven.empty () ? "" : " Note: " + unproven + ".");
 	if (mode == Access::Paused)
 		return std::string ("cubase-mcp is paused") + (c.paused ? " by the user" : " for this client (" + Tools::client () + ")") + "." + fix;
 	bool reads = !effects.changesProject;
@@ -224,7 +224,7 @@ std::string accessRefusal (const std::string& name, bool debug, const CallEffect
 	{
         if (effects.saveOver && !c.allow.count ("save"))
 			saveRefusal = "Refused by " + who + ": 'path' names the project's own file, and saving over it needs the user's consent (add \"save\" "
-			                   "to \"allow\", or mode full). The user decides this in Settings > Permissions.";
+			                   "to \"allow\", or mode full). The user decides this in Cubase MCP editor > Permissions.";
 		for (const auto& need : effects.consent)
 			if (!c.allow.count (need))
 				return "Refused by " + who + ": '" + need + "' needs the user's consent (add \"" + need + "\" to \"allow\", or mode full)." + fix;

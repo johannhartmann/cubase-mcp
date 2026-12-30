@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Read-only live checks for the focused companion: connection, history and blind decisions.
+// Read-only live checks for the focused companion: HTTP and stdio connection.
 // scripts/build_companion.sh && build/companion/companion-live-test [bridge]
 import CompanionCore
 import Foundation
@@ -18,10 +18,6 @@ func main() async {
         for tool in ["cubase_status", "list_changes", "revert_changes", "audition_takes"] {
             check(names.contains(tool), "retained workflow: \(tool)")
         }
-        let history = try await app.call("list_changes", ["limit": 20])
-        check(history["change_sets"] is [JSON], "assistant history readable")
-        _ = try AuditionFiles().load()
-        check(true, "blind decisions readable")
         let bridge = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1]) : Installation().resolveBridge().bridge
         if let bridge {
             let result = await Task.detached { StdioProbe.run(bridge: bridge, port: app.port) }.value

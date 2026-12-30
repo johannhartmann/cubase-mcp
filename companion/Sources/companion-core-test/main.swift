@@ -126,77 +126,8 @@ check(isNewer("1.0.1", than: "1.0.0") && isNewer("1.10.0", than: "1.9.9") && !is
 let rel = Release(github: ["tag_name": "v1.2.0", "html_url": "https://github.com/x/y/releases/tag/v1.2.0", "body": "notes", "assets": [["name": "a.zip"]]])
 check(rel?.version == "1.2.0" && rel?.assets == ["a.zip"] && rel?.notes == "notes", "release from GitHub's answer")
 
-// --- events ----------------------------------------------------------------------------------------------------
-var hand = HandEdits(keep: 3)
-let userEdit: JSON = ["name": "project.edited", "timestamp": "2026-12-15T10:00:00.000Z",
-                      "data": ["by": "user", "project": ["id": "prj_1"], "may_conflict_with": ["cs_2"], "summary": "The user edited Keys"]]
-check(hand.ingest(userEdit), "events: an edit by the user is kept")
-check(!hand.ingest(["name": "project.edited", "data": ["by": "client", "summary": "x"]]), "events: an assistant's edit is not the user's")
-check(!hand.ingest(["name": "selection.changed", "data": ["by": "user", "summary": "x"]]), "events: a selection is not an edit")
-check(hand.ingest(["name": "mixer.changed", "data": ["by": "user", "project": ["id": "prj_2"], "summary": "Drums volume -6 dB"]]), "events: a fader moved by the user is kept")
-check(hand.touching("cs_2").count == 1 && hand.touching("cs_9").isEmpty, "events: which change sets the user touched")
-check(hand.recent(in: "prj_1").map(\.summary) == ["The user edited Keys"], "events: recent edits per project")
-for _ in 0 ..< 5 { hand.ingest(userEdit) }
-check(hand.edits.count == 3, "events: only the newest are kept")
-check(hand.gapNote == nil, "events: no gap note while nothing was missed")
-hand.markGap()
-check(hand.gapNote?.contains("may be missing") == true && hand.edits.count == 3, "events: a missed stretch of events is said, the edits stay (#34)", hand.gapNote ?? "")
-hand.acknowledgeGap()
-check(hand.gapNote == nil, "events: the gap note goes once acknowledged")
-
-// issue #34: a cursor is kept only once its message was handled; 'active' names the replay start
-do {
-    let active = EventCursor.step(current: "c-10", method: "notifications/events/active", params: ["cursor": "c-10", "truncated": false])
-    check(active.action == .connected(gap: false) && active.cursor == "c-10", "event cursor: active keeps the replay start, not the batch end")
-    let gap = EventCursor.step(current: "old-3", method: "notifications/events/active", params: ["cursor": "c-40", "truncated": true])
-    check(gap.action == .connected(gap: true) && gap.cursor == "c-40", "event cursor: a gap is flagged and resumes from the oldest event kept")
-    let ev = EventCursor.step(current: "c-10", method: "notifications/events/event", params: ["cursor": "c-11"])
-    check(ev.action == .event && ev.cursor == "c-11", "event cursor: an event moves the cursor past itself (stored after handling)")
-    let hb = EventCursor.step(current: "c-11", method: "notifications/events/heartbeat", params: ["cursor": "c-15"])
-    check(hb.action == .none && hb.cursor == "c-15", "event cursor: a heartbeat moves it over filtered events")
-    let term = EventCursor.step(current: "c-15", method: "notifications/events/terminated", params: [:])
-    check(term.action == .terminated && term.cursor == nil, "event cursor: terminated keeps the stored cursor")
-    let first = EventCursor.step(current: nil, method: "notifications/events/active", params: ["cursor": "c-20"])
-    check(first.cursor == "c-20", "event cursor: a stream from now stores where it starts")
-}
-
 runProcessTests()
-runChangeInfoTests()
-final class PreviewClient: ToolCalling {
-    var response: JSON = [:]
-    var failure: MCPError?
-    func call(_ tool: String, _ args: JSON, timeout: TimeInterval?) async throws -> JSON {
-        guard tool == "revert_changes", args["change_set"] as? String == "cs_8",
-              args["confirm"] as? Bool == false else { throw MCPError.protocolError("unexpected call") }
-        if let failure = failure { throw failure }
-        return response
-    }
-}
-
-func testPreview() async {
-    let client = PreviewClient()
-    client.failure = .tool("Cannot read project timing: IProject4::tempoTrack")
-    do {
-        _ = try await client.revertPreview("cs_8")
-        check(false, "failed preview must not look empty")
-    } catch { check(error as? MCPError == client.failure, "preview preserves MCP failure") }
-    client.failure = nil
-    for bad: JSON in [["change_set": "cs_8"], ["change_set": "other", "plan": []]] {
-        client.response = bad
-        do {
-            _ = try await client.revertPreview("cs_8")
-            check(false, "malformed preview accepted")
-        } catch { check(true, "malformed preview rejected") }
-    }
-    for plan: [JSON] in [[], [["status": "will do"]]] {
-        client.response = ["change_set": "cs_8", "plan": plan]
-        let preview = try? await client.revertPreview("cs_8")
-        check(preview?.count == plan.count, "valid preview retained")
-    }
-}
-await testPreview()
 await runFollowupTests()
-await runAuditionTests()
 
 print("\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

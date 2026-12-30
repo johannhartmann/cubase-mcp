@@ -6,7 +6,7 @@
 
 **Work with an AI assistant in the Cubase project you have open.** Ask in your own words — *"write a bass line
 under the chorus"*, *"why is the vocal hard to understand?"*, *"make the chorus land harder"* — and the assistant
-changes the project live in Cubase. Review the result in Cubase and use the companion to inspect or take back assistant changes.
+changes the project live in Cubase. Review the result in Cubase and use the Cubase MCP editor to inspect or take back assistant changes.
 
 
 Cubase MCP is an extension that runs inside Cubase 16. It works with the assistants you already use on your computer:
@@ -40,18 +40,17 @@ Quit Cubase first.
 
 1. Download **[CubaseMCP-macos-arm64.pkg](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-macos-arm64.pkg)**
    and double-click it. It is signed and notarized by Apple and asks for your Mac password.
-2. Open **Cubase MCP** from Applications and review **Settings > Permissions**.
+2. Open **Cubase MCP** from Applications.
    Under **Assistants**, choose **Connect** next to the app you want to use.
    Connecting all supported apps in the installer is optional. Existing connections are preserved.
 
-   ![Cubase MCP setup window](docs/images/companion-setup.png)
 
 3. **Switch Cubase MCP on once.** Start Cubase and open a project. In the right zone choose the puzzle icon,
    **+ Add Extension** and **Cubase MCP**. If it is already listed, leave it enabled.
 4. **Restart your assistant** and start a new chat.
 
 The project editor in current source builds for macOS and Windows shows the connection status and last active assistant. Use the arrow beside **Cubase MCP** to
-open it in a floating window. **Pause AI** applies across projects. **Settings** and **Troubleshooting**
+open it in a floating window. **Pause AI** applies across projects. Permissions, change review, reference approvals, blind comparisons and language selection are in the editor. **Settings** and **Troubleshooting**
 open the companion. [See both layouts and the setup steps](docs/companion.md#macos-controls).
 
 [![Cubase MCP in the right zone of an empty Cubase Pro project](docs/images/cubase-zone.jpg)](docs/images/cubase-zone.jpg)
@@ -63,12 +62,12 @@ open the companion. [See both layouts and the setup steps](docs/companion.md#mac
    On a PC with Windows on Arm use `CubaseMCP-windows-arm64-Setup.exe` from the
    [releases](https://github.com/johannhartmann/cubase-mcp/releases) instead.
 2. Keep the checkboxes for the assistants it found (ChatGPT, Claude Desktop, Antigravity) and for the
-   **Cubase MCP companion**, which appears in the notification area.
+   **Cubase MCP setup utility**, available from the Start menu. It does not start automatically.
 3. **Switch Cubase MCP on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon
    (Project Plug-ins) and add **Cubase MCP**.
 4. **Restart your assistant** and start a new chat.
 
-**An assistant you install later:** in the menu bar app (macOS) or the companion (Windows), open
+**An assistant you install later:** in the setup utility on either platform, open
 **Settings > Assistants** and click **Connect** next to the app on macOS, or **Connect all** on Windows.
 To connect by hand, or for another app: [Connect your assistant](docs/clients.md).
 
@@ -90,7 +89,7 @@ The assistant should name your project and its tracks. If it knows nothing about
 them back."* Look at the new part in Cubase, then ask: *"Take that back."*
 
 **Compare alternatives.** Ask your assistant to prepare a blind comparison of a few versions. Open the
-pending decision in the companion, listen at matched loudness and choose a take. The assistant receives your choice.
+pending decision in the Cubase MCP editor, listen at matched loudness and choose a take. The assistant receives your choice.
 
 **In your own songs**, for example:
 
@@ -104,11 +103,10 @@ Save your project before a bigger session, as you would before any larger edit.
 
 ## Review or take back changes
 
-The companion lists recent assistant changes and affected tracks and bars when available.
+The Cubase MCP editor lists recent assistant changes for the open project.
 **Take back…** shows what can be restored. Check the plan for unsupported actions and conflicts with
 later edits before confirming. Save a separate project version before a large edit.
 
-<img src="docs/images/companion-revert.png" width="340" alt="Taking a change back: what happens to each part of it, said in plain words">
 
 What can be taken back:
 
@@ -123,11 +121,10 @@ You can also just tell the assistant *"take back the last change"*. Details: [do
 
 ## Permissions
 
-Open **Settings > Permissions**. Start with **Read only** for a first check. **Edit together** is the
+Open **Permissions** in the Cubase MCP editor. Start with **Read only** for a first check. **Edit together** is the
 default for new Mac installations and supports undo and restoration. Extra permissions and full access
 can allow irreversible actions. Check individual permissions too. Updates keep existing settings.
 
-<img src="docs/images/companion-permissions.png" width="520" alt="Mac permissions with Read only, Edit together, Everything and a warning about extra permissions">
 
 The server accepts local connections. What your assistant sends to its provider depends on that app. See
 [Permissions and security](docs/permissions.md).
@@ -171,7 +168,7 @@ Details: [docs/install.md](docs/install.md#update-and-uninstall).
 ```mermaid
 flowchart LR
     A["Your assistant"] -- "MCP, 127.0.0.1:7720" --> E
-    C["Menu bar app / companion<br/>(decisions, take back, settings)"] --> E
+    C["Setup utility<br/>(assistants, updates, diagnosis)"] --> E
     subgraph Cubase["Cubase 16"]
         E["Cubase MCP extension"] --> P["open project:<br/>tracks, notes, mixer, renders"]
     end
@@ -189,7 +186,7 @@ endorsed by Steinberg.
 |---|---|
 | Installing in detail, per-user install, signatures, building from source | [docs/install.md](docs/install.md) |
 | Connecting each assistant by hand | [docs/clients.md](docs/clients.md) |
-| The menu bar app (macOS) | [docs/companion.md](docs/companion.md) |
+| Editor and setup utility (both platforms) | [docs/companion.md](docs/companion.md) |
 | Windows: companion, clients, builds, live results | [docs/windows.md](docs/windows.md) |
 | What the assistant can do, tool by tool; how changes come back | [docs/capabilities.md](docs/capabilities.md), full reference [docs/tools.md](docs/tools.md) |
 | The skills | [docs/skills.md](docs/skills.md) |

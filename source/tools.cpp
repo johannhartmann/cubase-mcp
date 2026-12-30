@@ -1853,7 +1853,7 @@ static json tuneToTarget (const json& a)
 		              {"change", cmp}};
 	}
 	out["renders"]["used"] = renders;
-	out["listen"] = "analyze_audio or the companion's Listen with the same range: keep it, or revert_changes with this call's change set";
+	out["listen"] = "analyze_audio with the same range: keep it, or revert_changes with this call's change set";
 	return out;
 }
 

@@ -136,7 +136,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release -j 4
 
-      - name: Build the menu bar companion and test its core
+      - name: Build the setup utility and test its core
         run: |
           scripts/build_companion.sh build
           mkdir -p test-results

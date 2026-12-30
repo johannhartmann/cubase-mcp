@@ -5,7 +5,7 @@
 #include "mcp_server.h"
 #include "tool_access.h"
 #include "tools.h"
-#include "settings_editor_model.h"
+#include "editor_workflows.h"
 #import <AppKit/AppKit.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -105,12 +105,24 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 }
 } // namespace
 
+@interface CubaseMCPDocument : NSView
+@end
+@implementation CubaseMCPDocument
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface CubaseMCPSettingsPanel : NSView
 - (void)stop;
 @end
 
 @implementation CubaseMCPSettingsPanel {
-    NSStackView* stack;
+    NSStackView *stack, *formStack;
+    NSScrollView *mainScroll, *formScroll;
+    NSMutableDictionary<NSString*, NSControl*>* fields;
+    std::shared_ptr<CubaseMcp::Editor::Workflows> workflows;
+    std::shared_ptr<CubaseMcp::Editor::WorkflowResult> result;
+    CubaseMcp::Editor::Form form;
+
     NSTextField *status, *client, *notice, *problem;
     NSSwitch* pause;
     NSImageView* indicator;
@@ -192,20 +204,17 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     header.toolTip = [@"Cubase MCP " stringByAppendingString:@CUBASE_MCP_VERSION_STR];
     NSBox *middle = divider (), *bottom = divider ();
     stack = [NSStackView stackViewWithViews:@[header, client, middle, pauseRow,
-        accessLabel, mode, notice, bottom, settings, help, problem]];
+        accessLabel, mode, notice, bottom,
+        navigation (tr (@"Permissions", @"Berechtigungen"), @"lock", @"page:permissions", self),
+        navigation (tr (@"Latest changes", @"Letzte Änderungen"), @"arrow.uturn.backward", @"page:changes", self),
+        navigation (tr (@"References", @"Referenzen"), @"doc", @"page:references", self),
+        navigation (tr (@"Blind comparison", @"Blindvergleich"), @"headphones", @"page:auditions", self),
+        navigation (tr (@"Language", @"Sprache"), @"globe", @"page:language", self), settings, help, problem]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.spacing = 4;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:stack];
-    for (NSView* item in stack.arrangedSubviews) {
-        if (item == header) continue;
-        [item.widthAnchor constraintEqualToAnchor:stack.widthAnchor].active = YES;
-    }
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13],
-        [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-13],
-        [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:14]]];
+    mainScroll = [self wrap:stack];
     for (NSView* item in @[client, middle, pauseRow, notice])
         [stack setCustomSpacing:13 afterView:item];
     [stack setCustomSpacing:8 afterView:header];
@@ -214,10 +223,103 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self refresh];
     __weak CubaseMCPSettingsPanel* weakSelf = self;
-    timer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf refresh]; }];
+    timer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf poll]; }];
     return self;
 }
 
+- (NSScrollView*)wrap:(NSStackView*)content
+{
+    NSScrollView* scroll = [[NSScrollView alloc] init]; scroll.hasVerticalScroller = YES;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO; [self addSubview:scroll];
+    CubaseMCPDocument* doc = [[CubaseMCPDocument alloc] init]; doc.translatesAutoresizingMaskIntoConstraints = NO;
+    scroll.documentView = doc; [doc addSubview:content]; content.translatesAutoresizingMaskIntoConstraints = NO;
+    for (NSView* item in content.arrangedSubviews) [item.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:self.leadingAnchor], [scroll.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [scroll.topAnchor constraintEqualToAnchor:self.topAnchor], [scroll.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:13], [content.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor constant:-13],
+        [content.topAnchor constraintEqualToAnchor:doc.topAnchor constant:14], [content.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor constant:-14]]];
+    return scroll;
+}
+- (void)launch:(NSString*)action values:(const CubaseMcp::Editor::json&)values
+{
+    using namespace CubaseMcp::Editor;
+    if (!workflows) workflows = makeWorkflows (language);
+    if (!result) result = std::make_shared<WorkflowResult> ();
+    submit (result, workflows, action.UTF8String, values);
+    for (NSView* view in (formScroll ? formStack : stack).arrangedSubviews) if ([view isKindOfClass:NSControl.class]) ((NSControl*)view).enabled = NO;
+    [timer invalidate]; __weak CubaseMCPSettingsPanel* weakSelf = self;
+    timer = [NSTimer scheduledTimerWithTimeInterval:.08 repeats:YES block:^(NSTimer*) { [weakSelf poll]; }];
+}
+- (void)poll
+{
+    if (result) {
+        bool ready;
+        { std::lock_guard<std::mutex> lock (result->mutex); if (result->busy) return; ready = result->ready; if (ready) { form = std::move (result->form); result->ready = false; } }
+        if (ready) {
+            for (NSView* view in (formScroll ? formStack : stack).arrangedSubviews) if ([view isKindOfClass:NSControl.class]) ((NSControl*)view).enabled = YES;
+            if (!form.copy.empty ()) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:@(form.copy.c_str ()) forType:NSPasteboardTypeString]; }
+            if (!form.keep) [self showForm];
+            [timer invalidate]; __weak CubaseMCPSettingsPanel* weakSelf = self;
+            timer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf poll]; }];
+        }
+    }
+    if (!formScroll) [self refresh];
+}
+- (void)showForm
+{
+    [formScroll removeFromSuperview]; fields = [NSMutableDictionary dictionary];
+    formStack = [[NSStackView alloc] init]; formStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    formStack.alignment = NSLayoutAttributeLeading; formStack.spacing = 8;
+    NSTextField* heading = label (@(form.title.c_str ())); heading.maximumNumberOfLines = 0;
+    heading.font = [NSFont boldSystemFontOfSize:15]; [formStack addArrangedSubview:heading];
+    NSButton* back = [NSButton buttonWithTitle:tr (@"Back", @"Zurück") target:self action:@selector(back:)]; [formStack addArrangedSubview:back];
+    for (auto& f : form.fields) {
+        NSString* title = @(f.label.c_str ()); NSControl* item;
+        if (f.kind == "input" || f.kind == "select") { auto caption = label (title); caption.maximumNumberOfLines = 0; [formStack addArrangedSubview:caption]; }
+        if (f.kind == "select") {
+            auto select = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+            for (auto& option : f.options) [select addItemWithTitle:@(option.c_str ())];
+            [select selectItemAtIndex:f.value.get<int> ()]; item = select;
+        } else if (f.kind == "input") item = [NSTextField textFieldWithString:@(f.value.get<std::string> ().c_str ())];
+        else if (f.kind == "check") { auto check = [NSButton checkboxWithTitle:title target:self action:@selector(formAction:)]; check.state = f.value.get<bool> () ? NSControlStateValueOn : NSControlStateValueOff; item = check; }
+        else if (f.kind == "button") item = [NSButton buttonWithTitle:title target:self action:@selector(formAction:)];
+        else { auto text = label (title); text.maximumNumberOfLines = 0; item = text; }
+        item.identifier = @(f.id.c_str ()); item.enabled = f.enabled;
+        if (f.kind == "select" || f.kind == "check") { item.target = self; item.action = @selector(formAction:); }
+        if (f.kind == "input" || f.kind == "select" || f.kind == "check") fields[item.identifier] = item;
+        [formStack addArrangedSubview:item];
+    }
+    mainScroll.hidden = YES; formScroll = [self wrap:formStack];
+}
+- (void)back:(id)sender
+{
+    [formScroll removeFromSuperview]; formScroll = nil; formStack = nil; fields = nil;
+    workflows.reset (); result.reset (); mainScroll.hidden = NO; [self refresh];
+}
+- (void)formAction:(NSControl*)sender
+{
+    using namespace CubaseMcp::Editor;
+    json values = json::object ();
+    for (NSString* key in fields) {
+        NSControl* input = fields[key];
+        if ([input isKindOfClass:NSPopUpButton.class]) values[key.UTF8String] = int (((NSPopUpButton*)input).indexOfSelectedItem);
+        else if ([input isKindOfClass:NSButton.class]) values[key.UTF8String] = ((NSButton*)input).state == NSControlStateValueOn;
+        else values[key.UTF8String] = input.stringValue.UTF8String;
+    }
+    NSString* action = sender.identifier;
+    if ([action isEqual:@"take"] || [action isEqual:@"match"]) action = @"playback";
+    else if (![sender isKindOfClass:NSButton.class] || ((NSButton*)sender).buttonType == NSButtonTypeSwitch) return;
+    auto confirm = [&] (NSString* text) { NSAlert* alert = [[NSAlert alloc] init]; alert.messageText = text; [alert addButtonWithTitle:tr (@"Cancel", @"Abbrechen")]; [alert addButtonWithTitle:tr (@"Confirm", @"Bestätigen")]; return [alert runModal] == NSAlertSecondButtonReturn; };
+    if ([action isEqual:@"pick-reference"]) {
+        NSOpenPanel* picker = [NSOpenPanel openPanel]; picker.allowedFileTypes = @[@"wav", @"wave", @"aif", @"aiff"]; picker.allowsMultipleSelection = NO;
+        if ([picker runModal] != NSModalResponseOK || !confirm ([tr (@"Allow excerpts for ", @"Ausschnitte erlauben für ") stringByAppendingString:picker.URL.lastPathComponent])) return;
+        action = @"reference"; values = {{"path", picker.URL.path.UTF8String}, {"label", picker.URL.lastPathComponent.UTF8String}};
+    }
+    if ([action isEqual:@"choose"] && !confirm ([tr (@"Choose take ", @"Take wählen  ") stringByAppendingFormat:@"%c?", 'A' + values.value ("take", 0)])) return;
+    [self launch:action values:values];
+}
 - (void)setFrameSize:(NSSize)size
 {
     [super setFrameSize:size];
@@ -237,6 +339,8 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 {
     [timer invalidate];
     timer = nil;
+    if (result) { std::lock_guard<std::mutex> lock (result->mutex); result->closed = true; }
+    result.reset (); workflows.reset ();
 }
 
 - (void)refresh
@@ -285,6 +389,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 
 - (void)open:(NSButton*)button
 {
+    if ([button.identifier hasPrefix:@"page:"]) { [self launch:button.identifier values:CubaseMcp::Editor::json::object ()]; return; }
     NSURL* app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"io.github.johannhartmann.cubase-mcp.companion"];
     if (!app) {
         problem.stringValue = tr (@"Install the optional companion app.", @"Installiere die optionale Begleit-App.");

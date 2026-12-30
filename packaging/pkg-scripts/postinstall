@@ -86,18 +86,14 @@ fi
 
 APP="$HOME_DIR/Applications/Cubase MCP.app"
 if [ "$COMPONENT" != core ] && [ -e "$APP" ]; then
-    was_running=0
     if [ -z "${CUBASE_MCP_PKG_HOME:-}" ] && /usr/bin/pgrep -f "$APP/Contents/MacOS/" >/dev/null 2>&1; then
-        was_running=1
         uid="$(id -u "$USER_NAME")"
         /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$USER_NAME" /usr/bin/osascript \
             -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
         sleep 1
     fi
     trash "$APP" || say "could not move $APP"
-    if [ "$was_running" = 1 ] && [ -d "$ROOT/Applications/Cubase MCP.app" ]; then
-        /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$USER_NAME" /usr/bin/open "$ROOT/Applications/Cubase MCP.app" || true
-    fi
+
 fi
 
 BRIDGE="$HOME_DIR/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio"

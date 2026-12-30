@@ -31,7 +31,7 @@ def literals(paths, pattern):
 
 
 editor = literals([ROOT / "source/settings_editor.mm"], r'tr \(@"([^"]*)"')
-editor |= literals([ROOT / "source/settings_editor_model.h", ROOT / "source/settings_editor_win.cpp"],
+editor |= literals([ROOT / "source/settings_editor_model.h", ROOT / "source/settings_editor_win.cpp", ROOT / "source/editor_workflows.cpp"],
                    r'tr \("([^"\\]*(?:\\.[^"\\]*)*)"')
 required = editor | literals((ROOT / "companion/Windows").glob("*.cs"), r'\bT\("((?:\\.|[^"\\])*)"')
 required |= literals((ROOT / "companion/Sources/CubaseMCPCompanion").glob("*.swift"),

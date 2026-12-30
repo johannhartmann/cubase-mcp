@@ -90,7 +90,7 @@ if [ -d "$APP" ]; then
     check "companion is arm64" bash -c "lipo -archs '$APP/Contents/MacOS/Cubase MCP' | grep -qw arm64"
     check "companion runs on macOS 15" loads_on_15 "$APP/Contents/MacOS/Cubase MCP"
     check "companion signature valid" codesign --verify --deep --strict "$APP"
-    check "companion is a menu bar app (LSUIElement)" bash -c "/usr/libexec/PlistBuddy -c 'Print :LSUIElement' '$APP/Contents/Info.plist' | grep -q true"
+    check "companion is an on-demand window (LSUIElement)" bash -c "/usr/libexec/PlistBuddy -c 'Print :LSUIElement' '$APP/Contents/Info.plist' | grep -q false"
     check "companion carries the MCP bundle" cmp "$APP/Contents/Resources/cubase-mcp.mcpb" "$DIST/cubase-mcp.mcpb"
     texts "companion" "$APP/Contents/Resources/licenses" $APP_TEXTS
     mkdir "$WORK/embedded"

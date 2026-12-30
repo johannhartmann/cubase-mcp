@@ -98,7 +98,7 @@ or the absolute path in `CUBASE_MCP_FFMPEG`. Adding FFmpeg to the shell's PATH a
 
 ## macOS installer package
 
-Quit Cubase first. Keep the menu bar companion selected to manage individual assistants.
+Quit Cubase first. Keep the setup utility selected to manage individual assistants.
 After installation, open **Cubase MCP** in Applications. Review permissions and connect one app.
 Open a project in Cubase and choose the puzzle icon in the right zone, then **+ Add Extension > Cubase MCP**.
 The [illustrated Mac guide](companion.md#macos-controls) shows how to open the editor, pause AI access and check the connection.
@@ -110,7 +110,7 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
 - `CubaseMCP.vst3` (the extension) to `/Library/Audio/Plug-Ins/VST3/`
 - `cubase-mcp-stdio` (the optional bridge for stdio clients) and the license texts to
   `/Library/Application Support/cubase-mcp/`
-- `Cubase MCP.app` (the optional menu bar companion, [docs/companion.md](companion.md)) to `/Applications/`.
+- `Cubase MCP.app` (the optional setup utility, [docs/companion.md](companion.md)) to `/Applications/`.
   To leave it out, click **Customize** in the installer and deselect it; extension and bridge are always
   installed. From a terminal (deselects the companion choice):
 
@@ -137,7 +137,7 @@ with a Developer ID and notarized: double-click it, macOS asks for an administra
   already has a `cubase-mcp` server or the plugin is left as it is. What it did is in the installer log
   (Window > Installer Log) and recorded in `~/Library/Application Support/cubase-mcp/installer-connections`; the
   uninstaller takes exactly that back. To run it again later, for example after installing another assistant:
-  **Connect** next to the desired app under Settings > Assistants in the menu bar app (it also offers a newly found assistant itself).
+  **Connect** next to the desired app under Settings > Assistants in the setup utility (it also offers a newly found assistant itself).
 
 Installed over a per-user installation, it moves that user's extension (and, if you install it, the companion) to the Trash (Cubase would
 otherwise load the extension twice) and turns `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` into
@@ -145,7 +145,7 @@ a link to the installed bridge, so clients configured with either path keep work
 
 **Update:** install the newer `.pkg`. **Go back:** install the earlier release's `.pkg`. **Uninstall** (needs an
 administrator; quit Cubase first). It removes the connections the installer added for you, then the extension, the
-bridge, the menu bar app and the package receipts; your settings stay:
+bridge, the setup utility and the package receipts; your settings stay:
 
 ```bash
 sudo "/Library/Application Support/cubase-mcp/uninstall"
@@ -180,7 +180,7 @@ Cubase MCP for all users. The `FlowMCPBridge.vst3` of versions before 0.6.0 goes
 | `--skills` | Also link the [Agent Skills](skills.md) into `~/.agents/skills` and, if you use Claude Code, `~/.claude/skills`. A skill of the same name that is not from here is left alone. With the `.pkg` installed it only links. Not needed with the plugin |
 | `--uninstall` | Move what it installed to the Trash (`… \| bash -s -- --uninstall`) and remove the links to the skills; `access.json` and comparisons stay |
 
-**Update:** run it again. The menu bar app says when Cubase still runs an older version, and Settings > Updates checks for a new one.
+**Update:** run it again. The setup utility says when Cubase still runs an older version, and Settings > Updates checks for a new one.
 
 The server listens on `http://127.0.0.1:7720/mcp`; set `CUBASE_MCP_PORT` for the Cubase process to use another
 port. If you unpack `CubaseMCP-macos-arm64.zip` by hand from a browser download and the release is not notarized,
@@ -232,7 +232,7 @@ cmake -S . -B build -G Ninja && cmake --build build
 
 This builds `build/VST3/Release/CubaseMCP.vst3`, `build/bin/Release/cubase-mcp-stdio`,
 `build/bin/Release/cubase-mcp-testhost` and the tests that need no Cubase; `scripts/build_companion.sh build`
-builds the menu bar companion. To install the build with the bridge and the companion, as a release would (Cubase
+builds the setup utility. To install the build with the bridge and the companion, as a release would (Cubase
 closed):
 
 ```bash

@@ -425,7 +425,15 @@
     "undone in Cubase": "défait en Cubase",
     "waiting for your pick": "En attendant votre choix",
     "“%@” is open, but no assistant is connected yet.": "“%@C'est ouvert, mais aucun assistant n'est encore connecté.",
-    "“%@” is open. %@": "“%@C'est ouvert. %@"
+    "“%@” is open. %@": "“%@C'est ouvert. %@",
+    "Save": "Enregistrer",
+    "Notes": "Notes",
+    "Reopen the editor to change language.": "Rouvrez l’éditeur pour changer de langue.",
+    "Position (seconds)": "Position (secondes)",
+    "Go": "Aller",
+    "Confirm": "Confirmer",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Gérez les autorisations dans l’éditeur Cubase MCP de Cubase.",
+    "Resume in the Cubase MCP editor.": "Reprenez dans l’éditeur Cubase MCP."
   },
   "es": {
     "%@ cannot come back.": "%@ no puede volver.",
@@ -853,7 +861,15 @@
     "undone in Cubase": "deshecho en Cubase",
     "waiting for your pick": "esperando tu elección",
     "“%@” is open, but no assistant is connected yet.": "“%@” está abierto, pero ningún asistente está conectado todavía.",
-    "“%@” is open. %@": "“%@” está abierto. %@"
+    "“%@” is open. %@": "“%@” está abierto. %@",
+    "Save": "Guardar",
+    "Notes": "Notas",
+    "Reopen the editor to change language.": "Vuelve a abrir el editor para cambiar el idioma.",
+    "Position (seconds)": "Posición (segundos)",
+    "Go": "Ir",
+    "Confirm": "Confirmar",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Gestiona los permisos en el editor Cubase MCP dentro de Cubase.",
+    "Resume in the Cubase MCP editor.": "Reanuda en el editor Cubase MCP."
   },
   "it": {
     "%@ cannot come back.": "%@ Non posso tornare indietro.",
@@ -1281,7 +1297,15 @@
     "undone in Cubase": "disfatto a Cubase",
     "waiting for your pick": "in attesa della tua scelta",
     "“%@” is open, but no assistant is connected yet.": "“%@” è aperto, ma nessun assistente è ancora collegato.",
-    "“%@” is open. %@": "“%@” è aperto. %@"
+    "“%@” is open. %@": "“%@” è aperto. %@",
+    "Save": "Salva",
+    "Notes": "Note",
+    "Reopen the editor to change language.": "Riapri l’editor per cambiare lingua.",
+    "Position (seconds)": "Posizione (secondi)",
+    "Go": "Vai",
+    "Confirm": "Conferma",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Gestisci i permessi nell’editor Cubase MCP in Cubase.",
+    "Resume in the Cubase MCP editor.": "Riprendi nell’editor Cubase MCP."
   },
   "pt": {
     "%@ cannot come back.": "%@ Não posso voltar.",
@@ -1709,7 +1733,15 @@
     "undone in Cubase": "desfeito em Cubase",
     "waiting for your pick": "à espera da sua escolha",
     "“%@” is open, but no assistant is connected yet.": "“%@” está aberto, mas nenhum assistente ainda está conectado.",
-    "“%@” is open. %@": "“%@” está aberto. %@"
+    "“%@” is open. %@": "“%@” está aberto. %@",
+    "Save": "Salvar",
+    "Notes": "Notas",
+    "Reopen the editor to change language.": "Reabra o editor para mudar o idioma.",
+    "Position (seconds)": "Posição (segundos)",
+    "Go": "Ir",
+    "Confirm": "Confirmar",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Gerencie as permissões no editor Cubase MCP dentro do Cubase.",
+    "Resume in the Cubase MCP editor.": "Retome no editor Cubase MCP."
   },
   "ja": {
     "%@ cannot come back.": "%@ 帰宅できません。",
@@ -2137,7 +2169,15 @@
     "undone in Cubase": "ウンドン に Cubase",
     "waiting for your pick": "あなたのピックを待っています",
     "“%@” is open, but no assistant is connected yet.": "“%@” は開いていますが、アシスタントはまだ接続されていません。",
-    "“%@” is open. %@": "“%@” が開いている。 %@"
+    "“%@” is open. %@": "“%@” が開いている。 %@",
+    "Save": "保存",
+    "Notes": "メモ",
+    "Reopen the editor to change language.": "言語を変更するにはエディターを開き直してください。",
+    "Position (seconds)": "位置（秒）",
+    "Go": "移動",
+    "Confirm": "確認",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Cubase 内の Cubase MCP エディターで権限を管理します。",
+    "Resume in the Cubase MCP editor.": "Cubase MCP エディターで再開してください。"
   },
   "zh": {
     "%@ cannot come back.": "%@ 不能再回来。",
@@ -2565,7 +2605,15 @@
     "undone in Cubase": "已撤销 Cubase",
     "waiting for your pick": "等着你的选择",
     "“%@” is open, but no assistant is connected yet.": "“%@”是开放的,但尚未连接任何助手。",
-    "“%@” is open. %@": "“%@“是开放的。 %@"
+    "“%@” is open. %@": "“%@“是开放的。 %@",
+    "Save": "保存",
+    "Notes": "备注",
+    "Reopen the editor to change language.": "重新打开编辑器以切换语言。",
+    "Position (seconds)": "位置（秒）",
+    "Go": "跳转",
+    "Confirm": "确认",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "在 Cubase 内的 Cubase MCP 编辑器中管理权限。",
+    "Resume in the Cubase MCP editor.": "在 Cubase MCP 编辑器中恢复。"
   },
   "ru": {
     "%@ cannot come back.": "%@ Не может вернуться.",
@@ -2993,6 +3041,14 @@
     "undone in Cubase": "незавершенный Cubase",
     "waiting for your pick": "Ждать своего выбора",
     "“%@” is open, but no assistant is connected yet.": "“%@«Открыт, но помощника пока нет».",
-    "“%@” is open. %@": "“%@\"открыт. %@"
+    "“%@” is open. %@": "“%@\"открыт. %@",
+    "Save": "Сохранить",
+    "Notes": "Заметки",
+    "Reopen the editor to change language.": "Откройте редактор заново, чтобы изменить язык.",
+    "Position (seconds)": "Позиция (секунды)",
+    "Go": "Перейти",
+    "Confirm": "Подтвердить",
+    "Manage permissions in the Cubase MCP editor inside Cubase.": "Управляйте разрешениями в редакторе Cubase MCP внутри Cubase.",
+    "Resume in the Cubase MCP editor.": "Возобновите работу в редакторе Cubase MCP."
   }
 }

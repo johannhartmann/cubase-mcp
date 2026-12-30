@@ -16,7 +16,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
 [Cubase editions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/compatibility.md#cubase-editions)). Quit Cubase first.
 
 - **Recommended, for all users:** download `CubaseMCP-macos-arm64.pkg` below (signed and notarized) and
-  double-click it. The menu bar app is optional: deselect it under **Customize**.
+  double-click it. The setup utility is optional: deselect it under **Customize**.
   It replaces a per-user installation (that copy goes to the Trash). To go back, install an earlier
   release's `.pkg`; to uninstall, see docs/install.md (Update and uninstall) in the repository.
 - **For your user only, no admin rights:**
@@ -42,7 +42,7 @@ Other connection options
 - **stdio:** the bridge as a command, `/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`.pkg`) or
   `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`install.sh`; after the `.pkg` a link to the
   former).
-- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The menu bar app does that too (Settings > Assistants).
+- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The setup utility does that too (Settings > Assistants).
 
 Connecting each assistant: docs/clients.md; troubleshooting: the README, "If something does not work".
 
@@ -54,7 +54,7 @@ Connecting each assistant: docs/clients.md; troubleshooting: the README, "If som
 | `CubaseMCP-windows-arm64.zip` | Windows on Arm plug-in, bridge and PowerShell installer |
 | `CubaseMCP-macos-arm64.pkg` | Installer for all users, signed and notarized (only in releases built with the Developer ID certificates) |
 | `install.sh` | Installer for the current user (checks `SHA256SUMS`; keeps the replaced version for `--rollback`; `--uninstall` removes it again) |
-| `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the menu bar companion (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |
+| `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the setup utility (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |
 | `cubase-mcp.mcpb` | MCP bundle for Claude Desktop (the stdio bridge; the extension must be installed) |
 | `cubase-mcp-plugin.zip` | The plugin as a file (the repository above has the same content) |
 | `server.json` | Entry in the MCP Registry |

@@ -97,6 +97,9 @@ set(CUBASE_MCP_TOOL_SOURCES
 # The extension that Cubase loads (CubaseMCP.vst3)
 smtg_add_vst3plugin(CubaseMCP
     source/plugin.cpp
+    source/editor_workflows.cpp
+    source/editor_player.cpp
+    source/editor_services.cpp
     source/host_bridge.cpp
     source/introspect.cpp
     source/mcp_server.cpp
@@ -133,7 +136,7 @@ if(APPLE)
     )
 else()
     target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp source/settings_editor_win.cpp)
-    target_link_libraries(CubaseMCP PRIVATE cubase-mcp-skills ws2_32 winsqlite3 version)
+    target_link_libraries(CubaseMCP PRIVATE bcrypt comdlg32 winmm cubase-mcp-skills ws2_32 winsqlite3 version)
     target_compile_options(CubaseMCP PRIVATE /bigobj /utf-8)
     target_compile_options(cubase-mcp-skills PRIVATE /utf-8)
     target_compile_definitions(CubaseMCP PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
@@ -262,6 +265,19 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     add_executable(cubase-mcp-editor-model-test tests/settings_editor_model_test.cpp)
     target_include_directories(cubase-mcp-editor-model-test PRIVATE source third_party)
     add_test(NAME editor-model COMMAND cubase-mcp-editor-model-test)
+
+add_executable(cubase-mcp-editor-workflows-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_workflows_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/editor_workflows.cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/editor_player.cpp)
+target_include_directories(cubase-mcp-editor-workflows-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+if(WIN32)
+    target_compile_definitions(cubase-mcp-editor-workflows-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE winmm)
+elseif(APPLE)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE "-framework AudioToolbox")
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE Threads::Threads)
+endif()
+add_test(NAME editor-workflows COMMAND cubase-mcp-editor-workflows-test)
     # Host-independent logic (also built alone by tests/portable/CMakeLists.txt, without the SDK)
     add_executable(cubase-mcp-time-map-test tests/time_map_test.cpp source/time_map.cpp)
     target_include_directories(cubase-mcp-time-map-test PRIVATE source third_party)

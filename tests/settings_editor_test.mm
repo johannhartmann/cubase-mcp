@@ -67,10 +67,12 @@ int main (int argc, char** argv)
                     assert (view->attached ((__bridge void*)host, kPlatformTypeNSView) != kResultOk);
                     assert (host.subviews.count == 1);
                     auto panel = host.subviews.firstObject;
-                    NSStackView* stack = (NSStackView*)panel.subviews.firstObject;
+                    NSScrollView* scroll = (NSScrollView*)panel.subviews.firstObject;
+                    assert ([scroll isKindOfClass:NSScrollView.class]);
+                    NSStackView* stack = (NSStackView*)scroll.documentView.subviews.firstObject;
                     assert ([stack isKindOfClass:NSStackView.class]);
                     [host layoutSubtreeIfNeeded];
-                    assert (NSContainsRect (panel.bounds, stack.frame));
+                    assert (NSContainsRect (panel.bounds, scroll.frame));
                     NSSwitch* toggle = nil;
                     NSPopUpButton* access = nil;
                     NSMutableArray* routes = [NSMutableArray array];
@@ -86,8 +88,8 @@ int main (int argc, char** argv)
                             [routes addObject:button.identifier];
                         }
                     }
-                    assert (toggle && access && routes.count == 2);
-                    assert ([routes[0] isEqual:@"assistants"] && [routes[1] isEqual:@"troubleshooting"]);
+                    assert (toggle && access && routes.count == 7);
+                    assert ([routes[0] isEqual:@"page:permissions"] && [routes[5] isEqual:@"assistants"] && [routes[6] isEqual:@"troubleshooting"]);
                     assert ([toggle.accessibilityLabel isEqual:expected[language]]);
                     assert (access.accessibilityLabel.length && ([language isEqual:@"en"] == [access.accessibilityLabel isEqual:@"Default access"]));
                     assert (toggle.state == n && access.indexOfSelectedItem == 1);
@@ -96,12 +98,13 @@ int main (int argc, char** argv)
                         [window setContentSize:NSMakeSize (width, 410)];
                         assert (view->onSize (&size) == kResultTrue && panel.frame.size.width == width);
                         [host layoutSubtreeIfNeeded];
-                        assert (NSContainsRect (panel.bounds, stack.frame));
+                        assert (NSContainsRect (panel.bounds, scroll.frame));
                         assert (access.bounds.size.width >= width - 32);
                         assert (NSMaxX ([toggle convertRect:toggle.bounds toView:panel]) <= width);
                         for (NSView* row in stack.arrangedSubviews) {
                             if (row.hidden) continue;
-                            assert (NSContainsRect (panel.bounds, [row convertRect:row.bounds toView:panel]));
+                            NSRect r = [row convertRect:row.bounds toView:panel];
+                            assert (NSMinX (r) >= 0 && NSMaxX (r) <= width);
                         }
                         NSString* name = [NSString stringWithFormat:@"editor%@%@%@.png", suffix,
                             n ? @"-dark" : @"", width == 188 ? @"" : [NSString stringWithFormat:@"-%d",width]];

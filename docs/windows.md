@@ -51,19 +51,9 @@ run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnost
 
 ### Windows companion
 
-The notification-area app shows the MCP connection, open project, **Pause / Resume**, recent assistant changes
-and pending blind decisions. **Take back…** previews recovery before confirmation. Setup, assistant registration,
-permissions, reference approvals, updates and diagnosis are in Settings.
+The on-demand companion has three pages: **Assistants**, **Updates**, and **Troubleshooting**. It lives at `%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe` and can be opened from the Start menu or editor. Closing its last window quits it; there is no tray menu, background project polling or automatic post-install launch.
 
-The app is installed at `%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe`.
-The title-bar pin keeps it visible while you work. Closing it leaves assistants connected directly to Cubase.
-
-For blind comparisons, the extension supplies the take order and loudness-matching gains. Switch takes without
-losing the playback position, choose one and send a ranking or notes to the assistant. The choice is checked
-against the exact render revision. The active window shows the result once Cubase confirms it.
-
-The manual before/after capture, comparison archive, demo-song generator, difference player, measurement views
-and separate export controls have been removed. See [the shared companion workflow](companion.md).
+Permissions, change review, reference approvals, blind comparisons and language selection live in the embedded Cubase MCP editor. Both platforms share the workflow implementation. See [the editor and utility guide](companion.md).
 
 ### Desktop connections
 
