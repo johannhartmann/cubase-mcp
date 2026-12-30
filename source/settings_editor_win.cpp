@@ -510,6 +510,7 @@ public:
         auto& wc = windowClass ();
         if (!wc.atom || !CreateWindowExW (WS_EX_CONTROLPARENT, MAKEINTATOM (wc.atom), L"MCP for Cubase", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
             0, 0, rect.getWidth (), rect.getHeight (), HWND (parent), nullptr, wc.module, this)) return Steinberg::kResultFalse;
+        if (!highContrast) SetWindowTheme (panel, L"DarkMode_Explorer", nullptr);
         control (Logo, L"STATIC", L"", SS_ICON);
         control (FormTitle, L"STATIC", L"", SS_NOPREFIX); ShowWindow (child (FormTitle), SW_HIDE);
         control (ProjectHeading, L"STATIC", tr ("Project", "Projekt"));

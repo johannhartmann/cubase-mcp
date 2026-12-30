@@ -249,5 +249,13 @@ Arm64X plugin:
   edit and limited every client to reading. The file is now read again on the next
   call.
 
-Opening the floating window did not succeed with simulated clicks on this machine.
-The setup utility's diagnostics page was not checked on Arm64.
+The floating window and the setup utility were checked afterwards on the same machine:
+
+- The editor opens as its own window, accepts mouse and keyboard, and returns to the
+  right zone when closed. Its scroll bar and the title bars and scroll bars of the
+  setup utility follow the dark theme.
+- Troubleshooting brings an already open utility in front of Cubase. Moving from
+  there to Assistants loads the list. The setup steps recognize connected assistants
+  and are checked again when their window is activated and when Cubase starts or quits.
+- Without Cubase, the connection check reports that Cubase is closed and replaces the
+  previous result. With the test project open it reported HTTP + stdio and 97 tools.

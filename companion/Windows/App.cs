@@ -55,7 +55,8 @@ namespace CubaseCompanion
             using (var troubleshooting = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "-troubleshooting"))
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, Instance, out bool created))
             {
-                if (!created) { (page == 0 ? assistants : page == 2 ? troubleshooting : signal).Set(); return 0; }
+                // This process was started from the foreground, so it may pass that right to the open window.
+                if (!created) { AllowSetForegroundWindow(-1); (page == 0 ? assistants : page == 2 ? troubleshooting : signal).Set(); return 0; }
                 var watcher = ThreadPool.RegisterWaitForSingleObject(signal, (_, __) => app.Dispatcher.BeginInvoke(new Action(() => app.Settings(0))), null, -1, false);
                 var settingsWatcher = ThreadPool.RegisterWaitForSingleObject(assistants, (_, __) => app.Dispatcher.BeginInvoke(new Action(() => app.Settings(0))), null, -1, false);
                 var helpWatcher = ThreadPool.RegisterWaitForSingleObject(troubleshooting, (_, __) => app.Dispatcher.BeginInvoke(new Action(() => app.Settings(2))), null, -1, false);
@@ -72,6 +73,10 @@ namespace CubaseCompanion
             dark = (int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) == 0;
         }
         // UI primitives shared by the popup and the settings / player windows.
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int process);
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
         static Brush Ink(string hex) => (Brush)new BrushConverter().ConvertFromString("#" + hex);
         Brush Bg => Ink(dark ? "16191F" : "F5F7FA");
         Brush Paper => Ink(dark ? "21252D" : "FFFFFF");
@@ -80,7 +85,15 @@ namespace CubaseCompanion
         Brush Muted => Ink(dark ? "B5BFCE" : "526478");
         Brush Blue => Ink(dark ? "88BCFF" : "125EC0");
         Brush Tint => Ink(dark ? "192F4A" : "E6F0FF");
-        Window Shell(string name, double w = 600, double h = 590) => new Window
+        Window Shell(string name, double w = 600, double h = 590)
+        {
+            var window = CreateShell(name, w, h);
+            // DWMWA_USE_IMMERSIVE_DARK_MODE. Windows versions without it keep the light title bar.
+            int on = 1;
+            if (dark) window.SourceInitialized += (_, __) => DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, 20, ref on, sizeof(int));
+            return window;
+        }
+        Window CreateShell(string name, double w, double h) => new Window
         {
             Title = name,
             Width = w,
@@ -97,7 +110,20 @@ namespace CubaseCompanion
         };
         static StackPanel Page(int margin = 0) => new StackPanel { Margin = new Thickness(margin) };
         static WrapPanel Row() => new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        static ScrollViewer Scroll(UIElement p) => new ScrollViewer { Content = p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        ScrollViewer Scroll(UIElement p)
+        {
+            var view = new ScrollViewer { Content = p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            if (dark && !SystemParameters.HighContrast) view.Resources.Add(typeof(ScrollBar), DarkScrollBar());
+            return view;
+        }
+        static Style DarkScrollBar() => (Style)System.Windows.Markup.XamlReader.Parse(
+            "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ScrollBar'><Setter Property='Width' Value='12'/>" +
+            "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'><Border Background='#16191F'>" +
+            "<Track Name='PART_Track' IsDirectionReversed='True'>" +
+            "<Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/></Track.DecreaseRepeatButton>" +
+            "<Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/></Track.IncreaseRepeatButton>" +
+            "<Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'><Border Background='#5A6373' CornerRadius='4' Margin='2'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
+            "</Track></Border></ControlTemplate></Setter.Value></Setter></Style>");
         TextBlock Text(string text, double size = 14, bool bold = false, Brush color = null) => new TextBlock
         {
             Text = text,
@@ -189,7 +215,7 @@ namespace CubaseCompanion
                 paused = policy.Yes("paused") || policy.S("default") == "paused";
                 status = !paused && !badPolicy ? await Call("cubase_status", null, 5) : new J();
                 if (status.Yes("connected")) running = true;
-            } catch (Exception e) { status = new J(); diagnostic = e.Message; }
+            } catch { status = new J(); }
             finally { polling = false; if (setupWindow?.IsVisible == true) RefreshSetup(); }
         }
         bool Connected => apps.Values.Contains("connected");
