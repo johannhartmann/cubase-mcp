@@ -117,4 +117,3 @@ public final class MCPClient: ToolCalling, @unchecked Sendable {
         return (r["tools"] as? [JSON]) ?? []
     }
 }
-

@@ -89,7 +89,7 @@ int main (int argc, char** argv)
                         }
                     }
                     assert (toggle && access && routes.count == 7);
-                    assert ([routes[0] isEqual:@"page:permissions"] && [routes[5] isEqual:@"assistants"] && [routes[6] isEqual:@"troubleshooting"]);
+                    assert ([routes[0] isEqual:@"page:changes"] && [routes[5] isEqual:@"assistants"] && [routes[6] isEqual:@"troubleshooting"]);
                     assert ([toggle.accessibilityLabel isEqual:expected[language]]);
                     assert (access.accessibilityLabel.length && ([language isEqual:@"en"] == [access.accessibilityLabel isEqual:@"Default access"]));
                     assert (toggle.state == n && access.indexOfSelectedItem == 1);

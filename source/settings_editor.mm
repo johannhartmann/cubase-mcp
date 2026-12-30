@@ -100,7 +100,8 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
     button.imagePosition = NSImageLeading;
     button.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    [button.heightAnchor constraintEqualToConstant:26].active = YES;
+    button.cell.wraps = YES; button.cell.lineBreakMode = NSLineBreakByWordWrapping;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:30].active = YES;
     return button;
 }
 } // namespace
@@ -199,16 +200,17 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     problem.hidden = YES;
     problem.font = [NSFont systemFontOfSize:12];
     problem.textColor = NSColor.systemRedColor;
-    NSButton* settings = navigation (tr (@"Settings", @"Einstellungen"), @"gearshape", @"assistants", self);
+    NSButton* settings = navigation (tr (@"Assistants", @"Assistenten"), @"gearshape", @"assistants", self);
     NSButton* help = navigation (tr (@"Troubleshooting", @"Fehlersuche"), @"stethoscope", @"troubleshooting", self);
     header.toolTip = [@"Cubase MCP " stringByAppendingString:@CUBASE_MCP_VERSION_STR];
     NSBox *middle = divider (), *bottom = divider ();
     stack = [NSStackView stackViewWithViews:@[header, client, middle, pauseRow,
-        accessLabel, mode, notice, bottom,
-        navigation (tr (@"Permissions", @"Berechtigungen"), @"lock", @"page:permissions", self),
+        accessLabel, mode, notice, bottom, label (tr (@"Project", @"Projekt")),
         navigation (tr (@"Latest changes", @"Letzte Änderungen"), @"arrow.uturn.backward", @"page:changes", self),
         navigation (tr (@"References", @"Referenzen"), @"doc", @"page:references", self),
         navigation (tr (@"Blind comparison", @"Blindvergleich"), @"headphones", @"page:auditions", self),
+        divider (), label (tr (@"Settings", @"Einstellungen")),
+        navigation (tr (@"Permissions", @"Berechtigungen"), @"lock", @"page:permissions", self),
         navigation (tr (@"Language", @"Sprache"), @"globe", @"page:language", self), settings, help, problem]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
@@ -272,9 +274,15 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     [formScroll removeFromSuperview]; fields = [NSMutableDictionary dictionary];
     formStack = [[NSStackView alloc] init]; formStack.orientation = NSUserInterfaceLayoutOrientationVertical;
     formStack.alignment = NSLayoutAttributeLeading; formStack.spacing = 8;
+    NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
+    NSTextField* brand = label (@"Cubase MCP"); brand.font = [NSFont boldSystemFontOfSize:14];
+    NSStackView* identity = [NSStackView stackViewWithViews:@[brand]];
+    if (logo) { NSImageView* icon = [NSImageView imageViewWithImage:logo]; icon.imageScaling = NSImageScaleProportionallyUpOrDown; [icon.widthAnchor constraintEqualToConstant:34].active = YES; [icon.heightAnchor constraintEqualToConstant:34].active = YES; [identity insertArrangedSubview:icon atIndex:0]; }
+    [formStack addArrangedSubview:identity]; [formStack setCustomSpacing:16 afterView:identity];
     NSTextField* heading = label (@(form.title.c_str ())); heading.maximumNumberOfLines = 0;
-    heading.font = [NSFont boldSystemFontOfSize:15]; [formStack addArrangedSubview:heading];
-    NSButton* back = [NSButton buttonWithTitle:tr (@"Back", @"Zurück") target:self action:@selector(back:)]; [formStack addArrangedSubview:back];
+    heading.font = [NSFont boldSystemFontOfSize:15];
+    NSButton* back = [NSButton buttonWithTitle:tr (@"Back", @"Zurück") target:self action:@selector(back:)]; back.bordered = NO; back.alignment = NSTextAlignmentLeft; [formStack addArrangedSubview:back];
+    [formStack addArrangedSubview:heading]; [formStack setCustomSpacing:16 afterView:heading];
     for (auto& f : form.fields) {
         NSString* title = @(f.label.c_str ()); NSControl* item;
         if (f.kind == "input" || f.kind == "select") { auto caption = label (title); caption.maximumNumberOfLines = 0; [formStack addArrangedSubview:caption]; }
@@ -310,7 +318,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     }
     NSString* action = sender.identifier;
     if ([action isEqual:@"take"] || [action isEqual:@"match"]) action = @"playback";
-    else if (![sender isKindOfClass:NSButton.class] || ((NSButton*)sender).buttonType == NSButtonTypeSwitch) return;
+    else if (![sender isKindOfClass:NSButton.class] || [fields.allValues containsObject:sender]) return;
     auto confirm = [&] (NSString* text) { NSAlert* alert = [[NSAlert alloc] init]; alert.messageText = text; [alert addButtonWithTitle:tr (@"Cancel", @"Abbrechen")]; [alert addButtonWithTitle:tr (@"Confirm", @"Bestätigen")]; return [alert runModal] == NSAlertSecondButtonReturn; };
     if ([action isEqual:@"pick-reference"]) {
         NSOpenPanel* picker = [NSOpenPanel openPanel]; picker.allowedFileTypes = @[@"wav", @"wave", @"aif", @"aiff"]; picker.allowsMultipleSelection = NO;
@@ -409,7 +417,7 @@ class SettingsEditor final : public CPluginView
 {
     CubaseMCPSettingsPanel* panel = nil;
 public:
-    SettingsEditor () { setRect (ViewRect (0, 0, 288, 400)); }
+    SettingsEditor () { setRect (ViewRect (0, 0, 288, 640)); }
     ~SettingsEditor () override { removed (); }
 
     tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override

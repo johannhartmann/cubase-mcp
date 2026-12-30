@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <commctrl.h>
+#include <uxtheme.h>
 #include "windows_files.h"
 #include "mcp_server.h"
 #include "tool_access.h"
@@ -71,9 +72,14 @@ bool changePolicy (const char* key, const nlohmann::json& value)
 
 class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IPlugViewContentScaleSupport
 {
-    enum Control { Title = 100, Status, Client, Pause, Access, Mode, Notice, Permissions, Changes, References, Auditions, Language, Settings, Help, Problem };
+    enum Control { Logo = 90, ProjectHeading, SettingsHeading, Divider1, Divider2, FormTitle, Title = 100, Status, Client, Pause, Access, Mode, Notice, Permissions, Changes, References, Auditions, Language, Settings, Help, Problem };
     HWND panel = nullptr;
-    HFONT font = nullptr, heading = nullptr;
+    HFONT font = nullptr, heading = nullptr, small = nullptr, symbols = nullptr;
+    HICON logo = nullptr;
+    HBRUSH background = nullptr, fieldBackground = nullptr;
+    COLORREF bg = RGB (31, 31, 31), fg = RGB (232, 232, 232), muted = RGB (166, 166, 166), line = RGB (62, 62, 62), field = RGB (52, 52, 52);
+    bool highContrast = false;
+    std::vector<int> separators;
     float scale = 1;
     std::string language;
     Editor::State state;
@@ -100,10 +106,13 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
             if (memory) { auto bytes = GlobalLock (memory); if (bytes) { memcpy (bytes, value.c_str (), (value.size () + 1) * sizeof (wchar_t)); GlobalUnlock (memory); EmptyClipboard (); if (!SetClipboardData (CF_UNICODETEXT, memory)) GlobalFree (memory); } else GlobalFree (memory); }
             CloseClipboard ();
         }
+        text (Status, L"");
         if (form.keep) return;
         clearForm (); inForm = true; scroll = 0;
-        for (int id = Status; id <= Problem; ++id) ShowWindow (child (id), SW_HIDE);
-        text (Title, wide (form.title));
+        for (int id = Client; id <= Problem; ++id) ShowWindow (child (id), SW_HIDE);
+        ShowWindow (child (ProjectHeading), SW_HIDE); ShowWindow (child (SettingsHeading), SW_HIDE);
+        text (Status, L"");
+        text (FormTitle, wide (form.title)); ShowWindow (child (FormTitle), SW_SHOW);
         control (Back, L"BUTTON", tr ("Back", "Zurück"), WS_TABSTOP);
         int id = FormBase;
         for (auto field : form.fields) {
@@ -133,6 +142,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         if (!workflows) workflows = Editor::makeWorkflows (language);
         if (!result) result = std::make_shared<Editor::WorkflowResult> ();
         Editor::submit (result, workflows, action, data);
+        text (Status, tr ("Working…", "Bitte warten…")); layout ();
         for (int id : controls) if (GetWindowLongPtrW (child (id), GWL_STYLE) & WS_TABSTOP) EnableWindow (child (id), FALSE);
         SetTimer (panel, 1, 80, nullptr);
     }
@@ -145,7 +155,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         if (!inForm) refresh ();
     }
     void workflowCommand (int id, int notification) {
-        if (id == Back) { clearForm (); inForm = false; workflows.reset (); result.reset (); scroll = 0; for (int i = Status; i <= Problem; ++i) ShowWindow (child (i), SW_SHOW); text (Title, L"Cubase MCP"); refresh (); layout (); return; }
+        if (id == Back) { clearForm (); inForm = false; workflows.reset (); result.reset (); scroll = 0; for (int i = Status; i <= Problem; ++i) ShowWindow (child (i), SW_SHOW); ShowWindow (child (ProjectHeading), SW_SHOW); ShowWindow (child (SettingsHeading), SW_SHOW); ShowWindow (child (FormTitle), SW_HIDE); refresh (); layout (); return; }
         auto found = std::find_if (inputs.begin (), inputs.end (), [&] (const auto& entry) { return entry.first == id; });
         if (found == inputs.end ()) return;
         auto field = found->second; auto data = values (); std::string action = field.id;
@@ -186,6 +196,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
     void tab (bool backwards) {
         std::vector<HWND> order;
         for (auto id : controls) if ((GetWindowLongPtrW (child (id), GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled (child (id)) && (GetWindowLongPtrW (child (id), GWL_STYLE) & WS_TABSTOP)) order.push_back (child (id));
+        std::sort (order.begin (), order.end (), [] (HWND a, HWND b) { RECT ra {}, rb {}; GetWindowRect (a, &ra); GetWindowRect (b, &rb); return ra.top == rb.top ? ra.left < rb.left : ra.top < rb.top; });
         if (order.empty ()) return;
         auto current = std::find (order.begin (), order.end (), GetFocus ());
         int at = current == order.end () ? (backwards ? 0 : -1) : int (current - order.begin ());
@@ -195,8 +206,46 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         int delta = r.top < 0 ? r.top : r.bottom > area.bottom ? r.bottom - area.bottom : 0;
         if (delta) { scroll += delta; layout (); }
     }
+    void drawButton (HWND button, HDC dc, RECT bounds, bool pressed, bool focused, bool hovered) {
+        int id = GetDlgCtrlID (button); bool enabled = IsWindowEnabled (button);
+        bool navigation = (id >= Permissions && id <= Help) || id == Back;
+        bool toggle = id == Pause;
+        COLORREF fill = navigation ? (hovered || pressed ? field : bg) : pressed ? line : field;
+        HBRUSH brush = CreateSolidBrush (fill); FillRect (dc, &bounds, background);
+        auto oldBrush = SelectObject (dc, brush); auto oldPen = SelectObject (dc, GetStockObject (NULL_PEN));
+        if (!toggle) RoundRect (dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px (7), px (7));
+        SelectObject (dc, oldBrush); SelectObject (dc, oldPen); DeleteObject (brush);
+        SetBkMode (dc, TRANSPARENT); SetTextColor (dc, enabled ? fg : muted); SelectObject (dc, font);
+        wchar_t label[2048] {}; GetWindowTextW (button, label, 2048);
+        RECT words = bounds; words.left += px (navigation ? 28 : 10); words.right -= px (navigation ? 20 : 10);
+        if (toggle) { words.left = bounds.left; words.right = bounds.right - px (44); }
+        RECT measure = words; DrawTextW (dc, label, -1, &measure, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        words.top += std::max (0L, (bounds.bottom - bounds.top - (measure.bottom - measure.top)) / 2);
+        DrawTextW (dc, label, -1, &words, DT_WORDBREAK | DT_NOPREFIX | (navigation || toggle ? DT_LEFT : DT_CENTER));
+        if (navigation) {
+            wchar_t icon = id == Permissions ? 0xE72E : id == Changes ? 0xE81C : id == References ? 0xE8A5 : id == Auditions ? 0xE7F6 : id == Language ? 0xE774 : id == Settings ? 0xE713 : id == Back ? 0xE72B : 0xE9D9;
+            SelectObject (dc, symbols); SetTextColor (dc, muted);
+            RECT r {px (5), bounds.top, px (23), bounds.bottom}; DrawTextW (dc, &icon, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (id != Back) { wchar_t chevron = 0xE76C; r = {bounds.right - px (16), bounds.top, bounds.right - px (3), bounds.bottom}; DrawTextW (dc, &chevron, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+        }
+        if (toggle) {
+            bool on = SendMessageW (button, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            RECT r {bounds.right - px (40), bounds.top + (bounds.bottom - bounds.top - px (20)) / 2, bounds.right, 0}; r.bottom = r.top + px (20);
+            HBRUSH track = CreateSolidBrush (on ? RGB (44, 115, 201) : RGB (78, 78, 78)); oldBrush = SelectObject (dc, track); oldPen = SelectObject (dc, GetStockObject (NULL_PEN));
+            RoundRect (dc, r.left, r.top, r.right, r.bottom, px (20), px (20)); SelectObject (dc, GetStockObject (WHITE_BRUSH));
+            int x = on ? r.right - px (18) : r.left + px (2); Ellipse (dc, x, r.top + px (2), x + px (16), r.bottom - px (2));
+            SelectObject (dc, oldBrush); SelectObject (dc, oldPen); DeleteObject (track);
+        }
+        if (focused) { RECT focus = bounds; InflateRect (&focus, -px (2), -px (2)); DrawFocusRect (dc, &focus); }
+    }
     static LRESULT CALLBACK controlProcedure (HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto self = reinterpret_cast<SettingsEditor*> (data);
+        if (GetDlgCtrlID (hwnd) == Pause && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+            PAINTSTRUCT paint {}; HDC dc = message == WM_PAINT ? BeginPaint (hwnd, &paint) : HDC (w); RECT r {}; GetClientRect (hwnd, &r);
+            self->drawButton (hwnd, dc, r, false, GetFocus () == hwnd, false); if (message == WM_PAINT) EndPaint (hwnd, &paint); return 0;
+        }
+        if (message == WM_MOUSEMOVE) { TRACKMOUSEEVENT track {sizeof track, TME_LEAVE, hwnd, 0}; TrackMouseEvent (&track); InvalidateRect (hwnd, nullptr, FALSE); }
+        if (message == WM_MOUSELEAVE || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == BM_SETCHECK) InvalidateRect (hwnd, nullptr, FALSE);
         if (message == WM_GETDLGCODE) return DefSubclassProc (hwnd, message, w, l) | DLGC_WANTTAB;
         if (message == WM_KEYDOWN && w == VK_TAB) { self->tab ((GetKeyState (VK_SHIFT) & 0x8000) != 0); return 0; }
         if (message == WM_NCDESTROY) RemoveWindowSubclass (hwnd, controlProcedure, id);
@@ -208,42 +257,69 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         if (value != old) { SetWindowTextW (child (id), value.c_str ()); changed = true; }
     }
     void control (int id, const wchar_t* type, const std::wstring& label, DWORD style = 0) {
+        if (wcscmp (type, L"BUTTON") == 0 && (style & BS_TYPEMASK) == BS_PUSHBUTTON && !highContrast) style = (style & ~BS_TYPEMASK) | BS_OWNERDRAW;
         HWND item = CreateWindowExW (0, type, label.c_str (), WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1,
                          panel, reinterpret_cast<HMENU> (INT_PTR (id)), windowClass ().module, nullptr);
+        if (wcscmp (type, L"COMBOBOX") == 0 || wcscmp (type, L"EDIT") == 0) SetWindowTheme (item, L"", L"");
         controls.push_back (id);
         if (style & WS_TABSTOP) SetWindowSubclass (item, controlProcedure, 1, DWORD_PTR (this));
     }
     void fonts () {
-        HFONT old = font, oldHeading = heading;
+        HFONT old = font, oldHeading = heading, oldSmall = small, oldSymbols = symbols;
         font = CreateFontW (-px (13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         heading = CreateFontW (-px (16), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        for (int i : controls) SendMessageW (child (i), WM_SETFONT, WPARAM (i == Title ? heading : font), TRUE);
+        small = CreateFontW (-px (12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        symbols = CreateFontW (-px (14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe MDL2 Assets");
+        for (int i : controls) SendMessageW (child (i), WM_SETFONT, WPARAM (i == Title || i == FormTitle ? heading : i == Status || i == Client || i == Notice || i == ProjectHeading || i == SettingsHeading ? small : font), TRUE);
         if (old) DeleteObject (old);
         if (oldHeading) DeleteObject (oldHeading);
+        if (oldSmall) DeleteObject (oldSmall); if (oldSymbols) DeleteObject (oldSymbols);
+        if (logo) DestroyIcon (logo);
+        logo = HICON (LoadImageW (windowClass ().module, MAKEINTRESOURCEW (101), IMAGE_ICON, px (34), px (34), LR_DEFAULTCOLOR));
+        SendMessageW (child (Logo), STM_SETICON, WPARAM (logo), 0);
     }
     void layout () {
         if (!panel || layingOut) return;
         layingOut = true;
         RECT area {}; GetClientRect (panel, &area);
-        int width = std::max (1L, area.right - px (26)), y = px (14);
-        HDC dc = GetDC (panel);
-        HGDIOBJ old = SelectObject (dc, font);
-        for (int id : controls) {
-            if (!(GetWindowLongPtrW (child (id), GWL_STYLE) & WS_VISIBLE)) continue;
-            wchar_t kind[32] {}; GetClassNameW (child (id), kind, 32); bool combo = wcscmp (kind, L"ComboBox") == 0; bool input = wcscmp (kind, L"Edit") == 0; bool button = wcscmp (kind, L"Button") == 0;
-            wchar_t label[1024] {}; GetWindowTextW (child (id), label, 1024);
-            RECT measure {0, 0, width - (id == Pause ? px (24) : px (12)), 0};
-            SelectObject (dc, id == Title ? heading : font);
-            DrawTextW (dc, label, -1, &measure, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-            int height = std::max (px (18), int (measure.bottom));
-            if (combo || input) height = px (26);
-            if (button) height += px (12);
-            if (id == Problem && !*label) height = 0;
-            MoveWindow (child (id), px (13), y - scroll, width, combo ? px (180) : height, TRUE);
-            y += height + px (id == Client || id == Notice ? 14 : 6);
+        int width = std::max (1L, area.right - px (28)), y = px (14); separators.clear ();
+        HDC dc = GetDC (panel); HGDIOBJ old = SelectObject (dc, font);
+        auto move = [&] (int id, int x, int top, int w, int h) { MoveWindow (child (id), x, top - scroll, w, h, TRUE); };
+        auto measure = [&] (int id, int w, HFONT face) {
+            wchar_t label[4096] {}; GetWindowTextW (child (id), label, 4096); if (!*label) return 0;
+            SelectObject (dc, face); RECT r {0, 0, w, 0}; DrawTextW (dc, label, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX); return int (r.bottom);
+        };
+        move (Logo, px (14), y, px (34), px (34));
+        int titleHeight = std::max (px (20), measure (Title, width - px (44), heading));
+        move (Title, px (58), y, width - px (44), titleHeight);
+        int statusHeight = measure (Status, width - px (44), small);
+        move (Status, px (58), y + titleHeight, width - px (44), statusHeight);
+        y += std::max (px (38), titleHeight + statusHeight) + px (12);
+        auto separator = [&] { separators.push_back (y); y += px (14); };
+        auto row = [&] (int id) {
+            if (!(GetWindowLongPtrW (child (id), GWL_STYLE) & WS_VISIBLE)) return;
+            wchar_t kind[32] {}; GetClassNameW (child (id), kind, 32);
+            bool combo = wcscmp (kind, L"ComboBox") == 0, input = wcscmp (kind, L"Edit") == 0, button = wcscmp (kind, L"Button") == 0;
+            bool nav = (id >= Permissions && id <= Help) || id == Back;
+            bool caption = id == ProjectHeading || id == SettingsHeading || id == Client || id == Notice;
+            int height = measure (id, width - px (nav ? 48 : id == Pause ? 46 : button ? 24 : 0), caption ? small : id == FormTitle ? heading : font);
+            if (combo || input) height = px (28);
+            else if (button) height = std::max (px (30), height + px (10));
+            if (!height) { move (id, px (14), y, width, 0); return; }
+            move (id, px (14), y, width, combo ? px (220) : height); y += height + px (nav ? 2 : 7);
+        };
+        if (!inForm) {
+            row (Client); y += px (5); separator ();
+            row (Pause); y += px (4); row (Access); row (Mode); row (Notice); y += px (8); separator ();
+            row (ProjectHeading); row (Changes); row (References); row (Auditions); y += px (12); separator ();
+            row (SettingsHeading); row (Permissions); row (Language); row (Settings); row (Help); row (Problem);
+        } else {
+            separator (); row (Back); y += px (10); row (FormTitle); y += px (12);
+            for (int id : controls) if (id >= FormBase) row (id);
         }
+        y += px (12);
         SelectObject (dc, old); ReleaseDC (panel, dc);
         SCROLLINFO si {sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, y - 1, UINT (area.bottom), scroll};
         SetScrollInfo (panel, SB_VERT, &si, TRUE);
@@ -258,7 +334,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         try {
             state = Editor::state (readPolicy (), Tools::accessJson (), Tools::clientActivity (),
                                    mcpServerListening (), getenv ("CUBASE_MCP_ACCESS"), language);
-            text (Status, wide (state.status)); text (Client, wide (state.client)); text (Notice, wide (state.notice));
+            text (Status, L"• " + wide (state.status)); text (Client, wide (state.client)); text (Notice, wide (state.notice));
             EnableWindow (child (Pause), state.valid); EnableWindow (child (Mode), state.modeEnabled);
             SendMessageW (child (Pause), BM_SETCHECK, state.paused ? BST_CHECKED : BST_UNCHECKED, 0);
             if (!SendMessageW (child (Mode), CB_GETDROPPEDSTATE, 0, 0) && SendMessageW (child (Mode), CB_GETCURSEL, 0, 0) != state.mode)
@@ -300,6 +376,17 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         }
         if (self) {
             try {
+                if (message == WM_ERASEBKGND) { RECT r {}; GetClientRect (hwnd, &r); FillRect (HDC (w), &r, self->background); return 1; }
+                if (message == WM_PAINT) {
+                    PAINTSTRUCT paint {}; HDC dc = BeginPaint (hwnd, &paint); RECT r {}; GetClientRect (hwnd, &r);
+                    FillRect (dc, &paint.rcPaint, self->background); auto pen = CreatePen (PS_SOLID, 1, self->line); auto old = SelectObject (dc, pen);
+                    for (int y : self->separators) { MoveToEx (dc, self->px (14), y - self->scroll, nullptr); LineTo (dc, r.right - self->px (14), y - self->scroll); }
+                    SelectObject (dc, old); DeleteObject (pen); EndPaint (hwnd, &paint); return 0;
+                }
+                if (message == WM_DRAWITEM) {
+                    auto draw = reinterpret_cast<DRAWITEMSTRUCT*> (l); POINT mouse {}; GetCursorPos (&mouse); ScreenToClient (draw->hwndItem, &mouse);
+                    self->drawButton (draw->hwndItem, draw->hDC, draw->rcItem, draw->itemState & ODS_SELECTED, draw->itemState & ODS_FOCUS, PtInRect (&draw->rcItem, mouse)); return TRUE;
+                }
                 if (message == WM_TIMER) { self->poll (); return 0; }
                 if (message == WM_SIZE) { self->layout (); return 0; }
                 if (message == WM_COMMAND) { self->command (LOWORD (w), HIWORD (w)); return 0; }
@@ -315,10 +402,13 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
                     }
                     SetScrollPos (hwnd, SB_VERT, next, TRUE); self->scroll = GetScrollPos (hwnd, SB_VERT); self->layout (); return 0;
                 }
-                if (message == WM_CTLCOLORSTATIC) {
-                    auto dc = reinterpret_cast<HDC> (w);
-                    SetTextColor (dc, GetDlgCtrlID (reinterpret_cast<HWND> (l)) == Problem ? RGB (180, 30, 30) : GetSysColor (COLOR_WINDOWTEXT));
-                    SetBkColor (dc, GetSysColor (COLOR_WINDOW)); return LRESULT (GetSysColorBrush (COLOR_WINDOW));
+                if (message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || message == WM_CTLCOLORBTN) {
+                    auto dc = reinterpret_cast<HDC> (w); int id = GetDlgCtrlID (reinterpret_cast<HWND> (l));
+                    bool input = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || id == Mode;
+                    SetBkColor (dc, input ? self->field : self->bg);
+                    COLORREF color = id == Problem ? RGB (255, 140, 140) : id == Status && !self->inForm ? (self->state.paused || self->state.mode == 3 || !mcpServerListening () ? RGB (255, 202, 130) : RGB (112, 214, 137)) : id == Notice && self->state.warning ? RGB (255, 202, 130) :
+                        id == Client || id == ProjectHeading || id == SettingsHeading ? self->muted : self->fg;
+                    SetTextColor (dc, self->highContrast ? self->fg : color); return LRESULT (input ? self->fieldBackground : self->background);
                 }
             } catch (...) { /* Never unwind through the host's window procedure. */ }
             if (message == WM_NCDESTROY) { KillTimer (hwnd, 1); self->panel = nullptr; SetWindowLongPtrW (hwnd, GWLP_USERDATA, 0); }
@@ -326,8 +416,13 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         return DefWindowProcW (hwnd, message, w, l);
     }
 public:
-    SettingsEditor () : language (editorLanguage ()) { setRect (Steinberg::ViewRect (0, 0, 288, 400)); }
-    ~SettingsEditor () override { removed (); if (font) DeleteObject (font); if (heading) DeleteObject (heading); }
+    SettingsEditor () : language (editorLanguage ()) {
+        HIGHCONTRASTW contrast {sizeof contrast}; highContrast = SystemParametersInfoW (SPI_GETHIGHCONTRAST, sizeof contrast, &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+        if (highContrast) { bg = GetSysColor (COLOR_WINDOW); fg = GetSysColor (COLOR_WINDOWTEXT); muted = fg; line = fg; field = bg; }
+        background = CreateSolidBrush (bg); fieldBackground = CreateSolidBrush (field);
+        setRect (Steinberg::ViewRect (0, 0, 288, 640));
+    }
+    ~SettingsEditor () override { removed (); if (font) DeleteObject (font); if (heading) DeleteObject (heading); if (small) DeleteObject (small); if (symbols) DeleteObject (symbols); if (logo) DestroyIcon (logo); DeleteObject (background); DeleteObject (fieldBackground); }
     DEFINE_INTERFACES
         DEF_INTERFACE (Steinberg::IPlugViewContentScaleSupport)
     END_DEFINE_INTERFACES (Steinberg::CPluginView)
@@ -342,6 +437,10 @@ public:
         auto& wc = windowClass ();
         if (!wc.atom || !CreateWindowExW (WS_EX_CONTROLPARENT, MAKEINTATOM (wc.atom), L"Cubase MCP", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
             0, 0, rect.getWidth (), rect.getHeight (), HWND (parent), nullptr, wc.module, this)) return Steinberg::kResultFalse;
+        control (Logo, L"STATIC", L"", SS_ICON);
+        control (FormTitle, L"STATIC", L"", SS_NOPREFIX); ShowWindow (child (FormTitle), SW_HIDE);
+        control (ProjectHeading, L"STATIC", tr ("Project", "Projekt"));
+        control (SettingsHeading, L"STATIC", tr ("Settings", "Einstellungen"));
         control (Title, L"STATIC", L"Cubase MCP"); control (Status, L"STATIC", L""); control (Client, L"STATIC", L"", SS_NOPREFIX);
         control (Pause, L"BUTTON", tr ("Pause AI", "KI pausieren"), WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE);
         control (Access, L"STATIC", tr ("Default access", "Standardzugriff"));
@@ -355,7 +454,7 @@ public:
         control (References, L"BUTTON", tr ("References", "Referenzen"), WS_TABSTOP | BS_MULTILINE);
         control (Auditions, L"BUTTON", tr ("Blind comparison", "Blindvergleich"), WS_TABSTOP | BS_MULTILINE);
         control (Language, L"BUTTON", tr ("Language", "Sprache"), WS_TABSTOP | BS_MULTILINE);
-        control (Settings, L"BUTTON", tr ("Settings", "Einstellungen"), WS_TABSTOP | BS_MULTILINE);
+        control (Settings, L"BUTTON", tr ("Assistants", "Assistenten"), WS_TABSTOP | BS_MULTILINE);
         control (Help, L"BUTTON", tr ("Troubleshooting", "Fehlersuche"), WS_TABSTOP | BS_MULTILINE);
         control (Problem, L"STATIC", L"");
         fonts (); refresh (); SetTimer (panel, 1, 2000, nullptr);
