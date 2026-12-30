@@ -182,7 +182,12 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     NSTextField* pauseLabel = label (pauseTitle);
     pauseLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
     [pauseLabel setContentHuggingPriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [pauseLabel setContentCompressionResistancePriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [pause setContentHuggingPriority:1000 forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [pause setContentCompressionResistancePriority:1000 forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView* pauseRow = [NSStackView stackViewWithViews:@[pauseLabel, pause]];
+    pauseRow.detachesHiddenViews = NO;
+    [pause.trailingAnchor constraintEqualToAnchor:pauseRow.trailingAnchor].active = YES;
     [pauseRow setHuggingPriority:249 forOrientation:NSLayoutConstraintOrientationHorizontal];
     mode = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [mode addItemsWithTitles:@[tr (@"Read only", @"Nur lesen"), tr (@"Edit together", @"Mitarbeiten"),
@@ -239,6 +244,8 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     [NSLayoutConstraint activateConstraints:@[
         [scroll.leadingAnchor constraintEqualToAnchor:self.leadingAnchor], [scroll.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [scroll.topAnchor constraintEqualToAnchor:self.topAnchor], [scroll.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+        [doc.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
+        [doc.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
         [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
         [content.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor constant:13], [content.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor constant:-13],
         [content.topAnchor constraintEqualToAnchor:doc.topAnchor constant:14], [content.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor constant:-14]]];

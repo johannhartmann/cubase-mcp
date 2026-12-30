@@ -100,7 +100,9 @@ int main (int argc, char** argv)
                         [host layoutSubtreeIfNeeded];
                         assert (NSContainsRect (panel.bounds, scroll.frame));
                         assert (access.bounds.size.width >= width - 32);
-                        assert (NSMaxX ([toggle convertRect:toggle.bounds toView:panel]) <= width);
+                        NSRect toggleBounds = [toggle convertRect:toggle.bounds toView:panel];
+                        if (NSMaxX (toggleBounds) > width) fprintf (stderr, "toggle outside editor: language=%s width=%d bounds=%s document=%s\n", language.UTF8String, width, NSStringFromRect (toggleBounds).UTF8String, NSStringFromRect (scroll.documentView.frame).UTF8String);
+                        assert (NSMaxX (toggleBounds) <= width);
                         for (NSView* row in stack.arrangedSubviews) {
                             if (row.hidden) continue;
                             NSRect r = [row convertRect:row.bounds toView:panel];
