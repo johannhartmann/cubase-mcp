@@ -29,7 +29,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
   also adds the server to these clients, and `--skills` links the Agent Skills (both after the `.pkg` too).
 
 Open a project before using the puzzle icon in the right zone. Choose **+ Add Extension > Cubase MCP**.
-Use the editor to pause access or choose the default. **Settings…** opens the companion. Under **Permissions**,
+Use the editor to pause access or choose the default. **Settings** opens the companion. Under **Permissions**,
 review access, then under **Assistants** connect the app you want. Connecting all assistants at installation
 is optional. Restart your assistant and open a new chat. See the
 [Mac editor and troubleshooting guide](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/companion.md#macos-controls).

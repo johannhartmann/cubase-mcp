@@ -63,7 +63,12 @@ struct RevertView: View {
             Button(L("Done")) { go(.home) }
         } else {
             VStack(alignment: .leading, spacing: 6) {
+                if !will.isEmpty { Text(L("Will be undone")).font(.headline) }
                 ForEach(Array(will.enumerated()), id: \.offset) { _, i in PlanLine(symbol: "checkmark.circle", tint: .green, text: planWords(i)) }
+                if !conflicts.isEmpty || !lost.isEmpty {
+                    Divider().padding(.vertical, 5)
+                    Text(L("Cannot be undone")).font(.headline)
+                }
                 ForEach(Array(conflicts.enumerated()), id: \.offset) { _, i in
                     PlanLine(symbol: "hand.raised", tint: .orange, text: L("%@ stays as it is: it was changed again since (by you or someone else).", changeWords(i)))
                 }

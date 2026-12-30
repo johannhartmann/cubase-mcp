@@ -81,6 +81,33 @@ enum Snapshots {
          "why": "changed again since (by hand or by another call): the current value is kept"],
     ]
 
+    // Drive the same actions as the live settings window without touching a real access file.
+    static func checkNavigation() {
+        let host = NSHostingView(rootView: SettingsView().environmentObject(model(.ready)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 738, height: 560),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        func buttons(_ view: NSView) -> [NSButton] {
+            if let b = view as? NSButton, b.identifier?.rawValue.hasPrefix("settings.") == true { return [b] }
+            return view.subviews.flatMap(buttons)
+        }
+        func settle() {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            host.layoutSubtreeIfNeeded()
+        }
+        settle()
+        for tab in SettingsTab.allCases.reversed() {
+            let id = NSUserInterfaceItemIdentifier("settings." + tab.rawValue)
+            let controls = buttons(host)
+            precondition(controls.count == SettingsTab.allCases.count)
+            guard let target = controls.first(where: { $0.identifier == id }) else { fatalError(tab.title) }
+            precondition(target.bounds.height >= 28 && target.bounds.width >= target.intrinsicContentSize.width, tab.title)
+            target.performClick(nil)
+            settle()
+            precondition(buttons(host).filter { $0.state == .on }.map { $0.identifier } == [id], tab.title)
+        }
+    }
+
     static func render(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let states: [(String, ConnectionState)] = [("closed", .cubaseClosed), ("inactive", .extensionInactive),
@@ -104,8 +131,7 @@ enum Snapshots {
                 shot(MainView(fixedRoute: .revertSet("cs_3")).environmentObject(model(.ready)), dir.appendingPathComponent("revert\(sfx)\(d).png"), dark: dark)
             }
             shot(SetupGuide(), dir.appendingPathComponent("guide\(sfx).png"))
-            shot(SettingsView(fixedTab: .permissions).environmentObject(model(.ready)),
-                 dir.appendingPathComponent("settings-permissions\(sfx)-dark.png"), dark: true)
+            checkNavigation()
             for tab in SettingsTab.allCases {
                 shot(SettingsView(fixedTab: tab).environmentObject(model(.ready)), dir.appendingPathComponent("settings-\(tab.rawValue)\(sfx).png"))
             }
@@ -159,7 +185,7 @@ enum Snapshots {
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
         // Static SwiftUI text is not always in an off-screen AX tree. Check
-        // the actual blue logo pixels separately from the segmented control labels.
+        // the actual blue logo pixels separately from the sidebar button labels.
         let name = url.lastPathComponent
         if ["menu-ready", "settings-", "setup-"].contains(where: { name.hasPrefix($0) }) {
             var blue = 0

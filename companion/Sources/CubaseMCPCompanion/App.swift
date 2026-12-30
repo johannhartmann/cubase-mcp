@@ -16,7 +16,7 @@ import SwiftUI
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first, url.scheme == "cubase-mcp-settings",
               let tab = SettingsTab(rawValue: url.host ?? ""), [.assistants, .troubleshooting].contains(tab) else { return }
-        let window = editorWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560),
+        let window = editorWindow ?? NSWindow(contentRect: NSRect(x: 0, y: 0, width: 738, height: 560),
                                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Cubase MCP"
         window.isReleasedWhenClosed = false

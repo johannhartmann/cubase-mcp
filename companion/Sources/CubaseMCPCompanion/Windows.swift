@@ -48,14 +48,15 @@ struct SetupWindow: View {
 
     var body: some View {
         let s = steps
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48).accessibilityHidden(true)
                 Text(L("Set up Cubase MCP")).font(.title2.bold())
             }
             Text(L("Five steps, once. This window shows only until everything is done."))
                 .font(.callout).foregroundStyle(.secondary)
-            Text(L("Review permissions before connecting an assistant. Some changes cannot be undone.")).font(.caption).foregroundStyle(.secondary)
+            Label(L("Review permissions before connecting an assistant. Some changes cannot be undone."), systemImage: "hand.raised")
+                .font(.callout).padding(10).background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             ForEach(s) { step in
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: step.done ? "checkmark.circle.fill" : "\(step.id).circle")
@@ -74,7 +75,9 @@ struct SetupWindow: View {
                         }
                     }
                 }
-
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(s.first(where: { !$0.done })?.id == step.id ? Color.accentColor.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 9))
                 .accessibilityElement(children: .contain)
                 .accessibilityValue(step.done ? L("done") : L("to do"))
             }

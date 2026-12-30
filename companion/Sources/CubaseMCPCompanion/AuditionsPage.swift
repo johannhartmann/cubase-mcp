@@ -94,6 +94,7 @@ struct AuditionView: View {
             ForEach(au.notes + player.problems, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.caption).fixedSize(horizontal: false, vertical: true) }
             if !au.levelNote.isEmpty { Text(au.levelNote).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 
+            Divider().padding(.vertical, 6)
             PlayheadBar(player: player)
             HStack {
                 Button(player.playing ? L("Stop") : L("Play")) { player.playing ? player.stop() : player.play() }.keyboardShortcut(.space, modifiers: [])
@@ -122,6 +123,7 @@ struct AuditionView: View {
                 .onAppear { load() }
                 .onChange(of: loadKey) { _, _ in load() }
 
+            Divider().padding(.vertical, 6)
             if au.choice == nil { choosing } else { revealed }
         }
     }
@@ -138,6 +140,7 @@ struct AuditionView: View {
     @ViewBuilder var choosing: some View {
         let pick = player.current
         VStack(alignment: .leading, spacing: 4) {
+            Text(L("Your choice")).font(.headline).padding(.bottom, 3)
             TextField(L("Order, best first (optional), e.g. %@ %@", auditionLetter(min(2, au.takes.count)), auditionLetter(1)), text: $uiRanking.v)
             TextField(L("Notes for your assistant (optional)"), text: $uiNotes.v)
         }

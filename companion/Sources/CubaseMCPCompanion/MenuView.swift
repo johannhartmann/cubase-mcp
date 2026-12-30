@@ -121,6 +121,8 @@ struct HomeView: View {
                 }
             }
             StatusHeader(st: st, act: act)
+                .padding(12)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
             if let au = model.waitingAudition {
                 Banner(symbol: "square.stack", text: L("A blind comparison with %d takes is waiting for you.", au.takes.count), button: L("Open")) {
                     openWindow(id: WindowID.audition); bringToFront()
@@ -139,7 +141,7 @@ struct HomeView: View {
             if let m = model.message { MessageBox(text: m) { model.message = nil } }
             Divider()
             HStack {
-                Button(L("Settings…")) { openSettings(); bringToFront() }.keyboardShortcut(",")
+                Button { openSettings(); bringToFront() } label: { Label(L("Settings…"), systemImage: "gearshape") }.keyboardShortcut(",")
                 Spacer()
                 MoreMenu()
                 Button(L("Quit")) { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -153,7 +155,8 @@ struct HomeView: View {
         let sets = uiAll.v ? model.changeSets : Array(model.changeSets.prefix(3))
         // changes can be heard and taken back only while their project is open
         if !model.changeSets.isEmpty && model.state.isReady {
-            Text(L("LATEST CHANGES")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Divider()
+            Text(L("Latest changes")).font(.headline).accessibilityAddTraits(.isHeader)
             if let gap = model.handEdits.gapNote {
                 MessageBox(text: L("Your own edits in Cubase from a while ago could not all be read; “taken back” may keep fewer of them.") + (Lang.german ? "" : " (\(gap))")) {
                     model.handEdits.acknowledgeGap()
@@ -198,7 +201,6 @@ struct StatusHeader: View {
                 Image(systemName: st.symbol).font(.title2).foregroundStyle(st.tint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(st.title).font(.title3.bold())
-                    Text(st.sentence).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 4)
@@ -208,6 +210,7 @@ struct StatusHeader: View {
                         .help(L("Every assistant stops at once. A render that is running is cancelled. Edits already made stay."))
                 }
             }
+            Text(st.sentence).font(.callout).fixedSize(horizontal: false, vertical: true)
             if let a = st.action {
                 Button(a.label) { act(a.kind) }.buttonStyle(.borderedProminent).controlSize(.regular)
             }
@@ -226,10 +229,9 @@ struct Banner: View {
             Image(systemName: symbol).foregroundStyle(Color.accentColor).accessibilityHidden(true)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(button, action: action).buttonStyle(.borderedProminent).controlSize(.small).disabled(disabled)
+            Button(button, action: action).buttonStyle(.bordered).controlSize(.small).disabled(disabled)
         }
-        .padding(10)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+        .padding(.horizontal, 4)
     }
 }
 

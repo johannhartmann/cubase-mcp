@@ -328,14 +328,14 @@ def setup(mac):
     if mac:
         editor = f"""<section class="line" id="editor"><div><small>macOS · Cubase MCP</small>
         <h2>{t("Die KI direkt in Cubase steuern","Control AI access inside Cubase")}</h2>
-        <p>{t("In der rechten Zone siehst du den Projektnamen und den zuletzt aktiven Assistenten. Der Pfeil neben Cubase MCP öffnet ein eigenes Fenster. Schließe es, um zur rechten Zone zurückzukehren.",
-              "The right zone shows the project name and the last active assistant. Use the arrow next to Cubase MCP to open a separate window. Close it to return to the right zone.")}</p>
+        <p>{t("In der rechten Zone siehst du den Verbindungsstatus und den zuletzt aktiven Assistenten. Der Pfeil neben Cubase MCP öffnet ein eigenes Fenster. Schließe es, um zur rechten Zone zurückzukehren.",
+              "The right zone shows connection status and the last active assistant. Use the arrow next to Cubase MCP to open a separate window. Close it to return to the right zone.")}</p>
         <p>{t("Mit <b>KI pausieren</b> stoppst du die Arbeit aller Assistenten in allen Projekten. Bereits gemachte Änderungen bleiben erhalten. Unter <b>Standardzugriff</b> legst du die allgemeinen Rechte fest. Einzelrechte können abweichen.",
               "<b>Pause AI</b> stops assistants across all projects. Previous edits stay in place. <b>Default access</b> sets the general permissions. Individual permissions can differ.")}</p>
         <p>{t("Über <b>Einstellungen</b> erreichst du die Assistenten, über <b>Fehlersuche</b> den Verbindungstest. Du kannst beides auch über die Begleit-App in der Menüleiste öffnen.",
               "<b>Settings</b> opens the assistant list and <b>Troubleshooting</b> opens the connection checks. You can also reach both from the menu bar companion.")}</p>
         <a href="cubase-zone.jpg" target="_blank" rel="noopener">{t("Ganzes Projektfenster ansehen","View the full project window")} ↗</a></div>
-        {shot("cubase-editor.jpg", t("Cubase MCP mit Serverstatus, Projekt, KI-Pause und Standardzugriff","Floating Cubase MCP editor showing server status, project, pause and default permissions"),
+        {shot("cubase-editor.jpg", t("Cubase MCP mit Serverstatus, Assistent, KI-Pause und Standardzugriff","Floating Cubase MCP editor showing server status, assistant, pause and default permissions"),
               t("Cubase Pro auf dem Mac · Vollzugriff ist hier ein Beispiel. Starte mit „Nur lesen“.","Cubase Pro on Mac in German · Full access is shown as an example. Start with Read only."), "live-editor")}</section>"""
     verify = t("Beende deine KI-App vollständig, öffne sie wieder und beginne einen <b>neuen Chat</b>. Füge den Text ein. Stimmen Name und Anfangstempo? Dann steht die Verbindung. Auch ein leeres Projekt funktioniert.",
                "Quit and reopen your desktop AI app. Start a <b>new chat</b> and paste the question. If the project name and starting tempo match, you’re connected. An empty project works too.")

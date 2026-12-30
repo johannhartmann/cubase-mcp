@@ -77,3 +77,16 @@ The following images show the standalone editor in a test host without Cubase.
 ![Light editor](../images/editor.png) ![Dark editor](../images/editor-dark.png)
 
 Repeat on other hosts before claiming compatibility. Host placement is verified separately from the harness.
+
+## Companion and guide acceptance checks
+
+Build with `bash scripts/build_companion.sh build`, then run
+`bash scripts/companion_snapshot_check.sh build build/companion-snapshots`.
+The app uses simulated data. The test clicks each sidebar button and checks
+the selection, width and accessible names in English and German. Review the
+rendered PNGs for wrapping, contrast and focus. Confirm in Cubase that Settings
+opens Assistants and Troubleshooting opens the connection checks.
+
+With the static guide built and Chrome installed, run
+`npm ci --ignore-scripts --prefix site/tests` and `npm test --prefix site/tests`.
+The browser reads local build output and suppresses installer downloads.

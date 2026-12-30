@@ -5,7 +5,7 @@
 The menu bar keeps the Cubase MCP mark in every state. An additional symbol
 indicates when Cubase is closed, no project is open, a connection failed or
 access is paused. Open a project before activating the extension in the right zone.
-In **Settings > Assistants**, connect only the apps you want. Codex and ChatGPT
+Open **Settings** and select **Assistants** in the sidebar. Connect only the apps you want. Codex and ChatGPT
 use one configuration. Existing connections are preserved.
 
 Open a Cubase project first. In the right zone click the puzzle icon, then **+ Add Extension** and
@@ -16,9 +16,10 @@ Open a Cubase project first. In the right zone click the puzzle icon, then **+ A
 Click the diagonal arrow next to **Cubase MCP** to open a separate window. Close it to return to the zone.
 The screenshots show Cubase Pro on macOS with an empty project and German labels.
 
-<img src="images/cubase-editor.jpg" alt="Floating editor showing the project, most recent assistant, pause, default access and links to the companion" width="260">
+<img src="images/cubase-editor.jpg" alt="Floating editor showing connection status, most recent assistant, pause, default access and links to the companion" width="260">
 
 - **Ready** means the local server is listening. Ask your assistant for the project name to test the whole connection.
+- The editor leaves the project name in the Cubase title bar. The menu bar app shows it alongside the connection status.
 - **Last active** shows the last assistant to complete a request. It can remain visible after the app closes.
 - **Pause AI** applies across all projects. Status and diagnostics remain available. Earlier edits stay in place.
 - **Default access** changes the fallback for this user. Individual grants can differ. The image shows a full-access installation. Start with **Read only** for a first test.

@@ -50,8 +50,8 @@ Quit Cubase first.
    **+ Add Extension** and **Cubase MCP**. If it is already listed, leave it enabled.
 4. **Restart your assistant** and start a new chat.
 
-The Mac editor shows the server, project and last active assistant. Use the arrow beside **Cubase MCP** to
-open it in a floating window. **Pause AI** applies across projects. **Settings…** and **Troubleshooting…**
+The Mac editor shows the connection status and last active assistant. Use the arrow beside **Cubase MCP** to
+open it in a floating window. **Pause AI** applies across projects. **Settings** and **Troubleshooting**
 open the companion. [See both layouts and the setup steps](docs/companion.md#macos-controls).
 
 [![Cubase MCP in the right zone of an empty Cubase Pro project](docs/images/cubase-zone.jpg)](docs/images/cubase-zone.jpg)

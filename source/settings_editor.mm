@@ -2,9 +2,7 @@
 // Copyright 2026 Johann-Peter Hartmann
 // Project-instance editor only. VST3 owns the window and calls the view on the UI thread.
 #include "public.sdk/source/common/pluginview.h"
-#include "compat.h"
 #include "mcp_server.h"
-#include "project_api.h"
 #include "tool_access.h"
 #include "tools.h"
 #import <AppKit/AppKit.h>
@@ -105,7 +103,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 
 @implementation CubaseMCPSettingsPanel {
     NSStackView* stack;
-    NSTextField *status, *project, *client, *notice, *problem;
+    NSTextField *status, *client, *notice, *problem;
     NSSwitch* pause;
     NSImageView* indicator;
     NSPopUpButton* mode;
@@ -141,10 +139,6 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
         [icon.heightAnchor constraintEqualToConstant:33].active = YES;
         [header insertArrangedSubview:icon atIndex:0];
     }
-    project = label (@"");
-    project.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-    project.maximumNumberOfLines = 1;
-    project.lineBreakMode = NSLineBreakByTruncatingMiddle;
     client = label (@"");
     client.font = [NSFont systemFontOfSize:12];
     client.textColor = NSColor.secondaryLabelColor;
@@ -180,12 +174,10 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     problem.textColor = NSColor.systemRedColor;
     NSButton* settings = navigation (tr (@"Settings", @"Einstellungen"), @"gearshape", @"assistants", self);
     NSButton* help = navigation (tr (@"Troubleshooting", @"Fehlersuche"), @"stethoscope", @"troubleshooting", self);
-    NSTextField* version = label ([@"v" stringByAppendingString:@CUBASE_MCP_VERSION_STR]);
-    version.font = [NSFont systemFontOfSize:11];
-    version.textColor = NSColor.secondaryLabelColor;
-    NSBox *top = divider (), *middle = divider (), *bottom = divider ();
-    stack = [NSStackView stackViewWithViews:@[header, top, project, client, middle, pauseRow,
-        accessLabel, mode, notice, bottom, settings, help, problem, version]];
+    header.toolTip = [@"Cubase MCP " stringByAppendingString:@CUBASE_MCP_VERSION_STR];
+    NSBox *middle = divider (), *bottom = divider ();
+    stack = [NSStackView stackViewWithViews:@[header, client, middle, pauseRow,
+        accessLabel, mode, notice, bottom, settings, help, problem]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.spacing = 4;
@@ -199,8 +191,9 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
         [stack.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:13],
         [stack.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-13],
         [stack.topAnchor constraintEqualToAnchor:self.topAnchor constant:14]]];
-    for (NSView* item in @[header, top, client, middle, pauseRow, notice])
+    for (NSView* item in @[client, middle, pauseRow, notice])
         [stack setCustomSpacing:13 afterView:item];
+    [stack setCustomSpacing:8 afterView:header];
     [stack setCustomSpacing:8 afterView:bottom];
     [stack setCustomSpacing:8 afterView:help];
     self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -239,13 +232,6 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
         status.stringValue = online ? tr (@"Ready", @"Bereit") : @"Offline";
         indicator.contentTintColor = online ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
         notice.textColor = NSColor.secondaryLabelColor;
-        if (Compat::build ().inCubase && mcpServerListening ()) {
-            auto info = ProjectApi::projectBrief ();
-            project.stringValue = info.contains ("name") && info["name"].is_string ()
-                ? @(info["name"].get_ref<const std::string&> ().c_str ())
-                : tr (@"No project available", @"Kein Projekt verfügbar");
-        } else project.stringValue = tr (@"No project available", @"Kein Projekt verfügbar");
-        project.toolTip = project.stringValue;
         auto names = Tools::clientActivity ();
         client.toolTip = nil;
         client.stringValue = tr (@"No recent activity", @"Keine aktuelle Aktivität");
