@@ -1037,7 +1037,7 @@ std::map<std::string, std::pair<double, double>> eventSpans ()
 	return m;
 }
 
-/** A track's Track Versions (issue #50, docs/re/track-versions.md): [{index, name, id, active}], read only; empty
+/** A track's Track Versions (issue #50, docs/research/track-versions.md): [{index, name, id, active}], read only; empty
  *  when the track has none of its own (one implicit version) or this build's functions were not found. Each version is
  *  checked by its class (MTrackVariation) before its name (an FString member) and id are read. */
 json trackVersions (void* track, bool* verified = nullptr)
@@ -4957,7 +4957,7 @@ bool readAt (const void* base, size_t off, T& out)
 struct LaneRef { void* lane; void* owner; uint32_t tag; };
 
 /** Every lane of a track's automation node (its list of MAutomationTrackEvent), each pointer checked by its RTTI class:
- *  nothing is called (docs/re/automation-lanes-sends-plugins.md). */
+ *  nothing is called (docs/research/automation-lanes-sends-plugins.md). */
 std::vector<LaneRef> lanesOf (void* automation)
 {
 	std::vector<LaneRef> v;
@@ -5085,7 +5085,7 @@ FUnknown* createLane (void* automation, void* owner, uint32_t tag)
 {
 	std::string path = devicePath (automation, owner);
 	if (path.empty ())
-		throw std::runtime_error ("cubase-mcp cannot name this device for Cubase on this build (its path below the channel is "
+		throw std::runtime_error ("MCP for Cubase cannot name this device for Cubase on this build (its path below the channel is "
 		                          "not readable); nothing was changed and no lane was created");
 	void* ex = Introspect::subobject (automation, "Steinberg::IAutomationEx");
 	if (!ex)
@@ -5882,7 +5882,7 @@ json getPluginParams (const json& args)
 		json list = json::array ();
 		auto all = paramsOf (ctl, slot);
 		if (slot == 0 && all.empty ())
-			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters cubase-mcp can read on this Cubase build");
+			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters MCP for Cubase can read on this Cubase build");
 		// which parameters have an automation lane (they move by themselves while the track reads automation)
 		void* automation = vcall<void*> (iface (t->po, "Steinberg::ITrack"), AutoSlot::Automation);
 		const auto lanes = lanesOf (automation);
@@ -5912,7 +5912,7 @@ json setPluginParams (const json& args)
 		void* et = loadedFx (ctl, t, slot);
 		auto all = paramsOf (ctl, slot);
 		if (slot == 0 && all.empty ())
-			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters cubase-mcp can write on this Cubase build");
+			throw std::runtime_error ("the instrument " + valueString (et) + " exposes no parameters MCP for Cubase can write on this Cubase build");
 		json changed = applyParams (all, args.value ("params", json::array ()));
 		return json {{"plugin", valueString (et)}, {"slot", slot == 0 ? json ("instrument") : json (slot)}, {"changed", changed}};
 	});
@@ -5976,7 +5976,7 @@ std::vector<std::string> stepNames (void* v)
  *  audio runs through it while something is registered with its spectrum display: the EQ view registers when it
  *  opens (eqs:fftUseCount, VstCtrlEQ "enableSpectrum"); after one processed block the EQ follows every change, also
  *  once the view is gone. Cubase processes nothing while the transport stands still and the channel is silent, so
- *  cubase-mcp registers when it sets the EQ and unregisters after the next render (releaseEqUsers), when the EQ has
+ *  MCP for Cubase registers when it sets the EQ and unregisters after the next render (releaseEqUsers), when the EQ has
  *  certainly processed audio. Playback in Cubase wakes it as well. */
 void* eqUsers (void* ctl) { return lookupValue (ctl, "eqs:fftUseCount", nullptr); }
 
@@ -5986,7 +5986,7 @@ void addEqUser (void* ctl, int32 delta)
 		editValue (users, MixSlot::SetValue, std::max<int32> (0, vcall<int32> (users, MixSlot::GetValue) + delta));
 }
 
-std::set<std::string> gEqUsers; // tracks ("trk_...") registered by cubase-mcp, released after the next render (main thread)
+std::set<std::string> gEqUsers; // tracks ("trk_...") registered by MCP for Cubase, released after the next render (main thread)
 
 json eqJson (void* ctl)
 {
@@ -7182,7 +7182,7 @@ AutoTarget sendOrPluginTarget (Session& s, const json& args)
 		tag = pluginTag (*a.plug);
 	}
 	if (!owner || (k == "send" && !a.sendVolume))
-		throw std::runtime_error ("cubase-mcp cannot find the device that owns this " + k + "'s automation on this Cubase build; nothing was changed");
+		throw std::runtime_error ("MCP for Cubase cannot find the device that owns this " + k + "'s automation on this Cubase build; nothing was changed");
 	a.owner = owner;
 	a.tag = tag;
 	a.lane = laneFor (lanesOf (a.automation), owner, tag);
@@ -9181,7 +9181,7 @@ std::string projectId ()
 	});
 }
 
-/** A hash of what Cubase's undo history covers that cubase-mcp can read: tracks (order, names, folders), parts and
+/** A hash of what Cubase's undo history covers that MCP for Cubase can read: tracks (order, names, folders), parts and
  *  audio events (position, length, mute, name), notes (pitch, position, length, velocity, channel), markers, tempo
  *  and time signatures. Equal before and after = nothing of that changed in between. */
 std::string fingerprint (const TimeMap& tm, bool stable, RecoverySnapshot::Notes* expected)
@@ -9790,7 +9790,7 @@ uint32_t releaseIdentity (FUnknown* ident)
 }
 
 //------------------------------------------------------------------------
-// Saving (docs/re/save-project.md)
+// Saving (docs/research/save-project.md)
 //------------------------------------------------------------------------
 namespace {
 
@@ -9826,7 +9826,7 @@ Document activeDocument (Session& s)
 	return d;
 }
 
-// Native project editor read, following activeDocument and EditorAccessor. See docs/re/range-selection.md.
+// Native project editor read, following activeDocument and EditorAccessor. See docs/research/range-selection.md.
 json editorRange (Session& s, const TimeMap& tm)
 {
 	constexpr Abi::Method next {"UWindow::nextDocument", 151};
@@ -10469,7 +10469,7 @@ bool isScoreEvent (FUnknown* po)
 }
 
 /** the lyric attribute of an event, or null. A lyric is an MScoreEvent of its own at the note's position, with a
- *  ScLyricAttrib in its 'ScAr' collection (docs/re/lyrics.md) */
+ *  ScLyricAttrib in its 'ScAr' collection (docs/research/lyrics.md) */
 void* lyricAttribute (FUnknown* po)
 {
 	if (!isScoreEvent (po))

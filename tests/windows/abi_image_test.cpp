@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Exercise the Windows resolver against a private, modified mapping of an installed Cubase. Nothing is executed, and
 // the file is only read. Not part of ctest, because it needs a licensed Cubase:
-//   cubase-mcp-windows-image-test "C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe" scripts/windows_abi_reference.json
+//   cubase-mcp-windows-image-test "C:/Program Files/Steinberg/Cubase 16/Cubase 16.exe" tools/abi/windows/windows_abi_reference.json
 // The Arm64EC image is relinked in memory in ways a Cubase update does it. The resolver has to find the new place or
 // refuse. The reference addresses only judge the result.
 #include "abi_resolver.h"

@@ -1,10 +1,10 @@
 {
   "manifest_version": "0.3",
   "name": "cubase-mcp",
-  "display_name": "Cubase MCP",
+  "display_name": "MCP for Cubase",
   "version": "@VERSION@",
   "description": "Edit the open Cubase Pro 16 project live: MIDI notes, tracks, mixer, effects, arrangement, renders to listen, take changes back.",
-  "long_description": "Connects to the Cubase MCP extension that runs inside Cubase Pro 16 (macOS, Apple silicon). Install the extension first (CubaseMCP.vst3, see the release page or the install script) and activate it under Project Plug-ins in Cubase. Every change reports how to take it back: Cubase undo steps for notes, parts and tracks; the exact restoring call for mixer and effect settings, which Cubase does not undo.",
+  "long_description": "Connects to the MCP for Cubase extension that runs inside Cubase Pro 16 (macOS, Apple silicon). Install the extension first (CubaseMCP.vst3, see the release page or the install script) and activate it under Project Plug-ins in Cubase. Every change reports how to take it back: Cubase undo steps for notes, parts and tracks; the exact restoring call for mixer and effect settings, which Cubase does not undo.",
   "author": {
     "name": "Johann-Peter Hartmann",
     "url": "https://github.com/johannhartmann"
@@ -38,7 +38,7 @@
     "port": {
       "type": "number",
       "title": "Port",
-      "description": "Port of the Cubase MCP extension (CUBASE_MCP_PORT of the Cubase process).",
+      "description": "Port of the MCP for Cubase extension (CUBASE_MCP_PORT of the Cubase process).",
       "default": 7720,
       "min": 1024,
       "max": 65535,

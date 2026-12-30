@@ -169,7 +169,7 @@ Unreviewed ABI entries default to RE_STATIC. Slots describe the reference build.
 
 ## Historical observations
 
-A question mark denotes an unnamed IID. Empty cells indicate no matching observation.
+A question mark denotes an unknown name. Empty cells indicate no matching observation. See [host interface mappings](../interfaces/evidence/observations.json).
 
 | UID | Observed interface | Host class | Reviewed name |
 |---|---|---|---|
@@ -233,7 +233,7 @@ A question mark denotes an unnamed IID. Empty cells indicate no matching observa
 | 1E918FA196E911D5BECC00A0C9A636BC |  | Steinberg::FPlugXmlParser |  |
 | 1F3053C4D6B54559A92DF18A4B3F2F92 | ? | Steinberg::PPortRegistry |  |
 | 1FBB6C809D3211D5BECC00A0C9A636BC |  | Steinberg::FAudioFileImp |  |
-| 1FCF7D41443C4127820B0B389B712F39 |  | res 1 |  |
+| 1FCF7D41443C4127820B0B389B712F39 |  | ? |  |
 | 2015BC08067244D9A0701DCBACDC5DD6 | ? |  |  |
 | 207096FBB30640C794E69AE36E0E449E | ? |  |  |
 | 207C074C532441C38979A6F76DA5024D |  | Steinberg::UDesktop |  |

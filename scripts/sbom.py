@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CycloneDX inventory of the native code bundled with Cubase MCP."""
+"""CycloneDX inventory of the native code bundled with MCP for Cubase."""
 import hashlib
 import json
 from pathlib import Path

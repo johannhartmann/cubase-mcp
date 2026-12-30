@@ -51,7 +51,7 @@ namespace CubaseMcp::Tools {
 namespace P = CubaseMcp::ProjectApi;
 // Progress and cancellation of the running tool call (one per server thread)
 //------------------------------------------------------------------------
-/** a stopped call: by the client (cancelled), or by the user pausing Cubase MCP, which the client did not ask for */
+/** a stopped call: by the client (cancelled), or by the user pausing MCP for Cubase, which the client did not ask for */
 
 
 /** at most n bytes, not cutting a UTF-8 character in two (JSON output refuses half characters) */
@@ -240,7 +240,7 @@ private:
 			if (stop)
 				break;
 			if (!ctx->cancelled && paused ())
-				ctx->cancelled = true; // the user paused cubase-mcp: stop the render (Cubase removes the partial file)
+				ctx->cancelled = true; // the user paused MCP for Cubase: stop the render (Cubase removes the partial file)
 			// again every 2 s while the dialog is still there: a press while it is just opening can be lost
 			if (ctx->cancelled && (!pressed || sincePress++ % 8 == 7) && ++attempts <= 40)
 				MacUI::runOnMainAnyMode ([this] { pressed = MacUI::pressSoleButtonOfNewWindow (before) || pressed; }, 1000);
@@ -302,7 +302,7 @@ std::filesystem::path renderCache ()
 #endif
 }
 
-/** An output folder a client names: absolute, and never cubase-mcp's own settings folder (access.json, the debug
+/** An output folder a client names: absolute, and never MCP for Cubase's own settings folder (access.json, the debug
  *  switch, auditions): a tool that writes there could change what clients may do. Empty: allowed. */
 std::string outputFolderRefusal (const std::filesystem::path& folder, const char* arg)
 {
@@ -324,7 +324,7 @@ std::string outputFolderRefusal (const std::filesystem::path& folder, const char
 	std::string f = canon (folder) + "/", own = canon (fs::path (home ? home : "/tmp") / "Library/Application Support/cubase-mcp") + "/";
 #endif
 	if (f.rfind (own, 0) == 0)
-		return std::string (arg) + ": not cubase-mcp's own settings folder (" + own + ")";
+		return std::string (arg) + ": not MCP for Cubase's own settings folder (" + own + ")";
 	return "";
 }
 
@@ -837,7 +837,7 @@ static std::optional<uint64_t> fileContentHash (const std::string& path)
 /** A render's revision: its name, size, modification time and content. A file replaced at the same path gets another
  *  one, also when the file system keeps the time in whole seconds (HFS+, exFAT) and the new render has the same size.
  *  The content hash is reused for a file whose time is older than a few seconds and that is still the same file (inode
- *  and change time); a fresh file is read each time. "" if the file is missing. The companion computes the same (renderRevision in Audition.swift). */
+ *  and change time); a fresh file is read each time. "" if the file is missing. The editor uses the same revision check. */
 std::string fileRevision (const std::string& path)
 {
 #ifdef _WIN32
@@ -934,7 +934,7 @@ std::string cachedRender (const json& v, const char* what)
 	fs::path cache = fs::weakly_canonical (renderCache (), ec);
 	fs::path p = fs::weakly_canonical (fs::u8path (v.get<std::string> ()), ec);
 	if (ec || p.parent_path () != cache || p.filename ().u8string ().rfind ("render-", 0) != 0 || p.extension () == ".json")
-		throw std::runtime_error (std::string (what) + " '" + v.get<std::string> () + "' is not a render of Cubase MCP (" + cache.u8string () +
+		throw std::runtime_error (std::string (what) + " '" + v.get<std::string> () + "' is not a render of MCP for Cubase (" + cache.u8string () +
 		                          "): only those can be previewed or auditioned. analyze_audio measures other files.");
 	if (!fs::exists (p, ec))
 		throw std::runtime_error (std::string (what) + " '" + p.u8string () + "' is no longer in the render cache (the newest " +
@@ -1088,7 +1088,7 @@ static json previewAudio (const json& a)
 /** gainDb: the playback gain an audition applies (issue #76), once, before the summary and the encoding */
 static json previewAudioCore (const json& a, double gainDb, bool external)
 {
-	// external: a reference the musician selected in the companion (issue #77), checked by referencePreview; no render
+	// external: a reference the musician selected in the MCP for Cubase editor (issue #77), checked by referencePreview; no render
 	// record, no project bars
 	const std::string file = external ? a["file"].get<std::string> () : cachedRender (a.value ("file", json ()), "file");
 	const std::string kind = a.value ("kind", std::string ("waveform"));
@@ -2093,7 +2093,7 @@ static void saveAuditions (const json& list)
 	writeAtomic (std::filesystem::u8path (auditionsPath ()), list.dump (1));
 }
 
-/** the companion's player writes a choice to audition-choices/<id>.json (it never writes auditions.json, so the two
+/** the editor's player writes a choice to audition-choices/<id>.json (it never writes auditions.json, so the two
  *  processes never overwrite each other); the next audition_takes call merges it into the record once */
 static std::string auditionChoicesDir ()
 {
@@ -2105,7 +2105,7 @@ static std::string auditionChoicesDir ()
 #endif
 }
 
-/** the neutral name of a take heard: 1 = A, 2 = B ... (the companion's player shows these) */
+/** the neutral name of a take heard: 1 = A, 2 = B ... (the editor's player shows these) */
 static std::string takeLetter (int k)
 {
 	return k >= 1 && k <= 26 ? std::string (1, (char)('A' + k - 1)) : std::to_string (k);
@@ -2391,7 +2391,7 @@ static json auditionTakes (const json& a)
 		{
 			json& t = takes[(size_t)order[k]];
 			if (anonymous)
-			{ // issue #76: only the letter and a handle; file, revision, gain and metrics stay in the record (the companion reads them)
+			{ // issue #76: only the letter and a handle; file, revision, gain and metrics stay in the record (the editor reads them)
 				heardList.push_back ({{"take", k + 1}, {"letter", takeLetter ((int)k + 1)}});
 				continue;
 			}
@@ -2422,7 +2422,7 @@ static json auditionTakes (const json& a)
 			rec["group"] = group, rec["round"] = base ? round : 1;
 		}
 		if (sameRange && !ranges.empty ())
-		{ // the passage every take renders (issue #51): project, tracks and range, shown in the companion too
+		{ // the passage every take renders (issue #51): project, tracks and range, shown in the MCP for Cubase editor too
 			json m = renderMeta (takes[0]["file"].get<std::string> ());
 			rec["passage"] = {{"project", m.value ("project", json ())}, {"tracks", m.value ("tracks", json ())}, {"from", m.value ("from", json ())},
 			                  {"to", m.value ("to", json ())}, {"from_s", m.value ("from_s", json ())}, {"to_s", m.value ("to_s", json ())}};
@@ -2451,7 +2451,7 @@ static json auditionTakes (const json& a)
 		if (anonymous)
 		{
 			out["anonymous"] = true;
-			out["level_match"] = match ? "level matched: each take plays at the gain the companion uses (not shown, it would tell the takes apart)"
+			out["level_match"] = match ? "level matched: each take plays at the gain the MCP for Cubase editor uses (not shown, it would tell the takes apart)"
 			                           : "not level matched (level_match off): each take plays as rendered";
 			out["hear"] = "preview_audio with audition: " + audId + " and take: 1 to " + std::to_string (order.size ()) +
 			              " (or the letter) plays a take as the musician hears it, at its matched level, with media: true as usual. "
@@ -2464,11 +2464,11 @@ static json auditionTakes (const json& a)
 		             (blind ? "Blind: names, metrics and file order stay hidden until reveal (file names carry render times: a player "
 		                      "shows only the numbers). "
 		                    : "") +
-		             "The companion's blind comparison window plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
+		             "The MCP for Cubase editor's blind comparison page plays it (takes 1, 2, 3 ... as A, B, C ...) and saves the musician's pick; "
 		             "status then shows the choice. vote records a choice against the exact audio heard; " +
-		             (blind ? std::string ("reveal shows what each take was, after the musician's pick in the companion. ") : std::string ()) + "Nothing in the project changes.";
+		             (blind ? std::string ("reveal shows what each take was, after the musician's pick in the MCP for Cubase editor. ") : std::string ()) + "Nothing in the project changes.";
 		if (anonymous)
-			out["how"] = "The companion's blind comparison window plays the takes looped on one clock at their matched levels and saves the musician's "
+			out["how"] = "The MCP for Cubase editor's blind comparison page plays the takes looped on one clock at their matched levels and saves the musician's "
 			             "pick; only that pick reveals what each take is. vote records the assistant's impression against the exact audio, "
 			             "without revealing. Nothing in the project changes.";
 		return out;
@@ -2496,7 +2496,7 @@ static json auditionTakes (const json& a)
 			out["recorded"].erase ("revision"); // issue #76: pinned in the record, not shown
 		if (!rec.value ("revealed", false))
 			out["note"] = "Recorded against the audio of take " + std::to_string (k) + "; what it is stays hidden until the musician picks in "
-			              "the companion (a vote does not reveal).";
+			              "the MCP for Cubase editor (a vote does not reveal).";
 		return out;
 	}
 	if (action == "list")
@@ -2527,7 +2527,7 @@ static json auditionTakes (const json& a)
 		std::sort (rounds.begin (), rounds.end (), [] (const json* p, const json* q) { return p->value ("round", 1) < q->value ("round", 1); });
 		if (action == "reveal" && !rec.value ("revealed", false) && rec.value ("blind", true) && !groupChose)
 			throw std::runtime_error ("audition " + rec["id"].get<std::string> () +
-			                          " is blind and the musician has not picked yet: the reveal comes after the choice in the companion "
+			                          " is blind and the musician has not picked yet: the reveal comes after the choice in the MCP for Cubase editor "
 			                          "(blind comparison window), so it cannot sway it. Votes are recorded but do not reveal; status shows the state "
 			                          "without revealing.");
 		if (action == "reveal" && !rec.value ("revealed", false))
@@ -2646,7 +2646,7 @@ static json auditionTakes (const json& a)
 			json c = auditionChoiceOut (rec);
 			out["choice"] = c;
 			std::string what = "The musician chose take " + std::to_string (c["take"].get<int> ()) + " (" + c["letter"].get<std::string> () + ") in " +
-			                   (c["by"] == "companion" || c["by"].get<std::string> ().find ("ompanion") != std::string::npos ? "the companion's player" : c["by"].get<std::string> ()) +
+			                   (c["by"] == "companion" || c["by"].get<std::string> ().find ("ompanion") != std::string::npos ? "the companion's player" : c["by"] == "editor" ? "the MCP for Cubase editor" : c["by"].get<std::string> ()) +
 			                   ": \"" + c["label"].get<std::string> () + "\"" + (rec.value ("blind", true) ? ", revealed only after the choice" : "") + ". ";
 			std::string keepRev = c.value ("proposal_revision", json (nullptr)).is_string ()
 			                          ? "revision: " + c["proposal_revision"].get<std::string> ()
@@ -2660,15 +2660,15 @@ static json auditionTakes (const json& a)
 		else
 			out["next"] = open ? "To keep a take that is a create_variations candidate: create_variations with apply: <candidate> and its revision. "
 			                     "Keeping the original needs nothing: auditioning changed nothing."
-			                   : "Waiting for a choice: the musician picks in the companion (blind comparison window); only that pick reveals what "
+			                   : "Waiting for a choice: the musician picks in the MCP for Cubase editor (blind comparison window); only that pick reveals what "
 			                     "each take is. A take the musician names to you can be recorded with vote (it does not reveal).";
 		return out;
 	}
 	throw std::runtime_error ("action is prepare, vote, reveal, status or list");
 }
 
-/** A reference the musician selected in the companion for one project (issue #77): references.json, written only by
- *  the companion; an entry removed there is revoked. Its path never leaves the extension. */
+/** A reference the musician selected in the MCP for Cubase editor for one project (issue #77): references.json, written only by
+ *  the editor; an entry removed there is revoked. Its path never leaves the extension. */
 static std::string referencesPath ()
 {
 #ifdef _WIN32
@@ -2697,7 +2697,7 @@ static json referencePreview (const json& a)
 					entry = r;
 	}
 	if (!entry.is_object () || !entry["path"].is_string ())
-		throw std::runtime_error ("unknown reference '" + id + "': it was never selected or the musician revoked it (companion, Settings > References). "
+		throw std::runtime_error ("unknown reference '" + id + "': it was never selected or the musician revoked it (MCP for Cubase editor > References). "
 		                          "Nothing was sent.");
 	std::string open, openName;
 	try
@@ -2713,11 +2713,11 @@ static json referencePreview (const json& a)
 	if (!proj.is_object () || open.empty () || proj.value ("id", "") != open)
 		throw std::runtime_error ("reference '" + id + "' was selected for the project '" + (proj.is_object () ? proj.value ("name", std::string ("?")) : std::string ("?")) +
 		                          "', " + (open.empty () ? std::string ("and no project is open") : "not for the open one") +
-		                          ": the musician selects it again for this project in the companion. Nothing was sent.");
+		                          ": the musician selects it again for this project in the MCP for Cubase editor. Nothing was sent.");
 	const std::string path = entry["path"];
 	if (fileRevision (path) != entry.value ("revision", ""))
 		throw std::runtime_error ("reference '" + id + "' was replaced or removed since the musician selected it: it is not the recording they "
-		                          "approved. They select it again in the companion. Nothing was sent.");
+		                          "approved. They select it again in the MCP for Cubase editor. Nothing was sent.");
 	json b = a;
 	b.erase ("reference");
 	b["file"] = path;
@@ -2800,7 +2800,7 @@ static json auditionPreview (const json& a)
 	for (auto& [key, v] : out.items ())
 		if (!hide || (key != "file" && key != "revision"))
 			res[key] = v;
-	res["level"] = gain != 0.0 ? "played at its matched level, as in the companion" : "played as rendered";
+	res["level"] = gain != 0.0 ? "played at its matched level, as in the MCP for Cubase editor" : "played as rendered";
 	if (!hide)
 		res["gain_db"] = gain;
 	return res;

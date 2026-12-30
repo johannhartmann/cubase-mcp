@@ -353,7 +353,7 @@ try:
         err, text, _ = tool("preview_audio", dict({"file": TONE}, **args))
         report(err and want in text, f"refused: {name}", text[:160])
     err, text, _ = tool("preview_audio", {"file": "/etc/hosts"})
-    report(err and "not a render of Cubase MCP" in text, "a file outside the render cache is refused", text[:160])
+    report(err and "not a render of MCP for Cubase" in text, "a file outside the render cache is refused", text[:160])
 
     # --- issue #35: an existing render is reused: no render.finished ---------------------------------------------
     _, _, ev = tool("get_events", {"cursor": cursor, "types": ["render.finished"]})

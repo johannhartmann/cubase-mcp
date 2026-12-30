@@ -1,0 +1,6 @@
+"coreTitle" = "Cubase extension";
+"coreDescription" = "Required for Cubase to work with your assistants.";
+"companionTitle" = "Menu bar companion";
+"companionDescription" = "Permissions, connections, listening comparisons and help. Recommended.";
+"connectTitle" = "Connect all installed assistants";
+"connectDescription" = "Optional. Connects every supported assistant for this user and installs skills. Leave unchecked to choose individually later.";

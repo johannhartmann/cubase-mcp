@@ -10,7 +10,7 @@
 # Refuses while Cubase runs: it would keep the extension loaded.
 set -u
 SUPPORT="/Library/Application Support/cubase-mcp"
-say() { printf 'cubase-mcp uninstall: %s\n' "$*"; }
+say() { printf 'MCP for Cubase uninstall: %s\n' "$*"; }
 
 [ "$(id -u)" = 0 ] || { say "needs an administrator: sudo \"$SUPPORT/uninstall\""; exit 1; }
 if pgrep -qf "Cubase [0-9]+\.app/Contents/MacOS" 2>/dev/null; then
@@ -38,4 +38,4 @@ rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Applications/Cubase MCP.app
 for id in io.github.johannhartmann.cubase-mcp io.github.johannhartmann.cubase-mcp.companion; do
     pkgutil --pkg-info "$id" >/dev/null 2>&1 && pkgutil --forget "$id" >/dev/null
 done
-say "Cubase MCP is uninstalled. Your settings in ~/Library/Application Support/cubase-mcp stay."
+say "MCP for Cubase is uninstalled. Your settings in ~/Library/Application Support/cubase-mcp stay."

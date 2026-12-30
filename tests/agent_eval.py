@@ -697,7 +697,7 @@ def main():
     claude = find_claude(a.claude)
     st = tool("cubase_status")
     if not st.get("cubase", {}).get("running_in_cubase"):
-        sys.exit("cubase-mcp is not running inside Cubase")
+        sys.exit("MCP for Cubase is not running inside Cubase")
     if any(n.startswith(P) for n in track_names()):
         sys.exit(f"the project already has tracks starting with '{P}': use an empty scratch project")
     ok, why = disposable(tool("project_overview"), [P], tool("get_markers").get("markers", []))

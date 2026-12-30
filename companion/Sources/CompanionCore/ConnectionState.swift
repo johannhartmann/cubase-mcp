@@ -26,7 +26,7 @@ public enum ConnectionState: Equatable {
         switch self {
         case .cubaseClosed: return "Start Cubase. Assistants can connect as soon as a project is open."
         case .extensionInactive:
-            return "Cubase is running but the extension does not answer. If Cubase is still starting, wait a moment; otherwise activate Cubase MCP (Setup shows how)."
+            return "Cubase is running but the extension does not answer. If Cubase is still starting, wait a moment; otherwise activate MCP for Cubase (Setup shows how)."
         case let .connectionFailed(why): return "The extension answered with an error: \(why). Try Reconnect; if it stays, quit and restart Cubase."
         case .noProject: return "Open or create a project in Cubase."
         case .ready: return "Assistants can read and edit the open project."
@@ -61,7 +61,7 @@ public struct EffectiveAccess: Equatable {
     public var error: String?
     public var client: String?    // the assistant the mode is for (the one seen last), nil: a new one (the default)
 
-    /** 'client': the assistant that last used Cubase MCP; its own setting in access.json is what applies to it, not
+    /** 'client': the assistant that last used MCP for Cubase; its own setting in access.json is what applies to it, not
      *  the default (#38) */
     public init(file: AccessFile?, error: String? = nil, client: String? = nil) {
         self.error = error
@@ -92,7 +92,7 @@ public struct EffectiveAccess: Equatable {
         let one = client != nil
         switch mode {
         case .paused: return one ? "\(who) is paused: it can neither read nor change the project (Access)."
-                                 : "Cubase MCP is paused: assistants can neither read nor change the project until you resume it (Access)."
+                                 : "MCP for Cubase is paused: assistants can neither read nor change the project until you resume it (Access)."
         case .observe: return "\(who) can read and listen to the open project; changes are off (Observe, see Access)."
         case .assist: return "\(who) can read the open project and make changes that can be taken back (Assist)."
         case .full: return "\(who) can read and edit the open project."
@@ -100,7 +100,7 @@ public struct EffectiveAccess: Equatable {
     }
 }
 
-/** Whether an assistant other than the companion has used Cubase MCP successfully (#38), without a write: the extension
+/** Whether an assistant other than the companion has used MCP for Cubase successfully (#38), without a write: the extension
  *  counts calls and failures per tool (diagnostics, allowed even when paused); the companion counts its own. What is
  *  left is another client's. The estimate never counts a call that is not there (the companion's calls in flight are
  *  counted before the extension counts them). The stdio test of the companion only calls cubase_status, which is

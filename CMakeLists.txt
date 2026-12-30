@@ -97,6 +97,9 @@ set(CUBASE_MCP_TOOL_SOURCES
 # The extension that Cubase loads (CubaseMCP.vst3)
 smtg_add_vst3plugin(CubaseMCP
     source/plugin.cpp
+    source/editor_workflows.cpp
+    source/editor_player.cpp
+    source/editor_services.cpp
     source/host_bridge.cpp
     source/introspect.cpp
     source/mcp_server.cpp
@@ -113,24 +116,32 @@ smtg_add_vst3plugin(CubaseMCP
 )
 target_include_directories(CubaseMCP PRIVATE third_party)
 if(APPLE)
-    target_sources(CubaseMCP PRIVATE source/macui.cpp source/abi_resolver.cpp)
+    target_sources(CubaseMCP PRIVATE source/macui.cpp source/abi_resolver.cpp source/settings_editor.mm)
+    set_source_files_properties(source/settings_editor.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    smtg_target_add_plugin_resources(CubaseMCP RESOURCES packaging/icons/icon.png)
+    target_link_libraries(CubaseMCP PRIVATE "-framework AppKit")
     target_link_libraries(CubaseMCP PRIVATE sdk cubase-mcp-skills sqlite3 objc "-framework CoreFoundation" "-framework AudioToolbox")
     smtg_target_set_bundle(CubaseMCP
         BUNDLE_IDENTIFIER io.github.johannhartmann.cubase-mcp
-        COMPANY_NAME "cubase-mcp"
+        COMPANY_NAME "Johann-Peter Hartmann"
     )
     # the SDK sets the bundle identifier and name only for Xcode builds: an empty one leaves the extension unnamed in the
     # installer package (and its signature identified by the file name)
     set_target_properties(CubaseMCP PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER io.github.johannhartmann.cubase-mcp.extension
-        MACOSX_BUNDLE_BUNDLE_NAME CubaseMCP
+        MACOSX_BUNDLE_BUNDLE_NAME "MCP for Cubase"
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         MACOSX_BUNDLE_LONG_VERSION_STRING ${PROJECT_VERSION}
     )
 else()
-    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp)
-    target_link_libraries(CubaseMCP PRIVATE cubase-mcp-skills ws2_32 winsqlite3 version)
+    configure_file(source/editor_resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc" @ONLY)
+    # Ninja's RC dependency scan misses files referenced by ICON directives.
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc" APPEND PROPERTY
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/Cubase-MCP.ico")
+    target_sources(CubaseMCP PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc")
+    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp source/settings_editor_win.cpp)
+    target_link_libraries(CubaseMCP PRIVATE bcrypt comdlg32 winmm uxtheme cubase-mcp-skills ws2_32 winsqlite3 version)
     target_compile_options(CubaseMCP PRIVATE /bigobj /utf-8)
     target_compile_options(cubase-mcp-skills PRIVATE /utf-8)
     target_compile_definitions(CubaseMCP PRIVATE WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
@@ -197,6 +208,18 @@ if(WIN32)
     add_dependencies(cubase-mcp-probe-test CubaseMCPProbe CubaseMCP)
     add_test(NAME probe-factory COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCPProbe>")
     add_test(NAME plugin-status COMMAND cubase-mcp-probe-test "$<TARGET_FILE:CubaseMCP>" plugin)
+    add_executable(cubase-mcp-editor-test tests/windows/settings_editor_test.cpp)
+    target_include_directories(cubase-mcp-editor-test PRIVATE third_party)
+    target_compile_options(cubase-mcp-editor-test PRIVATE /utf-8)
+    target_compile_definitions(cubase-mcp-editor-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(cubase-mcp-editor-test PRIVATE pluginterfaces)
+    add_dependencies(cubase-mcp-editor-test CubaseMCP)
+    add_test(NAME settings-editor COMMAND cubase-mcp-editor-test "$<TARGET_FILE:CubaseMCP>")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-icon COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/editor_icon_test.py" "$<TARGET_FILE:CubaseMCP>")
+    endif()
     foreach(major 15 16 17 99)
         add_test(NAME stdio-${major} COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:cubase-mcp-stdio>
             -DMAJOR=${major} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/stdio_test.cmake)
@@ -249,6 +272,22 @@ if(CUBASE_MCP_BUILD_TESTHOST)
     add_executable(cubase-mcp-music-test tests/music_test.cpp source/music_analysis.cpp)
     target_include_directories(cubase-mcp-music-test PRIVATE source)
 
+    add_executable(cubase-mcp-editor-model-test tests/settings_editor_model_test.cpp)
+    target_include_directories(cubase-mcp-editor-model-test PRIVATE source third_party)
+    add_test(NAME editor-model COMMAND cubase-mcp-editor-model-test)
+
+add_executable(cubase-mcp-editor-workflows-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_workflows_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/editor_workflows.cpp ${CMAKE_CURRENT_SOURCE_DIR}/source/editor_player.cpp)
+target_include_directories(cubase-mcp-editor-workflows-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+if(WIN32)
+    target_compile_definitions(cubase-mcp-editor-workflows-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE winmm)
+elseif(APPLE)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE "-framework AudioToolbox")
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE Threads::Threads)
+endif()
+add_test(NAME editor-workflows COMMAND cubase-mcp-editor-workflows-test)
     # Host-independent logic (also built alone by tests/portable/CMakeLists.txt, without the SDK)
     add_executable(cubase-mcp-time-map-test tests/time_map_test.cpp source/time_map.cpp)
     target_include_directories(cubase-mcp-time-map-test PRIVATE source third_party)

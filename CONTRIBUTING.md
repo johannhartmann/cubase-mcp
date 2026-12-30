@@ -1,4 +1,4 @@
-# Contributing to cubase-mcp
+# Contributing to MCP for Cubase
 
 Thanks for helping. Most of the code can be built and tested without Cubase: the MCP server, the protocol, the
 audio analysis and the stdio bridge all run in a test host. Only the editing tools themselves need Cubase 16 (tested with Pro, Artist and Elements).
@@ -78,7 +78,7 @@ Run from the repository root. Without a live flag no profile edits a project.
 For live testing, start Cubase with the current source build and a new empty 48 kHz, 120 BPM,
 4/4 project at bar 1 in a disposable folder. Prepare the companion once with
 `scripts/build_companion.sh` or pass `--companion PATH` to an existing companion-live-test.
-The load tests use Retrologue and briefly play audio. All project operations use Cubase MCP.
+The load tests use Retrologue and briefly play audio. All project operations use MCP for Cubase.
 Saving and microphone recording remain opt-in. The full run includes the focused tests once.
 A live failure stops later phases. Use `--live-only` for prebuilt clients after offline testing.
 Use `--base REV` to select the comparison revision for regression. Unmapped changes and central
@@ -152,7 +152,22 @@ The menu bar companion: `scripts/build_companion.sh` builds it and `build/compan
 core (states, `access.json`, client configurations, blind choices, render revisions and rollback);
 CI runs both, and `tests/installer_test.sh dist` after packaging. `"build/companion/Cubase MCP.app/Contents/MacOS/Cubase MCP" --snapshot DIR`
 renders the menu and take-back views, every Settings tab, the setup and the blind comparison window in
-simulated states, in English and German, to look at; `scripts/companion_snapshot_check.sh` checks them.
+simulated states in English and German. It also checks sidebar navigation and
+renders Permissions in the seven other languages. Run
+`scripts/companion_snapshot_check.sh` to validate the results.
+
+### Interface translations
+
+The original English and German strings are in Swift, C#, Objective-C++ and
+the installer sources. Additional translations live in
+`packaging/ui-languages.json`. Both companion builds include this file.
+Run `python3 scripts/ui_languages.py` after editing it to regenerate the editor
+and installer resources. Review the generated diff, then run
+`python3 scripts/ui_languages.py --check`. The catalog uses English keys.
+Keep format placeholders in their original order, including Inno Setup line
+breaks. Review permission and recovery warnings with a fluent speaker.
+The public guide is English only. Its legacy URLs redirect to the corresponding
+section of the English page.
 
 ## Tests that need Cubase
 
@@ -165,7 +180,7 @@ you close it without saving. Never run the suites in a real song: they add and d
    ditto build/VST3/Release/CubaseMCP.vst3 ~/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3
    ```
 
-2. Create an empty project and activate **Cubase MCP** under Project Plug-ins (right zone).
+2. Create an empty project and activate **MCP for Cubase** under Project Plug-ins (right zone).
 3. Run the live suite on a disposable empty project at 120 BPM. Keep Cubase in front.
    The runner checks MCP readbacks, audio, cancellation and recovery. It verifies the original tracks,
    mixer, tempo, markers and locators after cleanup. Do not count individual log lines as scenarios.
@@ -201,7 +216,7 @@ you close it without saving. Never run the suites in a real song: they add and d
 
 ### Agent evaluation (optional, costs model usage)
 
-`tests/agent_eval.py` hands 29 musicians' requests to Claude Code with only the cubase-mcp tools and checks the
+`tests/agent_eval.py` hands 29 musicians' requests to Claude Code with only the MCP for Cubase tools and checks the
 result in Cubase. Run it before you change tool descriptions or merge tools; compare success, tool calls and errors
 with the previous run. It needs a signed-in Claude Code CLI and spends model usage (`--max-budget` caps each task):
 
@@ -265,11 +280,18 @@ rebuild before `tests/skills_test.py`.
 - Add a case to `tests/listening_eval_cases.json` (a skill that judges sound) and to `tests/routing_cases.json`,
   and a row to [docs/skills.md](docs/skills.md).
 
-## Reverse engineering
+## Interface discovery for interoperability
 
-- Never call a vtable slot or function you have not decompiled and understood. A wrong call crashes Cubase and can
-  damage an open project.
-- New internals are located by fingerprints (`scripts/gen_abi_fingerprints.py`, `source/abi_resolver.cpp`), not by
+Start with the [public SDK](docs/sdk-integration.md). If a needed operation is undocumented,
+record the interface, the required call contract and the evidence for it. Distinguish observations
+from verified behavior. Write independent integration code and keep host binaries and decompiler
+output out of contributions.
+
+See the [research guide](docs/research/README.md) for the offline ABI generators, manual research tools and historical observations.
+
+- Only call a native method after verifying its identity, signature, object lifetime and calling convention.
+  An incorrect call can crash Cubase and damage an open project.
+- New internals are located by fingerprints (`tools/abi/macos/gen_abi_fingerprints.py`, `source/abi_resolver.cpp`), not by
   fixed addresses, so they survive Cubase updates. `cubase_status` shows how each one was found.
 - The debug tools (`debug_inspect`, `raw_request`, `debug_runloop`, `debug_event`) are for this work only and are off unless enabled
   ([internals.md](docs/internals.md#8-debug-tools)).
@@ -288,7 +310,7 @@ These need no new Cubase internals and can be worked on independently:
 
 - Tests and docs: more reference signals in `tests/audio_test.py`, clearer tool descriptions measured with the agent evaluation
 
-These need reverse engineering first ([docs/internals.md](docs/internals.md)):
+These require further interface research ([docs/internals.md](docs/internals.md)):
 
 - The cursor position for transport events, and plug-in parameter changes by hand: Cubase sends no
   change notification for them; `IProjectNotification` and `IEventHookRegistry` are unexplored (internals section 6b)

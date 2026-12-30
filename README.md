@@ -1,17 +1,31 @@
-<img src="docs/images/logo/E4.svg" width="96" height="96" align="right" alt="Cubase MCP logo">
+<img src="docs/images/logo/E4.svg" width="96" height="96" align="right" alt="MCP for Cubase logo">
 
-# Cubase MCP
+# MCP for Cubase
 
-[Download and illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/) · [Deutsch](https://johannhartmann.github.io/cubase-mcp/index-de.html)
+[Download and illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/)
 
 **Work with an AI assistant in the Cubase project you have open.** Ask in your own words — *"write a bass line
 under the chorus"*, *"why is the vocal hard to understand?"*, *"make the chorus land harder"* — and the assistant
-changes the project live in Cubase. Review the result in Cubase and use the companion to inspect or take back assistant changes.
+changes the project live in Cubase. Review the result in Cubase and use the MCP for Cubase editor to inspect or take back assistant changes.
 
 
-Cubase MCP is an extension that runs inside Cubase 16. It works with the assistants you already use on your computer:
+MCP for Cubase is an extension that runs inside Cubase 16. It works with the assistants you already use on your computer:
 Claude, ChatGPT and Codex, Gemini and Antigravity, and any other app that speaks
 [MCP](https://modelcontextprotocol.io). It is free and open source.
+
+Cubase and VST are trademarks of Steinberg Media Technologies GmbH. MCP for Cubase is an independent
+project with no affiliation with or endorsement from Steinberg or Yamaha.
+
+Upgrading from **Cubase MCP**? Keep your existing assistant settings. The server ID is still `cubase-mcp`. If Cubase shows an old name, see [Update and uninstall](docs/install.md#update-and-uninstall).
+
+## Why I built MCP for Cubase
+
+I’ve used Cubase for years, and I’m a big fan. I built this extension for one reason — I wanted to work
+with an AI assistant right inside the music software I love.
+
+This is a temporary project. **As soon as Cubase supports MCP natively, I’ll retire MCP for Cubase.**
+
+— Johann-Peter Hartmann
 
 ## What you can ask for
 
@@ -40,14 +54,20 @@ Quit Cubase first.
 
 1. Download **[CubaseMCP-macos-arm64.pkg](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-macos-arm64.pkg)**
    and double-click it. It is signed and notarized by Apple and asks for your Mac password.
-2. The installer connects the assistants it finds on your Mac. Then open **Cubase MCP** from your Applications folder:
-   it sits in the menu bar and shows a setup window that walks you through the rest.
+2. Open **MCP for Cubase** from Applications.
+   Under **Assistants**, choose **Connect** next to the app you want to use.
+   Connecting all supported apps in the installer is optional. Existing connections are preserved.
 
-   ![Cubase MCP setup window](docs/images/companion-setup.png)
 
-3. **Switch Cubase MCP on — once.** Start Cubase and open a project. Open the right zone of the project window, go to
-   **Project Plug-ins** and switch **Cubase MCP** on. From then on Cubase starts it by itself.
+3. **Switch MCP for Cubase on once.** Start Cubase and open a project. In the right zone choose the puzzle icon,
+   **+ Add Extension** and **MCP for Cubase**. If it is already listed, leave it enabled.
 4. **Restart your assistant** and start a new chat.
+
+The project editor in current source builds for macOS and Windows shows the connection status and last active assistant. Use the arrow beside **MCP for Cubase** to
+open it in a floating window. **Pause AI** applies across projects. Permissions, change review, reference approvals, blind comparisons and language selection are in the editor. **Settings** and **Troubleshooting**
+open the companion. [See both layouts and the setup steps](docs/companion.md#macos-controls).
+
+[![MCP for Cubase in the right zone of an empty Cubase Pro project](docs/images/cubase-zone.jpg)](docs/images/cubase-zone.jpg)
 
 ### Windows x64
 
@@ -56,13 +76,13 @@ Quit Cubase first.
    On a PC with Windows on Arm use `CubaseMCP-windows-arm64-Setup.exe` from the
    [releases](https://github.com/johannhartmann/cubase-mcp/releases) instead.
 2. Keep the checkboxes for the assistants it found (ChatGPT, Claude Desktop, Antigravity) and for the
-   **Cubase MCP companion**, which appears in the notification area.
-3. **Switch Cubase MCP on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon
-   (Project Plug-ins) and add **Cubase MCP**.
+   **MCP for Cubase setup utility**, available from the Start menu. It does not start automatically.
+3. **Switch MCP for Cubase on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon
+   (Project Plug-ins) and add **MCP for Cubase**.
 4. **Restart your assistant** and start a new chat.
 
-**An assistant you install later:** in the menu bar app (macOS) or the companion (Windows), open
-**Settings > Assistants** and click **Connect all**. The macOS app also offers it by itself when it finds a new one.
+**An assistant you install later:** in the setup utility on either platform, open
+**Settings > Assistants** and click **Connect** next to the app on macOS, or **Connect all** on Windows.
 To connect by hand, or for another app: [Connect your assistant](docs/clients.md).
 
 More options — installing without administrator rights on macOS, checking the download's signature, what goes
@@ -83,7 +103,7 @@ The assistant should name your project and its tracks. If it knows nothing about
 them back."* Look at the new part in Cubase, then ask: *"Take that back."*
 
 **Compare alternatives.** Ask your assistant to prepare a blind comparison of a few versions. Open the
-pending decision in the companion, listen at matched loudness and choose a take. The assistant receives your choice.
+pending decision in the MCP for Cubase editor, listen at matched loudness and choose a take. The assistant receives your choice.
 
 **In your own songs**, for example:
 
@@ -97,11 +117,10 @@ Save your project before a bigger session, as you would before any larger edit.
 
 ## Review or take back changes
 
-Every change an assistant makes shows up in the menu bar app (on Windows: the companion) with who made it and which
-tracks and bars it touched. **Take back…** previews what can be restored and what must be kept because it was
-changed again. Review the plan before confirming. Musical editing and listening to the project stay in Cubase.
+The MCP for Cubase editor lists recent assistant changes for the open project.
+**Take back…** shows what can be restored. Check the plan for unsupported actions and conflicts with
+later edits before confirming. Save a separate project version before a large edit.
 
-<img src="docs/images/companion-revert.png" width="340" alt="Taking a change back: what happens to each part of it, said in plain words">
 
 What can be taken back:
 
@@ -116,17 +135,17 @@ You can also just tell the assistant *"take back the last change"*. Details: [do
 
 ## Permissions
 
-You decide what assistants may do. Under **Settings > Permissions**: **only listen** (read and render, no changes),
-**change with a way back** (default for new installations), or **everything**; and **Pause** stops all assistants at once.
+Open **Permissions** in the MCP for Cubase editor. Start with **Read only** for a first check. **Edit together** is the
+default for new Mac installations and supports undo and restoration. Extra permissions and full access
+can allow irreversible actions. Check individual permissions too. Updates keep existing settings.
 
-<img src="docs/images/companion-permissions.png" width="420" alt="Settings > Permissions: pause, only listen, change with a way back (recommended) or everything, the extras and each assistant">
 
-Only apps on your own computer can reach Cubase MCP; web pages cannot. Details and the settings file:
+The server accepts local connections. What your assistant sends to its provider depends on that app. See
 [Permissions and security](docs/permissions.md).
 
 ## Skills: the assistant's know-how
 
-Cubase MCP comes with 32 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
+MCP for Cubase comes with 32 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
 writing a bass line that locks to the kick, comparing versions blind, preparing release files. You do not call them;
 ask for what you want and the assistant picks the skill that fits. They come with the installer and the
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin). The list: [docs/skills.md](docs/skills.md).
@@ -136,8 +155,8 @@ ask for what you want and the assistant picks the skill that fits. They come wit
 | What you see | What to do |
 |---|---|
 | The assistant knows nothing about Cubase | Restart the assistant and start a new chat. Check that it is connected: **Settings > Assistants** |
-| "Connection refused" or "not connected" | Start Cubase, open a project, and check that **Cubase MCP** is switched on in the right zone (Project Plug-ins) |
-| Cubase MCP is not in the list of Project Plug-ins | Restart Cubase after installing. On a Mac, Cubase must not run "using Rosetta" |
+| "Connection refused" or "not connected" | Start Cubase, open a project, and check that **MCP for Cubase** is switched on in the right zone (Project Plug-ins) |
+| MCP for Cubase is not in the list of Project Plug-ins | Restart Cubase after installing. On a Mac, Cubase must not run "using Rosetta" |
 | Every tool appears twice | The assistant was connected twice: see [Connect your assistant](docs/clients.md#when-it-does-not-work) |
 | A change is refused with "observe" or "assist" | That is your permission setting: **Settings > Permissions** |
 | Everything waits | Cubase shows a dialog, maybe behind a plug-in window: close it |
@@ -152,7 +171,7 @@ it contains no project names or music. Logs: `~/Library/Logs/CubaseMCP.log` (mac
 
 - **Update:** install the newer release the same way; your settings stay. The app's **Settings > Updates** tells you
   when there is one.
-- **Uninstall on Windows:** Settings → Apps → Installed apps → Cubase MCP.
+- **Uninstall on Windows:** Settings → Apps → Installed apps → MCP for Cubase.
 - **Uninstall on macOS:** quit Cubase, then in Terminal:
   `sudo "/Library/Application Support/cubase-mcp/uninstall"`. It also removes the connections the installer added.
 
@@ -163,17 +182,22 @@ Details: [docs/install.md](docs/install.md#update-and-uninstall).
 ```mermaid
 flowchart LR
     A["Your assistant"] -- "MCP, 127.0.0.1:7720" --> E
-    C["Menu bar app / companion<br/>(decisions, take back, settings)"] --> E
+    C["Setup utility<br/>(assistants, updates, diagnosis)"] --> E
     subgraph Cubase["Cubase 16"]
-        E["Cubase MCP extension"] --> P["open project:<br/>tracks, notes, mixer, renders"]
+        E["MCP for Cubase extension"] --> P["open project:<br/>tracks, notes, mixer, renders"]
     end
 ```
 
-Cubase MCP is a VST3 extension that Cubase loads as a Project Plug-in. It uses Cubase's own internal project and edit
-functions, worked out by reverse engineering ([docs/internals.md](docs/internals.md)); no MIDI Remote script is needed.
-Because these functions are not documented, a Cubase update can disable a feature: `diagnostics` then says which, and
-the [compatibility table](docs/compatibility.md) lists what has been verified on which build. It is not made or
-endorsed by Steinberg.
+MCP for Cubase is an independently developed VST3 Project Plug-in. It uses the
+[public VST3 SDK](docs/sdk-integration.md) and undocumented Cubase interfaces. No MIDI Remote script is needed.
+
+Our interface research focused on interoperability. We identified which calls each operation requires and what data they expect.
+For example, when you ask to add a note, the plug-in sends the edit to the running copy of Cubase.
+Cubase performs the edit using its own project model. Our [research notes](docs/research/README.md)
+describe how we identified and checked those interfaces, including live observation and static binary analysis.
+
+A Cubase update can change an undocumented interface. Use `diagnostics` to see which features are available
+and the [compatibility table](docs/compatibility.md) to see which builds have been verified.
 
 ## More documentation
 
@@ -181,7 +205,7 @@ endorsed by Steinberg.
 |---|---|
 | Installing in detail, per-user install, signatures, building from source | [docs/install.md](docs/install.md) |
 | Connecting each assistant by hand | [docs/clients.md](docs/clients.md) |
-| The menu bar app (macOS) | [docs/companion.md](docs/companion.md) |
+| Editor and setup utility (both platforms) | [docs/companion.md](docs/companion.md) |
 | Windows: companion, clients, builds, live results | [docs/windows.md](docs/windows.md) |
 | What the assistant can do, tool by tool; how changes come back | [docs/capabilities.md](docs/capabilities.md), full reference [docs/tools.md](docs/tools.md) |
 | The skills | [docs/skills.md](docs/skills.md) |
@@ -194,6 +218,3 @@ endorsed by Steinberg.
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-Cubase and VST are trademarks of Steinberg Media Technologies GmbH. This project is not affiliated with or
-endorsed by Steinberg or Yamaha.

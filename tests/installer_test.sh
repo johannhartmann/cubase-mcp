@@ -66,7 +66,49 @@ if [ -d "$T/new/Cubase MCP.app" ]; then
 fi
 (cd "$T/new" && ditto -c -k --norsrc --noextattr . "$T/newer.zip")
 
+# Legacy display names can survive even when the previous bundle is gone.
+name_fixture() {
+    local prefs="$1/Library/Preferences/Cubase 16" uid=5B7E2A116C4D4F0A9E3B1C770F1A2B3C
+    mkdir -p "$prefs"
+    cat >"$T/defaults" <<XML
+<root description="Änderungen">
+<member name="ProjectPluginDevice"><member name="ProjectPlugin0">
+<string name="ProjectPluginName" note='previous value="Flow MCP Bridge"' value="Flow MCP Bridge" wide="true"/>
+<string name="ProjectPluginFuid" value="$uid"/>
+<member name="Plugin"><member name="Plugin UID"><string name="GUID" value="$uid"/></member>
+<string name="Plugin Name" value="Flow MCP Bridge" wide="true"/>
+<string name="Original Plugin Name" value="Flow MCP Bridge"/></member>
+</member></member></root>
+XML
+    tr '\n' '\r' <"$T/defaults" >"$prefs/Defaults.xml"
+    sed '/wide="true"/s/value="Flow MCP Bridge" wide/value="MCP for Cubase" wide/' "$T/defaults" | tr '\n' '\r' >"$T/expected-defaults"
+    cat >"$prefs/VstPlugInfoV4.xml" <<XML
+<root>
+<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="name" value="Cubase MCP"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="other"/><string name="name" value="Cubase MCP"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="name" value="Custom"/></obj>
+<obj class="VstPlugInfo"><string name="uid" value="$uid"/><string name="uid" value="other"/><string name="name" value="Cubase MCP"/></obj>
+</root>
+XML
+    sed '2s/Cubase MCP/MCP for Cubase/' "$prefs/VstPlugInfoV4.xml" >"$T/expected-cache"
+    cp "$prefs/Defaults.xml" "$T/before-defaults"
+    cp "$prefs/VstPlugInfoV4.xml" "$T/before-cache"
+}
+check_names() {
+    local prefs="$1/Library/Preferences/Cubase 16"
+    check "$2: both project labels, CR and unrelated fields" cmp "$T/expected-defaults" "$prefs/Defaults.xml"
+    check "$2: only our unambiguous cache entry" cmp "$T/expected-cache" "$prefs/VstPlugInfoV4.xml"
+    check "$2: one exact Defaults backup" cmp "$T/before-defaults" "$prefs"/Defaults.xml.before-cubase-mcp-*
+    check "$2: one exact cache backup" cmp "$T/before-cache" "$prefs"/VstPlugInfoV4.xml.before-cubase-mcp-*
+}
+name_fixture "$H"
+mkdir -p "$H/Library/Preferences/Cubase 17.5" "$H/Library/Preferences/Other 16"
+cp "$T/before-cache" "$H/Library/Preferences/Cubase 17.5/VstPlugInfoV4.xml"
+cp "$T/before-cache" "$H/Library/Preferences/Other 16/VstPlugInfoV4.xml"
 check "install $VERSION" INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip"
+check_names "$H" install.sh
+check "future Cubase preference folder" cmp "$T/expected-cache" "$H/Library/Preferences/Cubase 17.5/VstPlugInfoV4.xml"
+check "unrelated preference folder" cmp "$T/before-cache" "$H/Library/Preferences/Other 16/VstPlugInfoV4.xml"
 POLICY="$H/Library/Application Support/cubase-mcp/access.json"
 check "new ZIP installation selects assist" grep -q assist "$POLICY"
 mv "$POLICY" "$T/first-policy"
@@ -194,7 +236,9 @@ SYS="$T/sysroot"
 mkdir -p "$SYS/Library/Application Support/cubase-mcp/bin" "$SYS/Library/Audio/Plug-Ins/VST3"
 ditto "$T/rel/CubaseMCP.vst3" "$SYS/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3"
 cp "$T/rel/cubase-mcp-stdio" "$SYS/Library/Application Support/cubase-mcp/bin/"
+name_fixture "$H3"
 CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE >"$T/out" 2>&1
+check_names "$H3" pkg
 check "pkg postinstall (core) succeeds" test $? -eq 0
 if [ -d "$T/rel/Cubase MCP.app" ]; then
     check "... the core part leaves the per-user companion alone (the companion can be deselected)" test -d "$H3/Applications/Cubase MCP.app"
@@ -210,6 +254,22 @@ check "... links to the skills lead to the installed extension" bash -c "readlin
 check "... settings are kept" test -f "$H3/Library/Application Support/cubase-mcp/access.json"
 { CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE; CUBASE_MCP_PKG_HOME="$H3" CUBASE_MCP_PKG_ROOT="$SYS" PKGAPP; } >"$T/out" 2>&1
 check "pkg postinstall a second time (reinstall) changes nothing and succeeds" bash -c "test -L '$H3/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio' && ! grep -q 'moved' '$T/out'"
+check_names "$H3" reinstall
+name_fixture "$T/running"
+CUBASE_MCP_TEST_CUBASE_RUNNING=1 CUBASE_MCP_PKG_HOME="$T/running" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE >"$T/out" 2>&1
+check "running Cubase: defaults unchanged" cmp "$T/before-defaults" "$T/running/Library/Preferences/Cubase 16/Defaults.xml"
+check "running Cubase: cache unchanged" cmp "$T/before-cache" "$T/running/Library/Preferences/Cubase 16/VstPlugInfoV4.xml"
+check "running Cubase: log explains how to retry" grep -q 'close Cubase and rerun' "$T/out"
+bad="$T/Bad Home/Library/Preferences/Cubase 16"
+mkdir -p "$bad"
+ln -s "$T/before-cache" "$bad/VstPlugInfoV4.xml"
+cat "$T/before-defaults" "$T/before-defaults" >"$bad/Defaults.xml"
+cp "$bad/Defaults.xml" "$T/malformed"
+CUBASE_MCP_PKG_HOME="$T/Bad Home" CUBASE_MCP_PKG_ROOT="$SYS" PKGCORE >"$T/out" 2>&1
+check "invalid XML left intact" cmp "$T/malformed" "$bad/Defaults.xml"
+check "symlink left intact" test -L "$bad/VstPlugInfoV4.xml"
+check "migration warning in installer log" grep -q 'could not migrate' "$T/out"
+
 
 # --connect claude-code: through Claude Code's own command (a fake claude that records its calls), never twice
 FAKE="$T/fakebin"; mkdir -p "$FAKE"
@@ -242,7 +302,7 @@ BEFORE="$(snapshot)"
 CINSTALL --connect cursor >"$T/out" 2>&1
 check "--connect with an unsupported client is refused before anything changes" bash -c "test $? -ne 0 && grep -q 'supported: claude-code' '$T/out' && test '$(snapshot)' = '$BEFORE' && test ! -e '$CLAUDE_LOG'"
 CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
-check "--connect claude-code installs and adds the server with claude mcp add (user scope, HTTP)" bash -c "test $? -eq 0 && grep -qx 'mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q 'Added Cubase MCP to Claude Code' '$T/out'"
+check "--connect claude-code installs and adds the server with claude mcp add (user scope, HTTP)" bash -c "test $? -eq 0 && grep -qx 'mcp add --scope user --transport http cubase-mcp http://127.0.0.1:7720/mcp' '$CLAUDE_LOG' && grep -q 'Added MCP for Cubase to Claude Code' '$T/out'"
 CINSTALL --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1
 check "--connect claude-code again leaves the existing entry alone" bash -c "test $? -eq 0 && test \$(grep -c '^mcp add' '$CLAUDE_LOG') -eq 1 && grep -q 'left as it is' '$T/out'"
 HOME="$H" PATH="/usr/bin:/bin" bash "$DIST/install.sh" --from "$DIST/CubaseMCP-macos-arm64.zip" --connect claude-code >"$T/out" 2>&1

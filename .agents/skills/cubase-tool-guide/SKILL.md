@@ -1,12 +1,12 @@
 ---
 name: cubase-tool-guide
-description: Start here for any work in Cubase through cubase-mcp. Says which of its tools fits a task (read, write notes, arrange, sounds, mix, automation, recording, listening, comparing, delivery), how changes are grouped, checked and taken back, what to do when a call fails, and which Cubase skill takes over. Use before the first cubase-mcp call of a task and whenever it is unclear which tool to use. Not a workflow of its own; it hands over to the other cubase-* skills.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server. Judging sound follows the cubase-listening skill.
+description: Start here when using MCP for Cubase. Says which of its tools fits a task (read, write notes, arrange, sounds, mix, automation, recording, listening, comparing, delivery), how changes are grouped, checked and taken back, what to do when a call fails, and which Cubase skill takes over. Use before the first tool call of a task and whenever it is unclear which tool to use. Not a workflow of its own; it hands over to the other cubase-* skills.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent. Judging sound follows the cubase-listening skill.
 ---
 
-# Working in Cubase through cubase-mcp
+# Using MCP for Cubase
 
-cubase-mcp edits the project that is open in Cubase, live, while the musician works in it too. This skill is the map:
+MCP for Cubase edits the project that is open in Cubase, live, while the musician works in it too. This skill is the map:
 the first calls, the rules every change follows, the tool for each kind of task, and the skill to hand over to.
 The tool descriptions have the parameters; read the one you call.
 
@@ -175,7 +175,7 @@ The tool descriptions have the parameters; read the one you call.
 | A Cubase function no tool covers | `list_commands`, then `run_command` (last resort: acts on the focused window and selection, recovery unknown) |
 | Connection and problems | `cubase_status`, `diagnostics` |
 
-The `debug_*` tools and `raw_request` are for developing cubase-mcp, not for musical work.
+The `debug_*` tools and `raw_request` are for developing MCP for Cubase, not for musical work.
 
 ## 4. Tools that are easy to mix up
 

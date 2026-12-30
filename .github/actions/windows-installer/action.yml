@@ -16,6 +16,7 @@ runs:
         python tests/quality_test.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         ./tests/windows/host_discovery_test.ps1
+        ./tests/windows/display_name_test.ps1
         python tests/windows/adapter_test.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         python tests/wav_samples_test.py

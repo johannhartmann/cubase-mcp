@@ -6,7 +6,7 @@
 Check the installer signature for **Mayflower GmbH** and compare the SHA-256 hash with `SHA256SUMS`.
 Quit Cubase, run **CubaseMCP-windows-x64-Setup.exe**, or **CubaseMCP-windows-arm64-Setup.exe** on Windows on Arm,
 and select any clients to configure. The installer targets Cubase 16 and skips experimental Cubase 15.
-Open a project and add **Cubase MCP** under Project Plug-ins in the right zone.
+Open a project and add **MCP for Cubase** under Project Plug-ins in the right zone.
 Local applications have edit access by default. Setup offers a read-only option.
 See the [Windows instructions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/windows.md).
 
@@ -16,7 +16,7 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
 [Cubase editions](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/compatibility.md#cubase-editions)). Quit Cubase first.
 
 - **Recommended, for all users:** download `CubaseMCP-macos-arm64.pkg` below (signed and notarized) and
-  double-click it. The menu bar app is optional: deselect it under **Customize**.
+  double-click it. The setup utility is optional: deselect it under **Customize**.
   It replaces a per-user installation (that copy goes to the Trash). To go back, install an earlier
   release's `.pkg`; to uninstall, see docs/install.md (Update and uninstall) in the repository.
 - **For your user only, no admin rights:**
@@ -28,8 +28,13 @@ Requires Cubase 16 on a Mac with Apple silicon (tested with Pro, Artist and Elem
   `--rollback` goes back to the version it replaced, `--uninstall` removes it, `--connect claude-code,codex,antigravity,gemini-cli`
   also adds the server to these clients, and `--skills` links the Agent Skills (both after the `.pkg` too).
 
-Then start (or restart) Cubase, open the right zone and activate **Cubase MCP** among the Project Plug-ins, and
-connect your client:
+Open a project before using the puzzle icon in the right zone. Choose **+ Add Extension > MCP for Cubase**.
+Use the editor to pause access or choose the default. **Settings** opens the companion. Under **Permissions**,
+review access, then under **Assistants** connect the app you want. Connecting all assistants at installation
+is optional. Restart your assistant and open a new chat. See the
+[Mac editor and troubleshooting guide](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/companion.md#macos-controls).
+
+Other connection options
 
 - **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 32 Agent Skills. The steps for
   each: [Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md).
@@ -37,7 +42,7 @@ connect your client:
 - **stdio:** the bridge as a command, `/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`.pkg`) or
   `~/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`install.sh`; after the `.pkg` a link to the
   former).
-- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The menu bar app does that too (Settings > Assistants).
+- Claude Desktop: download `cubase-mcp.mcpb` below and open it. The setup utility does that too (Settings > Assistants).
 
 Connecting each assistant: docs/clients.md; troubleshooting: the README, "If something does not work".
 
@@ -49,7 +54,7 @@ Connecting each assistant: docs/clients.md; troubleshooting: the README, "If som
 | `CubaseMCP-windows-arm64.zip` | Windows on Arm plug-in, bridge and PowerShell installer |
 | `CubaseMCP-macos-arm64.pkg` | Installer for all users, signed and notarized (only in releases built with the Developer ID certificates) |
 | `install.sh` | Installer for the current user (checks `SHA256SUMS`; keeps the replaced version for `--rollback`; `--uninstall` removes it again) |
-| `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the menu bar companion (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |
+| `CubaseMCP-macos-arm64.zip` | Extension (`CubaseMCP.vst3`), stdio bridge and the setup utility (`Cubase MCP.app`); unpacked from a browser download, install it with `install.sh --from` so macOS does not quarantine it |
 | `cubase-mcp.mcpb` | MCP bundle for Claude Desktop (the stdio bridge; the extension must be installed) |
 | `cubase-mcp-plugin.zip` | The plugin as a file (the repository above has the same content) |
 | `server.json` | Entry in the MCP Registry |

@@ -5,7 +5,7 @@
 #ifndef CUBASE_MCP_VERSION_STR
 #error "CUBASE_MCP_VERSION_STR is set by CMakeLists.txt"
 #endif
-#define CUBASE_MCP_VENDOR "cubase-mcp"
-#define CUBASE_MCP_NAME "Cubase MCP"
+#define CUBASE_MCP_VENDOR "Johann-Peter Hartmann"
+#define CUBASE_MCP_NAME "MCP for Cubase"
 // VST3 class category under which Cubase 16 lists project plug-ins (Flow Rack). Found in the Cubase binary.
 #define CUBASE_PROJECT_PLUGIN_CLASS "Project Plugin Audio Class"

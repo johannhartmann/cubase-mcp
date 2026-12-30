@@ -136,7 +136,7 @@ static std::string afconvertPath ()
 
 /** Encodes one verified WAV to each codec (separate process), decodes it again and compares with the PCM
  *  source. The source is only read; previews go to previewDir, decoded copies to a temporary folder. */
-/** replace: whether a file already there may be replaced (cubase-mcp's own cache, or the caller said overwrite);
+/** replace: whether a file already there may be replaced (MCP for Cubase's own cache, or the caller said overwrite);
  *  otherwise a preview whose name is taken is not written */
 static json codecPreviews (const std::string& wav, const Audio::Buffer& src, const json& srcResult, const json& codecs, const std::string& previewDir,
                            bool replace)

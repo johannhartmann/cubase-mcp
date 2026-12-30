@@ -1,10 +1,20 @@
 # Changelog
 
-All notable changes to Cubase MCP. Versions follow [Semantic Versioning](https://semver.org): the version
+All notable changes to MCP for Cubase. Versions follow [Semantic Versioning](https://semver.org): the version
 describes the MCP tool interface (tool names, parameters, results); support for new Cubase builds can come in any
 release.
 
 ## [Unreleased]
+
+### Planned for 1.0.6 on macOS
+
+- The new name is **MCP for Cubase**. The server ID stays `cubase-mcp`. Existing assistant connections need no changes.
+- Open MCP for Cubase in the right zone or a floating editor to see server status and the last active assistant. Pause access, change default permissions or open the companion directly.
+- Choose any of the nine Cubase interface languages in the Mac and Windows companions. The Mac project editor shares this preference. The web guide is in English.
+- Navigate the Mac companion from a sidebar. See app connections, access settings and the next setup step at a glance.
+- Choose assistants individually. Connecting all supported apps in the installer is now opt-in. Existing connections and permissions remain in place.
+- Find the menu bar logo in every state, follow illustrated setup steps and check connections separately from assistant registration.
+- Repair old “Cubase MCP” and “Flow MCP Bridge” labels in Cubase preferences with automatic backups. Quit Cubase and use **Check display name** under **Troubleshooting** to retry. Windows setup and the Windows companion do the same.
 
 ## [1.0.5] - 2026-12-29
 
@@ -1065,7 +1075,7 @@ A review of what the tools answer and do (not whether they hold up) found these,
   - A call belongs to the change set that was open when it started: `end_changes` arriving while a call still runs
     (a stopped call finishing its step) no longer moves that call into a change set of its own.
   - `project_overview` lists a track's Track Versions (index, name, id, which one is active), read from the track
-    itself without the selection (#50; docs/re/track-versions.md). `update_track` with `version` (index or name)
+    itself without the selection (#50; docs/research/track-versions.md). `update_track` with `version` (index or name)
     makes one of them active: Cubase's own "Switch to Version", for that track only, one undo step, checked by a
     fresh read.
   - `render.finished` of a call that rendered several files (`compare_tracks`) lists all of them in `files`, also in

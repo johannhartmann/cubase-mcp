@@ -15,7 +15,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 2
 ALL=0; [ "${1:-}" = "--all" ] && ALL=1
 EMPTY=$(git hash-object -t tree /dev/null)
 # third-party code and verbatim texts are left as they are
-EXCLUDE=(':!third_party' ':!LICENSE' ':!docs/re/iid_names.txt')
+EXCLUDE=(':!third_party' ':!LICENSE')
 
 if [ $ALL = 1 ]; then
     FILES=$(git ls-files -- . "${EXCLUDE[@]}")

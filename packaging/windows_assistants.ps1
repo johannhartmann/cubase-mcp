@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $apps = Find-DesktopClients
 $bridge = "$env:LOCALAPPDATA\cubase-mcp\runtime\cubase-mcp-stdio.exe"
 $connect = $Action -eq 'Connect'
-if ($connect -and !(Test-Path -LiteralPath $bridge -PathType Leaf)) { throw 'Install the Cubase MCP bridge first.' }
+if ($connect -and !(Test-Path -LiteralPath $bridge -PathType Leaf)) { throw 'Install the MCP for Cubase bridge first.' }
 if (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue) {
     $apps['claude-code'] = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\.claude.json" } else { "$env:USERPROFILE\.claude.json" }
 }

@@ -22,11 +22,11 @@ version tag. Every product change on `main` runs the same build, the tests that 
    [CONTRIBUTING.md](../CONTRIBUTING.md#changing-tools)).
 5. Before the first signed release, and when packaging changed: run the workflow by hand (Actions > Release > Run
    workflow, or `gh workflow run release.yml`). It builds, signs and notarizes exactly as a release would but
-   publishes nothing; its artifact `trial-release` holds the files. On a Mac without Cubase MCP (a clean macOS user
+   publishes nothing; its artifact `trial-release` holds the files. On a Mac without MCP for Cubase (a clean macOS user
    account will do), download `CubaseMCP-macos-arm64.pkg` from it with a browser and check:
    - `spctl --assess --type install -vv CubaseMCP-macos-arm64.pkg` says `accepted`, `source=Notarized Developer ID`
    - double-click installs it without a Gatekeeper warning
-   - Cubase lists and activates **Cubase MCP**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
+   - Cubase lists and activates **MCP for Cubase**, and a client connected to `http://127.0.0.1:7720/mcp` (docs/clients.md) gets an answer when asked for the project overview
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
 6. Merge the changes by pull request and wait for CI on the resulting main commit.
@@ -34,7 +34,7 @@ version tag. Every product change on `main` runs the same build, the tests that 
    After both workflows succeed, tag that commit from an up-to-date main checkout.
 
    ```bash
-   git tag -a vx.y.z -m "Cubase MCP x.y.z"
+   git tag -a vx.y.z -m "MCP for Cubase x.y.z"
    ```
 
    ```bash
@@ -79,9 +79,9 @@ signed build).
 | `CubaseMCP-macos-arm64.zip` | `package_release.sh` | `install.sh`, manual installs |
 | `install.sh` | copy of `packaging/install.sh` | `curl … | bash` (always the latest release) |
 | `cubase-mcp.mcpb` | `packaging/mcpb/manifest.json.in` + bridge | Claude Desktop and other MCPB clients |
-| `cubase-mcp-plugin.zip` | `build_plugin.py` from `.agents/skills` and `packaging/plugin` | the plugin repository has the same files (`publish_plugin.sh`) |
+| `cubase-mcp-plugin.zip` | `build_plugin.py` from `.agents/skills`, `packaging/plugin`, `packaging/icons/icon.png` and `docs/images/logo/E4-white.svg` | the plugin repository has the same files (`publish_plugin.sh`) |
 | `server.json` | `packaging/server.json.in` + the `.mcpb` checksum | MCP Registry |
-| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`. A distribution package (`productbuild`) of two components: `core` (extension, bridge, license texts; required) and `companion` (the menu bar app; selected by default, can be deselected under Customize). Each runs its own copy of `postinstall` (`packaging/pkg-scripts`) for its part: per-user copies of the installing user go to the Trash |
+| `CubaseMCP-macos-arm64.pkg` | only with a Developer ID Installer certificate (`UNSIGNED_PKG=1`: unsigned, for tests) | installs for all users in `/Library`. A distribution package (`productbuild`) of two components: `core` (extension, bridge, license texts; required) and `companion` (the setup utility; selected by default, can be deselected under Customize). Each runs its own copy of `postinstall` (`packaging/pkg-scripts`) for its part: per-user copies of the installing user go to the Trash |
 | `SHA256SUMS` | | `install.sh` verifies the zip against it |
 
 The asset names carry no version, so `releases/latest/download/<name>` always points at the newest release.

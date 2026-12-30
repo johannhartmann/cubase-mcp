@@ -1,4 +1,4 @@
-// Locating Cubase internals by normalized code fingerprints (see abi_resolver.h, scripts/gen_abi_fingerprints.py).
+// Locating Cubase internals by normalized code fingerprints (see abi_resolver.h, tools/abi/macos/gen_abi_fingerprints.py).
 #include "background_read.h"
 #include "abi_resolver.h"
 
@@ -121,7 +121,7 @@ bool isCode (const void* p)
 }
 
 //------------------------------------------------------------------------
-// fingerprints: same normalization as scripts/abi_scan.py (fingerprint_words)
+// fingerprints: same normalization as tools/abi/macos/abi_scan.py (fingerprint_words)
 //------------------------------------------------------------------------
 uint32_t normWord (uint32_t w, bool* page)
 {
@@ -157,7 +157,7 @@ std::vector<uint32_t> normalize (const uint32_t* ws, int n)
 }
 
 /** Target of an adjustor thunk (this-pointer adjustment, then a tail branch), else nullptr.
- *  Same rule as thunk_target in scripts/abi_scan.py. */
+ *  Same rule as thunk_target in tools/abi/macos/abi_scan.py. */
 const void* thunkTarget (const void* fn)
 {
 	uint32_t ws[5];

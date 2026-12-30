@@ -65,7 +65,7 @@ json status (int target)
 	if (ambiguous)
 		result["note"] = "Multiple hosts detected. Select a single running version with --cubase MAJOR.";
 	else if (!selected)
-		result["note"] = "Start Cubase and activate Cubase MCP under Project Plug-ins in the right zone.";
+		result["note"] = "Start Cubase and activate MCP for Cubase under Project Plug-ins in the right zone.";
 	else if (!best)
 		result["note"] = "Cubase did not answer the status request. Retry when its UI is responsive.";
 	else
@@ -104,7 +104,7 @@ json dispatch (const json& request, int target)
 		if (version != "2024-11-05" && version != "2025-03-26" && version != "2025-06-18")
 			version = "2025-11-25";
 		result = {{"protocolVersion", version}, {"capabilities", {{"tools", json::object ()}}},
-		          {"serverInfo", {{"name","cubase-mcp"}, {"version", CUBASE_MCP_VERSION_STR}}}};
+		          {"serverInfo", {{"name","cubase-mcp"}, {"title", "MCP for Cubase"}, {"version", CUBASE_MCP_VERSION_STR}}}};
 	}
 	else if (method == "tools/list")
 	{

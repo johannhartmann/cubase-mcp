@@ -1,11 +1,11 @@
 ---
 name: cubase-melodic-intelligence
 description: Develop and compare alternative hook melodies while keeping the agreed lyrics and chords. Not for a first topline, use cubase-topline.
-compatibility: Requires cubase-tool-guide and Cubase MCP. Use cubase-listening for audible judgments.
+compatibility: Requires cubase-tool-guide and MCP for Cubase. Use cubase-listening for audible judgments.
 ---
 # Melodieentwicklung
 
-Nur Cubase MCP. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über Cubase MCP nutzen. Vor dem ersten Test das [gemeinsame Verfahren](../cubase-creative-director/references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
+Nur MCP for Cubase. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über MCP for Cubase nutzen. Vor dem ersten Test das [gemeinsame Verfahren](../cubase-creative-director/references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
 
 ## Phrasenkarte
 

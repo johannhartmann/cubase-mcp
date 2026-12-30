@@ -5,10 +5,12 @@ $ErrorActionPreference = 'Stop'
 $folder, $otherFolder = if ($Architecture -eq 'arm64') { 'arm64x-win','x86_64-win' } else { 'x86_64-win','arm64x-win' }
 $root = Join-Path (Resolve-Path .).Path ('build\installer test ' + [guid]::NewGuid().ToString('N'))
 $oldLocal = $env:LOCALAPPDATA
+$oldRoaming = $env:APPDATA
 $oldCommon = $env:CommonProgramFiles
 $oldCodex = $env:CODEX_HOME
 try {
     $env:LOCALAPPDATA = "$root\user"
+    $env:APPDATA = "$root\roaming"
     $env:CommonProgramFiles = "$root\common"
     $env:CODEX_HOME = "$root\codex"
     $setup = "$root\package\install.ps1"
@@ -22,6 +24,9 @@ try {
     foreach ($v in 15,16,17,99) {
         $name = if ($v -eq 16) { 'Cubase 16.exe' } else { "Cubase$v.exe" }
         New-Item -ItemType File -Path "$app\Cubase $v\$name" -Force | Out-Null
+        $names = "$env:APPDATA\Steinberg\Cubase ${v}_64\VstPlugInfoV4.xml"
+        New-Item -ItemType Directory -Path (Split-Path $names) -Force | Out-Null
+        Set-Content $names '<a><obj class="VstPlugInfo"><string name="uid" value="5B7E2A116C4D4F0A9E3B1C770F1A2B3C"/><string name="name" value="Cubase MCP"/></obj></a>' -Encoding ASCII
         if ($v -eq 16) {
             # Direct -File invocation must resolve the extracted ZIP on 5.1.
             & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $setup -CubaseRoot "$app\Cubase $v"
@@ -29,6 +34,7 @@ try {
         } else {
             & $setup -CubaseRoot "$app\Cubase $v"
         }
+        if ((Get-Content $names -Raw) -notmatch 'value="MCP for Cubase"') { throw 'Old plug-in name in the Cubase preferences was not updated.' }
         $policy = Join-Path $env:LOCALAPPDATA 'cubase-mcp\access.json'
         if ($v -eq 15) {
             if ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'assist') { throw 'New install must select assist' }
@@ -77,6 +83,7 @@ try {
     Write-Host 'Windows installer tests passed.'
 } finally {
     $env:LOCALAPPDATA = $oldLocal
+    $env:APPDATA = $oldRoaming
     $env:CommonProgramFiles = $oldCommon
     $env:CODEX_HOME = $oldCodex
 }

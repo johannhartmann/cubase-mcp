@@ -16,7 +16,7 @@ struct Verified
 	const char* uuid;      // LC_UUID of its executable (arm64)
 	const char* edition;   // the Cubase edition the suite ran in (edition.h: "pro", "artist", "elements" ...): every
 	                       // edition is the same executable, so a run in one verifies no other
-	const char* extension; // the cubase-mcp version that was checked: verified only for exactly this one
+	const char* extension; // the MCP for Cubase version that was checked: verified only for exactly this one
 	const char* commit;    // the commit the checked build was made from
 	const char* date;
 	const char* suite;     // what was run, with the result

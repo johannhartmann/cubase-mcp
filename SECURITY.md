@@ -1,6 +1,6 @@
 # Security
 
-cubase-mcp runs inside Cubase and accepts requests on `127.0.0.1:7720` only. It rejects requests with a
+MCP for Cubase runs inside Cubase and accepts requests on `127.0.0.1:7720` only. It rejects requests with a
 non-local `Host` or `Origin` header and requests browsers mark as coming from a page, so web pages cannot reach it.
 Local programs on macOS and Windows can reach the listener. The default permissions apply unless a client has a more specific policy.
 What each client may do is set in `access.json` ([docs/permissions.md](docs/permissions.md)), which no tool can write. A client

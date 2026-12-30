@@ -108,7 +108,7 @@ static json allVersions ()
 		v.push_back (s);
 	return v;
 }
-static json serverInfo () { return {{"name", "cubase-mcp"}, {"title", "Cubase MCP"}, {"version", CUBASE_MCP_VERSION_STR}}; }
+static json serverInfo () { return {{"name", "cubase-mcp"}, {"title", "MCP for Cubase"}, {"version", CUBASE_MCP_VERSION_STR}}; }
 
 //------------------------------------------------------------------------
 // JSON-RPC
@@ -121,7 +121,7 @@ static json rpcError (const json& id, int code, const std::string& msg)
 
 static json rpcErrorData (const json& id, const json& error) { return {{"jsonrpc", "2.0"}, {"id", id}, {"error", error}}; }
 
-/** events/poll and events/stream: name and arguments known and valid, the user has not paused Cubase MCP */
+/** events/poll and events/stream: name and arguments known and valid, the user has not paused MCP for Cubase */
 static bool eventsRequest (const json& params, std::string& name, json& args, json& err)
 {
 	name = params.value ("name", "");
@@ -139,7 +139,7 @@ static bool eventsRequest (const json& params, std::string& name, json& args, js
 	if (Tools::pausedFor (Tools::client ()))
 	{
 		err = {{"code", kForbidden}, {"message", "Forbidden"},
-		       {"data", {{"reason", Tools::paused () ? "the user paused Cubase MCP" : "the user paused Cubase MCP for this client"}}}};
+		       {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}};
 		return false;
 	}
 	return true;
@@ -694,7 +694,7 @@ static bool peerGone (Socket fd)
 }
 
 /** events/stream (Events extension, push): one subscription per request, as an SSE response that stays open:
- *  active, then each event, heartbeats in between; terminated when the user pauses Cubase MCP. */
+ *  active, then each event, heartbeats in between; terminated when the user pauses MCP for Cubase. */
 static void streamEvents (Socket fd, const json& msg, bool sseOk)
 {
 	const json id = msg["id"];
@@ -751,7 +751,7 @@ static void streamEvents (Socket fd, const json& msg, bool sseOk)
 		{
 			note ("notifications/events/terminated",
 			      {{"error", {{"code", kForbidden}, {"message", "Forbidden"},
-			                  {"data", {{"reason", Tools::paused () ? "the user paused Cubase MCP" : "the user paused Cubase MCP for this client"}}}}}});
+			                  {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}}}});
 			break;
 		}
 		Events::wait (cursor, 1000, filter, [&] { return gone = gone || peerGone (fd); });
@@ -1015,6 +1015,9 @@ struct Server
 	Socket listenFd = invalidSocket;
 	struct Worker { std::thread thread; std::atomic<bool> done {false}; };
 	std::list<Worker> workers; // only the accept thread, then release after join
+	struct EditorWorker { std::thread thread; std::atomic<bool> done {false}; Tools::CallContext context; };
+	std::mutex editorsMutex;
+	std::list<EditorWorker> editors;
 	std::thread thread;
 	std::atomic<bool> running {false};
 };
@@ -1026,6 +1029,26 @@ static Server& server ()
 }
 
 static bool serverRunning () { return server ().running; }
+static std::atomic<bool> listening {false};
+bool mcpServerListening () { return listening.load (); }
+
+bool mcpEditorJob (std::function<void (Tools::CallContext&)> work)
+{
+    auto& s = server ();
+    std::lock_guard<std::mutex> lock (s.editorsMutex);
+    if (!s.running) return false;
+    for (auto i = s.editors.begin (); i != s.editors.end ();) {
+        if (i->done) { i->thread.join (); i = s.editors.erase (i); } else ++i;
+    }
+    if (s.editors.size () >= 8) return false;
+    s.editors.emplace_back ();
+    auto& worker = s.editors.back ();
+    try { worker.thread = std::thread ([&worker, work = std::move (work)] {
+        try { work (worker.context); } catch (...) { log ("editor task failed"); }
+        worker.done = true;
+    }); } catch (...) { s.editors.pop_back (); return false; }
+    return true;
+}
 
 static void acceptLoop (Socket fd)
 {
@@ -1145,7 +1168,9 @@ void mcpServerAcquire ()
 			if (fd != invalidSocket)
 			{
 				log ("MCP server %s listening on http://127.0.0.1:%d/mcp", CUBASE_MCP_VERSION_STR, gPort);
+				listening = true;
 				acceptLoop (fd);
+				listening = false;
 				return;
 			}
 #ifdef CUBASE_MCP_TESTHOST
@@ -1166,6 +1191,10 @@ void mcpServerRelease ()
 	std::lock_guard<std::mutex> lock (s.m);
 	if (s.refs == 0 || --s.refs > 0) return;
 	s.running = false;
+	{
+		std::lock_guard<std::mutex> jobs (s.editorsMutex);
+		for (auto& job : s.editors) job.context.cancelled = true;
+	}
 	{
 		std::lock_guard<std::mutex> guard (s.listener);
 		if (s.listenFd != invalidSocket)
@@ -1190,7 +1219,11 @@ void mcpServerRelease ()
 		for (auto& [k, c] : gLegacyCalls)
 			c->cancelled = true;
 	}
-	while (gConnections > 0)
+    auto editorBusy = [&] {
+        std::lock_guard<std::mutex> jobs (s.editorsMutex);
+        return std::any_of (s.editors.begin (), s.editors.end (), [] (const auto& job) { return !job.done.load (); });
+    };
+	while (gConnections > 0 || editorBusy ())
 	{ // in time, not in passes: a pass that handles a job does not sleep
 #ifdef _WIN32
 		Windows::pump ();
@@ -1203,6 +1236,8 @@ void mcpServerRelease ()
 	}
 	for (auto& worker : s.workers) worker.thread.join ();
 	s.workers.clear ();
+    for (auto& job : s.editors) job.thread.join ();
+    s.editors.clear ();
 	log ("MCP server stopped");
 }
 

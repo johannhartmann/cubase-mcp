@@ -5,7 +5,7 @@ set -eu
 ROOT="${CUBASE_MCP_PKG_ROOT:-${3:-/}}"
 ROOT="${ROOT%/}"
 [ ! -e "$ROOT/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3" ] || exit 0
-say() { printf 'cubase-mcp preinstall: %s\n' "$*"; }
+say() { printf 'MCP for Cubase preinstall: %s\n' "$*"; }
 
 if [ -n "${CUBASE_MCP_PKG_HOME:-}" ]; then
     HOME_DIR="$CUBASE_MCP_PKG_HOME"

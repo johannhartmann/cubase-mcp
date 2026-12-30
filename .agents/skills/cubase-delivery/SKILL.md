@@ -1,7 +1,7 @@
 ---
 name: cubase-delivery
 description: Get a finished mix out of Cubase as release files - check it before export (clipping, true peak, loudness, silence at the ends, phase, balance against a reference), export the versions that are asked for (full mix, instrumental, a cappella, stems) with the same range and tail, check every written file and its AAC, MP3 or Opus preview, and hand over a delivery sheet. Use when the musician wants to export, deliver, release or send a song, wants a release check, or asks whether a mix is loud enough or safe for streaming. Not for a mix problem heard in one passage (use cubase-mix-by-ear) or choosing between versions of the song (use cubase-song-audition).
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide and cubase-listening skills. Codec previews need an encoder on the machine; one that is missing is reported.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent, and the cubase-tool-guide and cubase-listening skills. Codec previews need an encoder on the machine; one that is missing is reported.
 ---
 
 # Delivery and release check
@@ -15,7 +15,7 @@ result may be "ready as it is"; it may also be "not ready", with the reason at a
 ## What this skill can and cannot change
 
 - It renders, measures, listens, writes files and checks them. It never saves the project on its own.
-- cubase-mcp cannot reach the **output bus** (Stereo Out): no plug-in, limiter or level there. Say so plainly. If the
+- MCP for Cubase cannot reach the **output bus** (Stereo Out): no plug-in, limiter or level there. Say so plainly. If the
   project already sends every channel to one group track (a mix bus), that group's inserts and strip can be used,
   with the musician's agreement. Do not reroute the project into a new group without asking: it changes every
   channel's output.

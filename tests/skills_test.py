@@ -4,6 +4,7 @@
 
     python3 tests/skills_test.py cubase-mcp-testhost cubase-mcp-stdio [port]
 """
+import filecmp
 import hashlib
 import http.client
 import json
@@ -119,6 +120,13 @@ def package(tmp):
         check(f"plugin: {c} offers cubase-mcp@cubase-mcp", d["name"] == "cubase-mcp" and [x["name"] for x in d["plugins"]] == ["cubase-mcp"], d)
     with open(os.path.join(out, "README.md"), encoding="utf-8") as f:
         readme = f.read()
+    interface = p["extensions"]["com.openai"]["interface"]
+    for suffix, source in [("", "packaging/icons/icon.png"), ("Dark", "docs/images/logo/E4-white.svg")]:
+        logo = interface["logo" + suffix]
+        check(f"plugin: packaged logo{suffix} matches the product and README",
+              interface["composerIcon" + suffix] == logo and f'"{logo}"' in readme
+              and filecmp.cmp(os.path.join(ROOT, source), os.path.join(out, logo), shallow=False))
+    check("plugin: Claude uses the same logo", load(".claude-plugin/plugin.json")["icon"] == interface["logo"])
     check("plugin: the README names every skill and has no placeholder left",
           all(f"skills/{n}/SKILL.md" in readme for n in os.listdir(SKILLS)) and not re.search(r"@[A-Z_]+@", readme))
     claude = shutil.which("claude")

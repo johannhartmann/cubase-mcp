@@ -1,10 +1,10 @@
 ---
 name: cubase-listening
-description: Listen to a Cubase passage or an approved reference through Cubase MCP and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound. Not for choosing between versions of a song (use cubase-song-audition) or fixing a mix problem (use cubase-mix-by-ear); those skills follow this one.
-compatibility: Needs a running Cubase with the cubase-mcp server connected to the agent as an MCP server, and the cubase-tool-guide skill. scripts/listen.py needs Python 3 (standard library only).
+description: Listen to a Cubase passage or an approved reference through MCP for Cubase and say what is heard with evidence. Use when a task needs the audio itself (a render, an audition take, a reference excerpt), not just numbers, or before any other Cubase skill that judges sound. Not for choosing between versions of a song (use cubase-song-audition) or fixing a mix problem (use cubase-mix-by-ear); those skills follow this one.
+compatibility: Requires Cubase running and MCP for Cubase connected to the agent, and the cubase-tool-guide skill. scripts/listen.py needs Python 3 (standard library only).
 ---
 
-# Listening through Cubase MCP
+# Listening through MCP for Cubase
 
 This is the shared workflow for skills that judge sound in a Cubase project, for example a mix problem, a take or a
 preset. Other Cubase skills follow it before they decide anything by ear.
@@ -26,7 +26,7 @@ unheard.
 
 ## Setup
 
-1. Check that the Cubase MCP tools are there: call `cubase_status`. Without them, Cubase is not running, the
+1. Check that the MCP for Cubase tools are there: call `cubase_status`. Without them, Cubase is not running, the
    extension is off, or the client is not connected to `http://127.0.0.1:7720/mcp`. Say which, and stop.
 2. A tool or argument that a Cubase skill names is missing: the skills and the extension are of different versions.
    Tell the musician to update both, and do not work around it. The helper `scripts/listen.py` needs only Python 3

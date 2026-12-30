@@ -8,13 +8,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsTab: String, CaseIterable, Identifiable {
-    case assistants, permissions, references, updates, troubleshooting
+    case assistants, updates, troubleshooting
     var id: String { rawValue }
     var title: String {
         switch self {
         case .assistants: return L("Assistants")
-        case .permissions: return L("Permissions")
-        case .references: return L("References")
         case .updates: return L("Updates")
         case .troubleshooting: return L("Troubleshooting")
         }
@@ -22,54 +20,106 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .assistants: return "person.2"
-        case .permissions: return "hand.raised"
-        case .references: return "waveform"
         case .updates: return "arrow.down.circle"
         case .troubleshooting: return "stethoscope"
         }
     }
 }
 
+// AppKit provides keyboard focus and a named control in the hosted accessibility tree.
+private struct SidebarButton: NSViewRepresentable {
+    let tab: SettingsTab
+    let selected: Bool
+    let select: () -> Void
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
+        @objc func activate() { action() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(select) }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: tab.title, target: context.coordinator, action: #selector(Coordinator.activate))
+        button.isBordered = false
+        button.alignment = .left
+        button.imagePosition = .imageLeading
+        let icon = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)?.copy() as? NSImage
+        icon?.accessibilityDescription = tab.title
+        button.image = icon
+        button.identifier = NSUserInterfaceItemIdentifier("settings." + tab.rawValue)
+        button.setAccessibilityLabel(tab.title)
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = select
+        button.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
+        button.contentTintColor = .labelColor
+        button.state = selected ? .on : .off
+        button.setAccessibilitySelected(selected)
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     var fixedTab: SettingsTab? = nil // snapshots
-    @StateObject private var tab = Box<SettingsTab>(.assistants)
+    @StateObject private var tab: Box<SettingsTab>
+    init(fixedTab: SettingsTab? = nil, initial: SettingsTab = .assistants) {
+        self.fixedTab = fixedTab
+        _tab = StateObject(wrappedValue: Box(initial))
+    }
 
     var body: some View {
         let current = fixedTab ?? tab.v
-        VStack(spacing: 0) {
-            Picker(L("Section"), selection: Binding(get: { current }, set: { tab.v = $0 })) {
-                ForEach(SettingsTab.allCases) { t in Label(t.title, systemImage: t.symbol).tag(t) }
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                BrandHeader().padding(.leading, 7).padding(.bottom, 17)
+                ForEach(SettingsTab.allCases) { t in
+                    if t == .updates { Divider().padding(.vertical, 8) }
+                    SidebarButton(tab: t, selected: current == t) { tab.v = t }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .padding(.horizontal, 10)
+                        .background(Color.accentColor.opacity(current == t ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 8))
+                }
+                Spacer(minLength: 20)
+
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding([.horizontal, .top], 16)
+            .padding(.horizontal, 12).padding(.vertical, 18)
+            .frame(width: 205)
+            .background(Color.primary.opacity(0.045))
+            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     switch current {
                     case .assistants: AssistantsPane(show: { tab.v = $0 })
-                    case .permissions: PermissionsPane()
-                    case .references: ReferencesPane()
                     case .updates: UpdatesPane()
-                    case .troubleshooting: TroubleshootingPane()
+                    case .troubleshooting: TroubleshootingPane().onAppear { model.reconnect() }
                     }
                 }
-                .padding(20)
+                .padding(24)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            }.id(current)
         }
-        .frame(width: 620)
-        .frame(minHeight: fixedTab == nil ? 460 : nil)
+        .onChange(of: model.requestedTab, initial: true) { _, value in
+            if let value { tab.v = value; model.requestedTab = nil }
+        }
+        .frame(width: 758)
+        .frame(minHeight: fixedTab == nil ? 500 : 338)
     }
 }
 
 struct PaneSection<Content: View>: View {
     let title: String
+    var primary = false
     var note: String? = nil
     @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(primary ? .title2.bold() : .headline).accessibilityAddTraits(.isHeader)
             if let note { Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             content
         }
@@ -83,34 +133,60 @@ struct AssistantsPane: View {
     let show: (SettingsTab) -> Void
     @StateObject private var uiNote = Box<String>("")
 
+    private func appIcon(_ id: String) -> NSImage? {
+        let names = ["codex": ["Codex", "ChatGPT"], "antigravity": ["Antigravity", "Gemini"],
+                     "claude-desktop": ["Claude"]]
+        for name in names[id] ?? [] {
+            let path = "/Applications/" + name + ".app"
+            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.icon(forFile: path) }
+        }
+        return nil
+    }
+
     var mcpb: URL? { Bundle.main.url(forResource: "cubase-mcp", withExtension: "mcpb") }
 
     var body: some View {
-        PaneSection(title: L("Assistants on this Mac"),
-                note: L("Connected assistants can work with Cubase. Connecting adds Cubase MCP and its skills; nothing else is changed.")) {
+        PaneSection(title: L("Assistants on this Mac"), primary: true,
+                note: L("Choose which apps can work with Cubase. Connecting adds MCP for Cubase and its skills to the selected app.")) {
             VStack(spacing: 0) {
                 ForEach(Array(model.assistants.enumerated()), id: \.element.id) { i, a in
                     if i > 0 { Divider() }
-                    HStack {
-                        Image(systemName: symbol(a.state)).foregroundStyle(tint(a.state)).frame(width: 20).accessibilityHidden(true)
-                        Text(Lang.german ? labelDE(a.label) : a.label)
+                    HStack(spacing: 11) {
+                        Group {
+                            if !model.simulated, let icon = appIcon(a.id) {
+                                Image(nsImage: icon).resizable()
+                            } else {
+                                Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: 28, height: 28).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Lang.german ? labelDE(a.label) : a.label).fontWeight(.medium)
+                            HStack(spacing: 5) {
+                                Image(systemName: symbol(a.state)).foregroundStyle(tint(a.state)).accessibilityHidden(true)
+                                Text(words(a.state)).foregroundStyle(.secondary)
+                            }.font(.callout)
+                        }
                         Spacer()
-                        Text(words(a.state)).foregroundStyle(.secondary)
+                        if a.state == .notConnected {
+                            Button(L("Connect")) { model.connectAssistant(a.id) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(model.connecting)
+                                .accessibilityLabel(L("Connect %@", Lang.german ? labelDE(a.label) : a.label))
+                        }
                     }
-                    .padding(.vertical, 7)
-                    .accessibilityElement(children: .combine)
+                    .padding(.vertical, 9)
+                    .accessibilityElement(children: .contain)
                 }
                 if model.assistants.isEmpty {
                     Text(model.assistantsChecked ? L("No supported assistant was found.") : L("Looking for assistants…"))
                         .foregroundStyle(.secondary).padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 10)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 13)
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.vertical, 5)
             HStack {
-                Button(model.connecting ? L("Connecting…") : L("Connect all")) { model.connectAssistants() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.connecting || !model.assistants.contains { $0.state == .notConnected })
                 Button(L("Check again")) { model.refreshAssistants() }.disabled(model.connecting)
                 Spacer()
                 Button(L("Another assistant…")) { show(.troubleshooting) }.buttonStyle(.link)
@@ -118,7 +194,7 @@ struct AssistantsPane: View {
             if !model.connectLog.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(model.connectLog, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                    Text(L("Restart an assistant that was open, so it loads Cubase MCP.")).font(.caption.weight(.semibold))
+                    Text(L("Restart an assistant that was open, so it loads MCP for Cubase.")).font(.caption.weight(.semibold))
                 }
             }
         }
@@ -165,228 +241,18 @@ struct AssistantsPane: View {
     }
 }
 
-// MARK: Permissions (#8)
-struct PermissionsPane: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var uiEach = Box<Bool>(false)
-    @StateObject private var uiNewClient = Box<String>("")
-
-    var body: some View {
-        let a = model.access ?? AccessFile()
-        if let e = model.accessError {
-            Label(e, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
-            Button(L("Reset permissions")) { model.resetAccess() }
-        }
-        Toggle(isOn: Binding(get: { a.paused }, set: { v in model.updateAccess { $0.paused = v } })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("Pause all assistants")).font(.headline)
-                Text(L("Every assistant stops at once. A render that is running is cancelled. Edits already made stay."))
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .toggleStyle(.switch)
-        Divider()
-        PaneSection(title: L("What assistants may do")) {
-            ForEach([AccessMode.observe, .assist, .full]) { m in
-                ModeChoice(mode: m, selected: a.defaultMode == m) { model.updateAccess { $0.defaultMode = m } }
-            }
-        }
-        if a.defaultMode == .assist || a.clients.contains(where: { $0.mode == .assist }) {
-            PaneSection(title: L("Also allow, when changes can be taken back")) {
-                ForEach(Consent.allCases) { c in
-                    Toggle(consentWords(c), isOn: Binding(get: { a.allowed.contains(c) }, set: { on in
-                        model.updateAccess { f in if on { f.allowed.insert(c) } else { f.allowed.remove(c) } }
-                    }))
-                }
-            }
-        }
-        DisclosureGroup(isExpanded: $uiEach.v) {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(model.knownClients, id: \.self) { name in
-                    HStack {
-                        Text(AssistantName.display(name)).lineLimit(1).help(name)
-                        Spacer()
-                        Picker(name, selection: Binding(get: { a.clients.first { $0.name == name }?.mode.rawValue ?? "default" },
-                                                        set: { v in model.updateAccess { $0.setClient(name, AccessMode(rawValue: v)) } })) {
-                            Text(L("As above")).tag("default")
-                            ForEach(AccessMode.allCases) { Text(modeTitle($0)).tag($0.rawValue) }
-                        }
-                        .labelsHidden().frame(width: 190)
-                    }
-                    if a.needsKey(name) {
-                        HStack {
-                            Text(a.key(for: name) == nil ? L("More than above needs a key for this assistant.")
-                                                         : L("Give this key to the assistant (see Troubleshooting)."))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button(a.key(for: name) == nil ? L("Make key") : L("Copy key")) {
-                                var k = ""
-                                model.updateAccess { k = $0.ensureKey(for: name) }
-                                copyToPasteboard(k)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-                HStack {
-                    TextField(L("Name of another assistant"), text: $uiNewClient.v).textFieldStyle(.roundedBorder)
-                    Button(L("Add")) { model.updateAccess { $0.setClient(uiNewClient.v, .observe) }; uiNewClient.v = "" }.disabled(uiNewClient.v.isEmpty)
-                }
-                Text(L("Assistants cannot change these settings. Cubase MCP itself keeps the right to take changes back."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 6)
-        } label: { Text(L("Individual assistants")).font(.headline) }
-    }
-
-    func consentWords(_ c: Consent) -> String {
-        switch c {
-        case .runCommand: return L("Run Cubase commands (save, record and discard require separate permission)")
-        case .record: return L("Start recording")
-        case .discard: return L("Replace or remove plug-ins (their settings are lost)")
-        case .save: return L("Save over your project file")
-        }
-    }
-}
-
-func modeTitle(_ m: AccessMode) -> String {
-    switch m {
-    case .paused: return L("Nothing (blocked)")
-    case .observe: return L("Only listen")
-    case .assist: return L("Change, with a way back")
-    case .full: return L("Everything")
-    }
-}
-
-func modeExplanation(_ m: AccessMode) -> String {
-    switch m {
-    case .paused: return L("Not even reading.")
-    case .observe: return L("Read the project, play it and listen. Nothing is changed.")
-    case .assist: return L("Edit notes, mix and arrangement; every change can be taken back.")
-    case .full: return L("Also record, run any command, replace plug-ins and save, without asking.")
-    }
-}
-
-struct ModeChoice: View {
-    let mode: AccessMode
-    let selected: Bool
-    let pick: () -> Void
-    var body: some View {
-        Button(action: pick) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? Color.accentColor : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(modeTitle(mode)).font(.body.weight(.semibold))
-                        if mode == .assist { Text(L("recommended")).font(.caption).padding(.horizontal, 5).background(.quaternary, in: Capsule()) }
-                    }
-                    Text(modeExplanation(mode)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
-            }
-            .padding(10)
-            .contentShape(Rectangle())
-            .background(selected ? Color.accentColor.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor.opacity(0.5) : Color.primary.opacity(0.1)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-}
-
-// MARK: References (#77)
-/** a reference recording the assistant may hear excerpts of: chosen here, for the open project, revocable */
-struct ReferencesPane: View {
-    @EnvironmentObject var model: AppModel
-    @StateObject private var uiList = Box<[ReferenceEntry]>([])
-    @StateObject private var uiError = Box<String?>(nil)
-    @StateObject private var uiCurrent = Box<[String: Bool]>([:])
-    @StateObject private var uiBusy = Box<Bool>(false)
-    let files = ReferenceFiles()
-
-    var body: some View {
-        PaneSection(title: L("Reference recordings"),
-                note: L("A song your assistant may listen to while this project is open, to compare with yours. It hears short excerpts only when it asks; nothing is added to your project.")) {
-            ForEach(uiList.v, id: \.id) { r in
-                HStack {
-                    Image(systemName: "waveform").accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(r.label).lineLimit(1).truncationMode(.middle)
-                        Text(uiCurrent.v[r.id] == true ? L("for “%@”", r.projectName) : L("The file was replaced: choose it again."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L("Remove")) { revoke(r.id) }.controlSize(.small).disabled(uiBusy.v).accessibilityLabel(L("Remove reference %@", r.label))
-                }
-            }
-            if uiList.v.isEmpty { Text(L("No reference yet.")).foregroundStyle(.secondary) }
-            Button(L("Add a reference…")) { choose() }.disabled(model.projectId.isEmpty || uiBusy.v)
-            if model.projectId.isEmpty { Text(L("Open a project in Cubase first.")).font(.caption).foregroundStyle(.secondary) }
-            if let e = uiError.v { Text(e).font(.caption) }
-        }
-        .onAppear {
-            if !model.simulated && !uiBusy.v {
-                uiBusy.v = true
-                Task { await reload(); uiBusy.v = false }
-            }
-        } // snapshots read no user files
-    }
-
-    @MainActor func reload() async {
-        let source = files
-        let (list, current) = await Task.detached(priority: .utility) {
-            let list = source.load()
-            return (list, Dictionary(list.map { ($0.id, $0.current) }, uniquingKeysWith: { _, latest in latest }))
-        }.value
-        uiList.v = list; uiCurrent.v = current
-    }
-
-    func choose() {
-        guard !uiBusy.v else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.wav, .aiff]
-        panel.allowsMultipleSelection = false
-        panel.message = L("Choose a WAV or AIFF file your assistant may listen to while “%@” is open", model.projectName)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let project = model.projectId, name = model.projectName, source = files
-        uiBusy.v = true
-        Task { @MainActor in
-            defer { uiBusy.v = false }
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try source.add(path: url.path, projectId: project, projectName: name)
-                }.value
-                uiError.v = nil
-            } catch { uiError.v = "\(error)" }
-            await reload()
-        }
-    }
-
-    func revoke(_ id: String) {
-        guard !uiBusy.v else { return }
-        uiBusy.v = true
-        let source = files
-        Task { @MainActor in
-            defer { uiBusy.v = false }
-            do { try await Task.detached(priority: .userInitiated) { try source.revoke(id) }.value }
-            catch { uiError.v = "\(error)" }
-            await reload()
-        }
-    }
-}
-
 // MARK: Updates (#15)
 struct UpdatesPane: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         let installed = model.install.extensionVersion ?? (model.simulated ? model.extensionVersion : "")
-        PaneSection(title: L("Cubase MCP %@", installed.isEmpty ? "" : installed)) {
+        PaneSection(title: L("MCP for Cubase %@", installed.isEmpty ? "" : installed), primary: true) {
             if let w = model.updateWaiting {
                 Label(L("Cubase still uses %@. Restart Cubase to use %@.", w.loaded, w.installed), systemImage: "arrow.clockwise.circle").font(.callout)
             }
-            HStack {
-                Button(L("Check for updates")) { model.checkForUpdates() }.disabled(model.busy != nil)
-                Text(L("Only when you press it, nothing is checked by itself.")).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Button(L("Check for updates")) { model.checkForUpdates() }.buttonStyle(.borderedProminent).disabled(model.busy != nil)
+                Text(L("Updates are checked manually.")).font(.caption).foregroundStyle(.secondary)
             }
             if let r = model.release {
                 if isNewer(r.version, than: installed.isEmpty ? "0" : installed) {
@@ -401,6 +267,7 @@ struct UpdatesPane: View {
             }
         }
         if let prev = model.install.previousVersion {
+            Divider().padding(.vertical, 6)
             PaneSection(title: L("Go back"), note: L("The previous version %@ is kept.", prev)) {
                 Button(L("Go back to %@", prev)) { model.rollback() }.disabled(AppModel.cubaseRunning)
                 if AppModel.cubaseRunning { Text(L("Quit Cubase first.")).font(.caption).foregroundStyle(.secondary) }
@@ -411,6 +278,7 @@ struct UpdatesPane: View {
 
 // MARK: Troubleshooting
 struct TroubleshootingPane: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var model: AppModel
     @StateObject private var uiClient = Box<ClientSetup.PluginClient>(.claudeCode)
     @StateObject private var uiDetails = Box<Bool>(false)
@@ -420,9 +288,23 @@ struct TroubleshootingPane: View {
     var body: some View {
         let port = model.mcp.port
         let choice = model.bridgeChoice
-        PaneSection(title: L("Check the connection"), note: L("Reads only: asks Cubase MCP who it is, the way your assistants do.")) {
+        PaneSection(title: L("Connection status"), primary: true) {
+            let status = StatusText(model: model)
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: status.symbol).font(.title2).foregroundStyle(status.tint).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(status.title).font(.headline)
+                    Text(status.sentence).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            if !model.nameNotice.isEmpty { Text(model.nameNotice) }
+        }
+        PaneSection(title: L("Check the connection"), note: L("Test whether MCP for Cubase responds. Your project stays unchanged.")) {
             HStack {
-                Button(L("Check connection")) { model.testConnections() }.disabled(model.busy != nil)
+                Button(L("Check connection")) { model.testConnections() }.buttonStyle(.borderedProminent).disabled(model.busy != nil)
                 Button(L("Reconnect")) { model.reconnect() }
                 Spacer()
                 Button(L("Copy diagnosis")) { copyToPasteboard(model.diagnosis) }
@@ -430,17 +312,23 @@ struct TroubleshootingPane: View {
             }
             if !model.testResult.isEmpty {
                 let ok = model.testOK
-                Label(ok ? L("HTTP and stdio reach Cubase MCP. Assistant configuration is checked separately.") : L("Something does not work. The details below say what."),
+                Label(ok ? L("MCP for Cubase is reachable. Check your assistant separately.") : L("Open a project, enable MCP for Cubase and check again. See Technical details."),
                       systemImage: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(ok ? Color.green : Color.orange)
-                ForEach(model.testResult) { Text($0.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                    .foregroundStyle(.primary)
+                    .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                    .background((ok ? Color.green : Color.orange).opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+
             }
             if model.install.duplicate() || choice.warning {
                 Label(choice.explanation, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true)
             }
         }
+        Divider()
+        Button(L("Show setup")) { openWindow(id: WindowID.setup) }
+        Button(L("Check display name")) { model.repairNames(manual: true) }.disabled(model.checkingNames)
         DisclosureGroup(isExpanded: $uiDetails.v) {
             VStack(alignment: .leading, spacing: 4) {
+                ForEach(model.testResult) { Text($0.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 Row(label: L("Project"), value: model.projectName)
                 Row(label: "Cubase", value: model.cubaseVersion)
                 Row(label: L("In Cubase"), value: model.extensionVersion)
@@ -455,7 +343,7 @@ struct TroubleshootingPane: View {
         } label: { Text(L("Technical details")).font(.headline) }
         DisclosureGroup(isExpanded: $uiOther.v) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L("For an assistant that Cubase MCP does not connect by itself: paste one of these where it expects MCP servers."))
+                Text(L("For an assistant that MCP for Cubase does not connect by itself: paste one of these where it expects MCP servers."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 CopyBox(text: ClientSetup.snippet(ClientSetup.httpEntry(port: port)), hint: L("Over the network on this Mac (Streamable HTTP)"))
                 if let bridge = choice.bridge {

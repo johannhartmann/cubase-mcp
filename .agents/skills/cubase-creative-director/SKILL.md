@@ -1,11 +1,11 @@
 ---
 name: cubase-creative-director
 description: Direct a complete Cubase production across stages with explicit choices and listening checks. Not for a single songwriting session, use cubase-song-session.
-compatibility: Requires cubase-tool-guide and Cubase MCP. Use cubase-listening for audible judgments.
+compatibility: Requires cubase-tool-guide and MCP for Cubase. Use cubase-listening for audible judgments.
 ---
 # Produktionsleitung
 
-Nur Cubase MCP. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über Cubase MCP nutzen. Vor dem ersten Test das [gemeinsame Verfahren](references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
+Nur MCP for Cubase. Bei Analyse das Projekt unverändert lassen. Für neue synthetische Vocals nur Omnivocal über MCP for Cubase nutzen. Vor dem ersten Test das [gemeinsame Verfahren](references/vergleich.md) zu Zugriff, Auswahl, Hörbelegen und Rückwegen anwenden.
 
 ## Auftrag begrenzen
 

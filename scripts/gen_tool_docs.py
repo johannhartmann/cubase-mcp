@@ -45,7 +45,7 @@ def table(schema, prefix=""):
 init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "gen_tool_docs", "version": "1"}})
 tools = rpc("tools/list")["tools"]
 out = ["# Tool reference", "",
-       f"Generated from `tools/list` of cubase-mcp {init['serverInfo']['version']} by `scripts/gen_tool_docs.py`. Do not edit by hand.", "",
+       f"Generated from `tools/list` of MCP for Cubase {init['serverInfo']['version']} by `scripts/gen_tool_docs.py`. Do not edit by hand.", "",
        "## Server instructions", "", "> " + init["instructions"], "",
        "## Conventions", "",
        "- **Positions**: bar number (`1` = project start, `9.5` = middle of bar 9), `\"bar.beat.sixteenth.tick\"` "

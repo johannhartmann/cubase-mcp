@@ -1,0 +1,6 @@
+"coreTitle" = "Cubase 拡張機能";
+"coreDescription" = "Cubase でアシスタントを使うために必要です。";
+"companionTitle" = "メニューバーアプリ";
+"companionDescription" = "権限、接続、聴き比べ、ヘルプを提供します。推奨。";
+"connectTitle" = "インストール済みの全アシスタントを接続";
+"connectDescription" = "任意。対応する全アシスタントを接続し、スキルをインストールします。後で個別に選ぶ場合はオフにします。";

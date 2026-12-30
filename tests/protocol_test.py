@@ -52,6 +52,7 @@ st, r = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, 
 check("initialize 200", st == 200, st)
 res = r.get("result", {}) if isinstance(r, dict) else {}
 check("initialize negotiates the asked version", res.get("protocolVersion") == "2025-06-18", res)
+check("serverInfo display title", res.get("serverInfo", {}).get("title") == "MCP for Cubase", res)
 check("serverInfo name cubase-mcp", res.get("serverInfo", {}).get("name") == "cubase-mcp", res)
 check("tools capability", "tools" in res.get("capabilities", {}), res)
 check("instructions present", bool(res.get("instructions")), res)

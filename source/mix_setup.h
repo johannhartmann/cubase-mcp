@@ -337,7 +337,7 @@ inline const json& checkRecipe (const json& r)
 	if (!r.is_object () || r.value ("format", std::string ()) != kFormat)
 		throw std::runtime_error (std::string ("not a mix setup (format must be \"") + kFormat + "\")");
 	if (!r.contains ("version") || !r["version"].is_number_integer () || r["version"].get<int> () > kVersion)
-		throw std::runtime_error ("mix setup version " + r.value ("version", json ()).dump () + " is newer than this cubase-mcp reads (" + std::to_string (kVersion) + ")");
+		throw std::runtime_error ("mix setup version " + r.value ("version", json ()).dump () + " is newer than this MCP for Cubase reads (" + std::to_string (kVersion) + ")");
 	if (!r.contains ("channels") || !r["channels"].is_array () || r["channels"].empty ())
 		throw std::runtime_error ("the mix setup has no channels");
 	return r;

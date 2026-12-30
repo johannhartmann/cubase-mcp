@@ -1,0 +1,6 @@
+"coreTitle" = "Extensão do Cubase";
+"coreDescription" = "Necessária para usar assistentes no Cubase.";
+"companionTitle" = "App da barra de menus";
+"companionDescription" = "Permissões, ligações, comparações de áudio e ajuda. Recomendada.";
+"connectTitle" = "Ligar todos os assistentes instalados";
+"connectDescription" = "Opcional. Liga todos os assistentes compatíveis e instala as skills. Deixe desmarcado para escolher depois.";

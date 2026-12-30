@@ -65,7 +65,7 @@ stage_licenses() { # stage_licenses DIR extension|bridge|app : the texts that ap
     esac
 }
 
-echo "Packaging Cubase MCP $VERSION"
+echo "Packaging MCP for Cubase $VERSION"
 rm -rf "$DIST"
 mkdir -p "$DIST"
 STAGE="$(mktemp -d)"
@@ -204,7 +204,9 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         done
         mkdir -p "$scripts"
         cp "$ROOT/packaging/pkg-scripts/postinstall" "$scripts/postinstall"
-        if [ "$name" = core ]; then cp "$ROOT/packaging/pkg-scripts/preinstall" "$scripts/preinstall"; fi
+        if [ "$name" = core ]; then
+            cp "$ROOT/packaging/pkg-scripts/preinstall" "$ROOT/packaging/pkg-scripts/migrate-display-name.pl" "$scripts/"
+        fi
         printf '%s\n' "$name" >"$scripts/component"
         pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" --identifier "$id" \
             --version "$VERSION" --install-location / "$STAGE/pkgs/$name.pkg"
@@ -222,9 +224,11 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         cat <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Cubase MCP $VERSION</title>
+    <title>MCP for Cubase $VERSION</title>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_localSystem="true"/>
+    <welcome file="welcome.html"/>
+    <conclusion file="finish.html"/>
     <choices-outline>
         <line choice="core"/>
 XML
@@ -232,21 +236,21 @@ XML
         echo '        <line choice="connect"/>'
         cat <<XML
     </choices-outline>
-    <choice id="core" title="Cubase MCP extension and stdio bridge" description="The extension Cubase loads (the MCP server) and the bridge for stdio clients. Required." enabled="false" selected="true">
+    <choice id="core" title="coreTitle" description="coreDescription" enabled="false" selected="true">
         <pkg-ref id="io.github.johannhartmann.cubase-mcp"/>
     </choice>
     <pkg-ref id="io.github.johannhartmann.cubase-mcp" version="$VERSION" onConclusion="none">core.pkg</pkg-ref>
 XML
         if [ "$HAVE_APP" = 1 ]; then
             cat <<XML
-    <choice id="companion" title="Cubase MCP menu bar app (optional)" description="Setup, connecting clients, the activity of assistants with revert, A/B listening and blind auditions. MCP clients do not need it." start_selected="true">
+    <choice id="companion" title="companionTitle" description="companionDescription" start_selected="true">
         <pkg-ref id="io.github.johannhartmann.cubase-mcp.companion"/>
     </choice>
     <pkg-ref id="io.github.johannhartmann.cubase-mcp.companion" version="$VERSION" onConclusion="none">companion.pkg</pkg-ref>
 XML
         fi
         cat <<XML
-    <choice id="connect" title="Connect installed assistants" description="Adds Cubase MCP to the assistants installed for you: Codex and the ChatGPT app, Antigravity and Gemini for Mac, Gemini CLI, Claude Code and Claude Desktop, and links the Agent Skills. An assistant that already has Cubase MCP is left as it is. The uninstaller takes these connections back." start_selected="true">
+    <choice id="connect" title="connectTitle" description="connectDescription" start_selected="false">
         <pkg-ref id="io.github.johannhartmann.cubase-mcp.connect"/>
     </choice>
     <pkg-ref id="io.github.johannhartmann.cubase-mcp.connect" version="$VERSION" onConclusion="none">connect.pkg</pkg-ref>
@@ -255,7 +259,17 @@ XML
     } >"$STAGE/distribution.xml"
     sign=()
     [ -n "${INSTALLER_IDENTITY:-}" ] && sign=(--sign "$INSTALLER_IDENTITY" --timestamp)
-    productbuild --distribution "$STAGE/distribution.xml" --package-path "$STAGE/pkgs" \
+    cp -R "$ROOT/packaging/installer-ui" "$STAGE/ui"
+    # productbuild drops standalone PNG resources. Keep the image inside the HTML.
+    python3 - "$ROOT/packaging/icons/icon.png" "$STAGE/ui" <<'PYTHON'
+import base64
+import sys
+from pathlib import Path
+src = "data:image/png;base64," + base64.b64encode(Path(sys.argv[1]).read_bytes()).decode("ascii")
+for page in Path(sys.argv[2]).glob("*.lproj/*.html"):
+    page.write_text(page.read_text().replace('src="icon.png"', f'src="{src}"'))
+PYTHON
+    productbuild --resources "$STAGE/ui" --distribution "$STAGE/distribution.xml" --package-path "$STAGE/pkgs" \
         ${sign[@]+"${sign[@]}"} "$DIST/CubaseMCP-macos-arm64.pkg" >/dev/null
     if [ "$NOTARIZED" = 1 ]; then
         notarize "$DIST/CubaseMCP-macos-arm64.pkg"
@@ -264,7 +278,19 @@ XML
     fi
 fi
 
-cp "$ROOT/packaging/install.sh" "$DIST/install.sh"
+# Keep the downloadable installer self-contained, including for --from.
+python3 - "$ROOT/packaging" >"$DIST/install.sh" <<'PYTHON'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1])
+script = (src / "install.sh").read_text()
+helper = (src / "pkg-scripts/migrate-display-name.pl").read_text()
+begin, end = "    # BEGIN EMBED MIGRATION", "    # END EMBED MIGRATION"
+if script.count(begin) != 1 or script.count(end) != 1 or script.index(begin) >= script.index(end):
+    raise SystemExit("missing migration markers")
+print(script[:script.index(begin)] + """    /usr/bin/perl - "$HOME" <<'MIGRATION'
+""" + helper.rstrip() + "\nMIGRATION" + script[script.index(end)+len(end):], end="")
+PYTHON
 chmod 755 "$DIST/install.sh"
 
 MCPB_SHA="$(shasum -a 256 "$DIST/cubase-mcp.mcpb" | awk '{print $1}')"

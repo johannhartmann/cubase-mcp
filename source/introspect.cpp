@@ -252,7 +252,7 @@ std::string mainThreadRefusal ()
 		return "";
 	std::string secs = std::to_string (s.silentMs / 1000);
 	if (s.ownOperationMs > 0)
-		return "Cubase is still busy with an earlier operation of cubase-mcp (" + std::to_string (s.ownOperationMs / 1000) +
+		return "Cubase is still busy with an earlier operation of MCP for Cubase (" + std::to_string (s.ownOperationMs / 1000) +
 		       " s so far, an export runs as long as the audio): try again when it is done. Nothing was changed.";
 	return "Cubase's main thread has not answered for " + secs + " s (busy or blocked, e.g. a plug-in still computing): "
 	       "nothing was sent to it and nothing was changed. cubase_status shows when it answers again.";

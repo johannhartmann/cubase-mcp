@@ -59,7 +59,7 @@ def briefs(path=os.path.join(HERE, "song_pilot_briefs.json")):
 
 
 class Mcp:
-    """the Cubase MCP server over HTTP"""
+    """the MCP for Cubase server over HTTP"""
 
     def __init__(self, url=URL):
         self.url = url

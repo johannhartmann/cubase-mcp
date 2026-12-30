@@ -1,15 +1,20 @@
-# Cubase MCP plugin
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/logo-dark.svg">
+  <img src="./assets/logo.png" width="96" height="96" align="right" alt="MCP for Cubase logo">
+</picture>
+
+# MCP for Cubase plugin
 
 Work with an AI assistant in the project that is open in **Cubase 16**: *"Write a bass line under the chorus"*, *"Why is
 the vocal hard to understand?"*, *"Take that back"*. This plugin connects your assistant to
-[Cubase MCP](https://github.com/johannhartmann/cubase-mcp) and adds @SKILL_COUNT@ [Agent Skills](https://agentskills.io) for
+[MCP for Cubase](https://github.com/johannhartmann/cubase-mcp) and adds @SKILL_COUNT@ [Agent Skills](https://agentskills.io) for
 arranging, mixing, melodies and lyrics, and sound choice.
 
 ## Install
 
 **1. Install the Cubase extension.** Follow the [Windows x64](https://github.com/johannhartmann/cubase-mcp#windows-x64)
 or [macOS 15+ on Apple silicon](https://github.com/johannhartmann/cubase-mcp#macos) instructions.
-Open a project in Cubase 16 and enable **Cubase MCP** in the right zone under Project Plug-ins.
+Open a project in Cubase 16 and enable **MCP for Cubase** in the right zone under Project Plug-ins.
 The extension supplies the tools. This assistant plugin supplies the connection and skills.
 
 **2. Connect your assistant.** Use one connection per client. If you plan to use this plugin,

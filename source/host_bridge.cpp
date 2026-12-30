@@ -188,7 +188,7 @@ RequestResult HostBridge::request (const std::string& json, double timeoutSecond
 	}
 	if (!host)
 	{
-		r.error = "Cubase project plugin host not available (is the Cubase MCP extension active?)";
+		r.error = "Cubase project plugin host not available (is the MCP for Cubase extension active?)";
 		return r;
 	}
 

@@ -63,6 +63,7 @@ jobs:
       - name: Check registry and audit fixtures without SDK
         run: |
           python3 tests/ci_paths_test.py
+          python3 scripts/ui_languages.py --check
           python3 tests/interface_registry_test.py
           python3 scripts/sbom.py > bom.cdx.json
 
@@ -146,12 +147,13 @@ jobs:
       - name: Build
         run: cmake --build build --config Release -j 4
 
-      - name: Build the menu bar companion and test its core
+      - name: Build the setup utility and test its core
         run: |
           scripts/build_companion.sh build
           mkdir -p test-results
           build/companion/companion-core-test | tee test-results/companion_core_test.log
           scripts/companion_snapshot_check.sh build test-results/companion-snapshots
+          bash tests/settings_editor_test.sh test-results/companion-snapshots
 
       - name: Product tests (test host, no Cubase)
         run: scripts/ci_tests.sh build test-results 7799 product

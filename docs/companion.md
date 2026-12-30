@@ -1,115 +1,32 @@
-# The Cubase MCP companion
+# Cubase editor and setup utility
 
-The Windows notification-area app and macOS menu-bar app focus on controlling the assistant:
-connection and pause, setup and permissions, the assistant's changes and their recovery, and pending blind decisions.
-Music editing, transport, mixing, arranging and file export belong in Cubase or in the assistant's MCP workflow.
-Closing the companion leaves assistants connected directly to the extension in Cubase.
+The project controls live in MCP for Cubase's editor on Windows and macOS. The companion is an on-demand utility for connecting assistants, installing their skills, checking updates and diagnosing connections. It has no tray or menu-bar surface, does not subscribe to project events and does not poll the project in the background. Closing its last window quits it. Installers do not launch it automatically.
 
-## Everyday workflow
+## macOS controls
 
-The main view shows:
+Open a Cubase project, select the puzzle icon in the right zone and add **MCP for Cubase**. Use its arrow to open the editor in a floating window. The same controls are available on Windows; narrow views scroll vertically.
 
-- The open project and connection state, with **Pause / Resume**.
-- A pending blind comparison prepared by the assistant, when there is a decision to make.
-- Recent assistant changes: who changed which tracks/bars, and **Take back…**.
-- A setup action when an assistant needs connecting or Cubase MCP is not ready.
+- **Pause AI** and **Default access** apply across projects.
+- **Permissions** manages extra permissions and individual assistant keys. Existing policy entries are preserved.
+- **Latest changes** lists the open project's changes. **Take back…** previews recovery before **Take back now**. A changed project, changed records or changed recovery plan requires a fresh review.
+- **References** approves a WAV or AIFF for the current project. Its code identifies the exact file revision. Revoke removes that approval.
+- **Blind comparison** opens prepared takes without revealing their labels. Take switches share one playback position; loudness matching, seeking and loop boundaries are available. Choosing a take confirms its revision and sends ranking and notes back to the assistant. Labels appear after Cubase confirms the choice.
+- **Language** selects the system language or English, German, French, Spanish, Italian, Portuguese, Japanese, Simplified Chinese or Russian. Reopen the editor after changing it. The setup utility uses the same preference on its next launch.
 
-**Take back…** first previews what can be restored. Later manual edits can conflict with a rollback;
-review that plan before confirming. Unsupported changes are identified explicitly. This is the extension's
-session history, not a replacement for saving project versions in Cubase.
+Audio comparisons play through the operating system's default output, independently of Cubase's transport. Renders must be mono or stereo WAV at the same sample rate. The loop ends at the shortest take. Closing the comparison or editor stops playback.
 
-There is no demo-song builder, manual before/after recording workflow, comparison archive, difference-signal
-player, measurement dashboard or separate export panel. Existing comparison files from earlier versions are
-left on disk; the app no longer reads or manages them.
+## Setup and diagnosis
 
-## Blind decisions
+Open **MCP for Cubase** from Applications or the Windows Start menu, or use **Settings** / **Troubleshooting** in the editor.
 
-Ask the assistant to prepare alternatives with `audition_takes`. Open the pending comparison in the companion:
+**Assistants** detects supported local clients and connects them with the existing installer scripts, including skills. **Updates** checks GitHub when requested. **Troubleshooting** checks HTTP and the installed stdio bridge and can copy a diagnosis or connection configuration. **Show setup** explains how to activate the extension in Cubase. **Check display name** replaces an old plug-in name in the Cubase preferences.
 
-1. Play and switch between A, B, C … at the same playback position. Loudness matching uses the gains supplied by
-   the extension and can be turned off. Shorten the listening loop when useful.
-2. Choose the take you prefer, with a ranking or notes when useful.
-3. The extension validates the choice against that exact file revision, then reveals the labels. The assistant
-   receives your choice and can continue working in Cubase.
+The utility is useful while Cubase is closed or the extension is unavailable. It is not required for normal MCP operation: assistants connect directly to the extension.
 
-Missing or replaced renders cannot be accepted as the original take. Only recent pending decisions are offered;
-there is no history browser for completed auditions. The active decision stays visible while its choice is confirmed.
-The app reads `auditions.json` and writes `audition-choices/<id>.json` in the platform's cubase-mcp support folder.
+## Development and verification
 
-## Setup and settings
+The workflow model, file revision checks and streaming playback are shared C++; native Win32 and AppKit views render the forms. Host operations run on bounded server-owned workers, never on the editor's UI thread. Removing the editor or stopping the server releases its work and playback resources.
 
-| Page | Purpose |
-|---|---|
-| Assistants | Detect installed clients and connect them, including their skills |
-| Permissions | Pause, read-only access, changes with recovery, full access and per-client permissions |
-| References | Approve or revoke a particular reference file for a particular project |
-| Updates | Check installed/loaded versions and open the release installer; macOS also supports its staged rollback |
-| Troubleshooting | Check HTTP and stdio connectivity, copy diagnosis, and inspect connection details |
+`ctest` includes shared editor model/workflow tests. Native view harnesses load the actual VST3 and check attachment, lifetime, narrow layouts and all nine languages. The Windows harness also checks three DPI scales.
 
-The setup window guides installation, starting Cubase, enabling the project extension, opening a project and
-connecting an assistant. It does not create music or require an empty project.
-
-## A reference your assistant may hear
-
-Choose a reference recording (WAV or AIFF) under Settings > References, **Add a reference…**. This approves
-the file for the open project and gives it an opaque id, for example `ref_3f09a1c2d4e5b6a7`. Tell your assistant that
-id, or let it read the id from you.
-
-With `preview_audio` and `reference: <id>`, the assistant can ask for excerpts:
-
-- An excerpt is at most 30 s of audio, or a waveform or spectrogram. Times are in the recording's own seconds;
-  there are no project bars, because the recording is not part of the project.
-- Media is sent only when the assistant asks for it with `media: true`. Without it, the assistant gets only
-  numbers: loudness, peaks, the loudest band and onsets.
-
-No excerpt is sent in these cases:
-
-- The approval was for another project.
-- No project is open.
-- The file was replaced since you chose it.
-- You removed the approval.
-- Access is paused.
-
-Nothing is imported into the project. The assistant never sees the file's path. `compare_reference` still compares
-a file by path, on this Mac only.
-
-You don't need this when the assistant runs on this Mac and can read the file itself (a local client with file
-access). An assistant elsewhere can't, so this is how it hears your reference.
-
-## Updates and rollback
-
-Sparkle was evaluated and not used for 1.0. It updates the app bundle that embeds it, but Cubase MCP is three pieces
-that must match (the extension, which may only be replaced while Cubase is closed; the stdio bridge; the app), and
-the extension can live in a per-user or a system folder. Sparkle would need its own EdDSA-signed appcast next to the
-GitHub releases and an installer script for the extension anyway. Instead:
-
-- Settings > **Updates** shows the installed version and, when you ask, the latest release with its notes and a
-  link; downloads stay manual (the release page, `install.sh`, the `.pkg`).
-- `install.sh` refuses to replace anything while Cubase runs ("quit it first"), refuses a per-user copy when the
-  `.pkg` already installed one for all users (Cubase would find the extension twice; the app warns about the same),
-  and keeps the version it replaces in `~/Library/Application Support/cubase-mcp/previous`.
-- `install.sh --rollback` or **Go back** swaps the installed and the kept version (extension, bridge and, if one
-  is kept, the companion with its MCP bundle) as one set; doing it again goes forward. If a move fails, the moves
-  before it are undone, and otherwise the message says exactly what is installed. An interrupted download fails the checksum and a broken archive is refused; neither changes
-  what is installed.
-
-`tests/installer_test.sh` checks all of this in a throwaway home folder in CI, with the versions of extension,
-bridge, app and MCP bundle after every case.
-
-## Building and tests
-
-`scripts/build_companion.sh [build]` compiles the macOS app with `swiftc` and builds `companion-core-test`,
-`companion-live-test` and `companion-player-test`. The core checks cover access, client configuration,
-installation/rollback, assistant activity, blind choices and render revisions. The live test is read-only and
-checks HTTP, stdio and change-history availability in a running Cubase. The silent player test needs a native
-Mac with an audio output. `scripts/companion_snapshot_check.sh` checks English/German views and accessibility.
-
-On Windows, `scripts/build_companion.ps1` builds the app. Run `Cubase MCP.exe --test REPORT` for isolated offline
-checks and view snapshots, or `--live-check REPORT` for the HTTP/stdio check against Cubase.
-
-## Background work
-
-Status polling is coalesced. The app no longer polls project summaries/selections to prepare a manual capture,
-or scans comparison archives. File revision checks run on workers. Pending take playback streams bounded
-segments; there are no full-take waveform copies or temporary difference renders. Stale asynchronous results
-cannot replace the current decision. Native macOS checks must run on macOS; Windows results do not prove them.
+`scripts/build_companion.sh` builds the macOS utility and its core/connection probes. `scripts/companion_snapshot_check.sh` checks its three pages in all nine languages. On Windows, `scripts/build_companion.ps1` builds the utility; `Cubase MCP.exe --test REPORT` tests isolated layouts and `--live-check REPORT` checks HTTP and stdio against a running Cubase project.

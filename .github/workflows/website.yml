@@ -32,7 +32,7 @@ jobs:
           ref: ${{ steps.latest.outputs.tag }}
           path: published
           persist-credentials: false
-      - name: Render Windows permissions and troubleshooting in both languages
+      - name: Render Windows permissions and troubleshooting in English
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.latest.outputs.tag }}
@@ -71,7 +71,7 @@ jobs:
         with:
           name: windows-guide
           path: build/guide
-      - name: Build and verify localized pages against published installers
+      - name: Build and verify English pages against published installers
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.screenshots.outputs.tag }}
@@ -81,6 +81,11 @@ jobs:
           python3 site/build.py
           python3 site/check_downloads.py
           node --check site/guide.js
+      - name: Check setup, help and search on mobile and desktop
+        working-directory: site/tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
         with:
           path: build/public

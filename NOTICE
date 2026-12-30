@@ -1,4 +1,4 @@
-cubase-mcp
+MCP for Cubase
 Copyright 2026 Johann-Peter Hartmann
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
@@ -12,6 +12,7 @@ It includes or builds against the following third-party software:
   Copyright Steinberg Media Technologies GmbH. MIT License (see third_party/vst3sdk/LICENSE.txt).
 
 Cubase and VST are trademarks of Steinberg Media Technologies GmbH. This project is not affiliated
-with, endorsed by or supported by Steinberg or Yamaha. It uses undocumented internal interfaces of
-Cubase that were identified by reverse engineering for interoperability; they may change with any
+with, endorsed by or supported by Steinberg or Yamaha. MCP for Cubase is an independently
+developed extension. It uses public VST3 interfaces and undocumented interfaces identified
+for interoperability with the user's installation of Cubase. These interfaces may change with any
 Cubase update.

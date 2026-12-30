@@ -64,6 +64,13 @@ settings_kept() { [ "$(jsonget "$(CONF)" .preferences.theme)" = dark ] && [ "$(j
 REC() { echo "$H/Library/Application Support/cubase-mcp/installer-connections"; }
 calls() { grep -c "mcp $1" "$T/calls"; }
 
+newhome single
+check "choose Claude Code alone" RUN connect claude-code
+check "selecting one assistant runs only its registration" test "$(calls add)" = 1
+check "selected client recorded" grep -qx claude-code "$(REC)"
+check "other desktop app untouched" test ! -f "$(CONF)"
+check "no Codex registration" test ! -e "$H/.codex/config.toml"
+
 # 1. a fresh user with every assistant; Claude Desktop's file holds the app's own settings
 newhome 1
 printf '{\n  "preferences": {"theme": "dark", "at": 1797872446776},\n  "coworkUserFilesPath": "/x"\n}\n' >"$(CONF)"

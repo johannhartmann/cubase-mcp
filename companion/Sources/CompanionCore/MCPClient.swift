@@ -117,14 +117,3 @@ public final class MCPClient: ToolCalling, @unchecked Sendable {
         return (r["tools"] as? [JSON]) ?? []
     }
 }
-
-public extension ToolCalling {
-    /// An empty plan is meaningful only when the server returned a valid preview.
-    func revertPreview(_ id: String) async throws -> [JSON] {
-        let reply = try await call("revert_changes", ["change_set": id, "confirm": false])
-        guard reply["change_set"] as? String == id, let plan = reply["plan"] as? [JSON] else {
-            throw MCPError.protocolError("Invalid revert_changes preview")
-        }
-        return plan
-    }
-}
