@@ -136,6 +136,9 @@ if(APPLE)
     )
 else()
     configure_file(source/editor_resources.rc.in "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc" @ONLY)
+    # Ninja's RC dependency scan misses files referenced by ICON directives.
+    set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc" APPEND PROPERTY
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/Cubase-MCP.ico")
     target_sources(CubaseMCP PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc")
     target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp source/settings_editor_win.cpp)
     target_link_libraries(CubaseMCP PRIVATE bcrypt comdlg32 winmm uxtheme cubase-mcp-skills ws2_32 winsqlite3 version)
@@ -212,6 +215,11 @@ if(WIN32)
     target_link_libraries(cubase-mcp-editor-test PRIVATE pluginterfaces)
     add_dependencies(cubase-mcp-editor-test CubaseMCP)
     add_test(NAME settings-editor COMMAND cubase-mcp-editor-test "$<TARGET_FILE:CubaseMCP>")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME editor-icon COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/editor_icon_test.py" "$<TARGET_FILE:CubaseMCP>")
+    endif()
     foreach(major 15 16 17 99)
         add_test(NAME stdio-${major} COMMAND ${CMAKE_COMMAND} -DBRIDGE=$<TARGET_FILE:cubase-mcp-stdio>
             -DMAJOR=${major} -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows/stdio_test.cmake)

@@ -56,8 +56,8 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 ; End generated
 [CustomMessages]
-en.Companion=MCP for Cubase in the notification area
-de.Companion=MCP for Cubase im Infobereich
+en.Companion=MCP for Cubase – Setup and diagnostics
+de.Companion=MCP for Cubase – Einrichtung und Diagnose
 en.Launch=Open MCP for Cubase
 de.Launch=MCP for Cubase öffnen
 en.Title=Connect Cubase
@@ -92,7 +92,7 @@ en.Error=Could not run the installation helper. Check the setup log.
 de.Error=Das Installationsskript konnte nicht ausgeführt werden. Bitte das Setup-Protokoll prüfen.
 
 ; Generated languages
-fr.Companion=MCP for Cubase dans la zone de notification
+fr.Companion=MCP for Cubase – Configuration et diagnostic
 fr.Launch=Ouvrir MCP for Cubase
 fr.Title=Connecter Cubase
 fr.Subtitle=Quittez Cubase et MCP for Cubase avant d'installer. Seul votre compte Windows sera modifié.
@@ -109,7 +109,7 @@ fr.Observe=Commencer en lecture seule
 fr.Finish=Commencez Cubase et ouvrez un projet. Dans la zone de droite, choisissez l'icône puzzle, Add Extension et MCP for Cubase. Aucun insert de mixeur n'est nécessaire.%n%nAdresse locale du MCP%nhttp://127.0.0.1:7720/mcp
 fr.Warning=L'installation a réussi. Vérifiez les connexions client suivantes.
 fr.Error=Impossible d'exécuter l'aide à l'installation. Vérifiez le journal de configuration.
-es.Companion=MCP for Cubase en el área de notificación
+es.Companion=MCP for Cubase – Configuración y diagnóstico
 es.Launch=Open MCP for Cubase
 es.Title=Conectar Cubase
 es.Subtitle=Dejar de Cubase y MCP for Cubase antes de instalar. Sólo tu cuenta de Windows será cambiada.
@@ -126,7 +126,7 @@ es.Observe=Iniciar en modo de solo lectura
 es.Finish=Iniciar Cubase y abrir un proyecto. En la zona correcta, elija el icono del rompecabezas, Añadir Extension y MCP for Cubase. No es necesario insertar mezclador.%n%nDirección local del MCP%nhttp://127.0.0.1:7720/mcp
 es.Warning=La instalación tuvo éxito. Compruebe las siguientes conexiones con el cliente.
 es.Error=No pudo ejecutar el ayudante de instalación. Revisa el registro de configuración.
-it.Companion=MCP for Cubase nell'area di notifica
+it.Companion=MCP for Cubase – Configurazione e diagnostica
 it.Launch=Aprire MCP for Cubase
 it.Title=Collegare Cubase
 it.Subtitle=Smettere Cubase e MCP for Cubase prima di installare. Solo il tuo account Windows verrà modificato.
@@ -143,7 +143,7 @@ it.Observe=Inizia in sola lettura
 it.Finish=Inizia Cubase e apri un progetto. Nella zona giusta, scegliere l'icona puzzle, aggiungere estensione e MCP for Cubase. Non è necessario inserire mixer.%n%nIndirizzo MCP locale%nhttp://127.0.0.1:7720/mcp
 it.Warning=L'installazione è riuscita. Controlla le seguenti connessioni client.
 it.Error=Non è possibile eseguire l'helper di installazione. Controlla il registro delle impostazioni.
-pt.Companion=MCP for Cubase na área de notificação
+pt.Companion=MCP for Cubase – Configuração e diagnóstico
 pt.Launch=Abrir MCP for Cubase
 pt.Title=Conectar Cubase
 pt.Subtitle=Saia Cubase e MCP for Cubase antes de instalar. Somente sua conta do Windows será alterada.
@@ -160,7 +160,7 @@ pt.Observe=Iniciar em modo só de leitura
 pt.Finish=Iniciar Cubase e abrir um projeto. Na zona direita, escolha o ícone do quebra-cabeça, Adicione Extensão e MCP for Cubase. Não é necessária a inserção do misturador.%n%nEndereço MCP local%nhttp://127.0.0.1:7720/mcp
 pt.Warning=A instalação foi bem sucedida. Verifique as seguintes conexões com o cliente.
 pt.Error=Não foi possível executar o helper de instalação. Verifica o registo de instalação.
-ja.Companion=通知エリアのMCP for Cubase
+ja.Companion=MCP for Cubase – セットアップと診断
 ja.Launch=オープニング MCP for Cubase
 ja.Title=Cubase を接続する
 ja.Subtitle=インストール前にCubaseとMCP for Cubaseを終了します。 Windowsアカウントのみが変更されます。
@@ -177,7 +177,7 @@ ja.Observe=読み取り専用で開始
 ja.Finish=Cubase を起動し、プロジェクトを開きます。 右側のゾーンで、パズルアイコンを選択し、拡張機能とMCP for Cubaseを追加します。 ミキサーインサートは必要ありません。%n%nローカルMCPアドレス%nhttp://127.0.0.1:7720/mcp
 ja.Warning=インストールが成功しました。 以下のクライアントの接続を確認してください。
 ja.Error=インストールヘルパーを実行できません。 セットアップログを確認します。
-zh.Companion=MCP for Cubase 通知区域中
+zh.Companion=MCP for Cubase – 设置和诊断
 zh.Launch=打开 MCP for Cubase
 zh.Title=连接 Cubase
 zh.Subtitle=在安装前退出Cubase和MCP for Cubase. 只有您的 Windows 账户会被更改 。
@@ -194,7 +194,7 @@ zh.Observe=以只读方式启动
 zh.Finish=启动Cubase项目 在正确的区域中,选择拼图图标,添加扩展和MCP for Cubase. 不需要搅拌器插入 。%n%n本地 MCP 地址%nhttp://127.0.0.1:7720/mcp
 zh.Warning=安装成功 。 检查以下客户端连接 。
 zh.Error=无法运行安装助手 。 检查设置日志 。
-ru.Companion=MCP for Cubase в области уведомлений
+ru.Companion=MCP for Cubase – Настройка и диагностика
 ru.Launch=Открыть MCP for Cubase
 ru.Title=Соединить Cubase
 ru.Subtitle=Бросить Cubase и MCP for Cubase Перед установкой изменится только ваша учетная запись Windows.
@@ -208,7 +208,7 @@ ru.Restart=Перезагрузите подключенные настольн�
 ru.Disconnect=Проверьте эти записи клиента после удаления:
 ru.Access=По умолчанию локальные приложения могут менять проекты. Текущие права сохраняются.
 ru.Observe=Начать в режиме чтения
-ru.Finish=Начинать Cubase и открыть проект. В нужной зоне выберите значок головоломки, добавьте расширение и MCP for CubaseВставка смесителя не требуется.%n%nместный MCP адрес%nhttp://127.0.0.1:7720/mcp
+ru.Finish=Запустите Cubase и откройте проект. В правой зоне выберите значок пазла, затем «Добавить расширение» и MCP for Cubase. Вставка в микшер не требуется.%n%nЛокальный адрес MCP%nhttp://127.0.0.1:7720/mcp
 ru.Warning=Установка удалась. Проверьте следующие клиентские соединения.
 ru.Error=Не удалось запустить установщик. Проверь журнал установки.
 ; End generated
@@ -234,6 +234,9 @@ Source: "..\.agents\skills\*"; Excludes: "__pycache__,*.pyc,.*"; DestDir: "{tmp}
 Source: "{#Payload}\*"; Excludes: "install.ps1"; DestDir: "{tmp}"; Flags: dontcopy recursesubdirs
 
 #ifndef TestBuild
+[InstallDelete]
+Type: files; Name: "{userprograms}\Cubase MCP.lnk"; Check: IsLegacyCompanionShortcut
+
 [Icons]
 Name: "{userprograms}\MCP for Cubase"; Filename: "{app}\..\runtime\companion\Cubase MCP.exe"; Tasks: companion
 #endif
@@ -244,6 +247,26 @@ var
   Browse: TNewButton;
   Root, Report, Apps, AppNotice: String;
   Detected: Boolean;
+
+#ifndef TestBuild
+function IsLegacyCompanionShortcut: Boolean;
+var
+  Path: String;
+  Shell, Shortcut: Variant;
+begin
+  Result := False;
+  Path := ExpandConstant('{userprograms}\Cubase MCP.lnk');
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Path);
+    Result := (Shortcut.Arguments = '') and
+      (CompareText(Shortcut.TargetPath, ExpandFileName(ExpandConstant('{app}\..\runtime\companion\Cubase MCP.exe'))) = 0);
+  except
+    Log('Could not verify the old shortcut. Keeping it.');
+  end;
+end;
+#endif
 
 function HasChatGPT: Boolean;
 begin

@@ -83,7 +83,7 @@ if ($clients) {
 function Assert-CompanionClosed {
     if (Get-Process 'Cubase MCP' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq "$runtime\companion\Cubase MCP.exe" }) {
-        throw 'Quit MCP for Cubase from the notification area first.'
+        throw 'Close the MCP for Cubase setup and diagnostics window first.'
     }
 }
 
