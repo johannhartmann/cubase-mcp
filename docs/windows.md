@@ -261,7 +261,9 @@ The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
 4.8 targeting pack. To build just the app, run
 `./scripts/build_companion.ps1 -Output build/companion-win -Version 1.0.2`.
 Its `--test <report-file>` option exercises the local data formats, audio switching
-and German and English views. With Cubase running and the bridge installed,
+and all nine interface languages. Select a language at the bottom of the
+settings sidebar and restart the companion. This changes neither Cubase nor
+the Windows display language. With Cubase running and the bridge installed,
 `--live-check <report-file>` checks both transports against the same project.
 The portable Inno Setup compiler download is pinned and checked by SHA-256.
 

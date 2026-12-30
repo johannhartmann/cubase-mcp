@@ -152,7 +152,22 @@ The menu bar companion: `scripts/build_companion.sh` builds it and `build/compan
 core (states, `access.json`, client configurations, blind choices, render revisions and rollback);
 CI runs both, and `tests/installer_test.sh dist` after packaging. `"build/companion/Cubase MCP.app/Contents/MacOS/Cubase MCP" --snapshot DIR`
 renders the menu and take-back views, every Settings tab, the setup and the blind comparison window in
-simulated states, in English and German, to look at; `scripts/companion_snapshot_check.sh` checks them.
+simulated states in English and German. It also checks sidebar navigation and
+renders Permissions in the seven other languages. Run
+`scripts/companion_snapshot_check.sh` to validate the results.
+
+### Interface translations
+
+The original English and German strings are in Swift, C#, Objective-C++ and
+the installer sources. Additional translations live in
+`packaging/ui-languages.json`. Both companion builds include this file.
+Run `python3 scripts/ui_languages.py` after editing it to regenerate the editor
+and installer resources. Review the generated diff, then run
+`python3 scripts/ui_languages.py --check`. The catalog uses English keys.
+Keep format placeholders in their original order, including Inno Setup line
+breaks. Review permission and recovery warnings with a fluent speaker.
+The public guide is English only. Its legacy URLs redirect to the corresponding
+section of the English page.
 
 ## Tests that need Cubase
 
