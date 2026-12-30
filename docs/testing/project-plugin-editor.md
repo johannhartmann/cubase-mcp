@@ -226,3 +226,28 @@ Local build, CTest, installer and connection logs are in `build/gui-live/editor-
 The installed package is a local development build, not a signed release. macOS
 layout and native Windows ARM execution are checked separately in CI; this live
 run establishes Windows x64 behavior only.
+
+## Native Windows Arm64 and keyboard use (2026-12-30)
+
+Local validation on Windows 11 Arm64 with Cubase Pro 16.0.10.208 (arm64ec) and the
+Arm64X plugin:
+
+- The offline tests and the native editor harness pass in the arm64 and the arm64ec
+  build.
+- The dark layout, the access list (closed and open) and the permissions page
+  display correctly in the docked right zone. The access list now uses the dark
+  native theme.
+- Cubase passes keys to the view through `IPlugView::onKeyDown`. Only text fields
+  receive native key messages. Space, Enter, arrows and Escape previously went to
+  Cubase, so Space started playback while Pause had the focus.
+- After Tab, Space and Enter operate the focused control. Arrows in the open access
+  list only preview; Enter saves and Escape restores. Tab, Shift-Tab, Space, arrows
+  and Enter were confirmed live, Escape in the harness.
+- After a mouse click, Space starts playback in Cubase as usual. Ctrl and Alt
+  combinations always stay with Cubase.
+- Live use exposed that one failed read of `access.json` was kept until the next
+  edit and limited every client to reading. The file is now read again on the next
+  call.
+
+Opening the floating window did not succeed with simulated clicks on this machine.
+The setup utility's diagnostics page was not checked on Arm64.

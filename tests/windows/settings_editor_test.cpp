@@ -87,6 +87,21 @@ int wmain (int argc, wchar_t** argv)
                         std::cerr << "language=" << language << " scale=" << scale << " focused=" << GetDlgCtrlID (GetFocus ()) << " mode_enabled=" << IsWindowEnabled (GetDlgItem (panel, 105)) << '\n';
                     check (GetFocus () == GetDlgItem (panel, 105), "Tab to access mode");
                     check (view->onKeyDown (0, KEY_TAB, kShiftKey) == kResultTrue && GetFocus () == GetDlgItem (panel, 103), "host Shift-Tab");
+                    HWND pause = GetDlgItem (panel, 103), mode = GetDlgItem (panel, 105);
+                    auto press = [&] (int16 code) { bool taken = view->onKeyDown (0, code, 0) == kResultTrue; view->onKeyUp (0, code, 0); return taken; };
+                    // After Tab the keys operate the focused control instead of reaching Cubase's key commands.
+                    check (press (KEY_SPACE) && read (policy).value ("paused", false), "Space pauses");
+                    check (view->onKeyDown (0, KEY_SPACE, 0) == kResultTrue && view->onKeyDown (0, KEY_SPACE, 0) == kResultTrue && !read (policy).value ("paused", true), "held Space toggles once");
+                    view->onKeyUp (0, KEY_SPACE, 0);
+                    check (view->onKeyDown ('s', 0, kCommandKey) == kResultFalse && view->onKeyDown (0, KEY_SPACE, kCommandKey) == kResultFalse, "Cubase keeps its key commands");
+                    check (view->onKeyDown (0, KEY_TAB, 0) == kResultTrue && GetFocus () == mode, "Tab to list");
+                    check (press (KEY_DOWN) && SendMessageW (mode, CB_GETDROPPEDSTATE, 0, 0), "arrow opens list");
+                    check (press (KEY_DOWN) && SendMessageW (mode, CB_GETCURSEL, 0, 0) == 2 && read (policy)["default"] == "assist", "browsing does not grant access");
+                    check (press (KEY_ESCAPE) && !SendMessageW (mode, CB_GETDROPPEDSTATE, 0, 0) && SendMessageW (mode, CB_GETCURSEL, 0, 0) == 1 && read (policy)["default"] == "assist", "Escape keeps access");
+                    check (press (KEY_DOWN) && press (KEY_UP) && press (KEY_RETURN) && read (policy)["default"] == "observe", "Enter saves access");
+                    // After a mouse click Space belongs to Cubase again.
+                    SendMessageW (pause, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM (2, 2)); ReleaseCapture ();
+                    check (GetFocus () == pause && !press (KEY_SPACE) && !read (policy).value ("paused", true), "Space plays after a click");
                     // Locked policy must not be overwritten; later retries preserve unknown keys.
                     HANDLE lock = CreateFileW ((policy.wstring () + L".lock").c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr);
                     check (lock != INVALID_HANDLE_VALUE, "lock");
@@ -104,6 +119,14 @@ int wmain (int argc, wchar_t** argv)
                     SendMessageW (panel, WM_TIMER, 1, 0);
                     check (!IsWindowEnabled (GetDlgItem (panel, 103)) && !IsWindowEnabled (GetDlgItem (panel, 105)), "broken policy disables editing");
                     save (policy, {{"default", "assist"}, {"custom", 42}, {"keys", {{"example", "test-marker-preserved"}}}});
+                    // One failed read of a valid file must not lock the editor until the next edit.
+                    HANDLE busy = CreateFileW (policy.c_str (), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+                    check (busy != INVALID_HANDLE_VALUE, "exclusive policy");
+                    SendMessageW (panel, WM_TIMER, 1, 0);
+                    check (!IsWindowEnabled (pause), "unreadable policy disables editing");
+                    CloseHandle (busy);
+                    SendMessageW (panel, WM_TIMER, 1, 0);
+                    check (IsWindowEnabled (pause) && IsWindowEnabled (mode), "readable policy enables editing again");
                     check (view->removed () == kResultTrue && !IsWindow (panel), "remove");
                     check (view->removed () == kResultTrue, "repeated remove");
                 }

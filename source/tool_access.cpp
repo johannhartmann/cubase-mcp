@@ -91,6 +91,8 @@ static AccessConfig accessConfig ()
 		{ // a broken file must not open everything: observe until it is fixed
 			c.fallback = Access::Observe;
 			c.error = "access.json is not valid JSON: every client may only read until it is fixed";
+			// The file can be briefly unreadable right after it was replaced. Read again on the next call, not only after a new edit.
+			seen = {-1, 0};
 		}
 		else
 		{

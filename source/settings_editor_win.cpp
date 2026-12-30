@@ -84,6 +84,11 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
     std::string language;
     Editor::State state;
     bool layingOut = false, changed = false;
+    // Keys belong to the editor only after Tab moved the focus. After a mouse click Space still starts playback.
+    bool keyboard = false, browsing = false;
+    UINT held = 0;
+    ULONGLONG heldAt = 0;
+    int opened = -1;
     int scroll = 0;
     std::vector<int> controls;
     std::vector<std::pair<int, Editor::Field>> inputs;
@@ -198,6 +203,8 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         for (auto id : controls) if ((GetWindowLongPtrW (child (id), GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled (child (id)) && (GetWindowLongPtrW (child (id), GWL_STYLE) & WS_TABSTOP)) order.push_back (child (id));
         std::sort (order.begin (), order.end (), [] (HWND a, HWND b) { RECT ra {}, rb {}; GetWindowRect (a, &ra); GetWindowRect (b, &rb); return ra.top == rb.top ? ra.left < rb.left : ra.top < rb.top; });
         if (order.empty ()) return;
+        if (dropped (GetFocus ())) closeList (GetFocus (), false);
+        keyboard = true;
         auto current = std::find (order.begin (), order.end (), GetFocus ());
         int at = current == order.end () ? (backwards ? 0 : -1) : int (current - order.begin ());
         HWND next = order[(at + (backwards ? -1 : 1) + int (order.size ())) % order.size ()]; SetFocus (next);
@@ -205,6 +212,49 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         MapWindowPoints (nullptr, panel, reinterpret_cast<POINT*> (&r), 2);
         int delta = r.top < 0 ? r.top : r.bottom > area.bottom ? r.bottom - area.bottom : 0;
         if (delta) { scroll += delta; layout (); }
+    }
+    static bool isClass (HWND item, const wchar_t* name) { wchar_t kind[32] {}; GetClassNameW (item, kind, 32); return _wcsicmp (kind, name) == 0; }
+    static bool dropped (HWND item) { return item && isClass (item, L"ComboBox") && SendMessageW (item, CB_GETDROPPEDSTATE, 0, 0); }
+    bool ownsKeys (HWND item) const {
+        return item && IsChild (panel, item) && IsWindowEnabled (item) && (keyboard || isClass (item, L"Edit") || dropped (item));
+    }
+    void closeList (HWND list, bool accept) {
+        int picked = int (SendMessageW (list, CB_GETCURSEL, 0, 0)), before = opened;
+        browsing = true;
+        SendMessageW (list, CB_SHOWDROPDOWN, FALSE, 0);
+        SendMessageW (list, CB_SETCURSEL, accept ? picked : before, 0);
+        browsing = false;
+        if (accept && picked != before) SendMessageW (panel, WM_COMMAND, MAKEWPARAM (GetDlgCtrlID (list), CBN_SELCHANGE), LPARAM (list));
+    }
+    // Both key routes end here: native messages and the VST3 calls Cubase makes before its own key commands.
+    bool pressed (UINT key) {
+        HWND item = GetFocus ();
+        if (!ownsKeys (item)) return false;
+        bool repeated = held == key && GetTickCount64 () - heldAt < 700;
+        held = key; heldAt = GetTickCount64 ();
+        if (isClass (item, L"Button")) {
+            if (key != VK_SPACE && key != VK_RETURN) return false;
+            // BM_CLICK sends a mouse press of its own, which must not end keyboard use.
+            if (!repeated) { SendMessageW (item, BM_CLICK, 0, 0); keyboard = true; }
+            return true;
+        }
+        if (!isClass (item, L"ComboBox")) return false;
+        bool move = key == VK_UP || key == VK_DOWN || key == VK_HOME || key == VK_END || key == VK_PRIOR || key == VK_NEXT;
+        if (!dropped (item)) {
+            if (key != VK_UP && key != VK_DOWN && key != VK_SPACE && key != VK_RETURN) return false;
+            if (!repeated) SendMessageW (item, CB_SHOWDROPDOWN, TRUE, 0);
+            return true;
+        }
+        // Moving through the list only previews. Otherwise the arrows would pass through full access on the way.
+        if (move) {
+            int count = int (SendMessageW (item, CB_GETCOUNT, 0, 0)), at = int (SendMessageW (item, CB_GETCURSEL, 0, 0));
+            at = key == VK_HOME || key == VK_PRIOR ? 0 : key == VK_END || key == VK_NEXT ? count - 1 : at + (key == VK_UP ? -1 : 1);
+            SendMessageW (item, CB_SETCURSEL, std::max (0, std::min (count - 1, at)), 0);
+            return true;
+        }
+        if (key != VK_SPACE && key != VK_RETURN && key != VK_ESCAPE) return false;
+        if (!repeated) closeList (item, key != VK_ESCAPE);
+        return true;
     }
     void drawButton (HWND button, HDC dc, RECT bounds, bool pressed, bool focused, bool hovered) {
         int id = GetDlgCtrlID (button); bool enabled = IsWindowEnabled (button);
@@ -259,12 +309,15 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         auto self = reinterpret_cast<SettingsEditor*> (data);
         if (id == 2 && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
             PAINTSTRUCT paint {}; HDC dc = message == WM_PAINT ? BeginPaint (hwnd, &paint) : HDC (w); RECT r {}; GetClientRect (hwnd, &r);
-            self->drawButton (hwnd, dc, r, false, GetFocus () == hwnd, false); if (message == WM_PAINT) EndPaint (hwnd, &paint); return 0;
+            self->drawButton (hwnd, dc, r, false, self->keyboard && GetFocus () == hwnd, false); if (message == WM_PAINT) EndPaint (hwnd, &paint); return 0;
         }
         if (message == WM_MOUSEMOVE) { TRACKMOUSEEVENT track {sizeof track, TME_LEAVE, hwnd, 0}; TrackMouseEvent (&track); InvalidateRect (hwnd, nullptr, FALSE); }
         if (message == WM_MOUSELEAVE || message == WM_SETFOCUS || message == WM_KILLFOCUS || message == BM_SETCHECK) InvalidateRect (hwnd, nullptr, FALSE);
-        if (message == WM_GETDLGCODE) return DefSubclassProc (hwnd, message, w, l) | DLGC_WANTTAB;
+        if (message == WM_GETDLGCODE) return DefSubclassProc (hwnd, message, w, l) | DLGC_WANTTAB | (self->ownsKeys (hwnd) ? DLGC_WANTALLKEYS : 0);
+        if (message == WM_LBUTTONDOWN) self->keyboard = false;
+        if (message == WM_KEYUP) self->held = 0;
         if (message == WM_KEYDOWN && w == VK_TAB) { self->tab ((GetKeyState (VK_SHIFT) & 0x8000) != 0); return 0; }
+        if (message == WM_KEYDOWN && self->pressed (UINT (w))) return 0;
         if (message == WM_NCDESTROY) RemoveWindowSubclass (hwnd, controlProcedure, id);
         return DefSubclassProc (hwnd, message, w, l);
     }
@@ -277,7 +330,8 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         if (wcscmp (type, L"BUTTON") == 0 && (style & BS_TYPEMASK) == BS_PUSHBUTTON && !highContrast) style = (style & ~BS_TYPEMASK) | BS_OWNERDRAW;
         HWND item = CreateWindowExW (0, type, label.c_str (), WS_CHILD | WS_VISIBLE | style, 0, 0, 1, 1,
                          panel, reinterpret_cast<HMENU> (INT_PTR (id)), windowClass ().module, nullptr);
-        if (wcscmp (type, L"COMBOBOX") == 0 || wcscmp (type, L"EDIT") == 0) SetWindowTheme (item, L"", L"");
+        if (wcscmp (type, L"EDIT") == 0) SetWindowTheme (item, L"", L"");
+        if (wcscmp (type, L"COMBOBOX") == 0 && !highContrast) SetWindowTheme (item, L"DarkMode_CFD", nullptr);
         controls.push_back (id);
         if (style & WS_TABSTOP) SetWindowSubclass (item, controlProcedure, wcscmp (type, L"BUTTON") == 0 && (style & BS_TYPEMASK) == BS_AUTOCHECKBOX ? 2 : 1, DWORD_PTR (this));
     }
@@ -402,10 +456,12 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
                 }
                 if (message == WM_DRAWITEM) {
                     auto draw = reinterpret_cast<DRAWITEMSTRUCT*> (l); POINT mouse {}; GetCursorPos (&mouse); ScreenToClient (draw->hwndItem, &mouse);
-                    self->drawButton (draw->hwndItem, draw->hDC, draw->rcItem, draw->itemState & ODS_SELECTED, draw->itemState & ODS_FOCUS, PtInRect (&draw->rcItem, mouse)); return TRUE;
+                    self->drawButton (draw->hwndItem, draw->hDC, draw->rcItem, draw->itemState & ODS_SELECTED, self->keyboard && (draw->itemState & ODS_FOCUS), PtInRect (&draw->rcItem, mouse)); return TRUE;
                 }
                 if (message == WM_TIMER) { self->poll (); return 0; }
                 if (message == WM_SIZE) { self->layout (); return 0; }
+                if (message == WM_COMMAND && HIWORD (w) == CBN_DROPDOWN && isClass (HWND (l), L"ComboBox")) self->opened = int (SendMessageW (HWND (l), CB_GETCURSEL, 0, 0));
+                if (message == WM_COMMAND && self->browsing) return 0;
                 if (message == WM_COMMAND) { self->command (LOWORD (w), HIWORD (w)); return 0; }
                 if (message == WM_VSCROLL || message == WM_MOUSEWHEEL) {
                     int next = self->scroll;
@@ -481,7 +537,7 @@ public:
         if (result) { std::lock_guard<std::mutex> lock (result->mutex); result->closed = true; }
         result.reset (); workflows.reset ();
         if (panel) { KillTimer (panel, 1); DestroyWindow (panel); }
-        controls.clear (); inputs.clear (); inForm = false;
+        controls.clear (); inputs.clear (); inForm = false; keyboard = false;
         scroll = 0;
         return CPluginView::removed ();
     }
@@ -491,7 +547,29 @@ public:
             tab ((modifiers & Steinberg::kShiftKey) != 0);
             return Steinberg::kResultTrue;
         }
+        UINT native = 0;
+        switch (code) {
+            case Steinberg::KEY_SPACE: native = VK_SPACE; break;
+            case Steinberg::KEY_RETURN: case Steinberg::KEY_ENTER: native = VK_RETURN; break;
+            case Steinberg::KEY_ESCAPE: native = VK_ESCAPE; break;
+            case Steinberg::KEY_UP: native = VK_UP; break;
+            case Steinberg::KEY_DOWN: native = VK_DOWN; break;
+            case Steinberg::KEY_HOME: native = VK_HOME; break;
+            case Steinberg::KEY_END: native = VK_END; break;
+            case Steinberg::KEY_PAGEUP: native = VK_PRIOR; break;
+            case Steinberg::KEY_PAGEDOWN: native = VK_NEXT; break;
+            default: if (key == ' ') native = VK_SPACE;
+        }
+        bool command = modifiers & (Steinberg::kCommandKey | Steinberg::kControlKey | Steinberg::kAlternateKey);
+        return panel && native && !command && pressed (native) ? Steinberg::kResultTrue : Steinberg::kResultFalse;
+    }
+    Steinberg::tresult PLUGIN_API onKeyUp (Steinberg::char16, Steinberg::int16, Steinberg::int16) override {
+        held = 0;
         return Steinberg::kResultFalse;
+    }
+    Steinberg::tresult PLUGIN_API onFocus (Steinberg::TBool state) override {
+        if (!state) keyboard = false;
+        return Steinberg::kResultTrue;
     }
     Steinberg::tresult PLUGIN_API checkSizeConstraint (Steinberg::ViewRect* size) override {
         if (!size) return Steinberg::kInvalidArgument;
