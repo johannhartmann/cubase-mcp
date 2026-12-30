@@ -176,8 +176,9 @@ Local validation on Windows x64, Cubase Pro 16.0.10.208, final plugin source has
 - Initial live testing exposed missing Tab traversal in Cubase. The view now
   handles both native control Tab messages and VST3 keyboard forwarding, with
   backwards traversal and scrolling to keep the focused control visible. The final
-  installed build passed Tab from Pause to Default access and Shift-Tab back in
-  Cubase itself.
+  installed build passed Tab from Pause to Default access in Cubase itself.
+  Shift-Tab is verified by the SDK harness; Computer Use did not produce a
+  distinct shifted action in Cubase, so live backwards traversal is not claimed.
 
 Evidence and installer logs are under `build/gui-live/editor-*`. The local package
 is a development build of the GUI branch, not a new signed release. No release
