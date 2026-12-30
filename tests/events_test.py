@@ -296,7 +296,10 @@ try:
         json.dump({"clients": {"ev-p": "paused"}}, f)
     time.sleep(1.1)
     e = rpc("events/poll", {"name": "project.edited"}, client="ev-p", name="project.edited")
-    report(e.get("error", {}).get("code") == -32024 and "for this client" in json.dumps(e), "a client set to paused gets no events", json.dumps(e)[:200])
+    error = e.get("error", {})
+    reason = error.get("data", {}).get("reason", "")
+    report(error.get("code") == -32024 and "paused" in reason and "this client" in reason,
+           "a client set to paused gets no events", json.dumps(e)[:200])
     e = rpc("events/poll", {"name": "project.edited"}, client="ev-a", name="project.edited")
     report("result" in e, "the other clients still do", json.dumps(e)[:120])
     os.remove(os.path.join(cfg_dir, "access.json"))

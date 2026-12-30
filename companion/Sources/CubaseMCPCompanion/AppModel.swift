@@ -106,24 +106,33 @@ final class AppModel: ObservableObject {
         }
         loadAccess() // Include changes made in the native project editor.
         if Date().timeIntervalSince(lastAssistantCheck) > 120 { refreshAssistants() }
-        let running = Self.cubaseRunning
-        do {
-            let s = try await mcp.call("cubase_status", timeout: 5)
-            status = s
-            state = deriveState(Observation(cubaseRunning: running, status: s))
-            activity.ingest(status: s, project: projectId)
-            if state.isReady || state == .noProject {
-                await observeAssistants()
-            }
-        } catch let e as MCPError {
-            status = [:]
-            state = deriveState(Observation(cubaseRunning: running, error: e))
-        } catch {
-            state = deriveState(Observation(cubaseRunning: running, error: .protocolError("\(error)")))
+        guard (try? await refreshStatus()) != nil else { return }
+        if state.isReady || state == .noProject {
+            await observeAssistants()
         }
     }
 
-    func reconnect() { Task { await poll() } }
+    // The status banner and the manual connection check use the same host observation.
+    private func refreshStatus() async throws -> JSON {
+        do {
+            let result = try await mcp.call("cubase_status", timeout: 5)
+            status = result
+            state = deriveState(Observation(cubaseRunning: Self.cubaseRunning, status: result))
+            activity.ingest(status: result, project: projectId)
+            return result
+        } catch {
+            status = [:]
+            let failure = error as? MCPError ?? .protocolError(String(describing: error))
+            state = deriveState(Observation(cubaseRunning: Self.cubaseRunning, error: failure))
+            throw error
+        }
+    }
+
+    func reconnect() {
+        guard !simulated else { return }
+        testResult = []
+        Task { await poll() }
+    }
 
     /** diagnostics' call counts minus the companion's own: another client's successful call verifies the setup */
     private func observeAssistants() async {
@@ -141,8 +150,8 @@ final class AppModel: ObservableObject {
         Task {
             var lines: [ConnectionCheck] = []
             do {
+                let s = try await refreshStatus()
                 let names = try await mcp.toolNames()
-                let s = try await mcp.call("cubase_status", timeout: 5)
                 let inCubase = (s["cubase"] as? JSON)?["running_in_cubase"] as? Bool ?? false
                 lines.append(ConnectionCheck("HTTP", passed: !names.isEmpty && inCubase, detail: "HTTP \(mcp.url.absoluteString): \(names.count) tools, cubase_status \(inCubase ? "from Cubase" : "not from Cubase")"))
             } catch {

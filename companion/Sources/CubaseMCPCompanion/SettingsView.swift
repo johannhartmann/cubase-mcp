@@ -97,7 +97,7 @@ struct SettingsView: View {
                     switch current {
                     case .assistants: AssistantsPane(show: { tab.v = $0 })
                     case .updates: UpdatesPane()
-                    case .troubleshooting: TroubleshootingPane()
+                    case .troubleshooting: TroubleshootingPane().onAppear { model.reconnect() }
                     }
                 }
                 .padding(24)

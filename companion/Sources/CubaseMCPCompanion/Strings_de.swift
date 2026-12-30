@@ -55,6 +55,7 @@ let germanStrings: [String: String] = [
     "Dismiss message": "Meldung schließen",
     "More": "Mehr",
     "Show the setup": "Einrichtung zeigen",
+    "Show setup": "Einrichtung anzeigen",
     "Change": "Änderung",
     "You edited it yourself afterwards. Review your later edits before taking this back.": "Prüfe vor der Rücknahme deine späteren Bearbeitungen.",
     "Take back…": "Zurücknehmen…",
