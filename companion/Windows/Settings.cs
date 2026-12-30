@@ -68,13 +68,19 @@ namespace CubaseCompanion
             {
                 settings = Shell("Cubase MCP   ·   " + T("Settings", "Einstellungen"), 732, 574);
                 settings.MinWidth = 600;
-                var shell = new DockPanel(); nav = Page(14); nav.Width = 202;
-                DockPanel.SetDock(nav, Dock.Left); shell.Children.Add(nav);
-                content = Page(18); shell.Children.Add(Scroll(content)); settings.Content = shell;
+                settings.Content = SettingsBody();
                 settings.Closed += (_, __) => settings = null;
             }
             Select(index); settings.Show(); settings.Activate();
             if (index == 0) _ = Reload();
+        }
+        DockPanel SettingsBody()
+        {
+            var shell = new DockPanel(); nav = Page(14);
+            var navigation = Scroll(nav); navigation.Width = 230;
+            DockPanel.SetDock(navigation, Dock.Left); shell.Children.Add(navigation);
+            content = Page(18); shell.Children.Add(Scroll(content));
+            return shell;
         }
         async Task Reload(string id = null)
         {
@@ -88,10 +94,17 @@ namespace CubaseCompanion
             nav.Children.Add(new Image { Source = logo, Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(6, 10, 0, 6) });
             nav.Children.Add(Text("Cubase MCP", 17, true));
             nav.Children.Add(Text("v" + AppVersion, 12, false, Muted));
-            foreach (var i in Enumerable.Range(0, 5)) nav.Children.Add(Btn(Pages[i], () => Select(i), i == index));
+            foreach (var i in Enumerable.Range(0, 5))
+            {
+                var button = Btn(Pages[i], () => Select(i), i == index);
+                button.Content = new TextBlock { Text = Pages[i], TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+                System.Windows.Automation.AutomationProperties.SetName(button, Pages[i]);
+                nav.Children.Add(button);
+            }
             nav.Children.Add(Text(T("Language", "Sprache"), 13, true));
             var languages = new ComboBox { ItemsSource = new[] { T("System language", "Systemsprache") }.Concat(NativeNames),
                 SelectedIndex = Array.IndexOf(Languages, Preference()) + 1 };
+            System.Windows.Automation.AutomationProperties.SetName(languages, T("Language", "Sprache"));
             languages.SelectionChanged += (_, __) => {
                 if (languages.SelectedIndex < 0) return;
                 try { SaveLanguage(languages.SelectedIndex == 0 ? "" : Languages[languages.SelectedIndex - 1]); }

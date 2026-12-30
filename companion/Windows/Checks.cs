@@ -112,11 +112,52 @@ namespace CubaseCompanion
                     body = Page(18); Render();
                     CaptureImage(body, 418, 520, report + ("." + code) + ".png");
                     nav = Page(); content = Page(18); for (int i = 0; i < 5; i++) { Select(i); CaptureImage(content, 530, 600, report + ("." + code) + i + ".png"); }
+                    foreach (bool night in new[] { false, true })
+                    {
+                        dark = night;
+                        foreach (var size in new[] { new Size(600, 270), new Size(732, 544) })
+                            CheckSettingsLayout(size, report + "." + code + (night ? ".dark" : ".light") + size.Width + ".png");
+                    }
                 }
-                log("All language views OK " + AppVersion);
+                log("All nine languages: full settings navigation, narrow/short layouts and both themes OK " + AppVersion);
                 return 0;
             }
             catch (Exception e) { log(e.ToString()); return 1; }
+        }
+        void CheckSettingsLayout(Size size, string screenshot)
+        {
+            var shell = SettingsBody();
+            void Layout() { shell.Measure(size); shell.Arrange(new Rect(size)); shell.UpdateLayout(); }
+            for (int page = 0; page < 5; page++)
+            {
+                if (page == 0) Select(0);
+                var button = nav.Children.OfType<Button>().ElementAt(page);
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Layout();
+                if (selected != page || ((TextBlock)content.Children[0]).Text != Pages[page])
+                    throw new InvalidDataException("Settings navigation selected the wrong page");
+                foreach (var item in nav.Children.OfType<Button>())
+                {
+                    if (System.Windows.Automation.AutomationProperties.GetName(item) == "" || item.ActualWidth > nav.ActualWidth + 1)
+                        throw new InvalidDataException("Settings navigation clipped or unnamed");
+                    var label = (TextBlock)item.Content;
+                    if (label.ActualWidth > item.ActualWidth - item.Padding.Left - item.Padding.Right + 1)
+                        throw new InvalidDataException("Translated navigation label clipped");
+                }
+            }
+            var navigation = shell.Children[0] as ScrollViewer;
+            if (navigation == null) throw new InvalidDataException("Settings sidebar cannot scroll");
+            navigation.ScrollToEnd(); Layout();
+            var languages = nav.Children.OfType<ComboBox>().Single();
+            if (System.Windows.Automation.AutomationProperties.GetName(languages) != T("Language", "Sprache"))
+                throw new InvalidDataException("Language selector has no accessible label");
+            var bounds = languages.TransformToAncestor(navigation).TransformBounds(new Rect(languages.RenderSize));
+            if (bounds.Top < -1 || bounds.Bottom > navigation.ActualHeight + 1 || bounds.Width < 100)
+                throw new InvalidDataException("Language selector cannot be reached in the settings window");
+            int choice = Array.IndexOf(Languages, Language) + 1;
+            languages.SelectedIndex = choice;
+            if (Preference() != Language) throw new InvalidDataException("Language selection was not saved");
+            CaptureImage(shell, (int)size.Width, (int)size.Height, screenshot);
         }
         static void CheckRecoveryIdentity()
         {
