@@ -38,6 +38,8 @@ int wmain (int argc, wchar_t** argv)
         HWND host = CreateWindowExW (0, L"STATIC", L"Editor test host", WS_OVERLAPPEDWINDOW,
                                     0, 0, 900, 900, nullptr, nullptr, nullptr, nullptr);
         check (host, "test host");
+        // Focus is defined only for an available window; hidden hosts differ between desktop and CI sessions.
+        ShowWindow (host, SW_SHOWNOACTIVATE);
         for (int kind = 0; kind < 2; ++kind) {
             PClassInfo info {}; check (factory->getClassInfo (kind, &info) == kResultOk, "class info");
             Vst::IEditController* controller = nullptr;
@@ -76,7 +78,13 @@ int wmain (int argc, wchar_t** argv)
                         }
                     }
                     SetFocus (GetDlgItem (panel, 103));
+                    check (GetFocus () == GetDlgItem (panel, 103), "test host can focus Pause");
+                    BYTE keyboard[256] {}; GetKeyboardState (keyboard);
+                    keyboard[VK_SHIFT] = keyboard[VK_LSHIFT] = keyboard[VK_RSHIFT] = 0;
+                    SetKeyboardState (keyboard);
                     SendMessageW (GetDlgItem (panel, 103), WM_KEYDOWN, VK_TAB, 0);
+                    if (GetFocus () != GetDlgItem (panel, 105))
+                        std::cerr << "language=" << language << " scale=" << scale << " focused=" << GetDlgCtrlID (GetFocus ()) << " mode_enabled=" << IsWindowEnabled (GetDlgItem (panel, 105)) << '\n';
                     check (GetFocus () == GetDlgItem (panel, 105), "Tab to access mode");
                     check (view->onKeyDown (0, KEY_TAB, kShiftKey) == kResultTrue && GetFocus () == GetDlgItem (panel, 103), "host Shift-Tab");
                     // Locked policy must not be overwritten; later retries preserve unknown keys.

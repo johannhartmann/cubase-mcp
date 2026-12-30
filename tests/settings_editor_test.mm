@@ -98,6 +98,7 @@ int main (int argc, char** argv)
                         [window setContentSize:NSMakeSize (width, 410)];
                         assert (view->onSize (&size) == kResultTrue && panel.frame.size.width == width);
                         [host layoutSubtreeIfNeeded];
+                        assert (panel.frame.size.width == width);
                         assert (NSContainsRect (panel.bounds, scroll.frame));
                         assert (access.bounds.size.width >= width - 32);
                         NSRect toggleBounds = [toggle convertRect:toggle.bounds toView:panel];

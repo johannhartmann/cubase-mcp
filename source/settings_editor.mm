@@ -227,7 +227,9 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     [stack setCustomSpacing:8 afterView:header];
     [stack setCustomSpacing:8 afterView:bottom];
     [stack setCustomSpacing:8 afterView:help];
-    self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    // The VST host owns the frame through onSize. A flexible autoresizing mask lets
+    // Auto Layout enlarge the panel to translated controls' intrinsic widths.
+    self.autoresizingMask = NSViewNotSizable;
     [self refresh];
     __weak CubaseMCPSettingsPanel* weakSelf = self;
     timer = [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer*) { [weakSelf poll]; }];
