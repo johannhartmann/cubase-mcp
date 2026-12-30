@@ -22,3 +22,26 @@ public enum AssistantConnector {
         }
     }
 }
+
+/** an assistant as connect-clients status reports it: one tab-separated line per assistant */
+public struct AssistantConnection: Equatable, Identifiable {
+    public enum State: String { case connected, plugin, notConnected = "not-connected", notInstalled = "not-installed" }
+    public var id: String
+    public var label: String
+    public var state: State
+
+    public init(id: String, label: String, state: State) {
+        self.id = id
+        self.label = label
+        self.state = state
+    }
+
+    /** "status<TAB>id<TAB>label<TAB>state" lines; anything else is ignored */
+    public static func parse(_ output: String) -> [AssistantConnection] {
+        output.split(separator: "\n").compactMap { line in
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 4, f[0] == "status", let st = State(rawValue: f[3]) else { return nil }
+            return AssistantConnection(id: f[1], label: f[2], state: st)
+        }
+    }
+}

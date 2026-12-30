@@ -210,23 +210,40 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         int id = GetDlgCtrlID (button); bool enabled = IsWindowEnabled (button);
         bool navigation = (id >= Permissions && id <= Help) || id == Back;
         bool toggle = id == Pause;
+        bool checkbox = !toggle && (GetWindowLongPtrW (button, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX;
         COLORREF fill = navigation ? (hovered || pressed ? field : bg) : pressed ? line : field;
         HBRUSH brush = CreateSolidBrush (fill); FillRect (dc, &bounds, background);
         auto oldBrush = SelectObject (dc, brush); auto oldPen = SelectObject (dc, GetStockObject (NULL_PEN));
-        if (!toggle) RoundRect (dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px (7), px (7));
+        if (!toggle && !checkbox) RoundRect (dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px (7), px (7));
         SelectObject (dc, oldBrush); SelectObject (dc, oldPen); DeleteObject (brush);
         SetBkMode (dc, TRANSPARENT); SetTextColor (dc, enabled ? fg : muted); SelectObject (dc, font);
         wchar_t label[2048] {}; GetWindowTextW (button, label, 2048);
         RECT words = bounds; words.left += px (navigation ? 28 : 10); words.right -= px (navigation ? 20 : 10);
+        if (checkbox) { words.left = bounds.left + px (26); words.right = bounds.right; }
         if (toggle) { words.left = bounds.left; words.right = bounds.right - px (44); }
         RECT measure = words; DrawTextW (dc, label, -1, &measure, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
         words.top += std::max (0L, (bounds.bottom - bounds.top - (measure.bottom - measure.top)) / 2);
-        DrawTextW (dc, label, -1, &words, DT_WORDBREAK | DT_NOPREFIX | (navigation || toggle ? DT_LEFT : DT_CENTER));
+        DrawTextW (dc, label, -1, &words, DT_WORDBREAK | DT_NOPREFIX | (navigation || toggle || checkbox ? DT_LEFT : DT_CENTER));
         if (navigation) {
             wchar_t icon = id == Permissions ? 0xE72E : id == Changes ? 0xE81C : id == References ? 0xE8A5 : id == Auditions ? 0xE7F6 : id == Language ? 0xE774 : id == Settings ? 0xE713 : id == Back ? 0xE72B : 0xE9D9;
             SelectObject (dc, symbols); SetTextColor (dc, muted);
             RECT r {px (5), bounds.top, px (23), bounds.bottom}; DrawTextW (dc, &icon, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             if (id != Back) { wchar_t chevron = 0xE76C; r = {bounds.right - px (16), bounds.top, bounds.right - px (3), bounds.bottom}; DrawTextW (dc, &chevron, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
+        }
+        if (checkbox) {
+            bool on = SendMessageW (button, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            int top = bounds.top + (bounds.bottom - bounds.top - px (16)) / 2;
+            auto boxBrush = CreateSolidBrush (on && enabled ? RGB (44, 115, 201) : field);
+            auto boxPen = CreatePen (PS_SOLID, px (1), muted);
+            oldBrush = SelectObject (dc, boxBrush); oldPen = SelectObject (dc, boxPen);
+            RoundRect (dc, px (1), top, px (17), top + px (16), px (3), px (3));
+            SelectObject (dc, oldBrush); SelectObject (dc, oldPen); DeleteObject (boxBrush); DeleteObject (boxPen);
+            if (on) {
+                auto mark = CreatePen (PS_SOLID, px (2), enabled ? RGB (255, 255, 255) : muted);
+                oldPen = SelectObject (dc, mark); MoveToEx (dc, px (4), top + px (8), nullptr);
+                LineTo (dc, px (7), top + px (11)); LineTo (dc, px (14), top + px (4));
+                SelectObject (dc, oldPen); DeleteObject (mark);
+            }
         }
         if (toggle) {
             bool on = SendMessageW (button, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -240,7 +257,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
     }
     static LRESULT CALLBACK controlProcedure (HWND hwnd, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data) {
         auto self = reinterpret_cast<SettingsEditor*> (data);
-        if (GetDlgCtrlID (hwnd) == Pause && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
+        if ((GetWindowLongPtrW (hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX && !self->highContrast && (message == WM_PAINT || message == WM_PRINTCLIENT)) {
             PAINTSTRUCT paint {}; HDC dc = message == WM_PAINT ? BeginPaint (hwnd, &paint) : HDC (w); RECT r {}; GetClientRect (hwnd, &r);
             self->drawButton (hwnd, dc, r, false, GetFocus () == hwnd, false); if (message == WM_PAINT) EndPaint (hwnd, &paint); return 0;
         }
@@ -304,7 +321,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
             bool combo = wcscmp (kind, L"ComboBox") == 0, input = wcscmp (kind, L"Edit") == 0, button = wcscmp (kind, L"Button") == 0;
             bool nav = (id >= Permissions && id <= Help) || id == Back;
             bool caption = id == ProjectHeading || id == SettingsHeading || id == Client || id == Notice;
-            int height = measure (id, width - px (nav ? 48 : id == Pause ? 46 : button ? 24 : 0), caption ? small : id == FormTitle ? heading : font);
+            int height = measure (id, width - px (nav ? 48 : id == Pause ? 46 : (GetWindowLongPtrW (child (id), GWL_STYLE) & BS_TYPEMASK) == BS_AUTOCHECKBOX ? 26 : button ? 24 : 0), caption ? small : id == FormTitle ? heading : font);
             if (combo || input) height = px (28);
             else if (button) height = std::max (px (30), height + px (10));
             if (!height) { move (id, px (14), y, width, 0); return; }

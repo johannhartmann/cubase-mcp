@@ -278,6 +278,7 @@ struct UpdatesPane: View {
 
 // MARK: Troubleshooting
 struct TroubleshootingPane: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var model: AppModel
     @StateObject private var uiClient = Box<ClientSetup.PluginClient>(.claudeCode)
     @StateObject private var uiDetails = Box<Bool>(false)
@@ -323,6 +324,7 @@ struct TroubleshootingPane: View {
             }
         }
         Divider()
+        Button(L("Show setup")) { openWindow(id: WindowID.setup) }
         Button(L("Check display name")) { model.repairNames(manual: true) }.disabled(model.checkingNames)
         DisclosureGroup(isExpanded: $uiDetails.v) {
             VStack(alignment: .leading, spacing: 4) {
