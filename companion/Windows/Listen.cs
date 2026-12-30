@@ -59,7 +59,7 @@ namespace CubaseCompanion
             card.Children.Add(bar);
             var time = Text("", 13, false, Muted); card.Children.Add(time);
             var controls = Row(); card.Children.Add(controls);
-            var play = Btn("▶  Play", player.Play, true); controls.Children.Add(play);
+            var play = Btn("▶  " + T("Play", "Abspielen"), player.Play, true); controls.Children.Add(play);
             void In() { if (player.Position < player.End - 100) player.Start = player.Position; }
             void Out() { if (player.Position > player.Start + 100) player.End = player.Position; }
             void Full() { player.End = player.Length; player.Start = 0; }
@@ -75,7 +75,7 @@ namespace CubaseCompanion
                 if (player.Failure != null) { timer.Stop(); Error(player.Failure); w.Close(); return; }
                 updating = true; bar.Value = player.Position; updating = false;
                 time.Text = $"{player.Seconds(player.Position):0.0} s     ·     Loop   {player.Seconds(player.Start):0.0} – {player.Seconds(player.End):0.0} s";
-                play.Content = player.Playing ? "Ⅱ  Pause" : "▶  Play";
+                play.Content = player.Playing ? "Ⅱ  " + T("Pause", "Pause") : "▶  " + T("Play", "Abspielen");
             };
             w.Closed += (_, __) => { timer.Stop(); player.Dispose(); };
             w.PreviewKeyDown += (_, e) =>
@@ -111,7 +111,7 @@ namespace CubaseCompanion
                 else
                 {
                     string example = takes.Length == 2 ? "B A" : "B A C";
-                    action.Children.Add(Text(T($"Optional ranking ({example}) and notes", $"Optionale Reihenfolge ({example}) und Notizen"), 13));
+                    action.Children.Add(Text(T("Optional ranking ({0}) and notes", "Optionale Reihenfolge ({0}) und Notizen").Replace("{0}", example), 13));
                     var rank = new TextBox { MaxLength = 80 }; var notes = new TextBox { MaxLength = 1800, Margin = new Thickness(0, 6, 0, 5) };
                     action.Children.Add(rank); action.Children.Add(notes);
                     action.Children.Add(AsyncBtn(T("Choose current take…", "Diesen Take wählen…"), async () =>

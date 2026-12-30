@@ -1,0 +1,6 @@
+"coreTitle" = "Cubase 扩展";
+"coreDescription" = "在 Cubase 中使用助手所必需。";
+"companionTitle" = "菜单栏应用";
+"companionDescription" = "提供权限管理、连接、听音比较和帮助。建议安装。";
+"connectTitle" = "连接所有已安装的助手";
+"connectDescription" = "可选。连接所有支持的助手并安装技能。若要稍后逐一选择，请勿勾选。";

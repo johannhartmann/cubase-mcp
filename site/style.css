@@ -15,9 +15,8 @@ header a,footer a,.hero a{color:inherit}
 header a{text-decoration:none}
 .brand{font-size:21px;font-weight:750;letter-spacing:-.7px;gap:12px;margin-right:auto}
 nav{gap:clamp(16px,2.4vw,36px);font-size:15px;font-weight:550}
-nav a,.lang{padding-block:10px}
+nav a{padding-block:10px}
 nav a:hover,nav [aria-current]{color:var(--accent)}
-.lang{font-size:13px;border:1px solid #70808a;border-radius:22px;padding:6px 12px}
 .hero{background:linear-gradient(90deg,#091820 1%,rgba(9,24,32,.98) 24%,rgba(9,24,32,.79) 43%,rgba(9,24,32,.08) 80%),url(studio.webp) right 60% / max(76%,950px) auto no-repeat,#091820}
 .hero .wrap{padding-block:clamp(70px,7vw,118px)}
 small{font-size:13px;letter-spacing:.11em;text-transform:uppercase;font-weight:730;color:var(--ocean)}
@@ -70,15 +69,7 @@ figure img{display:block;max-width:100%;margin:auto;border-radius:9px;box-shadow
 .live-editor img{width:min(100%,260px);border-radius:11px}
 .live-editor figcaption{color:var(--ink);max-width:38ch;margin-inline:auto}
 figcaption{font-size:14px;color:#2d555b;margin-top:17px}
-.zones{display:grid;gap:16px}
-.zones figure{padding:18px}
-.zones a{display:block;position:relative;overflow:hidden;border-radius:8px;aspect-ratio:420/178}
-.zones img{position:absolute;max-width:none;right:0;top:-18%;width:609.524%}
-.extensions a{aspect-ratio:420/94}
-.extensions img{top:-115%}
-.zones a:after,.project a:before{content:"";position:absolute;z-index:1;right:1.2%;top:61%;width:8%;aspect-ratio:1;border:3px solid #ffbc54;border-radius:50%;box-shadow:0 0 0 1px #0005}
 .project a:before{right:4.2%;top:1.4%;width:6.5%}
-.extensions a:after{right:44.6%;top:65%;width:8%;aspect-ratio:1.32;border-radius:6px}
 footer{padding:36px 0;margin-top:42px;font-size:14px}
 footer p{margin:0 auto 0 0;color:#cedadf}
 footer .wrap{gap:12px 25px}
@@ -180,10 +171,14 @@ nav{gap:8px;justify-content:space-between}
 @media(max-width:525px){
 nav{display:grid;grid-template-columns:repeat(3,1fr);gap:0 10px;padding-block:6px}
 nav a{padding:6px 0}
-.lang{padding:4px 8px}
 .bar{gap:4px}
 .brand{font-size:16px}
 .report{font-size:12px}
 #filter output{line-height:1.5}
 }
 @media(max-width:365px){.brand img{display:none}}
+
+.zone-guide>div{max-width:320px;margin:auto;background:#242a30;color:white;padding:12px 20px;border-radius:10px}
+.zone-guide>div>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+.zone-guide>div>div+div{border-top:1px solid #49515a}
+.zone-guide strong{color:#ffce85}

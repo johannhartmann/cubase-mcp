@@ -63,6 +63,7 @@ jobs:
       - name: Check registry and audit fixtures without SDK
         run: |
           python3 tests/ci_paths_test.py
+          python3 scripts/ui_languages.py --check
           python3 tests/interface_registry_test.py
           python3 scripts/sbom.py > bom.cdx.json
 

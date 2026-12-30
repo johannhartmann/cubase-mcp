@@ -9,6 +9,7 @@ release.
 ### Planned for 1.0.6 on macOS
 
 - Open Cubase MCP in the right zone or a floating editor to see server status and the last active assistant. Pause access, change default permissions or open the companion directly.
+- Choose any of the nine Cubase interface languages in the Mac and Windows companions. The Mac project editor shares this preference. The web guide is in English.
 - Navigate the Mac companion from a sidebar. See app connections, access settings and the next setup step at a glance.
 - Choose assistants individually. Connecting all supported apps in the installer is now opt-in. Existing connections and permissions remain in place.
 - Find the menu bar logo in every state, follow illustrated setup steps and check connections separately from assistant registration.

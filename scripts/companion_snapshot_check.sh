@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Johann-Peter Hartmann
 #
-# Renders the menu bar, the windows and the settings in simulated states (no Cubase), in English and German, and
+# Renders the menu bar, the windows and the settings in simulated states (no Cubase), in nine languages, and
 # checks what VoiceOver reads on the switches (#39): their words, not the symbols' descriptions.
 #   scripts/companion_snapshot_check.sh [build-dir] [out-dir]
 set -euo pipefail
@@ -18,6 +18,9 @@ for png in menu-closed menu-inactive menu-failed menu-noproject menu-ready menu-
            guide guide-de settings-permissions-dark settings-permissions-de-dark revert setup-start setup-done audition revert-long revert-short menu-ready-de \
            settings-assistants settings-permissions settings-references settings-updates settings-troubleshooting settings-permissions-de; do
   [ -s "$OUT/$png.png" ] || { echo "FAIL $png.png was not rendered"; fail=1; }
+done
+for lang in fr es it pt ja zh ru; do
+    [ -s "$OUT/settings-permissions-$lang.png" ] || { echo "FAIL missing $lang"; fail=1; }
 done
 for lang in "" "-de"; do
     need "settings-troubleshooting$lang.ax.txt" "AXButton: Updates"

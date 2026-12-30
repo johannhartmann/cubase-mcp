@@ -16,12 +16,9 @@ namespace CubaseCompanion
             Directory.CreateDirectory(Core.Home);
             File.WriteAllText(Path.Combine(Core.Home, "access.json"), "{\"default\":\"observe\"}");
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            foreach (var language in new[] { "de", "en" })
-            {
-                Core.German = language == "de";
-                Capture(app, 1, "permissions-windows-" + language);
-                Capture(app, 4, "diagnosis-windows-" + language);
-            }
+            Core.German = false;
+            Capture(app, 1, "permissions-windows-en");
+            Capture(app, 4, "diagnosis-windows-en");
             app.Shutdown();
         }
 

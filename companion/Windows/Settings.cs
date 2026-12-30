@@ -61,14 +61,14 @@ namespace CubaseCompanion
                 throw new IOException(T("Start Cubase from the Start menu.", "Starte Cubase im Startmenü."));
             Process.Start(exe);
         }
-        string[] Pages => new[] { T("Assistants", "Assistenten"), T("Permissions", "Berechtigungen"), T("References", "Referenzen"), "Updates", T("Troubleshooting", "Fehlerdiagnose") };
+        string[] Pages => new[] { T("Assistants", "Assistenten"), T("Permissions", "Berechtigungen"), T("References", "Referenzen"), T("Updates", "Updates"), T("Troubleshooting", "Fehlerdiagnose") };
         void Settings(int index)
         {
             if (settings == null)
             {
                 settings = Shell("Cubase MCP   ·   " + T("Settings", "Einstellungen"), 732, 574);
                 settings.MinWidth = 600;
-                var shell = new DockPanel(); nav = Page(14); nav.Width = 176;
+                var shell = new DockPanel(); nav = Page(14); nav.Width = 202;
                 DockPanel.SetDock(nav, Dock.Left); shell.Children.Add(nav);
                 content = Page(18); shell.Children.Add(Scroll(content)); settings.Content = shell;
                 settings.Closed += (_, __) => settings = null;
@@ -89,6 +89,16 @@ namespace CubaseCompanion
             nav.Children.Add(Text("Cubase MCP", 17, true));
             nav.Children.Add(Text("v" + AppVersion, 12, false, Muted));
             foreach (var i in Enumerable.Range(0, 5)) nav.Children.Add(Btn(Pages[i], () => Select(i), i == index));
+            nav.Children.Add(Text(T("Language", "Sprache"), 13, true));
+            var languages = new ComboBox { ItemsSource = new[] { T("System language", "Systemsprache") }.Concat(NativeNames),
+                SelectedIndex = Array.IndexOf(Languages, Preference()) + 1 };
+            languages.SelectionChanged += (_, __) => {
+                if (languages.SelectedIndex < 0) return;
+                try { SaveLanguage(languages.SelectedIndex == 0 ? "" : Languages[languages.SelectedIndex - 1]); }
+                catch (Exception e) { MessageBox.Show(e.Message); }
+            };
+            nav.Children.Add(languages);
+            nav.Children.Add(Text(T("Restart the app to change language.", "Zum Wechseln die App neu starten."), 12, false, Muted));
             content.Children.Clear(); content.Children.Add(Text(Pages[index], 23, true));
             try
             {
@@ -136,7 +146,7 @@ namespace CubaseCompanion
                 T("Recommended for editing","Für die Bearbeitung empfohlen"),T("Includes recording and overwriting files","Auch Aufnahmen und Dateien überschreiben")};
             foreach (int i in Enumerable.Range(0, 3))
             {
-                var choice = new RadioButton { Content = Mode(modes[i]) + "  ·  " + options[i], IsChecked = p.S("default", "full") == modes[i], Foreground = Fg, Margin = new Thickness(0, 6, 0, 5) };
+                var choice = new RadioButton { Content = Text(Mode(modes[i]) + "  ·  " + options[i], 13), IsChecked = p.S("default", "full") == modes[i], Foreground = Fg, Margin = new Thickness(0, 6, 0, 5) };
                 choice.Click += (_, __) => ApplyPolicy(j => j["default"] = modes[i]);
                 group.Children.Add(choice);
             }
@@ -146,7 +156,7 @@ namespace CubaseCompanion
             {
                 string name = k == "run_command" ? T("Run commands (save, record and discard separately)", "Befehle ausführen (Speichern, Aufnehmen und Verwerfen separat)") : k == "record" ? T("Start recording", "Aufnahme starten") :
                     k == "save" ? T("Overwrite the project", "Projekt überschreiben") : T("Discard plug-in settings", "Plug-in-Einstellungen verwerfen");
-                var check = new CheckBox { Content = name, Foreground = Fg, IsChecked = p.Arr("allow").Contains(k), Margin = new Thickness(0, 5, 0, 5) };
+                var check = new CheckBox { Content = Text(name, 13), Foreground = Fg, IsChecked = p.Arr("allow").Contains(k), Margin = new Thickness(0, 5, 0, 5) };
                 check.Click += (_, __) => ApplyPolicy(j => { var allow = j.Arr("allow").ToList(); allow.Remove(k); if (check.IsChecked == true) allow.Add(k); j["allow"] = allow; });
                 extras.Children.Add(check);
             }

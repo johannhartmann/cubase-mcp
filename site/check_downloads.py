@@ -36,7 +36,7 @@ class Links(HTMLParser):
             self.anchor = None
 
 
-def check_page(html, slug, lang, tag, assets):
+def check_page(html, slug, tag, assets):
     page = Links()
     page.feed(html)
     buttons = []
@@ -51,15 +51,13 @@ def check_page(html, slug, lang, tag, assets):
         platform, = set(classes).intersection(FILES)
         name = FILES[platform]
         size = f'{assets[name]["size"] / 1_000_000:.1f} MB'
-        if lang == "-de":
-            size = size.replace(".", ",")
         if url != f"{REPO}/releases/latest/download/{name}" or not "".join(text).endswith(" · " + size):
-            raise ValueError(f"{slug}{lang}: wrong link or size for {name}: {url}")
+            raise ValueError(f"{slug}: wrong link or size for {name}: {url}")
         buttons.append(platform)
     if versions != [(f"{REPO}/releases/tag/{tag}", "Version " + tag[1:])]:
-        raise ValueError(f"{slug}{lang}: expected {tag}, found {versions}")
+        raise ValueError(f"{slug}: expected {tag}, found {versions}")
     if Counter(buttons) != Counter(BUTTONS.get(slug, [])):
-        raise ValueError(f"{slug}{lang}: unexpected download buttons {buttons}")
+        raise ValueError(f"{slug}: unexpected download buttons {buttons}")
     return len(buttons)
 
 
@@ -73,14 +71,13 @@ def verify(base, release):
     assets = {a["name"]: a for a in release["assets"]}
     count = 0
     for slug in PAGES:
-        for lang in ("", "-de"):
-            name = slug + lang + ".html"
-            if base:
-                html = fetch(base.rstrip("/") + "/" + name + "?release=" + tag).decode()
-            else:
-                html = (Path("build/public") / name).read_text(encoding="utf-8")
-            count += check_page(html, slug, lang, tag, assets)
-    print(f"{tag}: checked {count} download buttons in {len(PAGES) * 2} pages")
+        name = slug + ".html"
+        if base:
+            html = fetch(base.rstrip("/") + "/" + name + "?release=" + tag).decode()
+        else:
+            html = (Path("build/public") / name).read_text(encoding="utf-8")
+        count += check_page(html, slug, tag, assets)
+    print(f"{tag}: checked {count} download buttons in {len(PAGES)} pages")
     for name in FILES.values():
         url = f"{REPO}/releases/latest/download/{name}"
         target = fetch(url, "-I", "-o", "/dev/null", "-w", "%{redirect_url}").decode()

@@ -84,7 +84,7 @@ enum Snapshots {
     // Drive the same actions as the live settings window without touching a real access file.
     static func checkNavigation() {
         let host = NSHostingView(rootView: SettingsView().environmentObject(model(.ready)))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 738, height: 560),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 758, height: 560),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         func buttons(_ view: NSView) -> [NSButton] {
@@ -112,6 +112,13 @@ enum Snapshots {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let states: [(String, ConnectionState)] = [("closed", .cubaseClosed), ("inactive", .extensionInactive),
                                                    ("failed", .connectionFailed("internal: x")), ("noproject", .noProject), ("ready", .ready)]
+        for (code, _) in Lang.choices where code != "en" && code != "de" {
+            Lang.override = code
+            precondition(L("Settings") != "Settings", "Missing language " + code)
+            checkNavigation()
+            shot(SettingsView(fixedTab: .permissions).environmentObject(model(.ready)),
+                 dir.appendingPathComponent("settings-permissions-\(code).png"))
+        }
         for lang in ["en", "de"] {
             Lang.override = lang
             let sfx = lang == "en" ? "" : "-de"

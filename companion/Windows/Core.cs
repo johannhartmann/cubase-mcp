@@ -26,8 +26,36 @@ namespace CubaseCompanion
         public static string Home = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "cubase-mcp");
         public static string Here = AppDomain.CurrentDomain.BaseDirectory;
         public static string Bridge => Path.Combine(Home, @"runtime\cubase-mcp-stdio.exe");
-        public static bool German = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
-        public static string T(string en, string de) => German ? de : en;
+        public static readonly string[] Languages = { "en", "de", "fr", "es", "it", "pt", "ja", "zh", "ru" };
+        public static readonly string[] NativeNames = { "English", "Deutsch", "Français", "Español", "Italiano", "Português", "日本語", "简体中文", "Русский" };
+        static string LanguageFile => Path.Combine(Home, "language.txt");
+        public static string Preference()
+        {
+            try {
+                string saved = File.ReadAllText(LanguageFile).Trim();
+                if (Languages.Contains(saved)) return saved;
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return "";
+        }
+        static string InitialLanguage()
+        {
+            string saved = Preference();
+            return saved == "" ? CultureInfo.CurrentUICulture.TwoLetterISOLanguageName : saved;
+        }
+        public static void SaveLanguage(string value)
+        {
+            Directory.CreateDirectory(Home);
+            File.WriteAllText(LanguageFile, value);
+        }
+        public static string Language = InitialLanguage();
+        // Keep the published guide harness compatible.
+        public static bool German { get => Language == "de"; set => Language = value ? "de" : "en"; }
+        static readonly Lazy<J> Catalog = new Lazy<J>(() => {
+            using (var stream = typeof(Core).Assembly.GetManifestResourceStream("ui-languages.json"))
+            using (var reader = new StreamReader(stream)) return Parse(reader.ReadToEnd());
+        });
+        public static string T(string en, string de) => German ? de :
+            Language == "en" ? en : Catalog.Value.Obj(Language).S(en, en);
 
         static JavaScriptSerializer Json => new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
         public static string Encode(object o) => Json.Serialize(o);

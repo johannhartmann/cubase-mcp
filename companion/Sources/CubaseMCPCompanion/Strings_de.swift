@@ -2,6 +2,9 @@
 // Copyright 2026 Johann-Peter Hartmann
 // German texts, by their English text (Strings.swift). Informal "du", as musicians talk to each other.
 let germanStrings: [String: String] = [
+    "Language": "Sprache",
+    "System language": "Systemsprache",
+    "Restart the app to change language.": "Zum Wechseln die App neu starten.",
     "Open the project you want your assistant to work on.": "Öffne das Projekt, an dem dein Assistent arbeiten soll.",
     "When an assistant changes something, it shows up here: to review and to take back.": "Änderungen deiner Assistenten erscheinen hier: zum Prüfen und Zurücknehmen.",
     // menu bar: state

@@ -105,14 +105,15 @@ namespace CubaseCompanion
                 changes = new[] { Parse(Encode(new { client = "claude-code 2", name = "Chorus", started = "2026-01-01T10:09:00", records = new[] { new { title = "Write notes", summary = "display text", scope = new { tracks = new[] { "Demo Keys from=unparsed 🎹" }, from = "9.1.1.0", to = "17.1.1.0" } } } })) };
                 if (!Scope(changes[0]).Contains("9–16") || !Scope(changes[0]).Contains("Demo Keys from=unparsed 🎹")) throw new InvalidDataException();
                 policy = new J { { "default", "assist" } };
-                foreach (bool de in new[] { true, false })
+                foreach (string code in Languages)
                 {
-                    German = de; dark = !de; lastView = "";
+                    Language = code; dark = code != "de"; lastView = "";
+                    if (code != "en" && T("Settings", "Einstellungen") == "Settings") throw new InvalidDataException(code);
                     body = Page(18); Render();
-                    CaptureImage(body, 418, 520, report + (de ? ".de" : ".en") + ".png");
-                    nav = Page(); content = Page(18); for (int i = 0; i < 5; i++) { Select(i); CaptureImage(content, 530, 600, report + (de ? ".de" : ".en") + i + ".png"); }
+                    CaptureImage(body, 418, 520, report + ("." + code) + ".png");
+                    nav = Page(); content = Page(18); for (int i = 0; i < 5; i++) { Select(i); CaptureImage(content, 530, 600, report + ("." + code) + i + ".png"); }
                 }
-                log("German and English views OK " + AppVersion);
+                log("All language views OK " + AppVersion);
                 return 0;
             }
             catch (Exception e) { log(e.ToString()); return 1; }

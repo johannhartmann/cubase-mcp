@@ -18,7 +18,7 @@ $dir = [IO.Directory]::CreateDirectory($PSCmdlet.GetUnresolvedProviderPathFromPS
 $metadata = Join-Path (Split-Path $dir) ('CompanionVersion-' + [guid]::NewGuid().ToString('N') + '.cs')
 '[assembly:System.Reflection.AssemblyVersion("' + $Version + '.0")]' | Set-Content $metadata -Encoding ascii
 try {
-    & $csc /nologo /target:winexe /platform:x64 /optimize+ /deterministic /nostdlib /langversion:latest /codepage:65001 @argsRef "/win32icon:$root\packaging\icons\Cubase-MCP.ico" "/out:$dir\Cubase MCP.exe" $metadata @src
+    & $csc /nologo /target:winexe /platform:x64 /optimize+ /deterministic /nostdlib /langversion:latest /codepage:65001 @argsRef "/resource:$root\packaging\ui-languages.json,ui-languages.json" "/win32icon:$root\packaging\icons\Cubase-MCP.ico" "/out:$dir\Cubase MCP.exe" $metadata @src
     if ($LASTEXITCODE) { throw 'Windows companion build failed.' }
 } finally { [IO.File]::Delete($metadata) }
 Copy-Item -LiteralPath "$root\packaging\windows_clients.ps1","$root\packaging\windows_skills.ps1","$root\packaging\windows_assistants.ps1" -Destination $dir

@@ -69,6 +69,7 @@ private struct SidebarButton: NSViewRepresentable {
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage(Lang.preference) private var language = ""
     var fixedTab: SettingsTab? = nil // snapshots
     @StateObject private var tab: Box<SettingsTab>
     init(fixedTab: SettingsTab? = nil, initial: SettingsTab = .assistants) {
@@ -89,10 +90,19 @@ struct SettingsView: View {
                         .padding(.horizontal, 10)
                         .background(Color.accentColor.opacity(current == t ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 8))
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 20)
+                Label(L("Language"), systemImage: "globe").font(.callout)
+                Picker(L("Language"), selection: $language) {
+                    Text(L("System language")).tag("")
+                    ForEach(Lang.choices, id: \.0) { choice in Text(choice.1).tag(choice.0) }
+                }
+                .labelsHidden()
+                .accessibilityLabel(L("Language"))
+                Text(L("Restart the app to change language."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12).padding(.vertical, 18)
-            .frame(width: 185)
+            .frame(width: 205)
             .background(Color.primary.opacity(0.045))
             Divider()
             ScrollView {
@@ -112,7 +122,7 @@ struct SettingsView: View {
         .onChange(of: model.requestedTab, initial: true) { _, value in
             if let value { tab.v = value; model.requestedTab = nil }
         }
-        .frame(width: 738)
+        .frame(width: 758)
         .frame(minHeight: fixedTab == nil ? 500 : 338)
     }
 }

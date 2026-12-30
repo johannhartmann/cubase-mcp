@@ -23,10 +23,12 @@ int main (int argc, char** argv)
 {
     @autoreleasepool {
         assert (argc == 5);
-        BOOL german = [@(argv[4]) isEqual:@"(de)"];
-        NSString* suffix = german ? @"" : @"-en";
+        NSString* language = [@(argv[4]) stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"()"]];
+        NSString* suffix = [language isEqual:@"de"] ? @"" : [@"-" stringByAppendingString:language];
         [NSApplication sharedApplication];
-        assert ([NSLocale.preferredLanguages.firstObject hasPrefix:german ? @"de" : @"en"]);
+        assert ([NSLocale.preferredLanguages.firstObject hasPrefix:language]);
+        NSDictionary* expected = @{@"de": @"KI pausieren", @"en": @"Pause AI", @"fr": @"Pause IA", @"es": @"Pausar IA",
+            @"it": @"Pausa IA", @"pt": @"Pausar IA", @"ru": @"Пауза ИИ", @"ja": @"AI を一時停止", @"zh": @"暂停 AI"};
         NSString* home = @(getenv ("HOME"));
         assert ([home isEqual:@(argv[0]).stringByDeletingLastPathComponent]);
         NSString* policy = [home stringByAppendingPathComponent:@"Library/Application Support/cubase-mcp/access.json"];
@@ -86,8 +88,8 @@ int main (int argc, char** argv)
                     }
                     assert (toggle && access && routes.count == 2);
                     assert ([routes[0] isEqual:@"assistants"] && [routes[1] isEqual:@"troubleshooting"]);
-                    assert ([toggle.accessibilityLabel isEqual:german ? @"KI pausieren" : @"Pause AI"]);
-                    assert ([access.accessibilityLabel isEqual:german ? @"Standardzugriff" : @"Default access"]);
+                    assert ([toggle.accessibilityLabel isEqual:expected[language]]);
+                    assert (access.accessibilityLabel.length && ([language isEqual:@"en"] == [access.accessibilityLabel isEqual:@"Default access"]));
                     assert (toggle.state == n && access.indexOfSelectedItem == 1);
                     for (int width : {188, 197, 288, 416}) {
                         size.right = width;

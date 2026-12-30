@@ -64,7 +64,7 @@ r2 -n -a arm -b 64 -q -c 'pd 48 @ 0x18a5d88; pd 20 @ 0x189d60c; psz @ 0x33c7442;
 On macOS arm64, Cubase Pro 16.0.10.208 displayed the project editor both in the right
 zone and as a separate floating window. The zone can provide only 197 logical points
 even if the view requests a larger minimum. The standalone SDK harness therefore
-checks German and English at 188, 197, 288 and 416 points in light and dark mode.
+checks all nine interface languages at 188, 197, 288 and 416 points in light and dark mode.
 It checks row bounds, distinct navigation targets, pause and permission persistence
 in an isolated home, resizing and reattachment. Run
 `bash tests/settings_editor_test.sh build/editor-shots build` after building the plug-in.
@@ -83,7 +83,7 @@ Repeat on other hosts before claiming compatibility. Host placement is verified 
 Build with `bash scripts/build_companion.sh build`, then run
 `bash scripts/companion_snapshot_check.sh build build/companion-snapshots`.
 The app uses simulated data. The test clicks each sidebar button and checks
-the selection, width and accessible names in English and German. Review the
+the selection and width in all nine languages, plus accessible names in English and German. Review the
 rendered PNGs for wrapping, contrast and focus. Confirm in Cubase that Settings
 opens Assistants and Troubleshooting opens the connection checks.
 

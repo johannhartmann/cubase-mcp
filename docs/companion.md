@@ -1,5 +1,15 @@
 # The Cubase MCP companion
 
+## Language
+
+Choose **Language** in the settings sidebar and restart the companion. On Mac,
+reopen the editor to pick up the same choice. The default follows your system.
+If you chose a different language inside Cubase, select it here as well.
+Available languages are English, German, French, Spanish, Italian, Portuguese,
+Japanese, Simplified Chinese and Russian. Installers use the platform's language
+selection. Project names, diagnostic output and messages from other programs
+can retain their original language.
+
 ## macOS controls
 
 The menu bar keeps the Cubase MCP mark in every state. An additional symbol
@@ -147,7 +157,7 @@ bridge, app and MCP bundle after every case.
 `companion-live-test` and `companion-player-test`. The core checks cover access, client configuration,
 installation/rollback, assistant activity, blind choices and render revisions. The live test is read-only and
 checks HTTP, stdio and change-history availability in a running Cubase. The silent player test needs a native
-Mac with an audio output. `scripts/companion_snapshot_check.sh` checks English/German views and accessibility.
+Mac with an audio output. `scripts/companion_snapshot_check.sh` checks navigation in all nine languages and the English and German accessibility labels.
 
 On Windows, `scripts/build_companion.ps1` builds the app. Run `Cubase MCP.exe --test REPORT` for isolated offline
 checks and view snapshots, or `--live-check REPORT` for the HTTP/stdio check against Cubase.

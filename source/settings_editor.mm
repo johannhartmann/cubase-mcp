@@ -10,9 +10,21 @@
 #include <unistd.h>
 
 namespace {
-NSString* tr (NSString* en, NSString* de)
+NSDictionary* editorLanguage ()
 {
-    return [NSLocale.preferredLanguages.firstObject hasPrefix:@"de"] ? de : en;
+    // Do not read or write project preferences. The app selection is shared at view creation.
+    NSString* code = NSLocale.preferredLanguages.firstObject;
+    if (NSBundle.mainBundle.bundleIdentifier.length) {
+        id selection = CFBridgingRelease (CFPreferencesCopyAppValue (CFSTR("interfaceLanguage"),
+            CFSTR("io.github.johannhartmann.cubase-mcp.companion")));
+        if ([selection isKindOfClass:NSString.class] && [selection length]) code = selection;
+    }
+    code = [code componentsSeparatedByString:@"-"].firstObject.lowercaseString;
+    if ([code isEqual:@"de"]) return @{@"de": @YES};
+    NSDictionary* translations =
+#include "editor_languages.inc"
+    ;
+    return code ? translations[code] : nil;
 }
 
 NSURL* policyFile ()
@@ -109,11 +121,16 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     NSPopUpButton* mode;
     NSTimer* timer;
     NSArray<NSString*>* modes;
+    NSString* (^tr)(NSString*, NSString*);
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
     if (!(self = [super initWithFrame:frame])) return nil;
+    NSDictionary* words = editorLanguage ();
+    tr = ^NSString* (NSString* en, NSString* de) {
+        return words[@"de"] ? de : (words[en] ?: en);
+    };
     modes = @[@"observe", @"assist", @"full", @"paused"];
     NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
     NSTextField* title = label (@"Cubase MCP");
@@ -229,7 +246,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     using namespace CubaseMcp;
     try {
         const bool online = mcpServerListening ();
-        status.stringValue = online ? tr (@"Ready", @"Bereit") : @"Offline";
+        status.stringValue = online ? tr (@"Ready", @"Bereit") : tr (@"Offline", @"Offline");
         indicator.contentTintColor = online ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
         notice.textColor = NSColor.secondaryLabelColor;
         auto names = Tools::clientActivity ();

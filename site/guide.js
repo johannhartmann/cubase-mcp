@@ -1,4 +1,3 @@
-const german = document.documentElement.lang === "de";
 for (const button of document.querySelectorAll(".prompt button")) {
   if (!navigator.clipboard) continue;
   button.hidden = false;
@@ -7,11 +6,11 @@ for (const button of document.querySelectorAll(".prompt button")) {
   button.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(text.textContent);
-      button.textContent = german ? "Kopiert ✓" : "Copied ✓";
+      button.textContent = "Copied ✓";
     } catch {
       const selection = window.getSelection();
       selection.selectAllChildren(text);
-      button.textContent = german ? "Jetzt manuell kopieren" : "Copy selected text";
+      button.textContent = "Copy selected text";
     }
     setTimeout(() => { button.textContent = original; }, 3500);
   });
@@ -33,7 +32,7 @@ if (follow) {
     a.addEventListener("click", () => {
       const next = follow.querySelector("a");
       next.href = a.dataset.next;
-      next.textContent = german ? "Weiter zur Installation →" : "Continue to setup →";
+      next.textContent = "Continue to setup →";
       a.closest("details, .downloads").after(follow);
       follow.hidden = false;
     });
@@ -62,8 +61,8 @@ if (filter) {
       total += count;
     }
     filter.querySelector("output").textContent = total ?
-      total + (german ? " Treffer" : " matches") :
-      (german ? "Keine Treffer. Versuche ein anderes Wort." : "No results. Try another word.");
+      total + (" matches") :
+      ("No results. Try another word.");
   }
   filter.addEventListener("input", update);
   filter.addEventListener("reset", () => requestAnimationFrame(update));
