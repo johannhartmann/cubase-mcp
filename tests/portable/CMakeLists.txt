@@ -39,3 +39,7 @@ add_test(NAME time-map COMMAND cubase-mcp-time-map-test)
 add_executable(cubase-mcp-background-read-test ${ROOT}/tests/background_read_test.cpp)
 target_include_directories(cubase-mcp-background-read-test PRIVATE ${ROOT}/source)
 add_test(NAME background-read COMMAND cubase-mcp-background-read-test)
+
+add_executable(cubase-mcp-editor-model-test ${ROOT}/tests/settings_editor_model_test.cpp)
+target_include_directories(cubase-mcp-editor-model-test PRIVATE ${ROOT}/source ${ROOT}/third_party)
+add_test(NAME editor-model COMMAND cubase-mcp-editor-model-test)

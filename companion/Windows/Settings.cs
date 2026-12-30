@@ -195,7 +195,7 @@ namespace CubaseCompanion
         }
         void ApplyPolicy(Action<J> edit)
         {
-            try { var p = Policy(); edit(p); Save("access.json", p); _ = Poll(); }
+            try { EditPolicy(edit); _ = Poll(); }
             catch (Exception e) { Error(e); }
             Select(1);
         }

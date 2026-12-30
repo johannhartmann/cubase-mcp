@@ -5,12 +5,13 @@
 #include "mcp_server.h"
 #include "tool_access.h"
 #include "tools.h"
+#include "settings_editor_model.h"
 #import <AppKit/AppKit.h>
 #include <sys/file.h>
 #include <unistd.h>
 
 namespace {
-NSDictionary* editorLanguage ()
+std::string editorLanguage ()
 {
     // Do not read or write project preferences. The app selection is shared at view creation.
     NSString* code = NSLocale.preferredLanguages.firstObject;
@@ -19,12 +20,7 @@ NSDictionary* editorLanguage ()
             CFSTR("io.github.johannhartmann.cubase-mcp.companion")));
         if ([selection isKindOfClass:NSString.class] && [selection length]) code = selection;
     }
-    code = [code componentsSeparatedByString:@"-"].firstObject.lowercaseString;
-    if ([code isEqual:@"de"]) return @{@"de": @YES};
-    NSDictionary* translations =
-#include "editor_languages.inc"
-    ;
-    return code ? translations[code] : nil;
+    return CubaseMcp::Editor::language (code.UTF8String ?: "en");
 }
 
 NSURL* policyFile ()
@@ -121,15 +117,17 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
     NSPopUpButton* mode;
     NSTimer* timer;
     NSArray<NSString*>* modes;
+    std::string language;
     NSString* (^tr)(NSString*, NSString*);
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
 {
     if (!(self = [super initWithFrame:frame])) return nil;
-    NSDictionary* words = editorLanguage ();
+    language = editorLanguage ();
+    const auto code = language;
     tr = ^NSString* (NSString* en, NSString* de) {
-        return words[@"de"] ? de : (words[en] ?: en);
+        return @(CubaseMcp::Editor::translate (code, en.UTF8String, de.UTF8String).c_str ());
     };
     modes = @[@"observe", @"assist", @"full", @"paused"];
     NSImage* logo = [[NSBundle bundleForClass:self.class] imageForResource:@"icon"];
@@ -245,57 +243,27 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
 {
     using namespace CubaseMcp;
     try {
-        const bool online = mcpServerListening ();
-        status.stringValue = online ? tr (@"Ready", @"Bereit") : tr (@"Offline", @"Offline");
-        indicator.contentTintColor = online ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
-        notice.textColor = NSColor.secondaryLabelColor;
-        auto names = Tools::clientActivity ();
-        client.toolTip = nil;
-        client.stringValue = tr (@"No recent activity", @"Keine aktuelle Aktivität");
-        for (auto& item : names) {
-            NSString* name = @(item.value ("name", "").c_str ());
-            if ([name.lowercaseString hasPrefix:@"cubase mcp companion"]) continue;
-            NSString* key = name.lowercaseString;
-            NSString* display = [key hasPrefix:@"codex"] ? @"Codex" :
-                ([key hasPrefix:@"claude"] ? @"Claude" : [name componentsSeparatedByString:@" #"].firstObject);
-            client.toolTip = display;
-            client.stringValue = [tr (@"Last active: ", @"Zuletzt aktiv: ") stringByAppendingString:display];
-            break;
-        }
         auto file = readPolicy ();
-        auto permissions = Tools::accessJson ();
-        bool valid = file && !permissions.contains ("error");
-        pause.enabled = valid;
-        mode.enabled = valid && !getenv ("CUBASE_MCP_ACCESS");
-        if (!valid) {
-            notice.stringValue = tr (@"Check permissions in the companion.", @"Prüfe die Rechte in der Begleit-App.");
-            [mode selectItemAtIndex:-1];
-            return;
-        }
-        pause.state = [file[@"paused"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        NSString* current = file[@"default"] ?: @"full";
-        if (!mode.enabled) current = @(getenv ("CUBASE_MCP_ACCESS"));
-        NSUInteger index = [modes indexOfObject:current];
-        if (mode.indexOfSelectedItem != (NSInteger)index) [mode selectItemAtIndex:index == NSNotFound ? -1 : (NSInteger)index];
-        if (pause.state == NSControlStateValueOn) {
-            if (online) {
-                status.stringValue = tr (@"Paused", @"Pausiert");
-                indicator.contentTintColor = NSColor.systemOrangeColor;
-            }
-            notice.stringValue = tr (@"Paused for all projects. Diagnostics stay available.",
-                                     @"Alle Projekte pausiert. Diagnose bleibt verfügbar.");
-        } else if (index == 2 || (index == 1 && permissions.contains ("allow"))) {
-            notice.textColor = [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* appearance) {
-                return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
-                        isEqual:NSAppearanceNameDarkAqua] ? [NSColor colorWithSRGBRed:1 green:.79 blue:.45 alpha:1]
-                        : [NSColor colorWithSRGBRed:.53 green:.29 blue:.04 alpha:1];
-            }];
-            notice.stringValue = tr (@"Some actions cannot be undone.", @"Einige Aktionen sind endgültig.");
-        } else if (index == 0) {
-            notice.stringValue = tr (@"Read and listen without editing.", @"Lesen und anhören, ohne Änderungen.");
-        } else if (index == 1) {
-            notice.stringValue = tr (@"Edit notes, mix and arrangement.", @"Noten, Mix und Arrangement bearbeiten.");
-        } else notice.stringValue = tr (@"Check individual permissions.", @"Einzelrechte prüfen.");
+        NSData* data = file ? [NSJSONSerialization dataWithJSONObject:file options:0 error:nil] : nil;
+        auto policy = data ? nlohmann::json::parse (static_cast<const char*> (data.bytes),
+            static_cast<const char*> (data.bytes) + data.length) : nlohmann::json ();
+        auto state = Editor::state (policy, Tools::accessJson (), Tools::clientActivity (),
+                                    mcpServerListening (), getenv ("CUBASE_MCP_ACCESS"), language);
+        status.stringValue = @(state.status.c_str ());
+        indicator.contentTintColor = mcpServerListening () && !state.paused && state.mode != 3
+            ? NSColor.systemGreenColor : NSColor.systemOrangeColor;
+        client.stringValue = @(state.client.c_str ());
+        client.toolTip = client.stringValue;
+        pause.enabled = state.valid;
+        pause.state = state.paused ? NSControlStateValueOn : NSControlStateValueOff;
+        mode.enabled = state.modeEnabled;
+        if (mode.indexOfSelectedItem != state.mode) [mode selectItemAtIndex:state.mode];
+        notice.stringValue = @(state.notice.c_str ());
+        notice.textColor = state.warning ? [NSColor colorWithName:nil dynamicProvider:^NSColor*(NSAppearance* appearance) {
+            return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]]
+                    isEqual:NSAppearanceNameDarkAqua] ? [NSColor colorWithSRGBRed:1 green:.79 blue:.45 alpha:1]
+                    : [NSColor colorWithSRGBRed:.53 green:.29 blue:.04 alpha:1];
+        }] : NSColor.secondaryLabelColor;
     } catch (...) {
         mode.enabled = pause.enabled = NO;
         notice.stringValue = tr (@"Settings unavailable", @"Einstellungen nicht verfügbar");

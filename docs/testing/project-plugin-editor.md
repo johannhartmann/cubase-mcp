@@ -4,7 +4,7 @@
 
 Use the editor Cubase requests from the plug-in. In [plugin.cpp](../../source/plugin.cpp),
 `CubaseMcpPlugin` derives from `SingleComponentEffect` through which it inherits
-`EditController::createView`. The SDK default returns null. The project instance now overrides that default on macOS in [settings_editor.mm](../../source/settings_editor.mm). A separate entry in Cubase Preferences
+`EditController::createView`. The SDK default returns null. The project instance overrides that default on macOS in [settings_editor.mm](../../source/settings_editor.mm) and on Windows in [settings_editor_win.cpp](../../source/settings_editor_win.cpp). A separate entry in Cubase Preferences
 would require a different extension point. We found no public contract for that entry.
 
 1. Override [IEditController::createView](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/master/vst/ivsteditcontroller.h)
@@ -18,7 +18,7 @@ would require a different extension point. We found no public contract for that 
    lay it out in `onSize` and detach it and all observers in `removed`. Support
    repeated attach/remove. Release the frame when the host clears it. Use
    `IPlugFrame::resizeView` for plug-in initiated size requests. Let Cubase own
-   the window and event loop. Windows would need its own HWND child.
+   the window and event loop. Windows uses an HWND child and the public content-scale interface.
 3. Optional future extension for a user request outside the editor: query the connected component handler for
    [IComponentHandler2](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/master/vst/ivsteditcontroller.h).
    On the UI thread, `requestOpenEditor(ViewType::kEditor)` asks the host to open
@@ -93,9 +93,9 @@ The browser reads local build output and suppresses installer downloads.
 
 ## Windows companion validation
 
-The native project editor above is still macOS-only. Windows currently exposes
-these controls through the companion; a Windows HWND editor is not implemented
-or claimed tested here.
+The Windows companion checks below preceded the HWND editor port. The native
+editor now shares its status/access model and generated nine-language catalog
+with macOS; only native controls, file locking and launch mechanisms differ.
 
 On Windows, build the companion with `scripts/build_companion.ps1` and run
 `"Cubase MCP.exe" --test REPORT`. Besides the individual pages, this exercises the
@@ -132,3 +132,54 @@ Local logs, generated screenshots, installer hashes and before/after project
 snapshots are in `build/gui-live/`. No release was triggered. Native Windows ARM
 and macOS validation of these changes remains the responsibility of CI; this
 Windows x64 run is not evidence of executing either platform locally.
+
+## Windows embedded editor validation
+
+The Windows view uses `IPlugView` with `kPlatformTypeHWND` and
+`IPlugViewContentScaleSupport`. It adds no private host dependency or Cubase
+version gate. Invalid parent/platform/size requests are rejected. Removing the
+view stops its timer and destroys its controls; closing the editor leaves the
+server alive. The timer only reads server activity and access settings, and
+unchanged state does not trigger a layout or repaint.
+
+The editor and Windows companion acquire the same nonblocking `access.json.lock`
+before reading and atomically replacing the current policy. They preserve client
+keys and unknown fields. Broken policies disable editor controls. An environment
+override disables the default-access selector. These settings are per-user,
+not project parameters.
+
+Local validation on Windows x64, Cubase Pro 16.0.10.208, final plugin source hash
+`7a5cd1306903`:
+
+- Release plugin, companion and local installer built and installed successfully.
+- All 17 CTest groups passed. The added actual-DLL harness tests all nine languages,
+  100/150/200% content scales, widths 188/197/288/416, invalid and repeated
+  attachments, host destruction, policy locks, malformed JSON, field preservation
+  and Tab/Shift-Tab navigation. The shared model has portable tests too.
+- The full companion self-test passed, including nine languages, two sizes,
+  light/dark settings layouts, the shared policy lock and navigation arguments.
+  The generated catalog check verified 377 keys.
+- Cubase displayed the native editor in the narrow right zone and in a floating
+  window. Closing the floating view restored the docked view and kept MCP alive.
+  A drag attempt did not resize Cubase's floating shell; resizes and DPI changes
+  were verified through the SDK harness, not claimed as live host resizing.
+- Pause changed the live status immediately; observer UI jobs stayed at 3,852 over
+  a one-second interval. Resume and the read-only default mode were confirmed by
+  server status. The original access policy and language preference were restored.
+- Settings launched the companion on Assistants. Troubleshooting switched that
+  same running instance to its connection page. Its GUI check and CLI live check
+  both reported HTTP + stdio, the open empty project, and 98 tools.
+- Changing the companion language from system German to English was picked up by
+  the newly opened floating editor and by the docked editor after reattachment.
+  The other seven languages passed the native DLL harness; this is not a claim
+  of native-speaker translation review.
+- Initial live testing exposed missing Tab traversal in Cubase. The view now
+  handles both native control Tab messages and VST3 keyboard forwarding, with
+  backwards traversal and scrolling to keep the focused control visible. The final
+  installed build passed Tab from Pause to Default access and Shift-Tab back in
+  Cubase itself.
+
+Evidence and installer logs are under `build/gui-live/editor-*`. The local package
+is a development build of the GUI branch, not a new signed release. No release
+was triggered. macOS and native Windows ARM execution must be verified by their
+own CI runners; these local results are Windows x64 evidence only.

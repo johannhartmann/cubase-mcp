@@ -38,7 +38,17 @@ namespace CubaseCompanion
                 string key = EnsureKey(p, Client); Save("access.json", p); p = Policy();
                 p["paused"] = true; Save("access.json", p);
                 if (!Policy().Yes("other") || !Policy().Yes("paused") || Policy().Obj("keys").S(Client) != key) throw new InvalidDataException();
-                log("Policy round trip OK");
+                EditPolicy(j => j["default"] = "assist");
+                if (Policy().S("default") != "assist" || Policy().Obj("keys").S(Client) != key || !Policy().Yes("other")) throw new InvalidDataException();
+                using (var guard = new FileStream(Path.Combine(Home, "access.json.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                    bool blocked = false;
+                    try { EditPolicy(j => j["default"] = "full"); } catch (IOException) { blocked = true; }
+                    if (!blocked || Policy().S("default") != "assist") throw new InvalidDataException("Policy lock ignored");
+                }
+                if (SettingsPage(new[] {"--settings", "assistants"}) != 0 || SettingsPage(new[] {"--settings", "troubleshooting"}) != 4 ||
+                    SettingsPage(new[] {"--settings"}) != -2 || SettingsPage(new[] {"--settings", "unknown"}) != -2 || SettingsPage(new string[0]) != -1)
+                    throw new InvalidDataException("Editor navigation arguments");
+                log("Policy round trip, concurrent editor lock and navigation arguments OK");
                 var framework = (System.Runtime.Versioning.TargetFrameworkAttribute)Attribute.GetCustomAttribute(
                     typeof(Core).Assembly, typeof(System.Runtime.Versioning.TargetFrameworkAttribute));
                 if (framework?.FrameworkName != ".NETFramework,Version=v4.8" ||

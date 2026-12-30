@@ -43,20 +43,35 @@ namespace CubaseCompanion
         static readonly System.Drawing.Icon icon = System.Drawing.Icon.ExtractAssociatedIcon(typeof(App).Assembly.Location);
         static readonly ImageSource logo = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
 
+        internal static int SettingsPage(string[] args)
+        {
+            int flag = Array.IndexOf(args, "--settings");
+            if (flag < 0) return -1;
+            if (flag + 1 >= args.Length) return -2;
+            return args[flag + 1] == "assistants" ? 0 : args[flag + 1] == "troubleshooting" ? 4 : -2;
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             if (args.Length == 2 && (args[0] == "--test" || args[0] == "--live-check" || args[0] == "--audio-check")) return app.Check(args[0], args[1]);
+            int page = SettingsPage(args);
+            if (page == -2) return 2;
+            // Destination events also work when the companion is already running.
+            using (var assistants = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "-assistants"))
+            using (var troubleshooting = new EventWaitHandle(false, EventResetMode.AutoReset, Instance + "-troubleshooting"))
             using (var signal = new EventWaitHandle(false, EventResetMode.AutoReset, Instance, out bool created))
             {
-                if (!created) { signal.Set(); return 0; }
+                if (!created) { (page == 0 ? assistants : page == 4 ? troubleshooting : signal).Set(); return 0; }
                 var watcher = ThreadPool.RegisterWaitForSingleObject(signal, (_, __) => app.Dispatcher.BeginInvoke(new Action(app.ShowMenu)), null, -1, false);
+                var settingsWatcher = ThreadPool.RegisterWaitForSingleObject(assistants, (_, __) => app.Dispatcher.BeginInvoke(new Action(() => app.Settings(0))), null, -1, false);
+                var helpWatcher = ThreadPool.RegisterWaitForSingleObject(troubleshooting, (_, __) => app.Dispatcher.BeginInvoke(new Action(() => app.Settings(4))), null, -1, false);
                 app.pinned = args.Contains("--pin");
                 Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
-                app.Startup += (_, __) => app.Start();
+                app.Startup += (_, __) => { app.Start(); if (page >= 0) app.Settings(page); };
                 app.Run();
-                watcher.Unregister(null);
+                watcher.Unregister(null); settingsWatcher.Unregister(null); helpWatcher.Unregister(null);
                 app.tray.Dispose();
             }
             return 0;
@@ -308,9 +323,13 @@ namespace CubaseCompanion
             key == "paused" ? T("Paused", "Pausiert") : T("Only listen", "Nur zuhören");
         void Pause()
         {
-            var p = Policy();
-            if (p.S("default") == "paused") p["default"] = "observe";
-            p["paused"] = !paused; Save("access.json", p); _ = Poll();
+            try {
+                EditPolicy(p => {
+                    if (p.S("default") == "paused") p["default"] = "observe";
+                    p["paused"] = !paused;
+                });
+                _ = Poll();
+            } catch (Exception e) { Error(e); }
         }
         void Render()
         {

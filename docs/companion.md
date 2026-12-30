@@ -2,7 +2,7 @@
 
 ## Language
 
-Choose **Language** in the settings sidebar and restart the companion. On Mac,
+Choose **Language** in the settings sidebar and restart the companion. On both platforms,
 reopen the editor to pick up the same choice. The default follows your system.
 If you chose a different language inside Cubase, select it here as well.
 Available languages are English, German, French, Spanish, Italian, Portuguese,
@@ -37,6 +37,17 @@ The screenshots show Cubase Pro on macOS with an empty project and German labels
   If the companion is missing, install the optional menu bar app. If the editor is absent, open **Cubase MCP** in Applications.
 
 The editor uses the public VST3 view interfaces. See the [editor notes](testing/project-plugin-editor.md).
+
+## Windows editor
+
+The project extension also provides a native Windows editor in Cubase's right
+zone and in a floating window. Use the same extension arrow, pause and default
+access controls described above. Settings opens the notification-area companion
+on **Assistants**; Troubleshooting opens its connection checks, including when
+that companion is already running. Changing the companion's language takes
+effect when a new editor view is opened. All nine languages share the same catalog
+and editor status logic with macOS. This is included in source builds on the GUI
+branch; the published 1.0.5 installer predates the editor.
 
 ## Working with the companion
 

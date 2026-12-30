@@ -86,6 +86,15 @@ namespace CubaseCompanion
             }
             finally { File.Delete(temp); }
         }
+        // Matches the native Windows editor: never overwrite a concurrent permission edit.
+        public static void EditPolicy(Action<J> edit)
+        {
+            Directory.CreateDirectory(Home);
+            using (var guard = new FileStream(Path.Combine(Home, "access.json.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                var policy = Policy(); edit(policy); Save("access.json", policy);
+            }
+        }
         public static J Policy()
         {
             var j = Read("access.json");
