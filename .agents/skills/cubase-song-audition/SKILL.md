@@ -89,6 +89,10 @@ Test one change at a time against the current favourite. A tie keeps the unchang
 - **The musician picks** in the Cubase editor’s Blind comparison window; `audition_takes` `status` shows the pick, `reveal` what
   each take was. Record their pick apart from your assessment. Before their pick a blind audition stays blind: report
   your votes by take number and wait.
+- Keep project metadata out of the blind passes. Only after the choice is revealed, and only if the
+  project still corresponds to that take, use `find_events` to locate a disputed entrance or `trace_signal`
+  to investigate a missing layer. Record the evidence separately from the original vote. Leave routing,
+  selection and levels untouched.
 - The outcome is one of: keep (the current version stays), change (one named revision to try), equal, undecidable.
   The older version may win.
 - Write the review into the song folder (`reviews/`, format in `cubase-song-session`) and run its check.

@@ -21,7 +21,12 @@ listener notices. If no audio block reached you, say so and name the joins that 
 
 ## 1. Read the loop
 
-- `project_overview` for tracks, parts and their ranges; `get_markers` and `get_arranger` for existing sections.
+- Use `find_tracks` for the loop’s layers and `find_events` across the loop boundaries. Mark pickups and
+  parts that extend past the loop so a copy does not double their attacks. For an explicit organization
+  request, move only the new layers together with `update_track` (`tracks` and `folder`). Verify membership
+  with `find_tracks` before selecting the folder with `set_selection` and checking `project_view` for folding.
+
+- Read `get_markers` and `get_arranger` for existing sections. Use `project_overview` for a full inventory only when needed.
 - Per track, the role: drums, bass, chords, lead, texture (`get_notes`; `analyze_harmony` for the chords and key;
   `analyze_timing` for the groove).
 - Render the loop once (`export_mix` over its range) and listen: what carries it (a riff, the groove, a chord

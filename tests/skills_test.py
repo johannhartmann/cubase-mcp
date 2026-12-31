@@ -3,6 +3,7 @@
 """The Agent Skills as clients get them: over MCP (Skills extension, SEP-2640) and as the plugin package.
 
     python3 tests/skills_test.py cubase-mcp-testhost cubase-mcp-stdio [port]
+    python3 tests/skills_test.py --live [port]  # installed local build, read-only
 """
 import filecmp
 import hashlib
@@ -19,8 +20,12 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILLS = os.path.join(ROOT, ".agents", "skills")
-TESTHOST, BRIDGE = sys.argv[1], sys.argv[2]
-PORT = int(sys.argv[3]) if len(sys.argv) > 3 else 7799
+LIVE = sys.argv[1:2] == ["--live"]
+if LIVE:
+    PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 7720
+else:
+    TESTHOST, BRIDGE = sys.argv[1], sys.argv[2]
+    PORT = int(sys.argv[3]) if len(sys.argv) > 3 else 7799
 EXT = "io.modelcontextprotocol/skills"
 V = "2026-07-28"
 META = {"io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientInfo": {"name": "skills_test", "version": "1"},
@@ -43,7 +48,7 @@ def tree(root):
             if not n.startswith("."):
                 p = os.path.join(d, n)
                 with open(p, "rb") as f:
-                    out[os.path.relpath(p, root)] = f.read()
+                    out[os.path.relpath(p, root).replace(os.sep, "/")] = f.read()
     return out
 
 
@@ -81,7 +86,7 @@ def check_skills(label, call):
     check(f"{label}: resources/read gives the files byte for byte", not bad, bad)
     bad = []
     for s in skills:
-        text = FILES[s["uri"][len("skill://"):]].decode()
+        text = FILES[s["uri"][len("skill://"):]].decode().replace("\r\n", "\n")
         fm = dict(x.split(": ", 1) for x in re.match(r"---\n(.*?)\n---\n", text, re.S).group(1).splitlines())
         if fm != s["frontmatter"] or call("skills/get", {"uri": s["uri"]}).get("result", {}).get("skill") != s:
             bad.append(s["uri"])
@@ -167,14 +172,14 @@ def tool_guide(tools):
     """Check links in the guide without prescribing its wording or coverage."""
     # The guide covers optional tools too; sing_melody is absent on machines without Omnivocal.
     tools = set(tools) | {"sing_melody"}
-    text = FILES[os.path.join("cubase-tool-guide", "SKILL.md")].decode()
+    text = FILES["cubase-tool-guide/SKILL.md"].decode()
     named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+|undo|transport|locators|diagnostics)`", text))
     fields = {"dry_run", "undo_steps", "before_undo", "after_undo", "since_your_last_call", "raw_request"}  # debug tools: only with CUBASE_MCP_DEBUG
     check("tool guide: every tool it names exists", named - fields <= set(tools), sorted(named - fields - set(tools)))
     known = set(os.listdir(SKILLS))
     missing = {}
     for name in sorted(known):
-        content = FILES[os.path.join(name, "SKILL.md")].decode()
+        content = FILES[f"{name}/SKILL.md"].decode()
         targets = set(re.findall(r"`(cubase-[a-z-]+)`", content))
         if targets - known:
             missing[name] = sorted(targets - known)
@@ -182,14 +187,14 @@ def tool_guide(tools):
 
 
 FILES = tree(SKILLS)
-host = subprocess.Popen([TESTHOST, str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-tmp = tempfile.mkdtemp()
+host = None if LIVE else subprocess.Popen([TESTHOST, str(PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    for _ in range(100):
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", PORT)) == 0:
-                break
-        time.sleep(0.05)
+    if host is not None:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", PORT)) == 0:
+                    break
+            time.sleep(0.05)
     _, r = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "skills_test", "version": "1"}})
     caps = r["result"]["capabilities"]
     check("initialize declares resources and the Skills extension", "resources" in caps and EXT in caps.get("extensions", {}), caps)
@@ -211,11 +216,13 @@ try:
     st, r = rpc("resources/read", {"uri": "skill://cubase-listening/SKILL.md"}, modern=True, name="skill://other")
     check(f"{V}: Mcp-Name must name the resource", st == 400 and r["error"]["code"] == -32020, (st, r))
     tool_guide([t["name"] for t in rpc("tools/list")[1]["result"]["tools"]])
-    offline_bridge()
-    package(tmp)
+    if not LIVE:
+        offline_bridge()
+        with tempfile.TemporaryDirectory() as tmp:
+            package(tmp)
 finally:
-    host.terminate()
-    host.wait()
-    shutil.rmtree(tmp, ignore_errors=True)
+    if host is not None:
+        host.terminate()
+        host.wait()
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

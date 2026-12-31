@@ -14,6 +14,10 @@ unheard. "No intervention is justified" is a valid result.
 
 ## 1. Locate the moment
 
+- Resolve the sources with `find_tracks` and `find_events` around the word or hit. For a missing layer,
+  follow `trace_signal` from the channel through its groups. Inspect sends separately and check volume
+  automation at the problem bar before treating the issue as masking.
+
 - Find the word, and the entrance that follows it, in the full mix. Use `project_summary` (sections, locators) and
   `get_markers`; ask the musician when the passage is not clear.
 - Keep the passage short (one or two bars around the word). Note the project position and, for each render, the time
@@ -63,6 +67,16 @@ Render the views in one call to `render_contexts` (same range, pre-roll and tail
   measurable difference: do not recommend a change on that evidence.
 
 ## 4. Try a localized change (within the authorized scope)
+
+For a **whole-track** request, first isolate the cause on one channel. If several backing parts need
+the same dB offset, pass their IDs to `adjust_levels`. Keep their bus out of the list. Use `set_mixer`
+with `tracks` only for a shared absolute value. Check the mix outside the target passage as well.
+
+For a common processing fault, compare slots with `manage_inserts` before changing anything.
+On a matched set, use `tracks` with `set_send` on the same return, `set_insert` for the same bypass test
+or `set_channel_eq` for the same band correction. Change one variable per trial. Read back each channel,
+render the result, then restore and verify each original setting before testing the next hypothesis.
+For a single phrase use the local options below.
 
 - Use `try_mix_experiment` for one change. Take the `experiment` from a `review_mix` finding or pass `from` / `to`;
   do not pass `section` together with `from` / `to` (the section's range is used).

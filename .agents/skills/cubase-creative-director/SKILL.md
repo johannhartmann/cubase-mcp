@@ -19,6 +19,10 @@ Erst am Favoriten eine Variable je Hypothese ändern. Nach zwei erfolglosen Repa
 
 ## Nur beauftragte Phasen laden
 
+Bei einem bestehenden Projekt die vereinbarten Rollen mit `find_tracks` und die betroffenen Passagen
+mit `find_events` eingrenzen. Der ausführende Skill erhält die freigegebenen Spur-IDs, Taktgrenzen und
+geschützten Stimmen. Vor einer gemeinsamen Bearbeitung die Zuordnung erneut prüfen.
+
 Bei einem Hook-Auftrag nach der geprüften Kernpassage enden. Bei vorhandenem Material am ersten belegten Problem ansetzen. Ohne Referenzaufnahme die eigene Zielwirkung verwenden und Referenznähe offenlassen.
 
 1. **Ziel.** Bei Referenzauftrag mit cubase-reference-intelligence geeignete Vergleichsstellen bestimmen. Eine gewünschte Wirkung mit Takt, Klangrolle und überprüfbarer Gegenprobe verknüpfen. Festlegen, wodurch das eigene Stück erkennbar wird.

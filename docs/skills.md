@@ -11,9 +11,26 @@ run inside Cubase.
 
 ## Project and mixer tasks
 
-The [tool guide](../.agents/skills/cubase-tool-guide/SKILL.md) maps search, selection, zoom, track activation,
-routing checks, relative fader edits and insert transfers to the corresponding MCP tools.
-See [project and mixer workflows](capabilities.md#project-and-mixer-workflows) for examples and recovery limits.
+The [tool guide](../.agents/skills/cubase-tool-guide/SKILL.md) covers selection, scope, batch limits and recovery.
+The individual skills use these operations when needed.
+
+| Task | How the skills use Cubase |
+|---|---|
+| Locate a phrase or a cue | `find_tracks` narrows the sources. `find_events` locates overlapping clips and note attacks. Check pickups and sustained notes before editing. |
+| Inspect or organize an arrangement | Use `set_selection` and `project_view` for a requested view change. Batch `update_track` for a common folder or prefix on approved parts’ tracks. |
+| Evaluate a take or prepare stems | Check `trace_signal` and compare isolated audio with the mix. Coaching and critique leave the project unchanged. Keep routing and event identities hidden during blind votes. |
+| Balance a vocal stack or instrument family | Use `adjust_levels` for relative offsets. Pass `tracks` to `set_mixer` for one absolute target. Exclude protected leads and avoid applying the same gain to a group twice. |
+| Diagnose processing differences | Compare slots and preview transfers with `manage_inserts`. For matched channels, use `tracks` with `set_insert`, `set_channel_eq` or `set_send`. Verify each result and listen to a fresh render. |
+
+See the [workflow examples](capabilities.md#project-and-mixer-workflows). To check a local build in Cubase,
+run `python tests/skills_test.py --live` from the same checkout. This reads the bundled files over MCP and
+checks the content, hashes, metadata and tool references. It leaves the project unchanged.
+
+For editing tests, use a fresh, empty, unsaved project with command and discard permissions.
+`python tests/live_workflows.py` exercises selection, navigation, batches and insert transfers with DJ-Eq.
+`python tests/live_workflows.py --musical` uses two Retrologue tracks and DJ-Eq to check an isolated accent,
+a shared level offset and recovery. It prints the render files and revisions for listening. The scripts
+remove their test tracks. Close the scratch project without saving.
 
 ## Installing
 

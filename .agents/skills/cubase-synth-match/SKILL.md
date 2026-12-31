@@ -29,6 +29,12 @@ If no audio block reaches you, say so, judge from measurements only, and name wh
 
 ## 2. Real controls only
 
+If the reference is another project track, use `find_tracks` to identify both channels. Check
+`trace_signal` and compare corresponding **effect** slots with `manage_inserts` before attributing a
+difference to the oscillator. For a dry test on disposable probes with identical slots, `set_insert`
+with `tracks` can bypass the same effect together. Restore each initial state. Never copy an instrument
+or assume its samples, modulation and automation are included in an insert transfer.
+
 - Read the plug-in's parameters with `get_plugin_params`: their names, units and ranges. Use `filter`
   ("Filter", "Decay") to find the families.
 - Only use parameters that are reported.

@@ -14,6 +14,11 @@ unheard and work from measurements only.
 
 ## 1. Resolve the scope
 
+- Match the editable layers with `find_tracks` and run `find_events` across the transition, including pickups.
+  Separate parts crossing the boundary from parts wholly inside it. If the musician wants to see the cut,
+  pass the approved part IDs to `set_selection`, verify the result and check `project_view` with
+  `action: "zoom_selection"` before zooming. Editing by ID needs no focus change.
+
 - **The transition.** `project_summary` gives the sections and locators. Name the entrance, for example
   `Chorus 1 at 17.1.1.0`, and the first phrase after it.
 - **Protected tracks.** These are what the musician said to keep, such as the lead, the chords and the master.

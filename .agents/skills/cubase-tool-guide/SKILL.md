@@ -50,6 +50,31 @@ The tool descriptions have the parameters; read the one you call.
 - **Audible changes are checked by ear.** After a change that should sound different, render the passage and judge it
   as `cubase-listening` says, against the version before. A setter's success is not proof that it sounds different.
 
+### From a search to a safe edit
+
+- Preserve the musician’s selection. Use `find_tracks` to narrow by name, type, direct parent folder or output.
+  Pass the matching IDs to `find_events` with a cycle marker or a time range. Parts overlap the range.
+  Notes start inside it, including the start and excluding the end. Include the lead-in to catch held notes.
+  Compare `total` with the rows returned. Narrow the search or raise the limit before using a partial list.
+  Resolve ambiguous roles with the musician. Use IDs from the active project and refresh after edits.
+- Only change the view when requested. `set_selection` takes track IDs or uniquely named part/event IDs
+  in `parts`. Explicit selection requires unique names and the installed Project Logical Editor preset. Verify the returned IDs
+  before `project_view`. Both use command permission. Test the action with `check_only: true` first.
+  For `action: "toggle_disabled"`, `enabled` describes selection eligibility. Neither it nor the host hint reports the
+  current activation state. Confirm that state in Cubase before toggling once. Never retry a toggle blindly.
+- Use `tracks` instead of `track` for the same `update_track`, `set_mixer`, `set_send`, `set_channel_eq` or
+  `set_insert` operation on 1–64 distinct targets. Inspect each target first. Match insert identity and slot,
+  send destination and EQ band as applicable. Separate exceptions and exclude protected tracks.
+  For the same **offset**, pass e.g. `volume_delta_db: -2` to `adjust_levels`. Exclude silent faders, automation-controlled
+  volume and out-of-range results. For a common **absolute level**, use `set_mixer` with e.g. `volume_db: -12`.
+  Whole-channel changes affect every section. Avoid applying the same gain to a bus and its members.
+- A batch can stop after some tracks changed. Check `completed`, per-track recovery and actual state, close
+  the change set and review a revert plan before retrying only the unresolved targets. Never reapply the whole offset.
+- Preview `manage_inserts` with the exact source and destination and omit `apply`. Compare both slots
+  again before committing. Transfer only writable exposed parameters and bypass. Private plug-in state,
+  automation and side-chain routing do not travel. Get approval for loss before moving, swapping or
+  overwriting with `discard: true`. Verify parameters and listen after applying.
+
 ## 3. Which tool for which task
 
 ### Read the project
@@ -202,7 +227,7 @@ The `debug_*` tools and `raw_request` are for developing MCP for Cubase, not for
   for you, a measured trial on a passage that stays live until it is reverted.
 - **`edit_time`, `edit_arrangement` or `update_events`?** All tracks over a range, whole parts and events, the
   properties of one part or event.
-- **Audio events or `get_events`?** Parts and audio events (with their ids, fades and lengths) are in
+- **Audio events or `get_events`?** Locate parts and audio events with `find_events` and inspect details in
   `project_overview`; change them with `update_events` or `edit_arrangement`. `get_events` is something else: the log
   of what the musician or another client did in Cubase.
 - **`check_delivery` or `analyze_audio`?** Files that exist, for delivery; a render of the project, for judging.

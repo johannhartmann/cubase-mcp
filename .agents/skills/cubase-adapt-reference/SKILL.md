@@ -21,6 +21,10 @@ Follow `cubase-listening`. The reference is only read; the target keeps its own 
 
 ## 1. Match the sections
 
+- On the project side, use `find_tracks` to separate the protected parts and `find_events` to locate
+  the first entrance and release in the target section. Compare those anchors with the approved reference
+  excerpt in its own seconds. Keep the reference out of every project edit.
+
 - Run `compare_structure` with the reference file. Pass `reference_bpm` (and `reference_first_bar` for a pickup
   at the start) when the musician knows them: an inferred tempo can be off by half or double, and then every
   reference bar number is wrong.

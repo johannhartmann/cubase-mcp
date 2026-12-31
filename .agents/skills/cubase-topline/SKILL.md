@@ -23,6 +23,9 @@ melody the musician already recorded, use `cubase-phrase-to-part`; for one that 
 
 ## 1. Read the ground
 
+- Use `find_tracks` to identify competing lines and `find_events` with `kind: "note"` across the
+  proposed entrance. Check for held notes from the pickup before leaving space for the first syllable.
+
 - Chords and key: `get_chords_and_keys`, else `analyze_harmony` (state your reading where it is `ambiguous`).
 - Sections and tempo: `get_markers`, `project_overview`.
 - What already moves: `get_notes` of busy parts (an arpeggio or a riff in the melody's register competes with it).

@@ -42,6 +42,10 @@ the musician asks for more.
 
 ## 3. Audition
 
+Locate an exposed note with `find_events` on the source track. Check `trace_signal` if the preview
+and original seem to have different space or gain. On project channels with comparable insert slots,
+use `manage_inserts` in compare mode to identify processing bias. Leave the source chain intact.
+
 Run `audition_sounds` with the source `track`, the phrase (`section` or `from`/`to`) and the presets. Before
 comparing, sort the results and say why each one is set aside:
 

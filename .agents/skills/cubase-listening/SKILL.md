@@ -58,6 +58,10 @@ Read `cubase_status` once before you plan. The server checks the edition; the pl
 
 1. **Locate.** Read `project_summary` (sections, locators) and `get_selection`. Name the passage in bars
    (`9.1.1.0` to `11.1.1.0`). Keep it short: a word, a fill, an entrance.
+   For a named source, narrow `find_tracks` by folder or output and use `find_events` on the returned IDs
+   to locate the attack and its lead-in. Leave the selection alone. If a render is unexpectedly silent,
+   use `trace_signal` on the source channel. Check its main path, automation and separate sends before
+   interpreting a missing sound. A route alone cannot tell you what reached the listener.
 2. **Render the passage.** Call `export_mix` with `from` and `to`, adding `tracks` for a solo view. Keep the `file`
    and `revision` it returns.
 3. **Hear it.** Call `preview_audio` with `file`, `revision`, `kind: "audio"`, `media: true`, and `from_bar` /

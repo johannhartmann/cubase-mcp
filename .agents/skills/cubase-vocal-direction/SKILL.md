@@ -28,6 +28,10 @@ line strains and how a section should feel. It does not show what a singer will 
 
 ## 1. Fit the words to the notes
 
+Use `find_tracks` to separate the intended melody from harmony guides. Use `find_events` on that
+track to locate phrase boundaries and check overlapping parts. Keep the pickup and any tied first vowel
+in the same phrase when reading the notes.
+
 Read the melody with `get_notes` over the passage. Write the lyric syllable by syllable, one syllable per note:
 
 | Notation | Meaning |

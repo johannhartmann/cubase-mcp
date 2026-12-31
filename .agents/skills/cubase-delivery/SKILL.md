@@ -49,6 +49,11 @@ limiting, peaks well below 0 dBFS and no loudness target at all: ask.
 
 ## 3. Check before export
 
+Resolve each stem with `find_tracks` and check the first and last overlapping clips with `find_events`.
+For an empty stem, follow `trace_signal` through groups, inspect sends and compare the stem render with
+the full mix. Check whether a group and its children appear twice in the delivery plan. Report unintended
+mute or disconnection before export. Do not repair routing or normalize project faders during a file check.
+
 Render the whole range once and measure it: `analyze_audio` over the range (or `export_mix`, then `analyze_audio`
 with `file`). Read:
 
