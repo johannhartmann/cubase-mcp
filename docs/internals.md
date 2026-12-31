@@ -709,9 +709,15 @@ objects. [insp.py](../tools/research/macos/insp.py) is a small Python client.
   `projectAt(0)` can identify the project. An unknown project is an error.
 - `get_selection` reads track flags and the project editor range on request on macOS, Windows x64
   and Windows Arm64EC. An empty range is null. A missing dependency puts `selection_range` in
-  `unsupported`. Explicit selections use the managed Project Logical Editor preset and verify IDs.
+  `unsupported`. Track selection sets and verifies native IDs. Named colors and part selection use
+  the managed Project Logical Editor preset. Layout previews are bound to project, ordered inventory
+  and request. The last saved palette comes from a bounded read of the CPR when requested.
+  The live track color comes from the host, including on unsaved projects.
 - The track toggle checks the selected track types in the project window at dispatch. The host command
   availability hint alone cannot distinguish an active track from a disabled one.
+  Explicit state requests require a resolved disabled predicate. The Windows x64 generator derives
+  its code pattern from the negated predicate in TrackNotDisabledFilter. Missing or ambiguous
+  evidence leaves state null and blocks explicit activation only.
 - set_insert changes a channel outside the project edit stack. A snapshot of exposed parameters cannot
   prove recovery of opaque plug-in state. The command catalogue can identify a MixConsole undo operation,
   but availability alone does not establish ownership of its next step. Never invoke a global undo

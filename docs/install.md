@@ -23,12 +23,12 @@ See the [illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/) 
 
 The Windows installer, macOS package and macOS per-user installer place `MCP for Cubase - Select tracks.xml` in the installing
 user’s `Documents/Steinberg/Cubase/User Presets/Project Logical Editor` folder. Cubase indexes presets at
-startup. Restart Cubase before using [explicit track or event selection](capabilities.md#project-and-mixer-workflows).
+startup. Restart Cubase before using [event selection or named colors](capabilities.md#project-and-mixer-workflows).
 The installer preserves an existing file. Keep personal presets under different names.
 
 For a manual installation or another user account, quit Cubase. If the preset is absent, copy
 [select-tracks.xml](../packaging/pkg-scripts/select-tracks.xml) to that folder with the name above.
-If selection fails, check the preset, command permissions and duplicate names before repeating the request.
+Track selection by ID needs command permission and works with duplicate names. For part or event selection and named colors, check the preset and ensure names are unique.
 
 ### macOS requirements
 

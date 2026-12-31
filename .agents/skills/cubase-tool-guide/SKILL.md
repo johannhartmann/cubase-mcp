@@ -58,10 +58,11 @@ The tool descriptions have the parameters; read the one you call.
   Compare `total` with the rows returned. Narrow the search or raise the limit before using a partial list.
   Resolve ambiguous roles with the musician. Use IDs from the active project and refresh after edits.
 - Only change the view when requested. `set_selection` takes track IDs or uniquely named part/event IDs
-  in `parts`. Explicit selection requires unique names and the installed Project Logical Editor preset. Verify the returned IDs
+  in `parts`. Part selection and named colors require unique names and the installed Project Logical Editor preset. Verify IDs
   before `project_view`. Both use command permission. Test the action with `check_only: true` first.
-  For `action: "toggle_disabled"`, `enabled` describes selection eligibility. Neither it nor the host hint reports the
-  current activation state. Confirm that state in Cubase before toggling once. Never retry a toggle blindly.
+  For an explicit activation state, read `find_tracks` with `layout: true`, then use `project_view` with
+  `action: "toggle_disabled"`, `active: true` or `active: false`, the project ID in `project_id: "prj_…"` and exact IDs in `tracks`. Skip unavailable states.
+  A bare toggle checks selection eligibility only. Never repeat it blindly.
 - Use `tracks` instead of `track` for the same `update_track`, `set_mixer`, `set_send`, `set_channel_eq` or
   `set_insert` operation on 1–64 distinct targets. Inspect each target first. Match insert identity and slot,
   send destination and EQ band as applicable. Separate exceptions and exclude protected tracks.
@@ -236,6 +237,7 @@ The `debug_*` tools and `raw_request` are for developing MCP for Cubase, not for
 
 | The musician wants | Skill |
 | --- | --- |
+| Organize a project by family, folder, order, name and color | `cubase-organize-project` |
 | Anything judged by sound | `cubase-listening` (always, together with the skills below) |
 | Direct a production through several stages | `cubase-creative-director` |
 | Identify why one passage sounds generic | `cubase-anti-triviality` |
@@ -263,7 +265,7 @@ The `debug_*` tools and `raw_request` are for developing MCP for Cubase, not for
 | Music to picture cues | `cubase-score-to-picture` |
 | Export, release files, a check before upload | `cubase-delivery` |
 
-For a task no skill covers (preparing a recording, tidying tracks, editing audio), use the tables above and the rules in
+For a task no skill covers (preparing a recording, editing audio), use the tables above and the rules in
 section 2.
 
 ## 6. When a call fails

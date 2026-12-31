@@ -41,18 +41,36 @@ across the project. Give a cycle marker or a time range. Parts may overlap the r
 including the start and excluding the end. Use `kind: "note"` for pitch and velocity filters and pass note IDs
 directly to `edit_notes`. Check the result count before acting on a limited list.
 
-**Select and navigate.** Pass the returned track IDs in `tracks` or uniquely named part and event IDs in `parts`
-to [`set_selection`](tools.md#set_selection). Explicit selection uses the [managed preset](install.md#selection-preset).
-Resolve duplicate names before retrying. Check the resulting IDs and verify any requested palette color visually.
-For `cycle_notes`, focus the MIDI editor. Both selection and [`project_view`](tools.md#project_view) use
-[Cubase command access](permissions.md). Check a view action with `check_only: true` before changing zoom,
-track order, folder folding or MixConsole visibility.
+**Organize a session.** Use [cubase-organize-project](../.agents/skills/cubase-organize-project/SKILL.md)
+for requests such as “Sort the band like my existing tracks and leave the reference alone.”
+See the [live checks](testing/project-organizer.md) for a worked test with 101 targets.
+Read `find_tracks` with `layout: true` and raise `limit` until the unique IDs match `total`.
+Each track includes its direct `parent_id` (null at the root), one-based sibling `position`,
+live packed ARGB `color` and `active` where available. Unknown color or activation is null.
+Add `palette: true` for `saved_palette` from the last saved CPR. Unsaved, unavailable or
+ambiguous palettes return null. Check live examples before relying on saved color names.
 
-**Disable a track without muting it.** Select only audio, MIDI or instrument tracks in the same activation state.
-Check `{"action":"toggle_disabled","check_only":true}`. Here `enabled` describes whether the selection qualifies.
-`host_check_enabled` preserves Cubase’s own availability hint, which can be false in either state.
-Run `{"action":"toggle_disabled"}` once and inspect the tracks in Cubase before repeating it.
-Cubase switches the selection together. A second call can turn the tracks back on.
+Preview `update_track` with the returned `project_id` and a `layout` array of 1–64 edits,
+for example `[{"id":"trk_…","parent_id":"trk_…","position":1,"name":"Lead","color":4292208716}]`.
+Use actual IDs and the project's own colors. Apply by repeating the arguments with the
+returned `revision`. Check `verified` and the individual steps. An empty plan needs no write.
+Ordinary folders keep the signal path separate. Group-channel folders and unknown folder
+routing are excluded from moves. Re-read after each batch. Use a named change set for
+recovery. Each verified batch also returns `restore_layout` for immediate reversal.
+If a revision expires, preserve intervening edits and preview only the remaining safe fields.
+
+**Select and navigate.** Pass track IDs in `tracks` to [`set_selection`](tools.md#set_selection).
+Direct track selection works with repeated names. Part and event selection and named colors
+use the [managed preset](install.md#selection-preset) and require unique names. Check the
+returned IDs. A named track color reports live `track_colors` and `color_verified` when they
+match the unambiguous saved palette entry. For `cycle_notes`, focus the MIDI editor.
+Both selection and [`project_view`](tools.md#project_view) use [Cubase command access](permissions.md).
+
+**Disable a track without muting it.** For an explicit request, use `project_view` with
+`action: "toggle_disabled"`, `active: false`, the current `project_id` and IDs in `tracks`.
+Use `check_only: true` first to inspect targets. Only tracks in the opposite state change.
+Selection is restored. State detection currently has native evidence on Windows x64.
+Skip tracks whose state is unavailable. The bare command toggles the selection on every call.
 
 **Diagnose a silent channel.** [`trace_signal`](tools.md#trace_signal) follows the main output path and lists
 sends separately. Check mute, solo, automation, faders and inserts along the route. Use `analyze_audio` or

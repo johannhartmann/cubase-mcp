@@ -17,7 +17,8 @@ The individual skills use these operations when needed.
 | Task | How the skills use Cubase |
 |---|---|
 | Locate a phrase or a cue | `find_tracks` narrows the sources. `find_events` locates overlapping clips and note attacks. Check pickups and sustained notes before editing. |
-| Inspect or organize an arrangement | Use `set_selection` and `project_view` for a requested view change. Batch `update_track` for a common folder or prefix on approved parts’ tracks. |
+| Organize an entire session | `cubase-organize-project` matches existing folders and colors by ID. Preview `update_track` with `layout`, then apply with the returned `revision` and verify. |
+| Inspect an arrangement | Use `set_selection` and `project_view` for a requested view change. Batch `update_track` for a common folder or prefix on approved parts’ tracks. |
 | Evaluate a take or prepare stems | Check `trace_signal` and compare isolated audio with the mix. Coaching and critique leave the project unchanged. Keep routing and event identities hidden during blind votes. |
 | Balance a vocal stack or instrument family | Use `adjust_levels` for relative offsets. Pass `tracks` to `set_mixer` for one absolute target. Exclude protected leads and avoid applying the same gain to a group twice. |
 | Diagnose processing differences | Compare slots and preview transfers with `manage_inserts`. For matched channels, use `tracks` with `set_insert`, `set_channel_eq` or `set_send`. Verify each result and listen to a fresh render. |
@@ -62,6 +63,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 
 | Skill | For |
 | --- | --- |
+| `cubase-organize-project` | Sort, name and color tracks using existing project conventions while protecting the mix |
 | `cubase-tool-guide` | Start here: which tool for which task, the rules every change follows, what to do when a call fails, which skill takes over |
 | `cubase-listening` | The base: how to render, hear, measure and record evidence, and what to say when no audio arrives |
 | `cubase-arrange-by-ear` | An entrance that should land harder by arrangement, not by level |

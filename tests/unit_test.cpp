@@ -24,6 +24,7 @@
 #include "mix_setup.h"
 #include "note_selection.h"
 #include "project_workflows.h"
+#include "track_layout.h"
 #include "review.h"
 #include "revert_plan.h"
 #include "recovery_snapshot.h"
@@ -366,6 +367,66 @@ static void noteSelection ()
 	auto range = NoteSelection::select (eight, Filter (), 1.0, 2.0, {});
 	check ("notes: range [1, 2) without a filter", range.selected.size () == 2, ids (range));
 	check ("notes: a pitch filter", NoteSelection::select (eight, Filter (), -1e18, 1e18, {36}).selected.empty ());
+}
+
+static void organizerTests ()
+{
+	using namespace CubaseMcp;
+	auto be = [] (uint32_t n) {
+		std::string s;
+		for (int b = 24; b >= 0; b -= 8) s += char ((n >> b) & 255);
+		return s;
+	};
+	const std::string suffix ("\0\xef\xbb\xbf", 4);
+	auto list = be (1) + be (8) + "Kick" + suffix + be (0xff123456);
+	auto record = be (16) + "Event Colors" + suffix + list + list + std::string (2, '\0');
+	auto file = be (0) + be (uint32_t (record.size ())) + record;
+	auto palette = Layout::savedPalette (file);
+	check ("read custom saved palette", palette.size () == 1 && palette[0]["name"] == "Kick" && palette[0]["color"] == 0xff123456);
+	check ("refuse ambiguous palette", Layout::savedPalette (file + file).is_null ());
+	check ("refuse truncated palette", Layout::savedPalette (file.substr (0, file.size () - 1)).is_null ());
+	file[file.size () - 3] ^= 1;
+	check ("refuse disagreeing palettes", Layout::savedPalette (file).is_null ());
+	auto row = [] (const char* id, int pos) {
+		return json {{"id", id}, {"name", "Vocals"}, {"type", "folder"}, {"parent_id", nullptr},
+		             {"group_channel", false}, {"color", 4293000000u}, {"position", pos}, {"active", nullptr}};
+	};
+	json rows = json::array ({row ("a", 1), row ("b", 2), row ("c", 3)});
+	rows[2]["type"] = "audio";
+	rows[2]["active"] = false;
+	json args = {{"project_id", "p"}, {"layout", json::array ({{{"id", "c"}, {"parent_id", "a"}, {"name", "Lead"}}})}};
+	auto preview = Layout::plan ("p", rows, args);
+	check ("plan by ID with duplicate names", preview["steps"][0]["after"]["position"] == 1);
+	args["revision"] = preview["revision"];
+	check ("validate preview revision", Layout::plan ("p", rows, args) == preview);
+	auto refuse = [&] (const json& q) { return !thrown ([&] { Layout::plan ("p", rows, q); }).empty (); };
+	rows[1]["color"] = 2;
+	check ("manual color invalidates preview", refuse (args));
+	args.erase ("revision");
+	rows[0]["group_channel"] = true;
+	check ("group routing protected", refuse (args));
+	rows[0]["group_channel"] = nullptr;
+	check ("unknown folder routing protected", refuse (args));
+	rows[0]["group_channel"] = false;
+	args["project_id"] = "other";
+	check ("reject project switch", refuse (args));
+	args["project_id"] = "p";
+	args["layout"] = json::array ({{{"id", "a"}, {"parent_id", "b"}}, {{"id", "b"}, {"parent_id", "a"}}});
+	check ("reject cycle across two changes", refuse (args));
+	args["layout"] = json::array ({{{"id", "b"}, {"position", 1}}, {{"id", "a"}, {"position", 1}}});
+	check ("reject duplicate position", refuse (args));
+	args["layout"][1]["position"] = 2;
+	check ("swap siblings", Layout::plan ("p", rows, args)["steps"].size () == 2);
+	args["layout"] = json::array ({{{"id", "a"}, {"position", 3}}, {{"id", "b"}, {"position", 2}}});
+	check ("keep pinned sibling while moving another", Layout::plan ("p", rows, args)["steps"].size () == 2);
+	args["layout"] = json::array ({{{"id", "c"}, {"position", 3}, {"name", "Vocals"}}});
+	check ("same layout has no steps", Layout::plan ("p", rows, args)["steps"].empty ());
+	json state = {{"active", false}, {"tracks", {"c"}}};
+	check ("already inactive", Layout::activation (rows, state).empty ());
+	state["active"] = true;
+	check ("only change mismatched state", Layout::activation (rows, state) == state["tracks"]);
+	rows[2]["active"] = nullptr;
+	check ("unknown activation is no toggle", !thrown ([&] { Layout::activation (rows, state); }).empty ());
 }
 
 static void projectWorkflows ()
@@ -2929,6 +2990,7 @@ int main ()
 	transportClaims ();
 	noteSelection ();
 	projectWorkflows ();
+	organizerTests ();
 	trackRefs ();
 	revertPlan ();
 	printf ("%d failure(s)\n", failures);

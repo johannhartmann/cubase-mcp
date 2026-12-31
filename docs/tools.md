@@ -539,10 +539,12 @@ Combine filters. Empty means no parts or events on an inspected track. Returns i
 |---|---|---|---|
 | `empty` | boolean |  | No parts or events |
 | `folder` | string |  | Direct parent name |
+| `layout` | boolean |  | Include project ID, parent_id, sibling position, color and active state. Null means unavailable. Omit empty. |
 | `limit` | integer |  | Maximum results (default 100) |
 | `mute` | boolean |  | Channel mute |
 | `name` | string |  | Name contains |
 | `output` | string or null |  | Group or bus name, null for disconnected |
+| `palette` | boolean |  | With layout: also read saved_palette (last saved project palette or null). Track colors are live packed ARGB. |
 | `solo` | boolean |  | Channel solo |
 | `type` | string |  | Track type |
 
@@ -570,12 +572,12 @@ Search tracks or the whole project. Parts overlap [from,to), notes start in it. 
 
 **Select tracks, parts or events**
 
-Give tracks or unique named part/event ids (parts), or a native selection action on the current project. Explicit selections use a managed Project Logical Editor preset and verify the resulting ids. For individual MIDI notes use find_events and pass note ids directly to edit_notes.
+Give tracks or unique named part/event ids (parts), or a native selection action on the current project. Select tracks by ID even with duplicate names. Parts and named colors require unique names and the managed preset. For individual MIDI notes use find_events and pass note ids directly to edit_notes.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `clear` \| `loop` \| `under_cursor` \| `on_tracks` \| `cycle_notes` |  | Select events. cycle_notes needs a focused MIDI editor. |
-| `color` | string |  | After verifying tracks or parts, request a palette name such as Color 4. Color has no readback. |
+| `color` | string |  | After verifying tracks or parts, request a palette name such as Color 4. Check track_colors and color_verified against the saved palette. Part color is unverified. |
 | `parts` | array of string |  |  |
 | `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 
@@ -583,12 +585,15 @@ Give tracks or unique named part/event ids (parts), or a native selection action
 
 **Navigate and organize the project**
 
-Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. Show/hide use console visibility. check_only checks availability without executing. toggle_disabled switches selected audio, MIDI or instrument tracks together. Select tracks in the same state. For this toggle enabled reports selection eligibility and host_check_enabled preserves Cubase's advisory check.
+Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. Show/hide use console visibility. check_only checks availability without executing. toggle_disabled switches selected audio, MIDI or instrument tracks together. For an explicit state supply active, tracks and project_id. Bare toggles require a selection in the same state. For this toggle enabled reports selection eligibility and host_check_enabled preserves Cubase's advisory check.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `down` \| `first` \| `fold` \| `hide` \| `key_editor` \| `last` \| `next_event_color` \| `show_all` \| `show_only` \| `toggle_disabled` \| `toggle_folder` \| `undo_zoom` \| `unfold` \| `up` \| `zoom_full` \| `zoom_in` \| `zoom_locators` \| `zoom_out` \| `zoom_selection` | yes | Project action |
+| `active` | boolean |  | With toggle_disabled, tracks and project_id: set an explicit target state, verify and restore selection |
 | `check_only` | boolean |  | Check only |
+| `project_id` | string |  | Project from find_tracks layout |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 
 ## trace_signal
 
@@ -772,14 +777,22 @@ Copy an audio, MIDI or instrument track right below it, with everything: parts, 
 
 **Rename, move, delete a track or switch its Track Version**
 
-Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step. version: make one of the track's Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "Switch to Version", for this track only, one undo step of its own. Give track or tracks. Batches stop on the first failure and report per-track recovery.
+Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step. version: make one of the track's Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "Switch to Version", for this track only, one undo step of its own. Alternatively preview layout with project_id from find_tracks(layout=true), then repeat it with the returned revision to apply. Check verified. Outside layout mode give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `delete` | boolean |  | Delete the track |
 | `folder` | string or integer or null |  | Folder track to move into; null = top level |
+| `layout` | array of objects |  |  |
+| `layout[].color` | integer |  | Packed ARGB value from the project |
+| `layout[].id` | string | yes | Track ID |
+| `layout[].name` | string |  | New track name |
+| `layout[].parent_id` | string or null |  | Folder ID or null for root |
+| `layout[].position` | integer |  | Final position among siblings, from 1 |
 | `name` | string |  | New name |
 | `prefix` | string |  | Prepend to each track name |
+| `project_id` | string |  | Project from the layout inventory |
+| `revision` | string |  | Apply the unchanged layout preview |
 | `suffix` | string |  | Append to each track name |
 | `track` | string or integer |  | Track id, index or name |
 | `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |

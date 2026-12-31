@@ -11,7 +11,7 @@ struct CallEffects {
 };
 // One argument-dependent contract drives access checks, serialization and recovery.
 struct ToolContract {
-    enum class Mutation { Default, Never, Transport, Confirm, Variation, Apply, MixExperiment };
+    enum class Mutation { Default, Never, Transport, Confirm, Variation, Apply, MixExperiment, Layout };
     enum class Files { None, Delivery, Midi, Preview };
     Mutation mutation = Mutation::Default;
     Files files = Files::None;
@@ -26,6 +26,7 @@ struct ToolContract {
         e.changesProject = mutation != Mutation::Never;
         if (mutation == Mutation::Transport) e.changesProject = text("action") != "position" && text("action") != "play" && text("action") != "stop";
         else if (flag(a, "dry_run") || flag(a, "check_only")) e.changesProject = false;
+        else if (mutation == Mutation::Layout && a.contains("layout")) e.changesProject = a.contains("revision");
         else if (mutation == Mutation::Confirm) e.changesProject = flag(a, "confirm");
         else if (mutation == Mutation::Variation) e.changesProject = a.contains("apply") || a.contains("preview");
         else if (mutation == Mutation::Apply) e.changesProject = flag(a, "apply");
