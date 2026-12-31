@@ -30,6 +30,8 @@ nlohmann::json overview (const TimeMap& tm, bool includeSelection = false);
 std::map<std::string, std::pair<double, double>> eventSpans ();
 nlohmann::json getNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json getSelection (const nlohmann::json& args, const TimeMap& tm);
+/** Only inside a guarded main-thread command precondition. Does not visit parts or editor windows. */
+nlohmann::json selectedTracksForCommand ();
 nlohmann::json createPart (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json listPresets (const nlohmann::json& args);
 nlohmann::json loadPreset (const nlohmann::json& args);
@@ -182,6 +184,7 @@ bool findMarker (const std::string& name, double& startSeconds, double& endSecon
 /** MIDI note number <-> name (Cubase convention: C3 = 60). */
 std::string noteName (int pitch);
 std::string trackId (const nlohmann::json& selector);
+nlohmann::json trackRows (const nlohmann::json& selectors = nullptr);
 nlohmann::json trackIds ();                // ids of the open project's tracks, in order (cheap: no parts)
 nlohmann::json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target);
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one

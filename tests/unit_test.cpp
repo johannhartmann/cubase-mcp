@@ -23,6 +23,7 @@
 #include "mix_review.h"
 #include "mix_setup.h"
 #include "note_selection.h"
+#include "project_workflows.h"
 #include "review.h"
 #include "revert_plan.h"
 #include "recovery_snapshot.h"
@@ -365,6 +366,47 @@ static void noteSelection ()
 	auto range = NoteSelection::select (eight, Filter (), 1.0, 2.0, {});
 	check ("notes: range [1, 2) without a filter", range.selected.size () == 2, ids (range));
 	check ("notes: a pitch filter", NoteSelection::select (eight, Filter (), -1e18, 1e18, {36}).selected.empty ());
+}
+
+static void projectWorkflows ()
+{
+	using namespace Workflows;
+	check ("only the track toggle uses selection eligibility",
+	       actions.at ("toggle_disabled").trackToggle &&
+	           std::count_if (actions.begin (), actions.end (), [] (const auto& entry) { return entry.second.trackToggle; }) == 1);
+	json targets = json::array ();
+	check ("toggle refuses empty selection", !trackToggleRefusal (targets).empty ());
+	for (const char* type : {"audio", "midi", "instrument"}) targets.push_back ({{"type", type}});
+	check ("toggle accepts recordable tracks together", trackToggleRefusal (targets).empty ());
+	for (const char* type : {"folder", "output", "unknown"})
+	{
+		targets.push_back ({{"type", type}});
+		check ("toggle refuses the entire mixed selection", !trackToggleRefusal (targets).empty ());
+		targets.erase (targets.end () - 1);
+	}
+	json tracks = {{{"id", "a"}, {"name", "Bass"}}, {{"id", "b"}, {"name", "Guitar"}}};
+	json channels = {{{"id", "a"}, {"track", "Bass"}, {"volume_db", -5}, {"output", "Bus"}, {"mute", true}},
+	                 {{"id", "b"}, {"track", "Bus"}, {"volume_db", -1}, {"output", nullptr}}};
+	auto steps = plan ("set_mixer", {{"volume_delta_db", 2}}, tracks, channels);
+	check ("offset preserves levels", steps[0]["volume_db"] == -3 && steps[1]["volume_db"] == 1 && !steps[0].contains ("volume_delta_db"));
+	check ("offset rejects clipping before writes", !thrown ([&] { plan ("set_mixer", {{"volume_delta_db", 8}}, tracks, channels); }).empty ());
+	check ("prefix keeps individual names", plan ("update_track", {{"prefix", "A "}}, tracks, {})[1]["name"] == "A Guitar");
+	check ("trace follows output", trace (channels, "a")["issues"].size () == 2);
+	channels[1]["output"] = "Bass";
+	check ("trace breaks cycles", trace (channels, "a")["end"] == "cycle");
+	channels.push_back ({{"id", "c"}, {"track", "Bus"}});
+	check ("trace refuses ambiguous bus", trace (channels, "a")["end"] == "ambiguous output");
+	channels[0]["output"] = "missing";
+	check ("trace reports unavailable bus", trace (channels, "a")["end"] == "unresolved output");
+	channels[1]["volume_db"] = "-inf";
+	check ("offset rejects silence", !thrown ([&] { plan ("set_mixer", {{"volume_delta_db", 1}}, tracks, channels); }).empty ());
+	tracks[1]["id"] = "a";
+	check ("duplicate target rejected", !thrown ([&] { plan ("update_track", {{"prefix", "A "}}, tracks, {}); }).empty ());
+	auto xml = selectionXml ({"A&B", "\"><macro>"});
+	check ("selection quotes literal names", xml.find ("A&amp;B") != std::string::npos && xml.find ("&quot;&gt;&lt;macro&gt;") != std::string::npos);
+	check ("folder selection avoids track-only predicate", selectionXml ({"Group"}, SelectionKind::UniqueNames).find ("leContainerTypeTarget") == std::string::npos);
+	check ("parts and events use a grouped predicate", selectionXml ({"Part"}, SelectionKind::Parts).find ("value=\"3\"") != std::string::npos);
+	check ("selection never matches everything", !thrown ([] { selectionXml ({}); }).empty ());
 }
 
 static void trackRefs ()
@@ -2886,6 +2928,7 @@ int main ()
 	answerPlan ();
 	transportClaims ();
 	noteSelection ();
+	projectWorkflows ();
 	trackRefs ();
 	revertPlan ();
 	printf ("%d failure(s)\n", failures);

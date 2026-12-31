@@ -1160,6 +1160,21 @@ json overview (const TimeMap& tm, bool includeSelection)
 	});
 }
 
+static json selectedTrackRows (Session& s)
+{
+	json rows = json::array ();
+	for (auto* t : s.tracks ())
+		if (vcall<int32> (t->po, Slot::IsSelected) & 1)
+			rows.push_back ({{"id", idOf ("trk_", t->po)}, {"name", Session::name (t->po)}, {"type", trackType (*t)}});
+	return rows;
+}
+
+json selectedTracksForCommand ()
+{
+	Session s (Session::Tree::Tracks);
+	return selectedTrackRows (s);
+}
+
 static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 {
 		const int maxNotes = std::clamp (args.value ("max_notes", 500), 0, 5000);
@@ -1219,12 +1234,7 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 		bool tracksReadable = includeTracks;
 		if (includeTracks) try
 		{
-			for (auto* t : s.tracks ())
-				if (sel (t->po))
-				{
-					auto name = Session::name (t->po);
-					selectedTracks.push_back ({{"id", idOf ("trk_", t->po)}, {"name", name}, {"type", trackType (*t)}});
-				}
+			selectedTracks = selectedTrackRows (s);
 			for (const auto& track : selectedTracks)
 				touched.insert (track.at ("name").get<std::string> ());
 		}
@@ -9132,6 +9142,32 @@ std::string trackId (const json& selector)
 	return runString ([&] {
 		Session s;
 		return idOf ("trk_", s.track (selector).po);
+	});
+}
+
+// Resolve the complete request in one track-only session, before any edits.
+json trackRows (const json& selectors)
+{
+	return run ([&] {
+		Session s (Session::Tree::Tracks);
+		auto all = s.tracks ();
+		json rows = json::array ();
+		auto add = [&] (Node* t, int index) {
+			json row = {{"id", idOf ("trk_", t->po)}, {"name", Session::name (t->po)}, {"type", trackType (*t)}, {"index", index}};
+			if (t->parent && t->parent != &s.root) row["folder"] = Session::name (t->parent->po);
+			rows.push_back (std::move (row));
+		};
+		if (selectors.is_null ())
+		{
+			int index = 0;
+			for (auto* t : all) add (t, ++index);
+		}
+		else for (auto& ref : selectors)
+		{
+			auto* t = &s.track (ref);
+			add (t, 1 + (int)(std::find (all.begin (), all.end (), t) - all.begin ()));
+		}
+		return rows;
 	});
 }
 

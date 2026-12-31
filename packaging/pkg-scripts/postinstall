@@ -103,6 +103,16 @@ if [ "$COMPONENT" != companion ] && [ -e "$BRIDGE" ] && [ ! -L "$BRIDGE" ] && [ 
     fi
 fi
 
+# Cubase indexes the user's Project Logical Editor presets at startup.
+if [ "$COMPONENT" != companion ]; then
+    presets="$HOME_DIR/Documents/Steinberg/Cubase/User Presets/Project Logical Editor"
+    preset="$presets/MCP for Cubase - Select tracks.xml"
+    if [ ! -e "$preset" ] && [ ! -L "$preset" ]; then
+        as_user mkdir -p "$presets" && as_user /bin/bash -c 'set -C; cat >"$1"' _ "$preset" <"$(dirname "$0")/select-tracks.xml" ||
+            say "could not install the selection preset"
+    fi
+fi
+
 SYSTEM_SKILLS="$ROOT/Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3/Contents/Resources/skills"
 [ "$COMPONENT" = companion ] || for l in "$HOME_DIR/.agents/skills"/* "$HOME_DIR/.claude/skills"/*; do
     [ -L "$l" ] || continue

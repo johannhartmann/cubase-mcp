@@ -307,6 +307,10 @@ destinations must be outside the settings tree.
 
 ## Live checks with Cubase 16
 
+For the project and mixer workflow checks, start a new empty project after installing the plug-in.
+Run `python tests/live_workflows.py` with command and discard permissions in this disposable project.
+The script adds temporary tracks, uses DJ-Eq and verifies cleanup. Close the scratch project without saving.
+
 From the repository root, with the project plug-in active and the default port available,
 run the following checks using Python 3. The first command only reads the project.
 The protocol suite also sends invalid requests to exercise error handling.

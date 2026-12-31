@@ -33,6 +33,12 @@ struct Tool
 const std::vector<Tool>& tools ();
 const Recovery* recoveryFor (const std::string& name);
 namespace Handlers {
+json find_tracks (const json&);
+json find_events (const json&);
+json set_selection (const json&);
+json project_view (const json&);
+json trace_signal (const json&);
+json manage_inserts (const json&);
 json project_overview (const json&);
 json get_notes (const json&);
 json get_chords_and_keys (const json&);

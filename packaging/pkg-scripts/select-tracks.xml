@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Managed by MCP for Cubase -->
+<Project_Logical_EditorPreset>
+  <member name="Attributes">
+    <int name="VersionMagic" value="16384"/>
+    <list name="Filter" type="obj">
+      <obj ID="1" class="leNameTypeTarget">
+        <int name="Digit" value="100"/>
+        <int name="Type" value="200"/>
+        <obj ID="2" class="UStringValue" name="Value1">
+          <string name="String" wide="true" value="__MCP_idle_selector__"/>
+        </obj>
+      </obj>
+    </list>
+    <member name="processType"><int name="Value" value="6"/></member>
+    <member name="Context"><int name="Value" value="1"/></member>
+    <int name="VersionMagic12" value="4608"/>
+  </member>
+</Project_Logical_EditorPreset>
