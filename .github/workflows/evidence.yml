@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       windows:
-        description: Compact JSON from the independent Windows MCP read check
+        description: Windows MCP read JSON, or maintainer-confirmed-1.0.6 for the approved 73f5fed build
         required: true
         type: string
 permissions:
@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Validate maintainer results for this revision
         env:
@@ -26,12 +27,31 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/main
           printf '%s\n' "$MAC" > Darwin.json
-          printf '%s\n' "$WINDOWS" > Windows.json
-          python3 scripts/live_evidence.py
+          if [ "$WINDOWS" = maintainer-confirmed-1.0.6 ]; then
+            # The maintainer confirmed both Windows platforms for this build only.
+            tested=73f5fedf992d1cc1ce9572aecfb150f6f9157863
+            git merge-base --is-ancestor "$tested" HEAD
+            git diff --exit-code "$tested" HEAD -- . ':(exclude).github/workflows/evidence.yml'
+            python3 - "$tested" <<'PY'
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import live_evidence as live
+          receipt = json.loads(Path("Darwin.json").read_text())
+          live.check(receipt, sys.argv[1], live.identity()[1], "Darwin")
+          print("macOS full profile verified for", sys.argv[1])
+          PY
+            echo "1.0.6 ($tested): Windows x64 and Arm64 confirmed by maintainer. No Windows live receipt." |
+              tee Windows-confirmation.txt >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' "$WINDOWS" > Windows.json
+            python3 scripts/live_evidence.py
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: live-${{ github.sha }}
           path: |
             Darwin.json
             Windows.json
+            Windows-confirmation.txt
           retention-days: 90
