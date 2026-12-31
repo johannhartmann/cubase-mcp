@@ -46,6 +46,7 @@
 #include <filesystem>
 #include "save_plan.h"
 #include "track_layout.h"
+#include "audio_comp.h"
 #include <fstream>
 
 using json = nlohmann::json;
@@ -10381,6 +10382,321 @@ int undoStepsSince (void* trackTop, void* before)
 }
 
 } // namespace
+
+
+// The unit for all editing and verification below is one project sample.
+// Keep the original media and native lane objects in place.
+namespace {
+struct TakeInventory
+{
+	Session& s;
+	json data, events = json::array ();
+	std::map<std::string, Node*> sources;
+	Node* lead = nullptr;
+	int rate;
+
+	TakeInventory (Session& session, const json& args) : s (session)
+	{
+		auto& tracks = args.at ("tracks");
+		if (!tracks.is_array () || tracks.empty () || tracks.size () > 32)
+			throw std::runtime_error ("give 1 to 32 audio track IDs, destination first");
+		double hz = vcall<float> (s.project, Slot::ProjectRate);
+		if (!(hz >= 8000 && hz <= 384000) || std::abs (hz - std::round (hz)) > 0.01)
+			throw std::runtime_error ("project sample rate unavailable");
+		rate = int (std::round (hz));
+		std::set<std::string> seen;
+		for (auto& ref : tracks)
+		{
+			Node& t = s.track (ref);
+			auto tid = idOf ("trk_", t.po);
+			if (ref != tid || !seen.insert (tid).second || t.kind != Kind::Track || t.type != "audio")
+				throw std::runtime_error ("give distinct audio track IDs from find_tracks");
+			if (!lead) lead = &t;
+			auto ctx = s.context (t.po);
+			for (auto& p : t.children ())
+			{
+				if (p.kind != Kind::AudioPart) continue;
+				auto ae = qiNoRef (p.po, CubaseHost::kAudioEvent2IID);
+				if (!ae) throw std::runtime_error ("nested audio parts are unsupported");
+				if (events.size () >= 1024) throw std::runtime_error ("more than 1024 events, narrow the track set");
+				auto id = idOf ("prt_", p.po);
+				if (!sources.emplace (id, &p).second) throw std::runtime_error ("ambiguous event ID");
+				auto at = [&] (double sec) { return Comp::sample (sec, rate); };
+				auto start = at (Session::start (p.po, ctx)), end = at (Session::end (p.po, ctx));
+				auto lane = vcall<int32> (p.po, Slot::Vertical);
+				json pitch = nullptr, stretch = nullptr;
+				try
+				{
+					auto [semi, cents] = pitchOf (ae);
+					pitch = semi * 100 + cents;
+					stretch = stretchOf (ae);
+				}
+				catch (const std::exception&) {} // Inventory remains useful without transform accessors.
+				auto offset = at (vcall<double> (p.po, Slot::Offset, ctx));
+				if (start < 0 || end <= start || offset < 0) throw std::runtime_error ("invalid source bounds");
+				events.push_back ({{"id", id}, {"track_id", tid}, {"lane", lane}, {"take_id", tid + "/" + std::to_string (lane)},
+				                   {"name", Session::name (p.po)}, {"priority", vcall<int32> (p.po, Slot::Priority)},
+				                   {"muted", bool (vcall<int32> (p.po, Slot::IsMuted) & 1)},
+				                   {"start", start}, {"end", end}, {"offset", offset},
+				                   {"fade_in", at (vcall<double> (ae, AudioSlot::FadeIn, ctx))},
+				                   {"fade_out", at (vcall<double> (ae, AudioSlot::FadeOut, ctx))},
+				                   {"gain", vcall<float> (ae, AudioSlot::Volume)}, {"stretch", stretch},
+				                   {"pitch_cents", pitch}});
+			}
+		}
+		data = {{"tracks", tracks}, {"events", events}, {"sample_rate", rate}, {"project_id", idOf ("prj_", s.project)}};
+		data["revision"] = Comp::revision (data);
+	}
+
+	void* mark () const { return undoCurrent (topOf (lead->po)); }
+};
+
+// Select only the new events for the built-in Audio/Crossfade command, even
+// when all source events have identical clip names. Restore selection by ID.
+std::set<std::string> compSelection (Session& s, const std::set<std::string>* desired = nullptr)
+{
+	std::set<std::string> result;
+	for (auto t : s.tracks ())
+	{
+		if (t->kind != Kind::Track) continue;
+		for (auto& p : t->children ())
+		{
+			if (p.kind != Kind::MidiPart && p.kind != Kind::AudioPart) continue;
+			auto id = idOf ("prt_", p.po);
+			bool selected = (vcall<int32> (p.po, Slot::IsSelected) & 1) != 0;
+			if (desired && selected != (desired->count (id) > 0))
+			{
+				if (vcall<int32> (p.po, Slot::SetSelected, s.context (t->po), int32 (!selected)) != kResultOk)
+					throw std::runtime_error ("Cubase refused event selection");
+				selected = !selected;
+			}
+			if (selected) result.insert (id);
+		}
+	}
+	return result;
+}
+
+void verifyComp (const TakeInventory& current, json& plan, bool fades)
+{
+	json actual = json::array ();
+	for (auto& slice : plan.at ("slices"))
+	{
+		auto it = std::find_if (current.events.begin (), current.events.end (), [&] (const json& ev) {
+			return ev.at ("id") == slice.at ("created");
+		});
+		if (it == current.events.end () || it->at ("track_id") != plan.at ("destination") ||
+		    it->at ("muted") != false || (plan.at ("promote") == true && it->at ("priority") != plan.at ("priority")))
+			throw std::runtime_error ("comp event playback state did not verify");
+		for (auto key : {"start", "end", "offset", "fade_in", "fade_out"})
+		{
+			if (!fades && (key[0] == 'f')) continue;
+			if (it->at (key) != slice.at (key))
+				throw std::runtime_error ("comp readback mismatch for " + std::string (key) + ": expected " +
+				                          slice.at (key).dump () + ", got " + it->at (key).dump ());
+		}
+		actual.push_back (*it);
+	}
+	for (auto& id : plan.at ("mute_sources"))
+		if (!(vcall<int32> (current.sources.at (id.get<std::string> ())->po, Slot::IsMuted) & 1))
+			throw std::runtime_error ("source event still audible");
+	plan["actual"] = std::move (actual);
+	plan["after_revision"] = current.data.at ("revision");
+}
+} // namespace
+
+json audioTakes (const json& args)
+{
+	auto out = run ([&] {
+		Session s;
+		return TakeInventory (s, args).data;
+	});
+	if (!out.contains ("error")) out["intervals"] = Comp::intervals (out.at ("events"));
+	return out;
+}
+
+json audioComp (const json& args, bool audition)
+{
+	const bool write = audition || args.value ("apply", false);
+	std::set<std::string> selected, created, tracks, lead;
+	void* mark = nullptr;
+	auto out = run ([&] {
+		Session s;
+		TakeInventory inv (s, args);
+		auto plan = Comp::plan (inv.data, args, audition);
+		auto& slices = plan.at ("slices");
+		bool promote = false;
+		for (auto& ev : inv.events)
+			if (ev.at ("track_id") == plan.at ("destination") && ev.at ("muted") == false &&
+			    ev.at ("start") < slices.back ().at ("end") && ev.at ("end") > slices.front ().at ("start"))
+				promote = true;
+		// If there is no priority setter, a complete pass can still switch
+		// events reversibly. A partial write must leave outside playback intact.
+		if (promote)
+		{
+			try
+			{
+				for (auto& slice : slices)
+					Abi::slotOf (inv.sources.at (slice.at ("event").get<std::string> ())->po, Slot::SetPriority);
+			}
+			catch (const std::exception&)
+			{
+				for (auto& ev : inv.events)
+				{
+					if (ev.at ("track_id") != plan.at ("destination") || ev.at ("muted") == true ||
+					    ev.at ("start") >= slices.back ().at ("end") || ev.at ("end") <= slices.front ().at ("start")) continue;
+					if (!audition && (ev.at ("start") < slices.front ().at ("start") || ev.at ("end") > slices.back ().at ("end")))
+						throw std::runtime_error ("partial promotion requires native priority support");
+					plan["mute_sources"].push_back (ev.at ("id"));
+				}
+				promote = false;
+			}
+		}
+		plan["promote"] = promote;
+		plan["applied"] = false;
+		if (!write) return plan;
+		auto top = topOf (inv.lead->po);
+		if (audition || plan.at ("crossfade_samples") != 0)
+		{
+			mark = undoCurrent (top);
+			selected = compSelection (s);
+			tracks = trackSet (selectedTrackRows (s));
+			lead.insert (plan.at ("destination").get<std::string> ());
+		}
+		Edit e (s);
+		auto ctx = s.context (inv.lead->po);
+		for (auto& id : plan.at ("mute_sources"))
+		{
+			auto src = inv.sources.at (id.get<std::string> ());
+			e.setMuted (src->po, s.context (src->parent->po), true);
+		}
+		for (auto& slice : slices)
+		{
+			auto src = inv.sources.at (slice.at ("event").get<std::string> ());
+			auto po = cloneAudioEvent (src->po);
+			auto ae = qiNoRef (po, CubaseHost::kAudioEvent2IID);
+			auto sec = [&] (const char* key) { return slice.at (key).get<double> () / inv.rate; };
+			auto none = (FUnknown*)nullptr;
+			e.check (vcall<int32> (po, Slot::SetStart, ctx, sec ("start"), none), "comp start");
+			e.check (vcall<int32> (po, Slot::SetEnd, ctx, sec ("end"), none), "comp end");
+			e.check (vcall<int32> (po, Slot::SetOffset, ctx, sec ("offset"), none), "comp offset");
+			if (vcall<int32> (po, Slot::IsMuted) & 1)
+				e.check (vcall<int32> (po, Slot::SetMuted, ctx, int32 (0), none), "comp mute");
+			if (promote)
+				e.check (vcall<int32> (po, Slot::SetPriority, ctx, plan.at ("priority").get<int32> (), none), "comp priority");
+			// Interior edges must be bare until Cubase constructs the linked fade pair.
+			if (&slice != &slices.front () || !sec ("fade_in"))
+				e.check (vcall<int32> (ae, AudioSlot::SetFadeIn, ctx, 0.0, none), "comp fade-in");
+			if (&slice != &slices.back () || !sec ("fade_out"))
+				e.check (vcall<int32> (ae, AudioSlot::SetFadeOut, ctx, 0.0, none), "comp fade-out");
+			e.insert (ctx, po);
+			slice["created"] = idOf ("prt_", po);
+			created.insert (idOf ("prt_", po));
+		}
+		e.commit (audition ? "MCP: Audition take" : "MCP: Audio comp");
+		plan["applied"] = true;
+		return plan;
+	});
+	if (!write || out.contains ("error")) return out;
+	bool crossfade = out.at ("crossfade_samples") != 0;
+	auto finish = run ([&] {
+		Session s;
+		TakeInventory after (s, args);
+		if (after.data.at ("project_id") != args.at ("project_id")) throw std::runtime_error ("active project changed");
+
+		if (audition || crossfade)
+		{
+			if (undoStepsSince (topOf (after.lead->po), mark) != 1)
+				throw std::runtime_error ("comp no longer owns the latest undo step");
+			out["_mark"] = idOf ("", after.mark ());
+		}
+		out["after_revision"] = after.data.at ("revision");
+		verifyComp (after, out, !crossfade);
+		if (crossfade)
+		{
+			if (tracks != lead) selectOnly (s, lead);
+			compSelection (s, &created);
+		}
+		return json (true);
+	});
+	auto recover = [&] (json error) {
+		if (out.contains ("_mark") && out.contains ("after_revision"))
+		{
+			auto restored = restoreAudition (args, out);
+			if (restored == true) error["restored"] = true;
+			else error["recovery_error"] = restored;
+		}
+		return error;
+	};
+	if (finish.contains ("error")) return recover (finish);
+	if (crossfade)
+	{
+		// Selection changes reach Cubase's command targets on the next UI turns.
+		// Recheck ownership on dispatch. Never retry a mutating command.
+		auto ready = [&] () -> std::string {
+			try
+			{
+				Session s;
+				TakeInventory live (s, args);
+				if (live.data.at ("revision") != out.at ("after_revision") || idOf ("", live.mark ()) != out.at ("_mark") ||
+				    compSelection (s) != created || trackSet (selectedTrackRows (s)) != lead)
+					return "comp or selection changed before crossfade";
+				return {};
+			}
+			catch (const std::exception& e) { return e.what (); }
+		};
+		json command;
+		for (int i = 0; i < 10; ++i)
+		{
+			command = Introspect::command ("Audio", "Crossfade", true, ready);
+			if (command.contains ("error")) break;
+			if (command.value ("enabled", false))
+			{
+				command = Introspect::command ("Audio", "Crossfade", false, ready);
+				break;
+			}
+			std::this_thread::sleep_for (std::chrono::milliseconds (25));
+		}
+		auto check = run ([&] {
+			Session s;
+			if (idOf ("prj_", s.project) != args.at ("project_id")) throw std::runtime_error ("active project changed");
+			if (trackSet (selectedTrackRows (s)) == lead && tracks != lead) selectOnly (s, tracks);
+			if (compSelection (s) == created) compSelection (s, &selected);
+			TakeInventory live (s, args);
+			auto steps = undoStepsSince (topOf (live.lead->po), mark);
+			if (steps == 2) countUndoSteps (1);
+			if (!command.value ("executed", false) || steps != 2)
+				throw std::runtime_error ("native crossfade failed: " + command.dump ());
+			verifyComp (live, out, true);
+			if (compSelection (s) != selected) throw std::runtime_error ("event selection changed during crossfade");
+			return json (true);
+		});
+		if (check.contains ("error")) return recover (check);
+	}
+	if (!audition) out.erase ("_mark");
+	out["verified"] = true;
+	return out;
+}
+
+json restoreAudition (const json& args, const json& temporary)
+{
+	auto result = Introspect::command ("Edit", "Undo", false, [&] () -> std::string {
+		try
+		{
+			Session s;
+			TakeInventory current (s, args);
+			if (current.data.at ("revision") != temporary.at ("after_revision") ||
+			    idOf ("", current.mark ()) != temporary.at ("_mark")) return "comp changed, refusing to undo another edit";
+			return {};
+		}
+		catch (const std::exception& e) { return e.what (); }
+	});
+	if (!result.value ("executed", false)) return {{"error", "audition could not be restored: " + result.dump ()}};
+	uncountUndoStep ();
+	auto check = audioTakes (args);
+	if (!check.contains ("revision") || check.at ("revision") != args.at ("revision"))
+		return {{"error", "audition restoration could not be verified"}};
+	return json (true);
+}
 
 json chordFollowers ()
 {

@@ -25,6 +25,7 @@
 #include "note_selection.h"
 #include "project_workflows.h"
 #include "track_layout.h"
+#include "audio_comp.h"
 #include "review.h"
 #include "revert_plan.h"
 #include "recovery_snapshot.h"
@@ -367,6 +368,50 @@ static void noteSelection ()
 	auto range = NoteSelection::select (eight, Filter (), 1.0, 2.0, {});
 	check ("notes: range [1, 2) without a filter", range.selected.size () == 2, ids (range));
 	check ("notes: a pitch filter", NoteSelection::select (eight, Filter (), -1e18, 1e18, {36}).selected.empty ());
+}
+
+static void compTests ()
+{
+	using namespace CubaseMcp;
+	auto source = [] (const char* id, const char* track, int priority) {
+		return json {{"id", id}, {"track_id", track}, {"start", 0}, {"end", 48000}, {"offset", 101},
+		             {"priority", priority}, {"fade_in", 0}, {"fade_out", 0}, {"muted", false},
+		             {"stretch", 1.0}, {"pitch_cents", 0}};
+	};
+	json events = json::array ({source ("a", "t", -1), source ("b", "t", -1)});
+	check ("tied priorities stay unresolved", Comp::intervals (events)[0]["active"].is_null ());
+	events[1]["priority"] = 3;
+	events[1]["start"] = 12000;
+	check ("unique winning overlap", Comp::intervals (events)[1]["active"] == "b");
+	events[1]["muted"] = true;
+	check ("muted takes excluded", Comp::intervals (events).size () == 1);
+	events[1]["muted"] = false;
+	json inv = {{"tracks", {"t"}}, {"project_id", "p"}, {"sample_rate", 48000}, {"events", events}};
+	inv["revision"] = Comp::revision (inv);
+	json args = {{"project_id", "p"}, {"revision", inv["revision"]}, {"crossfade_samples", 241},
+	             {"segments", json::array ({{{"event", "a"}, {"start", 0}, {"end", 24000}},
+	                                       {{"event", "b"}, {"start", 24000}, {"end", 48000}}})}};
+	auto map = Comp::plan (inv, args);
+	check ("offset and odd centered overlap", map["slices"][1]["offset"] == 11981 && map["slices"][0]["end"] == 24121);
+	check ("native priorities exceed every candidate", map["priority"] == 4 && map["mute_sources"].empty ());
+	auto refused = [&] (json a) { return !thrown ([&] { Comp::plan (inv, a); }).empty (); };
+	auto bad = args;
+	bad["project_id"] = "elsewhere";
+	check ("reject switched project", refused (bad));
+	bad = args;
+	bad["revision"] = "old";
+	check ("reject stale audio revision", refused (bad));
+	bad = args;
+	bad["segments"][1]["start"] = 24001;
+	check ("reject gaps", refused (bad));
+	bad["segments"][1]["start"] = 12000;
+	bad["segments"][0]["end"] = 12000;
+	check ("reject unavailable handles", refused (bad));
+	inv["tracks"] = {"empty", "t"};
+	check ("separate sources switch reversibly", Comp::plan (inv, args)["mute_sources"].size () == 2);
+	args["segments"][0]["start"] = 100;
+	check ("never silence outside a separate comp", refused (args));
+	check ("sample round trip", Comp::sample (1234567.0 / 44100, 44100) == 1234567);
 }
 
 static void organizerTests ()
@@ -2990,6 +3035,7 @@ int main ()
 	transportClaims ();
 	noteSelection ();
 	projectWorkflows ();
+	compTests ();
 	organizerTests ();
 	trackRefs ();
 	revertPlan ();

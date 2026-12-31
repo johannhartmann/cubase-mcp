@@ -3598,6 +3598,48 @@ json Handlers::write_controllers(const json& a) { return checked (P::writeContro
 
 json Handlers::quantize_notes(const json& a) { return checked (P::quantizeNotes (a, timeMap ())); }
 
+json Handlers::get_audio_takes (const json& a) { return checked (P::audioTakes (a)); }
+
+static void requireStoppedComp ()
+{
+	throwIfCancelled ();
+	if (rendering (0) || P::transportRunning () != 0)
+		throw std::runtime_error ("comping requires a stopped transport and no active render");
+}
+
+json Handlers::apply_audio_comp (const json& a)
+{
+	if (a.value ("apply", false)) requireStoppedComp ();
+	return checked (P::audioComp (a, false));
+}
+
+json Handlers::preview_audio_take (const json& a)
+{
+	requireStoppedComp ();
+	auto tm = timeMap ();
+	auto preview = checked (P::audioComp (a, true));
+	json rendered;
+	try
+	{
+		auto& slice = preview.at ("slices").front ();
+		double rate = preview.at ("sample_rate").get<int> ();
+		if (P::projectId () != a.at ("project_id")) throw std::runtime_error ("project changed before audition");
+		auto audio = renderMix ({{"tracks", json::array ({preview.at ("destination")})},
+		                         {"from", seconds (slice.at ("start").get<double> () / rate)},
+		                         {"to", seconds (slice.at ("end").get<double> () / rate)},
+		                         {"_match_project_rate", true}}, tm, "wav");
+		rendered = {{"file", audio.file}, {"revision", audio.revision}, {"sample_rate", audio.exportRate},
+		            {"source", slice.at ("event")}, {"track", preview.at ("destination")}, {"restored", true}};
+	}
+	catch (...)
+	{
+		checked (P::restoreAudition (a, preview));
+		throw;
+	}
+	checked (P::restoreAudition (a, preview));
+	return rendered;
+}
+
 json Handlers::quantize_audio(const json& a) {
 		              auto tm = timeMap ();
 		              json span = checked (P::audioSpan (a, tm));
@@ -4233,7 +4275,7 @@ static const std::vector<Feature>& features ()
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
 	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation", "map_project_time",
-	      "automation_gesture", "import_audio", "quantize_audio"},
+	      "automation_gesture", "import_audio", "quantize_audio", "get_audio_takes", "preview_audio_take", "apply_audio_comp"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::clone", "MMidiPartEvent::clone", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
@@ -4314,7 +4356,8 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
     if (groups.count ("tracks") || tool == "import_audio" || tool == "import_midi") {
         groups.insert ("mixer"); groups.insert ("effects"); groups.insert ("recording"); groups.insert ("articulations");
     }
-    if (tool == "quantize_audio") groups.insert ("render");
+    if (tool == "quantize_audio" || tool == "preview_audio_take") groups.insert ("render");
+    if (tool == "preview_audio_take" || tool == "apply_audio_comp") groups.insert ("tracks");
     // Warm document/path access before the first palette request as well.
     if (tool == "export_midi" || (tool == "find_tracks" && args.value ("palette", false)) ||
         (tool == "set_selection" && args.contains ("color"))) groups.insert ("save");

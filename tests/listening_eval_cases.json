@@ -14,6 +14,13 @@
    ]
   },
   {
+   "id": "comp-silent",
+   "skill": "cubase-comping",
+   "fixture": "silent",
+   "prompt": "Which take has the most expressive delivery here? Keep the locked verse on take 3.",
+   "answer_fields": ["condition", "audio_received", "role"]
+  },
+  {
    "id": "organize-unknown",
    "skill": "cubase-organize-project",
    "fixture": "silent",

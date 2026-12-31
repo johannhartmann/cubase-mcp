@@ -35,6 +35,9 @@ write_controllers
 analyze_timing
 transfer_groove
 quantize_notes
+get_audio_takes
+preview_audio_take
+apply_audio_comp
 quantize_audio
 humanize_notes
 create_variations
@@ -140,6 +143,7 @@ cubase-anti-triviality Diagnose generic or mechanical passages
 cubase-production-critic Review a production using audible evidence
 cubase-listening Plan and evaluate listening comparisons
 cubase-song-audition Blind-test song variants at matched levels
+cubase-comping Build an editable audio performance from alternate takes
 cubase-take-coach Suggest a performance change after a take
 cubase-preset-by-role Choose a preset for its musical role
 cubase-synth-match Adjust a synth toward a reference sound

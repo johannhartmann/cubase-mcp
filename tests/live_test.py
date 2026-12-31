@@ -96,6 +96,51 @@ def measure(fn):
 
 
 @measure
+def stream_call(name, args, modern=True, token=None, close_after=None, req_id=1, close_after_events=None, close_at=None):
+    """tools/call that accepts SSE; returns (progress events, final message or 'closed')"""
+    import http.client
+    import socket
+    import urllib.parse
+    u = urllib.parse.urlparse(URL)
+    params = {"name": name, "arguments": args, "_meta": {}}
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    if modern:
+        params["_meta"].update({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                "io.modelcontextprotocol/clientInfo": {"name": "live_test", "version": "1"},
+                                "io.modelcontextprotocol/clientCapabilities": {}})
+        headers.update({"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": name})
+    if token is not None:
+        params["_meta"]["progressToken"] = token
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=700)
+    c.request("POST", u.path, json.dumps({"jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": params}), headers)
+    sock = c.sock
+    r = c.getresponse()
+    events, final, t0 = [], None, time.time()
+    if not r.getheader("Content-Type", "").startswith("text/event-stream"):
+        return events, json.loads(r.read() or b"null")
+    while True:
+        if close_after and time.time() - t0 > close_after:
+            sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+            r.close()
+            return events, "closed"
+        line = r.fp.readline()
+        if not line:
+            return events, final
+        if line.startswith(b"data: "):
+            m = json.loads(line[6:])
+            if m.get("method") == "notifications/progress":
+                events.append(m["params"])
+                if (close_after_events and len(events) >= close_after_events) or (close_at and events[-1]["progress"] >= close_at):
+                    sock.shutdown(socket.SHUT_RDWR)
+                    sock.close()
+                    r.close()
+                    return events, "closed"
+            else:
+                final = m
+
+
+@measure
 def tool(name, args=None, timeout=180, client=None):
     global marker_track
     first_markers = (name == "write_markers" and (args or {}).get("add") and marker_track is None and initial
@@ -5182,49 +5227,6 @@ def main():
     step("edit_time", partial(scenario_edit_time, T))
 
     # --- long renders: progress over SSE, cancellation -----------------------------------------------
-    @measure
-    def stream_call(name, args, modern=True, token=None, close_after=None, req_id=1, close_after_events=None, close_at=None):
-        """tools/call that accepts SSE; returns (progress events, final message or 'closed')"""
-        import http.client
-        import socket
-        import urllib.parse
-        u = urllib.parse.urlparse(URL)
-        params = {"name": name, "arguments": args, "_meta": {}}
-        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-        if modern:
-            params["_meta"].update({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                                    "io.modelcontextprotocol/clientInfo": {"name": "live_test", "version": "1"},
-                                    "io.modelcontextprotocol/clientCapabilities": {}})
-            headers.update({"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/call", "Mcp-Name": name})
-        if token is not None:
-            params["_meta"]["progressToken"] = token
-        c = http.client.HTTPConnection(u.hostname, u.port, timeout=700)
-        c.request("POST", u.path, json.dumps({"jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": params}), headers)
-        sock = c.sock
-        r = c.getresponse()
-        events, final, t0 = [], None, time.time()
-        if not r.getheader("Content-Type", "").startswith("text/event-stream"):
-            return events, json.loads(r.read() or b"null")
-        while True:
-            if close_after and time.time() - t0 > close_after:
-                sock.shutdown(socket.SHUT_RDWR)
-                sock.close()
-                r.close()
-                return events, "closed"
-            line = r.fp.readline()
-            if not line:
-                return events, final
-            if line.startswith(b"data: "):
-                m = json.loads(line[6:])
-                if m.get("method") == "notifications/progress":
-                    events.append(m["params"])
-                    if (close_after_events and len(events) >= close_after_events) or (close_at and events[-1]["progress"] >= close_at):
-                        sock.shutdown(socket.SHUT_RDWR)
-                        sock.close()
-                        r.close()
-                        return events, "closed"
-                else:
-                    final = m
 
     step("long renders", partial(scenario_long_renders, stream_call))
 
