@@ -40,6 +40,9 @@ nlohmann::json writeNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json checkLyrics (const nlohmann::json& notes, const std::string& language);
 nlohmann::json editNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json addTrack (const nlohmann::json& args);
+nlohmann::json trackLayout ();
+nlohmann::json selectTrackIds (const nlohmann::json& refs, const std::string& project);
+void verifyActivationTargets (const nlohmann::json& request);
 nlohmann::json updateTrack (const nlohmann::json& args);
 /** A copy of an audio, MIDI or instrument track right below it: parts (or parts: false), automation, channel, plug-ins,
  *  sound. One undo step, two without the parts. */

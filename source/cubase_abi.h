@@ -47,6 +47,11 @@ constexpr Abi::Method Length {"IProjectObject2::length", 22};
 constexpr Abi::Method End {"IProjectObject2::end", 24};
 constexpr Abi::Method SetEnd {"IProjectObject2::setEnd", 25};
 constexpr Abi::Method Children {"IProjectObject2::children", 28};
+constexpr Abi::Method SetSelected {"IProjectObject2::setSelected", 13};
+constexpr Abi::Method Priority {"IProjectObject2::priority", 16};
+constexpr Abi::Method Vertical {"IProjectObject2::vertical", 18};
+constexpr Abi::Method Color {"IProjectObject2::color", 30};
+constexpr Abi::Method SetColor {"IProjectObject2::setColor", 31};
 constexpr Abi::Method IsSelected {"IProjectObject2::isSelected", 12}; // () -> bool (flag bit 0 of the event)
 constexpr Abi::Method IsMuted {"IProjectObject2::isMuted", 14};     // () -> bool
 constexpr Abi::Method SetMuted {"IProjectObject2::setMuted", 15};   // (ctx, bool, edit): MMuteCommand when edit is given

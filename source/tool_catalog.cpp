@@ -576,6 +576,8 @@ static std::vector<Tool> makeTools ()
 	t.push_back ({"find_tracks", "Find tracks",
 	              "Combine filters. Empty means no parts or events on an inspected track. Returns ids for selection and batches.",
 	              obj ({{"name", str ("Name contains")}, {"type", str ("Track type")}, {"folder", str ("Direct parent name")},
+	                    {"palette", boolean ("With layout: also read saved_palette (last saved project palette or null). Track colors are live packed ARGB.")},
+	                    {"layout", boolean ("Include project ID, parent_id, sibling position, color and active state. Null means unavailable. Omit empty.")},
 	                    {"empty", boolean ("No parts or events")}, {"mute", boolean ("Channel mute")}, {"solo", boolean ("Channel solo")},
 	                    {"output", {{"type", {"string", "null"}}, {"description", "Group or bus name, null for disconnected"}}}, {"limit", limit}}),
 	              {true, false, true}, Handlers::find_tracks, false, false, {M::Never, F::None}});
@@ -588,10 +590,10 @@ static std::vector<Tool> makeTools ()
 	              {true, false, true}, Handlers::find_events, false, false, {M::Never, F::None}});
 	t.push_back ({"set_selection", "Select tracks, parts or events",
 	              "Give tracks or unique named part/event ids (parts), or a native selection action on the current project. "
-	              "Explicit selections use a managed Project Logical Editor preset and verify the resulting ids. "
+	              "Select tracks by ID even with duplicate names. Parts and named colors require unique names and the managed preset. "
 	              "For individual MIDI notes use find_events and pass note ids directly to edit_notes.",
 	              obj ({{"tracks", targets}, {"parts", {{"type", "array"}, {"items", str ("Part id")}, {"minItems", 1}, {"maxItems", 64}}},
-	                    {"color", str ("After verifying tracks or parts, request a palette name such as Color 4. Color has no readback.")},
+	                    {"color", str ("After verifying tracks or parts, request a palette name such as Color 4. Check track_colors and color_verified against the saved palette. Part color is unverified.")},
 	                    {"action", oneOf ({"clear", "loop", "under_cursor", "on_tracks", "cycle_notes"}, "Select events. cycle_notes needs a focused MIDI editor.")}}),
 	              {false, false, false}, Handlers::set_selection, false, false, {M::Default, F::None, ToolContract::Command}, Handlers::recover_run_command ()});
 	std::vector<std::string> actions;
@@ -599,9 +601,12 @@ static std::vector<Tool> makeTools ()
 	t.push_back ({"project_view", "Navigate and organize the project",
 	              "Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. "
 	              "Show/hide use console visibility. check_only checks availability without executing. "
-	              "toggle_disabled switches selected audio, MIDI or instrument tracks together. Select tracks in the same state. "
+	              "toggle_disabled switches selected audio, MIDI or instrument tracks together. For an explicit state supply active, tracks and project_id. "
+	              "Bare toggles require a selection in the same state. "
 	              "For this toggle enabled reports selection eligibility and host_check_enabled preserves Cubase's advisory check.",
-	              obj ({{"action", oneOf (actions, "Project action")}, {"check_only", boolean ("Check only")}}, {"action"}),
+	              obj ({{"action", oneOf (actions, "Project action")}, {"check_only", boolean ("Check only")},
+	                    {"active", boolean ("With toggle_disabled, tracks and project_id: set an explicit target state, verify and restore selection")},
+	                    {"project_id", str ("Project from find_tracks layout")}, {"tracks", targets}}, {"action"}),
 	              {false, true, false}, Handlers::project_view, false, false, {M::Default, F::None, ToolContract::Command}, Handlers::recover_run_command ()});
 	t.push_back ({"trace_signal", "Trace a channel to its output",
 	              "Follow main outputs and report mute, silent faders, solo, automation, sends and inserts. Does not measure audio.",
@@ -814,8 +819,16 @@ static std::vector<Tool> makeTools ()
 	              "folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or "
 	              "delete it together with all its parts (delete: true). One undo step. version: make one of the track's "
 	              "Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "
-	              "\"Switch to Version\", for this track only, one undo step of its own.",
+	              "\"Switch to Version\", for this track only, one undo step of its own. Alternatively preview layout with "
+	              "project_id from find_tracks(layout=true), then repeat it with the returned revision to apply. Check verified.",
 	              obj ({{"track", kTrack},
+	                    {"project_id", str ("Project from the layout inventory")},
+	                    {"revision", str ("Apply the unchanged layout preview")},
+	                    {"layout", {{"type", "array"}, {"minItems", 1}, {"maxItems", 64},
+	                                {"items", obj ({{"id", str ("Track ID")}, {"name", str ("New track name")},
+	                                                {"parent_id", {{"type", {"string", "null"}}, {"description", "Folder ID or null for root"}}},
+	                                                {"position", integer ("Final position among siblings, from 1")},
+	                                                {"color", integer ("Packed ARGB value from the project")}}, {"id"})}}},
 	                    {"name", str ("New name")},
 	                    {"version", {{"type", {"integer", "string"}}, {"description", "Track Version to activate: index (1 = first) or name"}}},
 	                    {"folder", {{"type", {"string", "integer", "null"}}, {"description", "Folder track to move into; null = top level"}}},
@@ -825,7 +838,7 @@ static std::vector<Tool> makeTools ()
 	              Handlers::update_track,
 	              false,
 	              false,
-	              {M::Default, F::None}});
+	              {M::Default, F::None, ToolContract::LayoutPreview}});
 
 	// --- mixer ---------------------------------------------------------
 	t.push_back ({"get_mixer",
@@ -2389,7 +2402,8 @@ t.push_back ({"list_presets",
 			pr["tracks"] = targets;
 			auto& required = x.input["required"];
 			required.erase (std::remove (required.begin (), required.end (), json ("track")), required.end ());
-			x.description += " Give track or tracks. Batches stop on the first failure and report per-track recovery.";
+			x.description += x.name == "update_track" ? " Outside layout mode give track or tracks." : " Give track or tracks.";
+			x.description += " Batches stop on the first failure and report per-track recovery.";
 			if (x.name == "update_track")
 			{
 				pr["prefix"] = str ("Prepend to each track name");

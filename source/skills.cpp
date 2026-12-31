@@ -44,9 +44,14 @@ static json frontMatter (const SkillFile& f)
 	std::istringstream in (text (f));
 	std::string line;
 	std::getline (in, line); // ---
-	while (std::getline (in, line) && line != "---")
+	while (std::getline (in, line))
+	{
+		// Parse either checkout convention without changing resource bytes or digests.
+		if (!line.empty () && line.back () == '\r') line.pop_back ();
+		if (line == "---") break;
 		if (auto colon = line.find (": "); colon != std::string::npos)
 			out[line.substr (0, colon)] = line.substr (colon + 2);
+	}
 	return out;
 }
 

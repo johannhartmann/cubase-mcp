@@ -26,6 +26,7 @@ struct ToolContract {
         e.changesProject = mutation != Mutation::Never;
         if (mutation == Mutation::Transport) e.changesProject = text("action") != "position" && text("action") != "play" && text("action") != "stop";
         else if (flag(a, "dry_run") || flag(a, "check_only")) e.changesProject = false;
+        else if (layoutPreview && a.contains("layout") && !a.contains("revision")) e.changesProject = false;
         else if (mutation == Mutation::Confirm) e.changesProject = flag(a, "confirm");
         else if (mutation == Mutation::Variation) e.changesProject = a.contains("apply") || a.contains("preview");
         else if (mutation == Mutation::Apply) e.changesProject = flag(a, "apply");
@@ -60,11 +61,11 @@ struct ToolContract {
         }
         return e;
     }
-    enum Option { Diagnostic = 1, Command = 2, Save = 4, CanonicalTrack = 8, Passive = 16, PreserveNotes = 32 };
-    bool preservesNotes = false;
+    enum Option { Diagnostic = 1, Command = 2, Save = 4, CanonicalTrack = 8, Passive = 16, PreserveNotes = 32, LayoutPreview = 64 };
+    bool preservesNotes = false, layoutPreview = false;
     ToolContract(Mutation m = Mutation::Default, Files f = Files::None, unsigned options = 0)
         : mutation(m), files(f), diagnostic(options & Diagnostic), command(options & Command),
           save(options & Save), canonicalTrack(options & CanonicalTrack), nativePreparation(!(options & Passive)),
-          preservesNotes(options & PreserveNotes) {}
+          preservesNotes(options & PreserveNotes), layoutPreview(options & LayoutPreview) {}
 };
 }

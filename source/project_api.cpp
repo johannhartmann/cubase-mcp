@@ -45,6 +45,7 @@
 #endif
 #include <filesystem>
 #include "save_plan.h"
+#include "track_layout.h"
 #include <fstream>
 
 using json = nlohmann::json;
@@ -451,8 +452,7 @@ struct Session
 
 	void build (Node& n, int depth)
 	{
-		if (depth > 6)
-			return;
+		if (depth > 128) throw std::runtime_error ("project nesting exceeds safe inspection depth");
 		if (n.loaded) return;
 		for (auto c : children (n.po))
 		{
@@ -676,7 +676,9 @@ struct Edit
 		auto make = (Make)Abi::function ("MTrackList::insertCommand");
 		auto add = (Add)Abi::function ("ProjectEdit::addCommand");
 		void* list = vcall<void*> (objectTop (parent), NodeSlot::TrackNode);
-		if (Introspect::className (track).find ("TrackEvent") == std::string::npos || Introspect::className (list) != "Steinberg::MTrackList")
+		auto cls = Introspect::className (track);
+		if ((cls.find ("TrackEvent") == std::string::npos && cls != "Steinberg::MFolderTrack") ||
+		    Introspect::className (list) != "Steinberg::MTrackList")
 			throw std::runtime_error ("internal: unexpected objects for inserting a track");
 		void* cmd = make (track, list, index, 0, 0);
 		if (!cmd)
@@ -846,6 +848,12 @@ json partJson (Session& s, Node& p, FUnknown* trackCtx, const TimeMap& tm, int* 
 	j["name"] = Session::name (p.po);
 	if (auto ae = qiNoRef (p.po, CubaseHost::kAudioEvent2IID))
 	{
+		try
+		{
+			j["priority"] = vcall<int32> (p.po, Slot::Priority);
+			j["vertical"] = vcall<int32> (p.po, Slot::Vertical);
+		}
+		catch (const std::exception&) {}
 		auto r3 = [] (double x) { return std::round (x * 1000) / 1000; };
 		float g = vcall<float> (ae, AudioSlot::Volume);
 		j["volume_db"] = g > 0 ? json (r3 (20.0 * std::log10 (g))) : json (nullptr);
@@ -2108,10 +2116,185 @@ json switchTrackVersion (void* track, const json& want)
 	return out;
 }
 
+// Called inside the guarded dispatch callback for Disable/Enable Track.
+static std::set<std::string> trackSet (const json& tracks)
+{
+	std::set<std::string> ids;
+	for (const auto& t : tracks) ids.insert (t.at ("id").get<std::string> ());
+	return ids;
+}
+
+static void selectOnly (Session& s, const std::set<std::string>& wanted)
+{
+	auto ctx = s.context (nullptr);
+	for (auto* t : s.tracks ())
+	{
+		bool select = wanted.count (idOf ("trk_", t->po)) != 0;
+		if (bool (vcall<int32> (t->po, Slot::IsSelected) & 1) != select &&
+		    vcall<int32> (t->po, Slot::SetSelected, ctx, int32 (select)) != kResultOk)
+			throw std::runtime_error ("track selection failed");
+	}
+	if (trackSet (selectedTrackRows (s)) != wanted)
+		throw std::runtime_error ("Cubase selection differs from the requested IDs");
+}
+
+json selectTrackIds (const json& refs, const std::string& project)
+{
+	return run ([&] {
+		Session s;
+		if (idOf ("prj_", s.project) != project) throw std::runtime_error ("active project changed");
+		std::set<std::string> ids;
+		for (auto& ref : refs) ids.insert (idOf ("trk_", s.track (ref).po));
+		auto before = trackSet (selectedTrackRows (s));
+		try { selectOnly (s, ids); }
+		catch (...) { selectOnly (s, before); throw; }
+		return json (before);
+	});
+}
+
+static bool activeTrack (Node& t)
+{
+	if (t.type != "audio" && t.type != "midi" && t.type != "instrument")
+		throw std::runtime_error ("unsupported activation target");
+	auto disabled = (bool (*) (void*))Abi::function ("MTrackEvent::isDisabled");
+	return !disabled (topOf (t.po));
+}
+
+void verifyActivationTargets (const json& request)
+{
+	Session s;
+	if (idOf ("prj_", s.project) != request.at ("project_id"))
+		throw std::runtime_error ("active project changed");
+	std::set<std::string> ids;
+	for (auto& id : request.at ("tracks"))
+	{
+		auto& t = s.track (id);
+		if (activeTrack (t) == request.at ("active").get<bool> ())
+			throw std::runtime_error ("activation changed during dispatch");
+		ids.insert (idOf ("trk_", t.po));
+	}
+	if (trackSet (selectedTrackRows (s)) != ids)
+		throw std::runtime_error ("track selection changed during dispatch");
+}
+
+// The organizer uses the direct parent and local order. Names are display labels only.
+static json layoutRows (Session& s)
+{
+	using Disabled = bool (*) (void*);
+	Disabled disabled = nullptr;
+	try { disabled = (Disabled)Abi::function ("MTrackEvent::isDisabled"); }
+	catch (const std::exception&) {}
+	json rows = json::array ();
+	std::map<Node*, int> order;
+	auto ctx = s.context (nullptr);
+	for (auto* t : s.tracks ())
+	{
+		auto* parent = t->parent;
+		json row = {{"id", idOf ("trk_", t->po)}, {"name", Session::name (t->po)},
+		            {"type", trackType (*t)}, {"index", rows.size () + 1},
+		            {"parent_id", parent == &s.root ? json (nullptr) : json (idOf ("trk_", parent->po))},
+		            {"position", ++order[parent]}, {"color", nullptr}, {"active", nullptr}};
+		if (parent != &s.root) row["folder"] = Session::name (parent->po);
+		uint32 color = 0;
+		try
+		{
+			if (vcall<int32> (t->po, Slot::Color, ctx, &color) == kResultOk)
+				row["color"] = color;
+		}
+		catch (const std::exception&) {}
+		if (t->kind == Kind::Folder)
+		{
+			row["group_channel"] = nullptr;
+			try
+			{
+				if (auto* track = Introspect::subobject (t->po, "Steinberg::ITrack"))
+					row["group_channel"] = vcall<void*> (track, MixSlot::Channel) != nullptr;
+			}
+			catch (const std::exception&) {}
+		}
+		if (disabled && (t->type == "audio" || t->type == "midi" || t->type == "instrument"))
+			row["active"] = !disabled (topOf (t->po));
+		rows.push_back (std::move (row));
+	}
+	return rows;
+}
+
+json trackLayout ()
+{
+	return run ([] {
+		Session s (Session::Tree::Tracks);
+		return json {{"project_id", idOf ("prj_", s.project)}, {"tracks", layoutRows (s)}};
+	});
+}
+
+static json editLayout (Session& s, const json& args)
+{
+	auto out = Layout::plan (idOf ("prj_", s.project), layoutRows (s), args);
+	auto& steps = out.at ("steps");
+	out["applied"] = false;
+	if (!args.contains ("revision") || steps.empty ()) return out;
+
+	std::map<std::string, Node*> tracks;
+	for (auto* t : s.tracks ()) tracks.emplace (idOf ("trk_", t->po), t);
+	std::map<std::pair<std::string, int>, Node*> moves;
+	Edit e (s);
+	auto ctx = s.context (nullptr);
+	for (auto& step : steps)
+	{
+		const auto& after = step.at ("after");
+		auto* t = tracks.at (after.at ("id").get<std::string> ());
+		if (after.contains ("name"))
+			e.setName (t->po, ctx, after.at ("name").get<std::string> ());
+		if (after.contains ("color"))
+		{
+			e.check (vcall<int32> (t->po, Slot::SetColor, ctx, after.at ("color").get<uint32> (), e.e), "color");
+			++e.changes;
+		}
+		if (after.contains ("position"))
+		{
+			e.remove (t->parent == &s.root ? ctx : s.context (t->parent->po), t->po);
+			moves.emplace (std::make_pair (Layout::parent (after), after.at ("position").get<int> ()), t);
+		}
+	}
+	// Remove movers first, then insert in final sibling order. The entire edit
+	// uses one Cubase transaction, even when two tracks exchange positions.
+	for (auto& [dest, t] : moves)
+	{
+		auto* parent = dest.first.empty () ? &s.root : tracks.at (dest.first);
+		e.insertTrackAt (topOf (t->po), parent->po, dest.second - 1);
+	}
+	e.commit ("MCP: Track layout");
+	out["applied"] = true;
+	Session fresh;
+	auto rows = layoutRows (fresh);
+	out["verified"] = true;
+	json reverse = json::array ();
+	for (auto& step : steps)
+	{
+		auto& after = step.at ("after");
+		auto it = std::find_if (rows.begin (), rows.end (), [&] (const json& r) { return r.at ("id") == after.at ("id"); });
+		bool matches = it != rows.end ();
+		if (matches)
+		{
+			step["actual"] = *it;
+			for (auto& [key, val] : after.items ())
+				if (it->at (key) != val) matches = false;
+		}
+		step["verified"] = matches;
+		if (!matches) out["verified"] = false;
+		else reverse.push_back (step.at ("before"));
+	}
+	if (out.at ("verified") == true)
+		out["restore_layout"] = {{"layout", reverse}, {"project_id", out.at ("project_id")},
+		                         {"revision", Layout::revision (out.at ("project_id").get<std::string> (), rows, reverse)}};
+	return out;
+}
+
 json updateTrack (const json& args)
 {
 	return run ([&] {
 		Session s;
+		if (args.contains ("layout")) return editLayout (s, args);
 		Node& t = s.track (args.value ("track", json ()));
 		std::string before = Session::name (t.po);
 		json switched;
@@ -9240,7 +9423,17 @@ std::string fingerprint (const TimeMap& tm, bool stable, RecoverySnapshot::Notes
 		for (auto t : s.tracks ())
 		{
 			if (!stable)
+			{
 				str (idOf ("", t->po));
+				// A later manual color edit must invalidate a pending undo too.
+				uint32 color = 0;
+				try
+				{
+					if (vcall<int32> (t->po, Slot::Color, s.context (nullptr), &color) == kResultOk)
+						mix (&color, sizeof color);
+				}
+				catch (const std::exception&) {}
+			}
 			str (Session::name (t->po));
 			str (t->type);
 			str (t->parent ? (stable ? Session::name (t->parent->po) : idOf ("", t->parent->po)) : "");

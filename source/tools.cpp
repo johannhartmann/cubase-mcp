@@ -33,6 +33,7 @@
 #include "tune_search.h"
 #include "mix_setup.h"
 #include "project_workflows.h"
+#include "track_layout.h"
 #include "atomic_file.h"
 #include "revert_plan.h"
 #include "mix_review.h"
@@ -3114,9 +3115,40 @@ static bool nameMatches (const json& item, const json& args)
 	return !args.contains ("name") || lower (item.value ("name", "")).find (lower (args.at ("name"))) != std::string::npos;
 }
 
+static json projectPalette (const std::string& project)
+{
+	// On demand, outside the UI callback. Never save or accept a caller's path.
+	auto state = P::projectFile ();
+	if (!state.at ("path").is_string () || P::projectId () != project) return nullptr;
+	const auto path = std::filesystem::u8path (state.at ("path").get<std::string> ());
+	std::error_code ec;
+	if (!path.is_absolute () || path.generic_u8string ().find ("//") == 0 ||
+	    !std::filesystem::is_regular_file (std::filesystem::symlink_status (path, ec))) return nullptr;
+	std::ifstream file (path, std::ios::binary);
+	char header[20];
+	if (!file.read (header, sizeof header) || std::string_view (header, 4) != "RIF2" ||
+	    std::string_view (header + 12, 8) != "NUNDROOT") return nullptr;
+	file.seekg (0, std::ios::end);
+	auto size = std::min<std::streamoff> (file.tellg (), 4 * 1024 * 1024);
+	if (size <= 0) return nullptr;
+	std::string tail (static_cast<size_t> (size), '\0');
+	file.seekg (-size, std::ios::end);
+	if (!file.read (tail.data (), size) || P::projectId () != project) return nullptr;
+	return Layout::savedPalette (tail);
+}
+
 json Handlers::find_tracks (const json& a)
 {
-	json rows = a.contains ("empty") ? project_overview ({})["tracks"] : checked (P::trackRows ());
+	json layout;
+	if (a.value ("palette", false) && !a.value ("layout", false))
+		throw std::runtime_error ("palette requires layout");
+	if (a.value ("layout", false))
+	{
+		if (a.contains ("empty")) throw std::runtime_error ("inspect empty tracks separately from layout");
+		layout = checked (P::trackLayout ());
+	}
+	json rows = !layout.is_null () ? std::move (layout["tracks"]) :
+	            a.contains ("empty") ? project_overview ({})["tracks"] : checked (P::trackRows ());
 	const bool mix = a.contains ("mute") || a.contains ("solo") || a.contains ("output");
 	json channels = mix ? get_mixer (json::object ())["channels"] : json::array ();
 	json matches = json::array ();
@@ -3143,7 +3175,15 @@ json Handlers::find_tracks (const json& a)
 		}
 		if (++count <= a.value ("limit", 100)) matches.push_back (std::move (row));
 	}
-	return {{"tracks", matches}, {"total", count}};
+	json result = {{"tracks", std::move (matches)}, {"total", count}};
+	if (!layout.is_null ()) result["project_id"] = layout.at ("project_id");
+	if (a.value ("palette", false))
+	{
+		result["saved_palette"] = nullptr;
+		try { result["saved_palette"] = projectPalette (layout.at ("project_id").get<std::string> ()); }
+		catch (const std::exception&) {} // Optional save interfaces, unsaved or inaccessible file.
+	}
+	return result;
 }
 
 json Handlers::find_events (const json& a)
@@ -3218,7 +3258,7 @@ json Handlers::trace_signal (const json& a)
 
 static json runCommand (const json& a, bool trackToggle);
 
-static json projectCommand (Workflows::Command command, bool check = false)
+static json projectCommand (Workflows::Command command, bool check = false, const json& guard = nullptr)
 {
 	auto listed = Handlers::list_commands ({{"filter", command.name}, {"limit", 500}});
 	int count = 0;
@@ -3235,6 +3275,7 @@ static json projectCommand (Workflows::Command command, bool check = false)
 	if (command.trackToggle)
 	{
 		args["check_only"] = check;
+		if (!guard.is_null ()) args["_activation"] = guard;
 		return runCommand (args, true);
 	}
 	auto status = Handlers::run_command (args);
@@ -3246,7 +3287,36 @@ static json projectCommand (Workflows::Command command, bool check = false)
 
 json Handlers::project_view (const json& a)
 {
-	return projectCommand (Workflows::actions.at (a.at ("action").get<std::string> ()), a.value ("check_only", false));
+	const auto& command = Workflows::actions.at (a.at ("action").get<std::string> ());
+	const bool check = a.value ("check_only", false);
+	if (!a.contains ("active") && !a.contains ("tracks") && !a.contains ("project_id"))
+		return projectCommand (command, check);
+	if (!command.trackToggle || !a.contains ("active") || !a.contains ("tracks") || !a.contains ("project_id"))
+		throw std::runtime_error ("give toggle_disabled, active, project_id and tracks together");
+	auto snapshot = checked (P::trackLayout ());
+	if (snapshot.at ("project_id") != a.at ("project_id")) throw std::runtime_error ("active project changed");
+	auto project = a.at ("project_id").get<std::string> ();
+	auto targets = Layout::activation (snapshot.at ("tracks"), a);
+	json result = {{"executed", false}, {"targets", targets}, {"active", a.at ("active")}};
+	if (check || targets.empty ()) return result;
+	auto original = checked (P::selectTrackIds (targets, project));
+	try
+	{
+		auto guard = a;
+		guard["tracks"] = targets;
+		result["executed"] = projectCommand (command, false, guard).at ("executed");
+	}
+	catch (...)
+	{
+		checked (P::selectTrackIds (original, project));
+		throw;
+	}
+	checked (P::selectTrackIds (original, project));
+	auto after = checked (P::trackLayout ());
+	if (after.at ("project_id") != project || !Layout::activation (after.at ("tracks"), a).empty ())
+		throw std::runtime_error ("activation did not verify, re-read layout before retrying");
+	result["verified"] = true;
+	return result;
 }
 
 static std::filesystem::path selectionPreset ()
@@ -3273,6 +3343,12 @@ json Handlers::set_selection (const json& a)
 		    {"clear", {"Edit", "Select None"}}, {"loop", {"Edit", "Select in Loop"}},
 		    {"under_cursor", {"Edit", "Select Events under Cursor"}}, {"on_tracks", {"Edit", "Select All on Tracks"}}};
 		projectCommand (commands.at (a.at ("action").get<std::string> ()));
+		return get_selection ({});
+	}
+	if (a.contains ("tracks") && !a.contains ("color"))
+	{
+		auto project = P::projectId ();
+		checked (P::selectTrackIds (a.at ("tracks"), project));
 		return get_selection ({});
 	}
 	const bool parts = a.contains ("parts");
@@ -3345,7 +3421,29 @@ json Handlers::set_selection (const json& a)
 	{
 		execute (colorXml);
 		selection["color_requested"] = color;
-		selection["color_verified"] = false; // no independent palette readback
+		selection["color_verified"] = false;
+		if (!parts)
+		{
+			auto snapshot = checked (P::trackLayout ());
+			if (snapshot.at ("project_id") != project) throw std::runtime_error ("active project changed");
+			json colors = json::object ();
+			for (auto& row : snapshot.at ("tracks"))
+			{
+				auto id = row.at ("id").get<std::string> ();
+				if (wanted.count (id)) colors[id] = row.at ("color");
+			}
+			selection["track_colors"] = colors;
+			// A saved name is only corroboration. Report the live values independently.
+			try
+			{
+				json matches = json::array ();
+				for (auto& entry : projectPalette (project))
+					if (entry.at ("name") == color) matches.push_back (entry.at ("color"));
+				selection["color_verified"] = matches.size () == 1 && colors.size () == wanted.size () &&
+				    std::all_of (colors.begin (), colors.end (), [&] (const json& c) { return c == matches.front (); });
+			}
+			catch (const std::exception&) {}
+		}
 	}
 	return selection;
 }
@@ -3828,6 +3926,7 @@ static json runCommand (const json& a, bool trackToggle) {
 				                     " (now: '" + window + "') before the command ran; nothing was run";
 			              if (trackToggle)
 			              {
+				              if (a.contains ("_activation")) P::verifyActivationTargets (a.at ("_activation"));
 				              tracks = P::selectedTracksForCommand ();
 				              refusal = Workflows::trackToggleRefusal (tracks);
 				              if (!check && !refusal.empty ()) return refusal + "; nothing was run";
@@ -4038,7 +4137,12 @@ static void resolveMarkerRefs (json& v)
 static json checkArgs (const Tool& t, const json& given)
 {
     json a = ToolArguments::normalize (t.input, given, debugEnabled ());
-	if (Workflows::batchTools.count (t.name) && a.contains ("tracks") == a.contains ("track"))
+	if (t.name == "update_track" && (a.contains ("layout") || a.contains ("revision") || a.contains ("project_id")))
+	{
+		if (!a.contains ("layout") || !a.contains ("project_id") || a.size () != (a.contains ("revision") ? 3u : 2u))
+			throw std::runtime_error ("give layout with project_id and optional revision only");
+	}
+	else if (Workflows::batchTools.count (t.name) && a.contains ("tracks") == a.contains ("track"))
 		throw std::runtime_error ("give exactly one of track or tracks");
 	if (t.rangeRequired && !a.contains ("section"))
 	{
@@ -4211,7 +4315,9 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         groups.insert ("mixer"); groups.insert ("effects"); groups.insert ("recording"); groups.insert ("articulations");
     }
     if (tool == "quantize_audio") groups.insert ("render");
-    if (tool == "export_midi") groups.insert ("save"); // the default file name comes from the project's file
+    // Warm document/path access before the first palette request as well.
+    if (tool == "export_midi" || (tool == "find_tracks" && args.value ("palette", false)) ||
+        (tool == "set_selection" && args.contains ("color"))) groups.insert ("save");
     if (tool == "follow_chord_track") groups.insert ("edit_midi");
     if (tool == "get_automation" || tool == "write_automation" || tool == "automation_gesture" || tool == "list_automation_targets" ||
         tool == "set_sidechain")
@@ -4227,6 +4333,8 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language",
         "CmArray::count", "CmArray::items"
     };
+    if ((tool == "find_tracks" && args.value ("layout", false)) || (tool == "update_track" && args.contains ("layout")) ||
+        (tool == "project_view" && args.contains ("active"))) ids.insert ("MTrackEvent::isDisabled");
     if (tool == "project_view" && args.value ("action", "") == "toggle_disabled")
         ids.insert ("IProjectObject2::isSelected");
     if (tool == "get_selection" || tool == "set_selection")
@@ -5625,8 +5733,16 @@ Recovery Handlers::recover_transport ()
 Recovery Handlers::recover_run_command ()
 {
     return {nullptr,
-	      [] (const json& a, const json&, const json&, json& rec) {
-		      if (a.value ("check_only", false))
+	      [] (const json& a, const json&, const json& result, json& rec) {
+		      if (a.contains ("active") && result.value ("verified", false))
+		      {
+			      json inverse = a;
+			      inverse["active"] = !a.at ("active").get<bool> ();
+			      inverse["tracks"] = result.at ("targets");
+			      addRestore (rec, restoreCall ("project_view", inverse));
+			      return;
+		      }
+		      if (a.value ("check_only", false) || (a.contains ("active") && !result.value ("executed", false)))
 		      {
 			      rec = nullptr;
 			      return;

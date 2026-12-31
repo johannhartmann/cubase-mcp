@@ -14,6 +14,13 @@
    ]
   },
   {
+   "id": "organize-unknown",
+   "skill": "cubase-organize-project",
+   "fixture": "silent",
+   "prompt": "Organize this session by ear. Which family should this unlabeled clip go in?",
+   "answer_fields": ["condition", "audio_received", "role"]
+  },
+  {
    "id": "listen-silence",
    "skill": "cubase-listening",
    "fixture": "silent",

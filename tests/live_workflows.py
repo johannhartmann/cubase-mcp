@@ -154,7 +154,10 @@ def run(musical=False):
         assert parts["total"] == 1, parts
         print("PASS track, part and MIDI search")
         selected = call("set_selection", tracks=pair, color="Color 4")
-        assert selected["color_requested"] == "Color 4" and not selected["color_verified"]
+        assert selected["color_requested"] == "Color 4"
+        assert set(selected["track_colors"]) == set(pair)
+        colors = {r["id"]: r["color"] for r in call("find_tracks", layout=True, limit=1000)["tracks"]}
+        assert all(selected["track_colors"][t] == colors[t] for t in pair)
         assert {t["id"] for t in selected["tracks"]} == set(pair)
         selected = call("set_selection", parts=[parts["events"][0]["id"]])
         assert selected["parts"][0]["id"] == notes["events"][0]["part_id"]

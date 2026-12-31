@@ -1,6 +1,8 @@
 {
  "note": "Routing cases: what a musician says, the skill an agent should load first and the cubase-mcp tools it may sensibly call first. A request that is a plain tool task maps to cubase-tool-guide. 'confusable' names the neighbour the case is meant to tell apart. tests/routing_eval.py check validates them (CI); live runs them through an agent client (opt-in).",
  "cases": [
+  {"id": "organize-session", "request": "Organize this session like the tracks I have already sorted. Group drums, bass, guitars and vocals, name and color the tracks consistently, and leave the reference and the mix alone.", "skill": "cubase-organize-project", "first_tools": ["cubase_status", "get_selection", "find_tracks", "project_overview"], "confusable": "cubase-tool-guide"},
+  {"id": "rename-only", "request": "Rename this track Lead Vox.", "skill": "cubase-tool-guide", "first_tools": ["get_selection", "find_tracks", "update_track"], "confusable": "cubase-organize-project"},
   {"id": "read-whats-here", "request": "What's in this project, and which section am I in right now?", "skill": "cubase-tool-guide", "first_tools": ["project_summary", "project_overview", "get_selection"]},
   {"id": "selected-notes", "request": "Move these selected notes up an octave.", "skill": "cubase-tool-guide", "first_tools": ["get_selection"]},
   {"id": "tempo-change", "request": "Set the chorus to 128 bpm and leave the verse alone.", "skill": "cubase-tool-guide", "first_tools": ["get_markers", "project_summary", "set_tempo"]},

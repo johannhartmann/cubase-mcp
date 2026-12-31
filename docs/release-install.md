@@ -36,7 +36,7 @@ is optional. Restart your assistant and open a new chat. See the
 
 Other connection options
 
-- **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 32 Agent Skills. The steps for
+- **Claude Code, Codex, ChatGPT, Gemini, Antigravity:** the plugin brings the connection and 33 Agent Skills. The steps for
   each: [Connect your assistant](https://github.com/johannhartmann/cubase-mcp/blob/main/docs/clients.md).
 - **Streamable HTTP**, any other client: `http://127.0.0.1:7720/mcp`
 - **stdio:** the bridge as a command, `/Library/Application Support/cubase-mcp/bin/cubase-mcp-stdio` (`.pkg`) or
