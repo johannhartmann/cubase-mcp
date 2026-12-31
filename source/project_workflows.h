@@ -140,9 +140,11 @@ inline std::string xmlAttribute (const std::string& value)
 inline constexpr char selector[] = "MCP for Cubase - Select tracks";
 inline constexpr char owner[] = "<!-- Managed by MCP for Cubase -->";
 
+enum class SelectionKind { Tracks, Parts, UniqueNames };
+
 // Project Logical Editor XML. Object IDs are unique only within this document.
 // Select by name or assign a project palette color. Never embed a macro.
-inline std::string selectionXml (const std::vector<std::string>& names, bool parts = false, const std::string& color = {})
+inline std::string selectionXml (const std::vector<std::string>& names, SelectionKind kind = SelectionKind::Tracks, const std::string& color = {})
 {
 	if (names.empty ()) throw std::runtime_error ("empty selection");
 	int id = 0;
@@ -152,10 +154,21 @@ inline std::string selectionXml (const std::vector<std::string>& names, bool par
 	std::string xml = std::string ("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n") + owner +
 	    "<Project_Logical_EditorPreset><member name=\"Attributes\"><int name=\"VersionMagic\" value=\"16384\"/>"
 	    "<list name=\"Filter\" type=\"obj\">";
-	xml += object ("leContainerTypeTarget") + equals;
-	xml += "<obj class=\"LeContainerTypeValue\" name=\"Value1\" ID=\"" + std::to_string (++id) +
-	       "\"><int name=\"Val\" value=\"" + (parts ? "2" : "1") + "\"/></obj></obj>";
-	xml += token (103); // AND
+	auto container = [&] (int type) {
+		xml += object ("leContainerTypeTarget") + equals;
+		xml += "<obj class=\"LeContainerTypeValue\" name=\"Value1\" ID=\"" + std::to_string (++id) +
+		       "\"><int name=\"Val\" value=\"" + std::to_string (type) + "\"/></obj></obj>";
+	};
+	if (kind == SelectionKind::Parts)
+	{
+		xml += token (101);
+		container (2); // parts
+		xml += token (104);
+		container (3); // events
+		xml += token (102);
+	}
+	else if (kind == SelectionKind::Tracks) container (1);
+	if (kind != SelectionKind::UniqueNames) xml += token (103); // AND
 	xml += token (101); // (
 	bool first = true;
 	for (auto& name : names)

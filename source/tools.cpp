@@ -3267,6 +3267,8 @@ json Handlers::set_selection (const json& a)
 		return get_selection ({});
 	}
 	const bool parts = a.contains ("parts");
+	using Workflows::SelectionKind;
+	auto kind = parts ? SelectionKind::Parts : SelectionKind::Tracks;
 	const auto project = P::projectId ();
 	std::set<std::string> wanted, actual;
 	std::map<std::string, int> counts;
@@ -3285,16 +3287,32 @@ json Handlers::set_selection (const json& a)
 	}
 	else
 	{
-		for (auto& t : checked (P::trackRows (a.at ("tracks")))) wanted.insert (t.at ("id").get<std::string> ());
+		for (auto& t : checked (P::trackRows (a.at ("tracks"))))
+		{
+			wanted.insert (t.at ("id").get<std::string> ());
+			if (t.at ("type") == "folder") kind = SelectionKind::UniqueNames;
+		}
 		for (auto& t : checked (P::trackRows ())) inspect (t);
+		// The PLE Track predicate excludes folder tracks. A name-only filter
+		// must also rule out identically named parts and audio events.
+		if (kind == SelectionKind::UniqueNames)
+		{
+			auto overview = project_overview ({});
+			for (auto& t : overview.at ("tracks"))
+			{
+				if (t.value ("inspection_incomplete", false) || t.contains ("unrecognized"))
+					throw std::runtime_error ("cannot verify unique folder names across all events");
+				if (t.contains ("parts")) for (auto& part : t.at ("parts")) inspect (part);
+			}
+		}
 	}
 	if (names.size () != wanted.size ()) throw std::runtime_error ("unknown selection id");
 	for (auto& n : names)
 		if (counts.at (lower (n)) != 1) throw std::runtime_error ("selection requires unique names: " + n);
 	const auto color = a.value ("color", "");
 	if (a.contains ("color") && (color.empty () || color.size () > 128)) throw std::runtime_error ("give a project palette color name");
-	auto xml = Workflows::selectionXml (names, parts);
-	const auto colorXml = color.empty () ? std::string () : Workflows::selectionXml (names, parts, color);
+	auto xml = Workflows::selectionXml (names, kind);
+	const auto colorXml = color.empty () ? std::string () : Workflows::selectionXml (names, kind, color);
 	auto path = selectionPreset ();
 	if (!std::filesystem::is_regular_file (std::filesystem::symlink_status (path)) || std::filesystem::file_size (path) > 65536)
 		throw std::runtime_error ("managed selection preset unavailable; install the preset and restart Cubase");
@@ -3312,7 +3330,7 @@ json Handlers::set_selection (const json& a)
 	execute (xml);
 	auto selection = get_selection ({});
 	for (auto& row : selection.at (parts ? "parts" : "tracks")) actual.insert (row.at ("id").get<std::string> ());
-	if (project != P::projectId () || actual != wanted)
+	if (project != P::projectId () || actual != wanted || (kind == SelectionKind::UniqueNames && !selection.at ("parts").empty ()))
 		throw std::runtime_error ("Cubase selection changed but did not match the requested ids; check get_selection");
 	if (!color.empty ())
 	{

@@ -35,7 +35,8 @@ def run():
         pair = [a, b]
         assert call("find_tracks", name="WF-", type="audio", empty=True)["total"] == 2
         call("create_part", track=midi, name="WF-Part", start=1, end=3)
-        call("write_notes", track=midi, start=1, notes=[dict(pitch=60, velocity=32, length=1, start=0)])
+        call("write_notes", track=midi, start=1, notes=[dict(pitch=60, velocity=32, length=1, start=0),
+                                                       dict(pitch=64, velocity=65, length=1, start=5)])
         notes = call("find_events", kind="note", tracks=[midi], pitch=60, velocity_max=32)
         assert notes["total"] == 1, notes
         parts = call("find_events", name="WF-Part", **{"from": 2, "to": 4})
@@ -107,6 +108,24 @@ def run():
         call("manage_inserts", action="swap", track=a, slot=3, to_track=b, to_slot=1, apply=True, discard=True)
         assert all(s["status"] == "same" for s in call("manage_inserts", track=a, slot=1, to_track=b, to_slot=1, action="compare")["steps"])
         print("PASS channel EQ, insert bypass, comparison, copy, move and swap")
+        folder = add("folder", "Folder")
+        call("update_track", tracks=pair, folder=folder)
+        assert call("find_tracks", folder="WF-Folder")["total"] == 2
+        assert call("set_selection", tracks=[folder])["tracks"][0]["id"] == folder
+        assert call("project_view", action="fold")["executed"]
+        assert call("project_view", action="unfold")["executed"]
+        call("update_track", tracks=pair, folder=None)
+        print("PASS folder selection, folding and moving tracks")
+        locators = call("locators")
+        try:
+            call("locators", left=1, right=2)
+            call("set_selection", parts=[parts["events"][0]["id"]])
+            call("project_view", action="key_editor")
+            current = call("set_selection", action="cycle_notes")
+            assert [note["pitch"] for note in current["notes"]] == [60], current
+            print("PASS MIDI cycle selection")
+        finally:
+            call("locators", left=locators["left"], right=locators["right"])
     finally:
         for track in reversed(created):
             call("update_track", track=track, delete=True)

@@ -391,6 +391,8 @@ static void projectWorkflows ()
 	check ("duplicate target rejected", !thrown ([&] { plan ("update_track", {{"prefix", "A "}}, tracks, {}); }).empty ());
 	auto xml = selectionXml ({"A&B", "\"><macro>"});
 	check ("selection quotes literal names", xml.find ("A&amp;B") != std::string::npos && xml.find ("&quot;&gt;&lt;macro&gt;") != std::string::npos);
+	check ("folder selection avoids track-only predicate", selectionXml ({"Group"}, SelectionKind::UniqueNames).find ("leContainerTypeTarget") == std::string::npos);
+	check ("parts and events use a grouped predicate", selectionXml ({"Part"}, SelectionKind::Parts).find ("value=\"3\"") != std::string::npos);
 	check ("selection never matches everything", !thrown ([] { selectionXml ({}); }).empty ());
 }
 
