@@ -176,8 +176,11 @@ def report():
 
 def catalog():
     """Validate labels against both the released reference and the public MCP snapshot."""
-    reference = (released / "docs/tools.md").read_text(encoding="utf-8")
-    titles = dict(re.findall(r"^## (\w+)\n\n\*\*(.*?)\*\*", reference, re.M))
+    def tool_titles(root):
+        reference = (root / "docs/tools.md").read_text(encoding="utf-8")
+        return dict(re.findall(r"^## (\w+)\n\n\*\*(.*?)\*\*", reference, re.M))
+
+    titles = tool_titles(released)
     # Patch releases can share an API baseline. Use the newest snapshot shipped with the tag.
     snapshots = (released / "tests/contracts").glob("v*.json")
     baseline = max(snapshots, key=lambda p: tuple(map(int, p.stem[1:].split("."))))
@@ -186,6 +189,8 @@ def catalog():
     extra = {"debug_windows", "debug_event", "debug_runloop", "debug_inspect", "raw_request"}
     if not skill_names or set(titles) != public_names | extra or extra & public_names:
         raise ValueError("Check published tool and skill lists")
+    # The catalog follows main, but download links and tool titles follow the public release.
+    unreleased = tool_titles(Path()).keys() - titles.keys()
     groups = []
     seen = set()
     for line in (site / "catalog.txt").read_text(encoding="utf-8").splitlines():
@@ -196,6 +201,8 @@ def catalog():
         if name in seen:
             raise ValueError(f"Duplicate catalog item {name}")
         seen.add(name)
+        if name in unreleased:
+            continue
         kind = "skill" if name in skill_names else "debug" if name in extra else "tool"
         if kind == "skill":
             href = f"{repo}/blob/v{version}/.agents/skills/{name}/SKILL.md"
@@ -206,11 +213,14 @@ def catalog():
             en = titles[name]
         description = escape(en)
         groups[-1][1].append((kind, f'<li id="{name}"><a href="{href}"><code>{name}</code></a><span>{description}</span></li>'))
-    if seen != set(titles) | skill_names:
-        raise ValueError(f"Review catalog differences {seen ^ (set(titles) | skill_names)}")
+    expected = set(titles) | skill_names | unreleased
+    if seen != expected:
+        raise ValueError(f"Review catalog differences {seen ^ expected}")
     labels_by_kind = {"tool": "Tools", "skill": "Skills", "debug": "Debug"}
     sections = []
     for group, rows in groups:
+        if not rows:
+            continue
         kind = rows[0][0]
         if {k for k,_ in rows} != {kind}:
             raise ValueError(group)
