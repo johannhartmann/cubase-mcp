@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build the English guide from this checkout and verify the published download metadata."""
+from datetime import date
 from html import escape
 from html.parser import HTMLParser
 import json
@@ -227,7 +228,8 @@ def home():
     {warning()}
     <div class="downloads">{download("windows")}{download("mac")}</div>
     <div class="links"><a href="#systems">Windows on Arm & requirements</a>
-    <a href="#setup">Already installed?</a></div>
+    <a href="#setup">Already installed?</a>
+    <a href="{page('changelog')}">What’s new</a></div>
     <div id="follow" hidden role="status"><a></a></div></div></section>
     <div class="wrap">
     <section class="line" id="systems"><div><small>Before you start</small>
@@ -370,6 +372,38 @@ def help_page():
     {link("report","Find the right form")}</section></div>'''
 
 
+def changelog():
+    """Add plain-language entries to site/changelog.json before tagging. Show published versions only."""
+    entries = json.loads((site / "changelog.json").read_text(encoding="utf-8"))
+
+    def number(v):
+        return tuple(map(int, v.split(".")))
+
+    links, sections = [], []
+    for v in sorted(entries, key=number, reverse=True):
+        if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v):
+            raise ValueError(f"Invalid changelog version {v}")
+        if number(v) > number(version):
+            continue
+        entry = entries[v]
+        day = date.fromisoformat(entry["date"])
+        links.append(f'<a href="#v{v}">Version {v}</a>')
+        groups = []
+        for key, label in (("new", "New and changed"), ("fixed", "Fixed")):
+            if entry.get(key):
+                items = "".join(f"<li>{escape(text)}</li>" for text in entry[key])
+                groups.append(f"<h3>{label}</h3><ul>{items}</ul>")
+        sections.append(f'''<section class="line" id="v{v}"><div>
+        <small>Version {v} · <time datetime="{day}">{day:%d %b %Y}</time></small>
+        <h2>{escape(entry["title"])}</h2></div><div>{"".join(groups)}</div></section>''')
+    return f'''<div class="wrap changelog">
+    {heading("Changelog", "What’s new", "See what you can try in Cubase and which problems each update fixes.")}
+    <div class="links">{"".join(links)}</div>
+    {"".join(sections)}
+    <div class="links"><a href="index.html">Download the latest version</a>
+    <a href="{repo}/blob/main/CHANGELOG.md">Full technical changelog ↗</a></div></div>'''
+
+
 def render(key, title, content):
     links = "".join(f'<a href="{page(k)}" ' + ('aria-current="page"' if k == key else '') + f'>{v}</a>'
                     for k,v in labels.items() if k not in ("windows", "mac", "report"))
@@ -389,6 +423,7 @@ def render(key, title, content):
 <p>MCP for Cubase is an independent open-source project. Steinberg does not develop or endorse it.<br>Cubase is a trademark of Steinberg Media Technologies GmbH.</p>
 <a href="{page("diagnosis")}">{labels["diagnosis"]}</a><a href="{page("report")}">{labels["report"]}</a>
 <a href="{page("help")}#privacy">Access & privacy</a>
+<a href="{page('changelog')}">Changelog</a>
 <a href="{repo}/releases/tag/v{version}">Version {version}</a><a href="{repo}">GitHub ↗</a>
 </div></footer></body></html>'''
 
@@ -425,8 +460,8 @@ pages = {}
 labels = {"index": "Download", "windows": "Windows", "mac": "Mac",
           "ideas": "Ideas", "catalog": "Tools & Skills",
           "help": "Help", "diagnosis": "Diagnostics",
-          "report": "Report a bug"}
-for slug, body in zip(labels, (home(), setup(False), setup(True), ideas(), catalog(), help_page(), diagnosis(), report()), strict=True):
+          "changelog": "What’s new", "report": "Report a bug"}
+for slug, body in zip(labels, (home(), setup(False), setup(True), ideas(), catalog(), help_page(), diagnosis(), changelog(), report()), strict=True):
     html = render(slug, labels[slug], body)
     filename = page(slug)
     (public / filename).write_text(html, encoding="utf-8")

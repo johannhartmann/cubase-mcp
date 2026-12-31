@@ -12,7 +12,7 @@ import time
 REPO = "https://github.com/johannhartmann/cubase-mcp"
 FILES = {"windows": "CubaseMCP-windows-x64-Setup.exe", "arm": "CubaseMCP-windows-arm64-Setup.exe",
          "mac": "CubaseMCP-macos-arm64.pkg"}
-PAGES = ("index", "windows", "mac", "ideas", "catalog", "help", "diagnosis", "report")
+PAGES = ("index", "windows", "mac", "ideas", "catalog", "help", "diagnosis", "changelog", "report")
 BUTTONS = {"index": list(FILES), "windows": ["windows", "arm"], "mac": ["mac"]}
 
 
