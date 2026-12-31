@@ -24,7 +24,7 @@ Ask, or infer it from the words:
 - **Scope first.** Call `begin_changes` with the musician's words, and touch only the bars and tracks they named.
 - **The source.** The musician supplies the recording or stems:
   - A local client reads the file itself.
-  - Otherwise, the musician approves it in the companion and you hear it with `preview_audio(reference)`.
+  - Otherwise, the musician approves it in the MCP for Cubase editor and you hear it with `preview_audio(reference)`.
   - To work with it in project time, `import_audio` places it on a track of its own. The file stays where it is and
     is only read; keep that track out of every render of the reconstruction (`export_mix` with `tracks`), and
     remove or mute it at the end if the musician wants it gone.

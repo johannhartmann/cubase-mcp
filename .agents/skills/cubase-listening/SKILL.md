@@ -97,7 +97,7 @@ Read `cubase_status` once before you plan. The server checks the edition; the pl
 | --- | --- | --- |
 | a render | `export_mix`, then `preview_audio(file, revision)` | the open project only |
 | an audition take | `audition_takes` prepare (`anonymous: true` keeps it blind), then `preview_audio(audition, take)` | the musician's pick reveals it, not yours |
-| a reference | the musician approves it in the companion; then `preview_audio(reference)` | its own seconds, no project bars |
+| a reference | the musician approves it in the MCP for Cubase editor; then `preview_audio(reference)` | its own seconds, no project bars |
 | an arranger chain | `export_mix(arranger_chain)`, then `preview_audio(file, segment)` | hard cuts at jumps, so tails end there |
 
 ## The helper's methods and their limits

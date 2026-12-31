@@ -12,6 +12,13 @@ when it changes. On main, Pages builds and verifies it before deployment. Mixed 
 comparisons run the full suite. Tag pushes keep local regression tests. Release verification requires
 successful platform jobs for the exact revision.
 
+Pages builds the catalog from `docs/tools.md` and the bundled `SKILL.md` files in the checkout.
+The website job renders Windows setup screens from the same source. macOS images in `docs/images` come
+from the native editor and utility snapshots in the `test-results` artifact. Changes to tool docs,
+skill manifests and Windows setup sources require both the website and product checks.
+Release metadata supplies the download URLs, sizes and checksums. The guide checks all eight pages
+at desktop and mobile widths and exercises search for the project and mixer tools.
+
 * Linux checks workflows, shell, Python, PowerShell and selected Clang diagnostics, builds portable
   C++17 tests and runs ASan, UBSan and leak detection. The coverage artifact includes Cobertura and
   changed-line coverage. Initial targets of 80%, 85% for media and recovery and 90% for input and

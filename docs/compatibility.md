@@ -1,13 +1,10 @@
 # Compatibility
 
-For Windows x64, see [Cubase 15 and 16](#cubase-15-and-16) and the [Windows live results](windows.md#cubase-pro-16010208-on-windows-11-x64).
-
-The macOS build needs **Cubase 16 on macOS 15 or later with Apple silicon**, Cubase running natively (under Rosetta
-Cubase loads only x86_64 plug-ins, and the extension is arm64 only; so are its fingerprints, taken from the arm64
-slice). It is not pinned to a Cubase build: it finds the
-internals it needs by their code in whatever build runs ([robustness.md](robustness.md)). After a Cubase update,
-features keep working unless Cubase changed exactly what they need; only those features stop, with a reason.
-It is tested with Cubase Pro; for the other editions see [Cubase editions](#cubase-editions).
+Use Cubase 16 on Windows 11 (x64 or native Arm) or macOS 15 and later (Apple silicon, native).
+Install the [matching package](install.md#supported-versions). The Mac plug-in cannot load in Rosetta.
+Both platforms resolve each dependency at runtime. A new build number alone does not disable a feature.
+[Windows checks](windows.md#live-checks-with-cubase-16) and [runtime checks](robustness.md)
+describe how to test changes to the host.
 
 ## What the extension reports
 
@@ -33,22 +30,10 @@ or error texts. Read it before you attach it to an issue.
 
 ## Cubase editions
 
-MCP for Cubase checks no edition, and since Cubase 14 every edition is the same program (`Cubase 16.app`, one
-installer; the license decides which edition starts). The internals the extension looks for are the same in every
-edition: all 190 the live suite uses were found in Pro, Artist and Elements. `cubase_status` names the edition that
-runs (`cubase.edition`).
-
-**Measured on 2026-12-18** with Cubase 16.0.5.174 (arm64), MCP for Cubase 1.0.0 at 2c3d818, the full live suite in a
-new empty project per edition (Artist and Elements started from a Pro license, see below):
-
-| | Pro | Artist | Elements | AI / LE |
-|---|---|---|---|---|
-| Extension loads, edition detected | yes | yes | yes | not tested; Steinberg does not list the right-zone integrations (Illugen) for them |
-| Live suite | all pass | 549 ok, 7 failed; at 05750fc: 555 ok, 0 failed (the suite expects the refusals) | 540 ok, 9 failed; at 05750fc, with the edition refusals and the stretch correction: 557 ok, 0 failed (the suite expects the refusals) | not tested |
-| Expression Maps and articulations (`get_expression_maps`, `set_expression_map`, `delete_expression_map`, `get_articulations`, `set_articulations`) | work | **do not work**: `set_expression_map` creates the map but the track keeps none (the result says `"map": null`), so every articulation tool then finds no map | **do not work** (as in Artist) | |
-| Tempo changes, ramps and time signature changes (`set_tempo`, `set_time_signature`) | work | work | **work**, although Elements shows no tempo or signature track | |
-| Arranger track and chains, chord track and Follow Chord Track, side-chains, inserts, sends, channel strip, automation, rendering, listening, export, revert, events | work | work | work | |
-| `quantize_audio` | attacks within 0.05 ms of the grid (0.4 ms before the measured correction) | as in Pro (0.4 → 0.0 ms) | 0.0 ms after one correction pass (1.6 ms before: Elements stretches the slices differently) | |
+Use `cubase_status` to check `cubase.edition` and `cubase.limits`. Pro, Artist and Elements
+support the project plug-in. Expression Maps and note articulations require Pro.
+Tempo and time signature edits can work even if the edition hides their tracks.
+Verify individual features on your system before a session. AI and LE are unverified.
 
 What an edition lacks is in the extension's edition table (`source/edition.h`): in Artist, Elements, AI and LE the
 five Expression Map tools refuse with that reason, and `cubase_status` / `diagnostics` list the feature as
@@ -60,24 +45,16 @@ The same table holds the editions' limits, from Steinberg's figures below; `cuba
 edition does not have (insert slot 9 in Elements, send 5 in AI or LE) is refused, naming the edition; `get_inserts`,
 `get_sends` and the searches for a free slot look only at the slots the edition has. `add_track` refuses a track past
 the edition's limit for its type before Cubase is asked. With an unknown edition Pro's 16 insert slots and 8 sends
-apply and the number of tracks is not limited. Checked live on 2026-12-18 (16.0.5.174): in Elements and Artist the five Expression Map tools
-refuse and `cubase_status` gives the edition's limits; in Elements insert slot 9 is refused, and of 17 group channels
-the 17th is refused.
-
-Not covered by the suite: creating Track Versions (only Cubase's UI does that; Steinberg lists them for Pro and
-Artist), and whether Cubase itself enforces the smaller editions' limits the same way (the extension refuses
-before Cubase is asked). Steinberg's figures: Elements has 48 audio, 64 MIDI and 24 instrument
-tracks, 8 insert slots, 8 sends and 16 group channels; AI has 32, 48 and 16 tracks, LE 16, 24 and 8, both with 4
-insert slots, 4 sends and 8 groups; Pro and Artist have unlimited tracks and 16 insert slots, Artist 32 groups and
-8 sends. Groove Agent SE and HALion Sonic, which the demo song uses, are in every edition; Elements has no Drum
-Machine.
+apply and the extension imposes no track count limit. Cubase can still refuse an operation.
+Create Track Versions in Cubase before switching between them with `update_track`.
 
 ## Cubase 15 and 16
 
 | Platform | Cubase 15 | Cubase 16 |
 |---|---|---|
-| Windows x64 | Pro 15.0.40.324, read-only status through a diagnostic insert. The setup wizard skips 15 | Pro 16.0.10.208, project plug-in with the shared MCP tool set. See [live coverage and limits](windows.md#cubase-pro-16010208-on-windows-11-x64) |
-| macOS arm64 | Experimental opt-in insert, live verification pending | Existing project plug-in and full MCP tool set, see the verified builds below |
+| Windows x64 | Diagnostic status only. Project editing is unverified. | Project plug-in |
+| Windows on Arm | Unverified | Arm64X project plug-in and Arm64 bridge |
+| macOS arm64 | Experimental opt-in insert | Project plug-in |
 
 In Cubase 16, activate **MCP for Cubase** in the right zone. No insert is required.
 Check `cubase_status.host_interfaces` before relying on host-specific
@@ -85,7 +62,7 @@ features. `IHostClasses` supplies project objects. The JSON service requires `IP
 separately. A connection alone does not establish support for editing, transport or rendering.
 See [Windows development](windows.md) for the stdio command and the live checks.
 
-On macOS the new insert passes audio through by default. To opt in for a test session, quit Cubase
+On macOS the experimental insert passes audio through by default. To opt in for a test session, quit Cubase
 and launch its executable with `CUBASE_MCP_INSERT=1` in the environment. This lets a project
 containing the insert start the existing HTTP server with its configured access mode. Use
 `CUBASE_MCP_ACCESS=observe` as the default access mode for initial tests. The project plug-in keeps its existing activation
@@ -98,14 +75,14 @@ there and report the result with
 
 ## Checked builds
 
-Development builds before the first release (0.9.0) carried the version number 1.0.0; the commit and the sources tell
-them apart.
+These rows mirror the embedded verification records. They identify specific tests and do not limit
+which builds can connect. Check `diagnostics` for the installed combination.
 
 | Cubase | Build UUID (arm64) | macOS | MCP for Cubase | Commit | Sources | Date | Evidence |
 |---|---|---|---|---|---|---|---|
-| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | `5b3656b` | `aae3fdc73e39` | 2026-12-15 | `tests/live_test.py`: 229 checks, 0 failures (every editing tool checked by its sound, recovery of every kind of change, events: no tool edit, mixer change or playback taken for the user's; one earlier run had a single undo-of-automation render at the old level, not reproduced in four repeats); edits by hand, mute by hand, play and stop by hand, selection, project open and close checked as events, also a switch to a second project and back with the change notification removed and its reference released; revert of two changes to one channel, write_notes replace over two parts, a tempo ramp against Cubase’s own positions in seconds, exact mixer and EQ restores; a revert removing the automation lane its call created (undo brings it back), `remove_lane` with undo; a hand undo and redo in Cubase (by menu) made a revert delete the written notes instead of undoing; protocol and stdio tests against the extension; `companion-live-test`: 17 checks, 0 failures (with `events/stream`) |
-| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.0 | `2499a7a` | `46f16ef86094` | 2026-12-20 | `tests/live_test.py`: 586 checks, 0 failures, 0 warnings; protocol test against the extension |
-| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.2 | `25f8263` | `5d5f1a738bd6` | 2026-12-20 | `tests/live_test.py`: 662 checks, 0 failures, 0 warnings; protocol test against the extension |
+| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2 | 1.0.0 | `5b3656b` | `aae3fdc73e39` | 2026-12-15 | Live suite |
+| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.0 | `2499a7a` | `46f16ef86094` | 2026-12-20 | Live suite |
+| Pro 16.0.5.174 | 650CCC20-0E17-32CD-904B-E153A0F9B983 | 27.2.1 | 0.9.2 | `25f8263` | `5d5f1a738bd6` | 2026-12-20 | Live suite |
 
 "Verified" holds for exactly the pair in a row: that Cubase build in that edition (the first column, "Pro 16.0.5.174")
 with that build of MCP for Cubase, its version and its sources (a hash over `source/` without `source/verified_builds.h`,

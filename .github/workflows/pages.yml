@@ -3,7 +3,7 @@ name: Musician guide
 on:
   push:
     branches: [main]
-    paths: ['.github/ISSUE_TEMPLATE/**', 'site/**', 'docs/images/**', '.github/workflows/pages.yml', '.github/workflows/website.yml']
+    paths: ['.github/ISSUE_TEMPLATE/**', 'site/**', 'docs/images/**', 'docs/tools.md', '.agents/skills/*/SKILL.md', 'companion/Windows/**', 'scripts/build_companion.ps1', '.github/workflows/pages.yml', '.github/workflows/website.yml']
   # Releases created by GITHUB_TOKEN do not emit a second Actions run on release.published.
   workflow_run:
     workflows: [Release]

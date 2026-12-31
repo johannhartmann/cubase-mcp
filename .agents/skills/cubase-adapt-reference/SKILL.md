@@ -35,7 +35,7 @@ Follow `cubase-listening`. The reference is only read; the target keeps its own 
 - Show the musician any ambiguous pickup, boundary or section label before planning edits.
 
 **Hearing the reference.** `preview_audio` plays renders of the open project and references the musician
-approved in the companion (`reference`). For a reference file without that, import it with `import_audio` onto a
+approved in the MCP for Cubase editor (`reference`). For a reference file without that, import it with `import_audio` onto a
 new track placed after the song's end, render that track with `export_mix` (`tracks`, a range in seconds) and
 preview the render. The bar lines in that preview are the project's, not the reference's: use seconds. Delete the
 track (`update_track` `delete: true`) when done.

@@ -39,15 +39,32 @@ try {
     await page.locator("#follow a").click();
     await page.waitForURL(address("mac"));
     await checkLayout();
-    assert.ok(await page.locator('#editor img[src="cubase-editor.jpg"]').isVisible());
-    assert.ok(await page.locator('.zone-guide').isVisible());
-    assert.match(await page.locator("#editor").innerText(), /Pause AI/);
-    await page.goto(origin + "/help-de.html#old-name");
-    await page.waitForURL(address("help") + "#old-name");
-    await page.locator("details#old-name[open]").waitFor();
+    for (const platform of ["mac", "windows"]) {
+      await page.goto(address(platform));
+      await checkLayout();
+      assert.ok(await page.locator('#editor img[src="project-editor.png"]').isVisible());
+      assert.ok(await page.locator('.zone-guide').isVisible());
+      assert.match(await page.locator("#editor").innerText(), /Pause AI/);
+    }
+    await page.goto(origin + "/help-de.html#selection");
+    await page.waitForURL(address("help") + "#selection");
+    await page.locator("details#selection[open]").waitFor();
     await checkLayout();
-    await page.goto(address("catalog"));
+    for (const name of ["report", "diagnosis", "ideas"]) {
+      await page.goto(address(name));
+      await checkLayout();
+    }
+    await page.locator('a[href="catalog.html#find_tracks"]').click();
+    await page.waitForURL(address("catalog") + "#find_tracks");
     const filter = page.locator("#filter input");
+    for (const tool of ["find_tracks", "find_events", "set_selection", "project_view",
+                       "trace_signal", "adjust_levels", "manage_inserts"]) {
+      await filter.fill(tool);
+      const row = page.locator("#" + tool);
+      assert.ok(await row.isVisible(), tool);
+      assert.equal(await row.locator("a").getAttribute("href"),
+        "https://github.com/johannhartmann/cubase-mcp/blob/main/docs/tools.md#" + tool);
+    }
     await filter.fill("project summary");
     assert.ok(await page.locator("#project_summary").isVisible());
     await filter.fill("zzznomatches");

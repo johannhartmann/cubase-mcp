@@ -86,7 +86,7 @@ Test one change at a time against the current favourite. A tie keeps the unchang
 
 ## 6. Decide and record
 
-- **The musician picks** in the companion's Auditions page; `audition_takes` `status` shows the pick, `reveal` what
+- **The musician picks** in the Cubase editor’s Blind comparison window; `audition_takes` `status` shows the pick, `reveal` what
   each take was. Record their pick apart from your assessment. Before their pick a blind audition stays blind: report
   your votes by take number and wait.
 - The outcome is one of: keep (the current version stays), change (one named revision to try), equal, undecidable.

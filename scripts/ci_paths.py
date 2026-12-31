@@ -11,7 +11,10 @@ def classify(paths):
              or p in {".github/workflows/pages.yml", ".github/workflows/website.yml"}}
     # The plugin package also ships the dark logo. Keep the website job and run package checks.
     website_only = guide - {"docs/images/logo/E4-white.svg"}
-    return bool(guide), bool(paths) and not (set(paths) - website_only - {"README.md"})
+    catalog_or_ui = any(p in {"docs/tools.md", "scripts/build_companion.ps1"}
+                        or p.startswith("companion/Windows/")
+                        or (p.startswith(".agents/skills/") and p.endswith("/SKILL.md")) for p in paths)
+    return bool(guide) or catalog_or_ui, bool(paths) and not (set(paths) - website_only - {"README.md"})
 
 
 def changed(base, head):

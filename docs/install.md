@@ -9,18 +9,26 @@ On **Cubase 16**, enable **MCP for Cubase** in the right zone under Project Plug
 required. Windows and macOS share the MCP tools, HTTP server and stdio bridge. Each platform has its own
 adapter for Cubase's internal interfaces.
 
-| Platform | Tested host | Installation |
-|---|---|---|
-| Windows 11 x64 | Cubase Pro 16.0.10.208 | [Per-user setup or ZIP](#windows-setup) |
-| macOS 15 or later, Apple silicon | Cubase Pro 16.0.5.174 running natively | [Installer package or per-user script](#macos-installer-package) |
+| Platform | Installation |
+|---|---|
+| Windows 11 x64 | [Windows x64 setup or ZIP](#windows-setup) |
+| Windows 11 on Arm with native Cubase | [Windows ARM64 setup or ZIP](#windows-setup) |
+| macOS 15 or later on Apple silicon | [Installer package](#macos-installer-package) or [per-user script](#macos-per-user-installation-installsh) |
 
-**Cubase 15** is experimental. Windows setup detects it, as well as future numbered versions;
-installation does not certify that the host provides the required interfaces. The diagnostic probe on Windows
-could read host status but did not establish project editing. See the [compatibility matrix](compatibility.md#cubase-15-and-16)
-for the separate macOS experiment and edition limits.
+The installer can detect a host without confirming that it exposes the necessary interfaces.
+For experimental Cubase 15 support and edition limits see [compatibility](compatibility.md#cubase-15-and-16).
+See the [illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/) for both platforms.
 
-See the [Windows live results](windows.md#cubase-pro-16010208-on-windows-11-x64) for the signed
-build, including a playback-stop attribution issue observed during recording with a count-in.
+### Selection preset
+
+The Windows installer and macOS package place `MCP for Cubase - Select tracks.xml` in the installing
+user’s `Documents/Steinberg/Cubase/User Presets/Project Logical Editor` folder. Cubase indexes presets at
+startup. Restart Cubase before using [explicit track or event selection](capabilities.md#project-and-mixer-workflows).
+The installer preserves an existing file. Keep personal presets under different names.
+
+For a manual installation or another user account, quit Cubase. If the preset is absent, copy
+[select-tracks.xml](../packaging/pkg-scripts/select-tracks.xml) to that folder with the name above.
+If selection fails, check the preset, command permissions and duplicate names before repeating the request.
 
 ### macOS requirements
 
@@ -43,20 +51,19 @@ On Windows, use `curl.exe` in PowerShell with the same arguments.
 ## Windows setup
 
 1. Download **CubaseMCP-windows-x64-Setup.exe** from [Releases](https://github.com/johannhartmann/cubase-mcp/releases).
-   On Windows on Arm, use **CubaseMCP-windows-arm64-Setup.exe** (releases after 1.0.2) for the native Arm version of Cubase.
+   On Windows on Arm, use **CubaseMCP-windows-arm64-Setup.exe** for the native Arm version of Cubase.
    Check its [signature and checksum](#windows-check-update-uninstall) before running it.
-   Starting with **v1.0.0**, expect a valid signature from **Mayflower GmbH**.
+   Expect a valid signature from **Mayflower GmbH**.
 2. Quit Cubase and run setup. It detects Cubase 16 and installs for your account without administrator
-   rights. From 1.0.1, setup preselects detected ChatGPT Desktop, Claude Desktop and Google
+   rights. Setup preselects detected ChatGPT Desktop, Claude Desktop and Google
    Antigravity connections and installs the bundled Cubase skills. Clear any checkbox to skip it.
    Gemini for Windows is detected separately and did not pick up Antigravity's local tools in testing.
    Codex CLI and Claude Code remain optional.
-   Starting with 1.0.2, setup also offers the [Windows companion](windows.md#windows-companion).
-   Open **MCP for Cubase** from Start and click its logo in the notification area to check the
-   connection, pause assistants, listen to changes or take them back.
+   The optional [Windows setup utility](windows.md#windows-companion) opens from Start.
+   It manages assistant connections, updates and troubleshooting.
    Local applications can edit projects by default. Select read-only access to restrict a fresh installation.
 3. Open an empty project in Cubase 16. In the right zone, click the puzzle icon and add **MCP for Cubase**
-   if it is not already active. Setup leaves this Cubase preference to you.
+   if it is not already active. Use the editor to review **Permissions**, pause access or inspect changes.
 4. Restart your assistant and ask it to call `cubase_status`. Check for `connected: true`, `cubase.entry: "project"`
    and `project.open: true`. Then ask for `diagnostics` to check feature availability on your build.
    [Windows setup](windows.md#connect-a-windows-client) covers custom install locations and manual client configuration.
@@ -67,9 +74,6 @@ Quit Cubase before installing, updating or uninstalling: nothing is replaced whi
 
 The [Windows release workflow](windows.md#github-builds) uses Microsoft Artifact Signing for the installer,
 uninstaller, VST3 binary and stdio bridge. Regular branch and pull request builds are unsigned.
-The [v0.9.2 release](https://github.com/johannhartmann/cubase-mcp/releases/tag/v0.9.2) predates this workflow.
-The [signed rehearsal](https://github.com/johannhartmann/cubase-mcp/actions/runs/50816129448)
-did not replace the published downloads.
 
 In PowerShell, from the download directory, check the exact file you received.
 
@@ -99,9 +103,9 @@ or the absolute path in `CUBASE_MCP_FFMPEG`. Adding FFmpeg to the shell's PATH a
 ## macOS installer package
 
 Quit Cubase first. Keep the setup utility selected to manage individual assistants.
-After installation, open **MCP for Cubase** in Applications. Review permissions and connect one app.
+After installation, open **MCP for Cubase** in Applications. Choose **Assistants** and connect one app.
 Open a project in Cubase and choose the puzzle icon in the right zone, then **+ Add Extension > MCP for Cubase**.
-The [illustrated Mac guide](companion.md#macos-controls) shows how to open the editor, pause AI access and check the connection.
+Review **Permissions** in the [Cubase editor](companion.md#editor-controls).
 
 
 `CubaseMCP-macos-arm64.pkg` from the [releases](https://github.com/johannhartmann/cubase-mcp/releases), signed
@@ -151,14 +155,6 @@ bridge, the setup utility and the package receipts; your settings stay:
 sudo "/Library/Application Support/cubase-mcp/uninstall"
 ```
 
-The packages up to 1.0.0 have no uninstaller; remove them by hand:
-
-```bash
-sudo rm -rf /Library/Audio/Plug-Ins/VST3/CubaseMCP.vst3 "/Library/Application Support/cubase-mcp" "/Applications/Cubase MCP.app"
-sudo pkgutil --forget io.github.johannhartmann.cubase-mcp
-sudo pkgutil --forget io.github.johannhartmann.cubase-mcp.companion   # only if the companion was installed
-```
-
 ## macOS per-user installation (`install.sh`)
 
 ```bash
@@ -188,21 +184,9 @@ macOS quarantines the plug-in and Cubase will not load it; install it with `inst
 
 ## Update and uninstall
 
-**Still seeing “Cubase MCP” or “Flow MCP Bridge” on macOS?** Quit Cubase before updating. The
-package and per-user installers check the current user's Cubase 16 preferences
-in `~/Library/Preferences/Cubase 16/`. They also scan other numbered Cubase preferences folders. They change the old label to “MCP for Cubase”
-only for this plug-in's ID in `Defaults.xml` and `VstPlugInfoV4.xml`. Each changed
-file gets a separate backup named `<filename>.before-cubase-mcp-XXXXXX` in the
-same folder. Custom labels are preserved. If Cubase was open, quit it and rerun
-the installer or click **Check display name** under **Settings > Troubleshooting**.
-The companion checks at launch for each user. Check the installation log for
-warnings if the Mac lacks Perl or XML::Parser. Restoration requires quitting
-Cubase and copying the backup over the corresponding original file. This
-restores the entire preferences file, including other settings from that time.
-
-**Old name on Windows?** Setup and **Check display name** under **Troubleshooting** make the same change in the
-numbered Cubase folders under `%APPDATA%\Steinberg`. Quit Cubase first. Backups use the same naming, next to
-the original file.
+Quit Cubase before updating. For a cached plug-in label, use **Troubleshooting → Check display name**
+in the setup utility. This checks Cubase’s preferences and backs up each file it changes next to the original.
+Keep those backups private. Restoring one also restores other preferences from the same time.
 
 - **Windows:** run the newer setup; uninstall under **Settings → Apps → Installed apps → MCP for Cubase** ([details](#windows-check-update-uninstall)).
 - **macOS:** install the newer `.pkg`; uninstall with `sudo "/Library/Application Support/cubase-mcp/uninstall"` ([details](#macos-installer-package)).

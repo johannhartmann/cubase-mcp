@@ -8,15 +8,12 @@
 under the chorus"*, *"why is the vocal hard to understand?"*, *"make the chorus land harder"* — and the assistant
 changes the project live in Cubase. Review the result in Cubase and use the MCP for Cubase editor to inspect or take back assistant changes.
 
-
 MCP for Cubase is an extension that runs inside Cubase 16. It works with the assistants you already use on your computer:
 Claude, ChatGPT and Codex, Gemini and Antigravity, and any other app that speaks
 [MCP](https://modelcontextprotocol.io). It is free and open source.
 
 Cubase and VST are trademarks of Steinberg Media Technologies GmbH. MCP for Cubase is an independent
 project with no affiliation with or endorsement from Steinberg or Yamaha.
-
-Upgrading from **Cubase MCP**? Keep your existing assistant settings. The server ID is still `cubase-mcp`. If Cubase shows an old name, see [Update and uninstall](docs/install.md#update-and-uninstall).
 
 ## Why I built MCP for Cubase
 
@@ -29,12 +26,13 @@ This is a temporary project. **As soon as Cubase supports MCP natively, I’ll r
 
 ## What you can ask for
 
-- **Write and edit:** melodies, bass lines, drum parts, chords, countermelodies, lyrics set to a melody, orchestration
+- **Write and edit** melodies, bass lines, drum parts, chords, countermelodies, lyrics set to a melody, orchestration
   of a piano sketch.
-- **Arrange:** turn a loop into a song, add fills and breaks, cut or copy sections, lay out the song form.
-- **Mix:** find what masks a word or muddies a passage, set levels, EQ, effects and sends, automation.
-- **Listen and compare:** render a passage and judge it, compare with a reference recording, blind-compare takes.
-- **Get files out:** export a mix, stems, MIDI, or release files with a loudness check.
+- **Arrange** a loop into a song, add fills and breaks, cut or copy sections, lay out the song form.
+- **Organize the project** by finding tracks, parts and notes, selecting matches, zooming and folding folders.
+- **Mix** with level, EQ, insert, send and automation edits. Trace quiet channels to their output.
+- **Listen and compare** a passage with a reference recording or choose between takes in a blind comparison.
+- **Export** a mix, stems, MIDI, or release files with a loudness check.
 
 Assistant changes are listed with their scope and recovery options. More examples: [First steps](#first-steps).
 
@@ -48,45 +46,21 @@ Assistant changes are listed with their scope and recovery options. More example
 
 ## Install
 
-Quit Cubase first.
+Save your work and quit Cubase. Choose the [Windows installer](https://johannhartmann.github.io/cubase-mcp/windows.html)
+for x64 or Arm, or the [macOS package](https://johannhartmann.github.io/cubase-mcp/mac.html) for Apple silicon.
+Use the [installation guide](docs/install.md) for signatures, source builds and per-user options.
 
-### macOS
+### Windows and macOS
 
-1. Download **[CubaseMCP-macos-arm64.pkg](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-macos-arm64.pkg)**
-   and double-click it. It is signed and notarized by Apple and asks for your Mac password.
-2. Open **MCP for Cubase** from Applications.
-   Under **Assistants**, choose **Connect** next to the app you want to use.
-   Connecting all supported apps in the installer is optional. Existing connections are preserved.
+1. Select the assistants you want to connect in setup. You can also open **MCP for Cubase** from Start or
+   Applications and use **Assistants**. [Manual connections](docs/clients.md) work without the utility.
+2. Start Cubase and open an empty project. In the right zone choose the puzzle icon, **+ Add Extension**
+   and **MCP for Cubase**. Leave it enabled if it is already listed.
+3. In the [Cubase editor](docs/companion.md), check **Permissions** and the default access level.
+   Start with **Read only**. Use **Pause AI** to suspend access across projects.
+4. Restart your assistant and open a new chat.
 
-
-3. **Switch MCP for Cubase on once.** Start Cubase and open a project. In the right zone choose the puzzle icon,
-   **+ Add Extension** and **MCP for Cubase**. If it is already listed, leave it enabled.
-4. **Restart your assistant** and start a new chat.
-
-The project editor in current source builds for macOS and Windows shows the connection status and last active assistant. Use the arrow beside **MCP for Cubase** to
-open it in a floating window. **Pause AI** applies across projects. Permissions, change review, reference approvals, blind comparisons and language selection are in the editor. **Settings** and **Troubleshooting**
-open the companion. [See both layouts and the setup steps](docs/companion.md#macos-controls).
-
-[![MCP for Cubase in the right zone of an empty Cubase Pro project](docs/images/cubase-zone.jpg)](docs/images/cubase-zone.jpg)
-
-### Windows x64
-
-1. Download **[CubaseMCP-windows-x64-Setup.exe](https://github.com/johannhartmann/cubase-mcp/releases/latest/download/CubaseMCP-windows-x64-Setup.exe)**
-   and run it. It installs for your account, without administrator rights, and is signed by Mayflower GmbH.
-   On a PC with Windows on Arm use `CubaseMCP-windows-arm64-Setup.exe` from the
-   [releases](https://github.com/johannhartmann/cubase-mcp/releases) instead.
-2. Keep the checkboxes for the assistants it found (ChatGPT, Claude Desktop, Antigravity) and for the
-   **MCP for Cubase setup utility**, available from the Start menu. It does not start automatically.
-3. **Switch MCP for Cubase on — once.** Start Cubase and open a project. In the right zone, click the puzzle icon
-   (Project Plug-ins) and add **MCP for Cubase**.
-4. **Restart your assistant** and start a new chat.
-
-**An assistant you install later:** in the setup utility on either platform, open
-**Settings > Assistants** and click **Connect** next to the app on macOS, or **Connect all** on Windows.
-To connect by hand, or for another app: [Connect your assistant](docs/clients.md).
-
-More options — installing without administrator rights on macOS, checking the download's signature, what goes
-where: [Installing in detail](docs/install.md).
+[![Project controls and access settings in the Cubase editor](docs/images/project-editor.png)](docs/companion.md)
 
 ## Check that it works
 
@@ -120,29 +94,19 @@ Save your project before a bigger session, as you would before any larger edit.
 
 ### Project and mixer workflows
 
-Use `find_tracks` and `find_events` to narrow down the project. Pass the returned track or part IDs to
-`set_selection`. The installer adds a managed **MCP for Cubase - Select tracks** Project Logical Editor
-preset in the user's Cubase presets. Restart Cubase after installation. The preset matches unique names,
-then the tool checks the selected IDs. Use `color` with a palette name such as `Color 4` to color
-the matching tracks or parts. Verify the color visually. For individual notes, pass the IDs from `find_events` to
-`edit_notes`. Use `project_view` with `check_only` to check a navigation or track command in the current window.
+Start with a question that leaves your mix untouched. For example, *“Which vocal tracks feed the Vox group?
+Show their inserts and flag anything that could explain a silent channel.”* Check the matches, then ask for
+a specific change such as *“Lower just the doubles by 2 dB and keep their balance.”*
 
-`update_track`, `set_mixer`, `set_send`, `set_insert` and `set_channel_eq` accept a list of up to 64
-distinct `tracks` in place of `track`. For example, `adjust_levels` with `{"tracks":["Lead","Double"],"volume_delta_db":-2}`
-lowers both faders. A batch stops on the first failure. Check the completed steps and their recovery
-entries before retrying. `trace_signal` follows the main output path and lists sends separately.
-
-`manage_inserts` previews a comparison, copy, move or swap. Review the plan before passing `apply:true`.
-It copies exposed writable parameters and bypass. Automation, side-chain routing and private plug-in
-state such as loaded samples are outside this transfer. Moving, swapping or overwriting settings
-requires `discard:true`. Save the project first.
+The [project and mixer guide](docs/capabilities.md#project-and-mixer-workflows) covers search, verified selection,
+track activation, relative levels, routing and insert comparisons. It explains which actions need command access,
+how to preview a transfer and what to check if a batch stops partway through.
 
 ## Review or take back changes
 
 The MCP for Cubase editor lists recent assistant changes for the open project.
 **Take back…** shows what can be restored. Check the plan for unsupported actions and conflicts with
 later edits before confirming. Save a separate project version before a large edit.
-
 
 What can be taken back:
 
@@ -158,9 +122,8 @@ You can also just tell the assistant *"take back the last change"*. Details: [do
 ## Permissions
 
 Open **Permissions** in the MCP for Cubase editor. Start with **Read only** for a first check. **Edit together** is the
-default for new Mac installations and supports undo and restoration. Extra permissions and full access
+default for new installations and supports undo and restoration. Extra permissions and full access
 can allow irreversible actions. Check individual permissions too. Updates keep existing settings.
-
 
 The server accepts local connections. What your assistant sends to its provider depends on that app. See
 [Permissions and security](docs/permissions.md).
@@ -170,28 +133,28 @@ The server accepts local connections. What your assistant sends to its provider 
 MCP for Cubase comes with 32 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
 writing a bass line that locks to the kick, comparing versions blind, preparing release files. You do not call them;
 ask for what you want and the assistant picks the skill that fits. They come with the installer and the
-[plugin](https://github.com/johannhartmann/cubase-mcp-plugin). The list: [docs/skills.md](docs/skills.md).
+[plugin](https://github.com/johannhartmann/cubase-mcp-plugin). See the [skill list](docs/skills.md).
 
 ## If something does not work
 
 | What you see | What to do |
 |---|---|
-| The assistant knows nothing about Cubase | Restart the assistant and start a new chat. Check that it is connected: **Settings > Assistants** |
+| The assistant knows nothing about Cubase | Restart the assistant and start a new chat. Check that it is connected: **Assistants** in the setup utility |
 | "Connection refused" or "not connected" | Start Cubase, open a project, and check that **MCP for Cubase** is switched on in the right zone (Project Plug-ins) |
 | MCP for Cubase is not in the list of Project Plug-ins | Restart Cubase after installing. On a Mac, Cubase must not run "using Rosetta" |
 | Every tool appears twice | The assistant was connected twice: see [Connect your assistant](docs/clients.md#when-it-does-not-work) |
-| A change is refused with "observe" or "assist" | That is your permission setting: **Settings > Permissions** |
+| A change is refused with "observe" or "assist" | That is your permission setting: **Permissions** in the Cubase editor |
 | Everything waits | Cubase shows a dialog, maybe behind a plug-in window: close it |
 | The first render after loading an instrument is silent | The instrument is still loading samples (drum kits about 15 s): try again shortly |
 
-**Settings > Troubleshooting** in the app checks the connection. To see what works on your Cubase version, ask the
+**Troubleshooting** in the setup utility checks the connection. To see what works on your Cubase version, ask the
 assistant for `diagnostics`; attach that report to an [issue](https://github.com/johannhartmann/cubase-mcp/issues) —
 it contains no project names or music. Logs: `~/Library/Logs/CubaseMCP.log` (macOS), `%TEMP%\CubaseMCP.log`
 (Windows).
 
 ## Update and uninstall
 
-- **Update:** install the newer release the same way; your settings stay. The app's **Settings > Updates** tells you
+- **Update:** install the newer release the same way; your settings stay. The setup utility’s **Updates** page tells you
   when there is one.
 - **Uninstall on Windows:** Settings → Apps → Installed apps → MCP for Cubase.
 - **Uninstall on macOS:** quit Cubase, then in Terminal:
@@ -228,7 +191,7 @@ and the [compatibility table](docs/compatibility.md) to see which builds have be
 | Installing in detail, per-user install, signatures, building from source | [docs/install.md](docs/install.md) |
 | Connecting each assistant by hand | [docs/clients.md](docs/clients.md) |
 | Editor and setup utility (both platforms) | [docs/companion.md](docs/companion.md) |
-| Windows: companion, clients, builds, live results | [docs/windows.md](docs/windows.md) |
+| Windows x64 and Arm setup, builds and live checks | [docs/windows.md](docs/windows.md) |
 | What the assistant can do, tool by tool; how changes come back | [docs/capabilities.md](docs/capabilities.md), full reference [docs/tools.md](docs/tools.md) |
 | The skills | [docs/skills.md](docs/skills.md) |
 | Permissions and security | [docs/permissions.md](docs/permissions.md) |

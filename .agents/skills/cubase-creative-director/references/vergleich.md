@@ -17,7 +17,7 @@ Nur für eine geforderte exakte Rekonstruktion den gespeicherten Mix gegen die S
 
 - **Einzelkritik** braucht keinen zweiten Kandidaten. Bei einer einzigen Aufnahme weder einen A/B-Sieg noch eine Verbesserung behaupten.
 - **Gemeinsame Auswahl** folgt den vereinbarten Nutzerentscheidungen in cubase-song-session und cubase-song-audition. Vor der Freigabe durch den Musiker nur anonyme Takes beurteilen, keine Zuordnung erraten. Nur den von der ausstehenden Wahl abhängigen Schritt pausieren.
-- **Delegierte Auswahl** überträgt das musikalische Urteil im vereinbarten Umfang an das Modell. Die Methode aus dem Plugin gezielt nutzen. Vor Vorbereitung prüfen, ob eine Auswertung ohne Nutzerwahl unterstützt wird. Falls eine Companion-Wahl zwingend ist, keinen solchen Durchlauf als automatisierbar beginnen. Sofern kein Blindtest vorgeschrieben ist, offen und möglichst pegelangepasst vergleichen und als Modellentscheidung kennzeichnen. Bei verlangtem Blindtest ohne unterstützte Auflösung bleiben Sieger und Umsetzung offen. Keine Stimme des Nutzers simulieren.
+- **Delegierte Auswahl** überträgt das musikalische Urteil im vereinbarten Umfang an das Modell. Die Methode aus dem Plugin gezielt nutzen. Vor Vorbereitung prüfen, ob eine Auswertung ohne Nutzerwahl unterstützt wird. Falls eine Auswahl im Cubase-Editor zwingend ist, keinen solchen Durchlauf als automatisierbar beginnen. Sofern kein Blindtest vorgeschrieben ist, offen und möglichst pegelangepasst vergleichen und als Modellentscheidung kennzeichnen. Bei verlangtem Blindtest ohne unterstützte Auflösung bleiben Sieger und Umsetzung offen. Keine Stimme des Nutzers simulieren.
 
 ## Hören und entscheiden
 

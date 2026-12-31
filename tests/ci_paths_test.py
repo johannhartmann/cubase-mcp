@@ -15,6 +15,11 @@ class WebsiteChanges(unittest.TestCase):
             self.assertEqual(classify([name, "README.md"]), (True, True))
         self.assertEqual(classify(["README.md"]), (False, True))
 
+    def test_guide_inputs_also_need_product_checks(self):
+        for name in ["docs/tools.md", ".agents/skills/cubase-tool-guide/SKILL.md",
+                     "companion/Windows/Settings.cs", "scripts/build_companion.ps1"]:
+            self.assertEqual(classify([name]), (True, False))
+
     def test_mixed_and_unknown(self):
         for name in ["source/tools.cpp", "CMakeLists.txt", ".github/workflows/ci.yml", "site.cpp"]:
             self.assertEqual(classify(["site/style.css", name]), (True, False))

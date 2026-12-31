@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Compile only with the release's Windows companion in the disposable Pages job.
+// Compile only with the Windows setup utility in the disposable Pages job.
 // Use the actual WPF view. No Cubase process, client configuration or user profile.
 using System;
 using System.IO;
@@ -17,13 +17,13 @@ namespace CubaseCompanion
             File.WriteAllText(Path.Combine(Core.Home, "access.json"), "{\"default\":\"observe\"}");
             var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Core.German = false;
-            Capture(app, 1, "permissions-windows-en");
-            Capture(app, 4, "diagnosis-windows-en");
+            Capture(app, Array.IndexOf(app.Pages, "Troubleshooting"), "diagnosis-windows-en");
             app.Shutdown();
         }
 
         static void Capture(App app, int tab, string name)
         {
+            if (tab < 0) throw new InvalidOperationException("Missing setup page: " + name);
             app.Settings(tab);
             var view = (FrameworkElement)app.settings.Content;
             view.UpdateLayout();

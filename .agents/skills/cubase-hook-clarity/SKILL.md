@@ -78,7 +78,7 @@ Follow `cubase-listening`. Memorability is a musical judgment. Describe what a l
 
 ## 4. Decide
 
-- Record the musician's preference **separately** from your own assessment. The musician picks in the companion;
+- Record the musician's preference **separately** from your own assessment. The musician picks in the MCP for Cubase editor;
   `audition_takes` `status` shows that pick, `reveal` what each take was. Never vote for a take you did not hear.
 - A tie is allowed, and so is "keep the original". Two identical versions (an A/A pair) should give no preference.
 - Never claim a benefit you did not hear.

@@ -3,12 +3,17 @@
 `.agents/skills/` holds skills in the [Agent Skills](https://agentskills.io/specification) format: each is a folder
 with a `SKILL.md` (name, description, compatibility) and, for `cubase-listening` and `cubase-song-session`, a
 `scripts/` helper. Nothing in
-them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and every client
-is assumed to receive audio the same way. `cubase-tool-guide` is the map: which tool for which task, the rules
+them is written for one client: any agent that loads Agent Skills and calls MCP tools can use them, and [audio support](clients.md#can-the-assistant-hear-the-music) varies by client. `cubase-tool-guide` is the map: which tool for which task, the rules
 every change follows, and which skill takes over. The other skills are workflows: they decide what to
 listen for, how to read what it hears, and which alternative to try. MCP for Cubase itself only provides project
 state, renders, previews, auditions, edits and recovery. No model, credentials or music-analysis dependencies
 run inside Cubase.
+
+## Project and mixer tasks
+
+The [tool guide](../.agents/skills/cubase-tool-guide/SKILL.md) maps search, selection, zoom, track activation,
+routing checks, relative fader edits and insert transfers to the corresponding MCP tools.
+See [project and mixer workflows](capabilities.md#project-and-mixer-workflows) for examples and recovery limits.
 
 ## Installing
 

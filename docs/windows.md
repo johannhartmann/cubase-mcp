@@ -1,13 +1,13 @@
-# MCP for Cubase on Windows x64
+# MCP for Cubase on Windows x64 and Arm
 
-Cubase 16 on Windows x64 runs the shared MCP server, tool registry, project API, event
+Cubase 16 on Windows runs the shared MCP server, tool registry, project API, event
 watcher and audio analysis in the project plug-in. The Windows adapter supplies the UI
 thread, window selection, WinSock transport, class metadata and runtime ABI discovery.
-The x64 resolver identifies native code, virtual methods and layout operands in the
+The runtime resolver identifies native code, virtual methods and layout operands in the
 loaded executable. Versions, timestamps and image sizes do not select an ABI profile.
 The MCP tools and project API remain shared with macOS; machine-code decoders are platform-specific.
 
-The current development build also reads the project editor's range through
+Read the project editor’s range through
 `get_selection`, independently of the transport locators. The adapters and the
 shared selection logic have offline tests, and the range was checked in a running Cubase on
 x64 and Arm64EC. Missing native evidence leaves `selection_range` in `unsupported`, rather than returning guessed bounds. See the range-selection implementation
@@ -17,14 +17,14 @@ notes for [x64](research/range-selection.md#windows-x64-evidence-offline) and
 ## Connect a Windows client
 
 1. [Check the downloaded installer](install.md#windows-check-update-uninstall).
-   Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe**.
+   Quit Cubase and run **CubaseMCP-windows-x64-Setup.exe** or **CubaseMCP-windows-arm64-Setup.exe** for native Cubase on Arm.
    Setup installs for your account without administrator privileges. If detection
    misses a custom installation, choose the directory containing the Cubase executable.
-   Starting in 1.0.1, review the [desktop connections](#desktop-connections) selected by setup.
+   Review the [desktop connections](#desktop-connections) selected by setup.
    Separate **Codex CLI** and **Claude Code** tasks require their commands on PATH.
    Detection accepts numbered and unnumbered Cubase executables without a major-version allowlist.
    It records host capability as unverified until the live interface probe answers.
-   To use the ZIP instead, extract it and run `.\install.ps1` in x64 PowerShell.
+   To use the ZIP instead, extract it and run `.\install.ps1` in native PowerShell.
    Use `.\install.ps1 -Detect` for discovery only; `-ProjectOnly` remains a compatibility argument. A developer can instead
    copy the entire `build/win/VST3/Release/CubaseMCP.vst3` bundle to
    `%LOCALAPPDATA%\Programs\Common\VST3`.
@@ -67,7 +67,7 @@ or `cubase-mcp` over loopback HTTP for Antigravity. It skips existing
 | ChatGPT Desktop | Uses the app's bundled Codex executable and the [shared MCP configuration](https://developers.openai.com/codex/mcp/). One registration covers ChatGPT and Codex. |
 | Claude Desktop | Adds the command to `mcpServers` in `claude_desktop_config.json`. Checks the Store profile under `%LOCALAPPDATA%\Claude-Data`, the older package LocalCache and the classic desktop installation under `%APPDATA%\Claude`. |
 | Google Antigravity Desktop / CLI | Uses the Google-signed `agy.exe` in `%LOCALAPPDATA%\agy\bin` or on PATH. When only the desktop app is installed, setup writes the same [shared configuration](https://antigravity.google/docs/mcp/) under `%USERPROFILE%\.gemini\config\mcp_config.json`. |
-| Gemini Desktop | Reports detection. In testing, [Gemini for Windows](https://support.google.com/gemini/answer/18263854?hl=en) 1.29.2 did not expose the Antigravity server in chat. Setup leaves Gemini CLI settings alone. |
+| Gemini Desktop | Setup reports detection separately. Verify `cubase_status` in that client before relying on an Antigravity connection. Gemini CLI settings are independent. |
 
 The **Cubase skills** task is selected by default. It installs the bundled skills, scripts
 and references in `%USERPROFILE%\.agents\skills`, shared by Antigravity and Codex. Selecting
@@ -78,8 +78,7 @@ folders. It updates or removes only installations matching the saved file hashes
 To check the connection, open **Plugins → Installed** in Antigravity Desktop and expand
 **MCP Servers** and **Skills & Rules**. In the CLI, run `agy mcp list` and ask for
 `cubase_status` in a new local conversation. Avoid installing another plugin that
-registers the same server. Antigravity Desktop 2.42.0 and agy 1.6.1 saw all 25 skills
-and the server in a local test with Cubase Pro 16.0.10.208.
+registers the same server.
 
 If a Store profile is missing, launch the app once, close it and rerun setup.
 Before editing existing desktop settings, setup saves a sibling `.cubase-mcp-*.bak` file.
@@ -176,84 +175,20 @@ Package them like the x64 build, as `CubaseMCP-windows-arm64-Setup.exe` and `Cub
 
 Each package installs on its own architecture only. The [release workflow](#github-builds) builds and signs both.
 
-The runtime resolver in `source/windows_resolver.cpp` has replaced the fixed Windows
-address/layout tables on both architectures. In the Arm64EC Cubase Pro 16.0.10.208 it finds all 146 native
-dependencies from code and RTTI, and all 1922 class variants of the 27 virtual methods. In the running Cubase
-`diagnostics` named 130 missing dependencies before the Arm64EC catalog existed, and none with it (2026-12-25).
+The runtime resolver in `source/windows_resolver.cpp` validates code, virtual methods and fields
+for each architecture. A missing dependency affects only the operations that require it.
+[Live checks](#live-checks-with-cubase-16) need a native host on the target architecture.
+Installer CI cannot verify an active Cubase session.
 
-The live suite ran with this resolver on 2026-12-25 in a disposable 48 kHz project, in groups and not in one
-uninterrupted run. No internal was missing. At the end `diagnostics` listed 146 dependencies as `code_resolved` and
-67 as `interface`; the number depends on what was used.
-
-On the current state (`IAudioExport` on Windows, `ResolverContext`):
-
-- 28 groups passed, among them `preview_audio`, `export_delivery`, `render_contexts`, `events`, `audio events`,
-  `arranger_chains`, `tempo`, `cursor`, `change_sets` and `measure_render_variation`. `robustness_test.py --attach`
-  passed its 20 checks.
-- `export_mix` returned a 48 kHz float32 WAV without resampling in the 48 kHz project.
-- `long renders` failed in that run: a cancelled render ended only when Cubase had finished it, and there was hardly any
-  progress. This is corrected, see below.
-- `rollback_scope` failed now and then, only after other revert groups: `revert_changes` took the freshly loaded strip
-  module for changed again and kept it. Cubase turns the bypass of the whole strip on by itself once every loaded module
-  is bypassed, but only a moment after the call. This is corrected: the comparison derives that switch from the modules.
-- `quantize_audio` passed without its check "intersecting a fade is refused without edits". That check expects an error
-  from a dry run which another check of the same group expects to succeed.
-
-Before that, on d7fc3b0 with the same Arm catalog, all other groups ran, partly with mono test files and in a 44.1 kHz
-project. They passed, `record_take` and `save_project` included. `review_passage` ran without its ready path, and
-singing was not tested. In the 44.1 kHz project `quantize_audio` reported one of 16 attacks 28 ms off the grid after
-stretching, although the render had it on the grid; at 48 kHz the measurement was right.
-
-With stereo files, `import_audio` kept left and right apart, but the server waited until the user had answered
-Cubase's question about the channel configuration. This is corrected as well.
-
-**Cancelling a render and importing stereo files (2026-12-26, same Cubase, native on Arm).** Work for Cubase's main
-thread now has two lanes (`source/job_lane.h`). Calls run one at a time as before. A look at the windows or an answer
-to a dialog also runs while a call is inside a message loop of Cubase's.
-
-- A cancelled render stops: the server answered again after at most 2.6 s. Checked right at the start, in the middle,
-  at 90 and 95 %, through a closed stream, `notifications/cancelled` and the pause switch, with a plug-in window open
-  and with Cubase minimized. No file was left behind and the next render worked. Progress is read from the growing file.
-- Cubase asks before it changes a channel's format while its preference "VST - Warn on Channel Configuration Change"
-  is on. `import_audio` confirms that question for the track it has just created (`source/own_question.h`), in about
-  0.1 s, also with Cubase minimized. The preference stays as it is. A question the user caused stayed open, even while
-  an import ran beside it. If the question has to be refused, the result says that the track is mono.
-- The dialog is recognised without its title: exactly one new window, and every other window of Cubase takes no input.
-  Only the German interface was tried.
-- 385 live checks and the 20 checks of `robustness_test.py --attach` passed on this state. `shared_delivery` ran only
-  in part, because Omnivocal does not exist for Arm. The other groups were not repeated. The x64 build passes its
-  build tests; it was not run in Cubase.
-
-The results below are from the fixed table before it.
-
-The live suite ran in Cubase Pro 16.0.10.208 on Windows on Arm on 2026-12-23 in a disposable project, installed from
-the Arm ZIP: 1029 checks passed and 2 failed, without a crash. One failure needed FFmpeg. The other was the test
-itself, which compared a late selection event along with two project summaries. An earlier run found one wrong
-address, `CmAttributes::find`, which had broken Expression Maps and articulations. Limits of this run:
-
-- With the build before that correction, Cubase once stopped responding for about five minutes while an insert was
-  removed, then went on. The cause is unknown. It did not happen again in ten runs of `routing,side-chain,sends` and
-  100 rounds of loading and removing two inserts.
-- There is no Omnivocal for Windows on Arm. `sing_melody` is therefore not offered there and says so when a client
-  calls it anyway. Lyrics on notes do not need it.
-
-A second run on the same day, with FFmpeg n9.1 for Arm64 installed, passed `lyrics`, `articulations`,
-`export_delivery`, `preview_audio` and `live_delivery.py` with AAC, MP3 and Opus.
-
-A third run took all default groups in one go. It reported a stop by a client as the user's, as 14 of 60 start and
-stop pairs did afterwards. With that corrected, all 60 pairs belonged to the client, stops and starts made by hand to
-the user, and the whole run passed 654 checks without a failure or crash. The opt-in groups `record_take` (after the
-correction) and `save_project` (before it) passed 14 and 26 checks. Singing was not tested, nor the ready path of
-`review_passage`, which needs the debug tools.
+### Packaging and setup checks
 
 To package the same files locally, use PowerShell 7 from the repository root.
 The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
 4.8 targeting pack. To build just the app, run
-`./scripts/build_companion.ps1 -Output build/companion-win -Version 1.0.2`.
-Its `--test <report-file>` option exercises the local data formats, audio switching
-and all nine interface languages. Select a language at the bottom of the
-settings sidebar and restart the companion. This changes neither Cubase nor
-the Windows display language. With Cubase running and the bridge installed,
+`./scripts/build_companion.ps1 -Output build/companion-win -Version $version` with the project
+version from `CMakeLists.txt`. Use `--test <report-file>` for isolated checks of the utility.
+Choose a language in the Cubase editor and reopen the utility to apply it.
+With Cubase running and the bridge installed,
 `--live-check <report-file>` checks both transports against the same project.
 The portable Inno Setup compiler download is pinned and checked by SHA-256.
 
@@ -361,39 +296,7 @@ The Windows build also makes `cubase-mcp-windows-image-test`. It needs an instal
 It maps the program privately, runs none of its code, never writes to the file, and compares the result with the
 reference. On Arm64EC it then changes the mapping the way an update can: it moves every function that is a target or
 a witness, with all references to them, changes one layout operand or one instruction of the evidence at a time, and
-duplicates evidence. The resolver has to find the new place or refuse. Result for 16.0.10.208 on 2026-12-25: after
-120 functions moved, all 135 dependencies were found again; of 56 changed layout operands 54 were read correctly and 2
-refused; changed or ambiguous evidence never led to a wrong place. The first resolution of everything took 1.2 s.
-With the evidence for the editor range added, the test passed again on 2026-12-27: after 128 functions moved, all
-146 dependencies were found again; of 63 changed layout operands 61 were read correctly and 2 refused.
-
-Runtime-migration validation on Cubase Pro 16.0.10.208, Windows x64:
-
-- Release build and all nine CTest targets pass, including the actual resolver with an
-  unknown build identity, moved methods, changed field operands and conflicting evidence.
-  The adapter coverage check and both PCM/float WAV-reader tests also pass.
-- The broad development run (`build/windows-runtime-live-retry.log`) recorded 301 passing
-  checks, nine failures and one warning. It exposed missing project-root method coverage,
-  plus test-harness and quantization-preview errors. An earlier run had already exposed
-  masked jump-thunk ambiguity, which was corrected before this broad run. These development
-  runs are not a successful full-suite certification.
-- The targeted follow-up (`build/windows-runtime-live-final.log`, source hash
-  `22738627f544`) passed 164 checks across mixer volume, duplication, recording setup,
-  project saves, arranger chains, audio events, tempo, lyrics, commands and status (plus
-  audio import). All 211 used dependencies resolved. Its one remaining failure was the
-  Python output code page rejecting Japanese lyric diagnostics; there were no warnings.
-- After correcting UTF-8 test output and the shared read-only quantization preview,
-  `--only=quantize_audio,lyrics,verified_status` (plus automatic audio import) passed all
-  57 checks in 196 seconds, with no failures or warnings. Source hash: `4915d15d4a64`;
-  log: `build/windows-runtime-live-followup.log`. All 188 used dependencies resolved.
-  All 16 quantized attacks measured 0.0 ms grid deviation, fade protection and undo passed,
-  Japanese/long lyrics survived round trips, and Omnivocal's rendered vowels differed
-  as expected (ah 16.9 dB, ee -7.4 dB in the test's spectral comparison).
-
-These are local x64 migration tests, not an all-groups certification, a macOS live run
-or Arm64EC validation. Synthesizer V was not used. The native Arm checks are performed
-separately by the maintainer; the missing Arm decoder/catalog described above remain work
-to complete before that platform can use the new native resolver.
+duplicates evidence. The resolver must locate the new target or refuse the affected operation.
 
 The delivery test uses temporary Unicode paths and requires FFmpeg. For the full shared
 regression suite, open a **new, empty, unsaved** project at 120 bpm, close all other
@@ -403,14 +306,12 @@ discard prompts only for the test plug-ins. Factory instrument tests require the
 corresponding instruments and MediaBay content, including Retrologue, Groove Agent SE and HALion Sonic.
 The `sing_melody` group and the listening check of `lyrics` require Yamaha Omnivocal, which
 does not exist for Windows on Arm. On x64, install it through Steinberg Download Assistant,
-restart Cubase so it scans the plug-in, and open Omnivocal once to accept its terms yourself. Omnivocal 1.0.6 was tested with
-Cubase Pro 16.0.10.208. It supports English and Japanese. The MCP loads it on an
+restart Cubase so it scans the plug-in, and open Omnivocal once to accept its terms yourself. Omnivocal supports English and Japanese. The MCP loads it on an
 instrument track, writes the syllables on its notes, and waits for synthesis
 before rendering. An existing instrument is replaced only with `discard: true`.
 
 Run the focused checks in a new empty project with
 `python -u tests/live_test.py --only=sing_melody,lyrics,articulations`.
-These changes are in the development build following release 1.0.2.
 On both platforms, the server only lists `sing_melody` when it finds an installed
 Omnivocal binary in the system or user VST3 directories, or Cubase's components.
 Empty bundles and binaries for another platform do not qualify. This checks installation,
@@ -527,165 +428,13 @@ python tests/windows/live_project.py --exercise --report build/live-project.json
   project plug-in may receive different contexts. A negative insert result alone cannot
   rule out support in a project instance.
 
-## Cubase Pro 16.0.10.208 on Windows 11 x64
+## Host detection and troubleshooting
 
-The [signed 0.9.2 rehearsal](https://github.com/johannhartmann/cubase-mcp/actions/runs/50816129448)
-at commit `104ceb9` was installed over an existing per-user installation. Windows validated
-the Mayflower GmbH signatures and timestamps on setup, the uninstaller, the bridge and the VST3 binary.
-The installed binaries matched the workflow artifact. The published v0.9.2 EXE is an earlier build.
+The installer and setup utility share `packaging/HostDiscovery.cs` and `packaging/DisplayName.cs`.
+Detection identifies host locations. The running extension checks the interfaces required for each operation.
+For a missing command, try `list_commands` in an open project. For a failed explicit selection, check the
+[Project Logical Editor preset](install.md#selection-preset). For a connection or registration error,
+open **Troubleshooting** in the utility and record the failing step and message.
 
-The main live run passed 652 checks in 64 groups with the stock Steinberg instruments.
-`sing_melody` was not part of it. All 198 internal dependencies used by the run resolved.
-Cubase asked for confirmation when removing some edited effects. The installed bridge passed
-18 checks, HTTP passed 205, audio analysis passed 109 and Windows paths and codecs passed three.
-
-The two opt-in groups passed separately, with 14 checks for recording and 26 for saving.
-In an earlier combined run, both groups passed their functional checks but the final event check
-reported one stop after a count-in as a user action. The transport call succeeded in the same second.
-The separate recording run attributed both stops to the client. The run on Windows on Arm showed the same
-symptom and its cause: the watcher could see the change before the call had returned. Since then the call
-claims the change before it acts. The x64 build has not been run in Cubase with that correction yet.
-These results do not update the [verification table](compatibility.md#what-the-extension-reports)
-embedded in the installed binary, which can still report `untested`.
-
-The running `Cubase 16.exe` loaded `projectplugin.dll` and the regular `CubaseMCP.vst3`
-after manual activation in the right zone. With one empty project open, `cubase_status`
-reported `connected=true`, `cubase.entry="project"`, `project.count=1` and `project.open=true`.
-All four interface checks succeeded, including `IProjectPluginHost`, `IHostClasses`,
-`IProjectInformation` and `IProjectObject2`. Automatic selection and `--cubase 16` reached
-the same process. With only 16 running, `--cubase 15` reported a disconnected host.
-The shared HTTP and stdio transports exposed 98 tools. Live tests covered MIDI track and
-part creation, note edits, controllers, markers, undo, tempo, locators, transport position,
-timing and harmony analysis, WAV import, export, preview and analysis. Lowering a channel
-by 6 dB changed the rendered peak from -27.3 to -33.3 dBFS. Restoring it restored the peak.
-Additional checks covered the strip, sends, volume automation, StudioEQ discovery and loading,
-and the named OutputL parameter. The extension remained available after restarting Cubase.
-The MIDI file tests checked round trips with notes and controllers, tempo changes,
-undo, copying and moving parts across tracks and duplicating audio, instrument and
-MIDI tracks. Save tests verified first save, saving changes in place and copying
-both clean and modified projects.
-Recording tests switched inputs, arming and monitoring on audio, MIDI and
-instrument tracks. Two live takes confirmed that only the armed audio track
-recorded and that a one-bar count-in at 120 bpm shortened the recorded material
-by about two seconds for the same transport time.
-
-This is partial coverage of a private interface, recorded before the runtime resolver migration.
-The current x64 adapter has no executable-version, PE timestamp or image-size allowlist.
-Code and layout evidence is checked per dependency; a missing or ambiguous match disables
-the affected operation. New code fingerprints may still be needed after compiler changes.
-Further live checks exercised track versions, arranger events,
-Expression Maps, send and plug-in automation, audio quantization, time edits and undo.
-The German export dialog was tested with cancellation during a long render and during a
-multi-file delivery, including restoration of mixer and locator state. The temporary
-instruments covered preset discovery, parameter edits, audition and similarity search.
-Use disposable projects for untested operations. A successful connection alone does
-not certify the Windows build or the availability of individual sound libraries.
-
-## Cubase Pro 15.0.40.324 on Windows 11 x64
-
-### Entry points that do not require a mixer insert
-
-The insert is a diagnostic control. The preferred user workflow leaves the project's signal
-path alone. The following observations on 2026-12-20 come from the running process, the two
-different Cubase caches and a static Ghidra 12.2 analysis of the installed x64 build.
-
-- **Application services.** The Cubase module cache lists `HostChannelAccess`, `ARA Service`
-  and `VR Player Remote` in category `Service`. All three modules were loaded in Cubase.
-  In `hostchannelaccess.dll` (component 1.3.10.239), the factory registers a service.
-  The function at RVA `0xBDC0` queries its incoming context for the Windows GUID of
-  `IHostClasses`. The function at RVA `0xA410` uses that same stored interface to request
-  `IProjectInformation`. This is evidence for an application-level path to the project.
-  All observed services were Steinberg components. Discovery and initialization of an
-  independently authored service are unverified. A VST3 scanner entry alone cannot prove this.
-- **Tonalic.** In `araservice.dll` (3.3.30.681), the browser capability query at RVA `0x60BC0`
-  checks the exact feature key `AXtFeaturCanBrowser` and tests a string for `Tonalic`.
-  The Cubase executable also handles the Tonalic name when constructing the UI.
-  [Celemony's Cubase instructions](https://live.cdngate.helene.audio.celemony.com/helpcenter.html)
-  describe the ARA integration from 15.0.30. This does not establish a general right-zone API.
-- **MIDI Remote.** The installed `midiremote_api_v1.d.ts` exposes transport, mixer,
-  track selection, plug-in management and command bindings. This is a candidate for a
-  limited controller integration. Access to the full project tree has not been demonstrated.
-
-The next compatibility test is to establish whether Cubase offers third-party service
-discovery and supplies the same host context, with no insert in a clean project. Keep the
-Cubase 16 project plug-in as an independent test path. These RVAs identify observations in
-one build only and are never called by the plug-in.
-
-### Diagnostic VST3 results
-
-The SDK validator passed 47 checks with zero failures. The offline factory test instantiated
-both classes and queried both project interfaces successfully. In Cubase, the scanner recorded
-both classes in `vst3plugins.xml`. Only **MCP Insert Probe** appeared in
-`VstPlugInfoV4.xml`. The right-zone tab setup in an empty project listed VSTi, Media, CR, Meter
-and Automation, all enabled. No project probe was offered or instantiated. The Cubase 16
-activation procedure therefore did not work on this installation.
-
-On 2026-12-20, `Cubase15.exe` loaded and initialized **MCP Insert Probe**. The insert's
-`initialize` context returned `0x00000000` for `IHostApplication` and `0x80004002`
-(`E_NOINTERFACE`) for the Cubase 16 `IProjectPluginHost` IID. This rules out using that
-IID through the tested insert context. There was no project instance to test separately.
-
-The extended insert probe on Stereo Out obtained the active project through `IHostClasses`
-in the same Cubase version on 2026-12-20. The following results were observed twice in the
-Cubase process, during restoration of the saved scratch project and when opening the editor.
-
-| Check | Result |
-|---|---|
-| Initialization context, `IHostClasses` | `0x00000000` |
-| `createInstance(IProjectInformation)` and explicit interface query | Both `0x00000000` |
-| `projectCount()` | 1 |
-| `activeProject()` | Non-null |
-| Active project's `IProjectObject2` | `0x00000000` |
-
-The separate component handler returned `E_NOINTERFACE` for `IHostClasses`. Keep the initialization
-context for this path. The probe did not enumerate tracks, test edits or invoke the JSON service.
-See [host classes and project interfaces](internals.md#3-host-classes) for the macOS research.
-
-With the updated probe loaded, a live MCP `tools/call` for `cubase_status` returned
-`connected=true`, `project.count=1`, `project.open=true` and `IProjectObject2=true` both
-with automatic selection and with `--cubase 15`. Selecting 16 with only 15 present returned
-`connected=false`.
-
-## Review corrections and validation
-
-The installer and Windows companion compile the same `packaging/HostDiscovery.cs`
-and `packaging/DisplayName.cs`, which replaces old plug-in names in the Cubase preferences.
-Version numbers identify hosts; actual interface and runtime code evidence determine
-capability. New desktop connections use the version-neutral bridge. Existing managed
-and manual connections are retained. The companion displays registration failures
-with the operation, error message and diagnostic code returned by its helper.
-
-The shared C++ `TimeMap` now lives in `source/time_map.{h,cpp}` and rejects missing,
-malformed or unreadable tempo/signature data. It never substitutes 120 BPM or 4/4
-for a failed read. Tool access checks and change tracking use one argument-dependent
-`ToolContract`. Change records publish structured `title` and `scope` fields consumed
-by both companions; legacy summaries are display text only. Resolver diagnostics
-retain each receiver variant and the reason for cached failures.
-
-Live scenarios deliberately share a scratch project. A failed assertion or exception
-now stops dependent scenarios, stops transport and cleans the failed group's owned
-tracks, followed by suite teardown. It does not claim that arbitrary plug-in state
-can be restored by a blind undo. Rerun a failed scenario in a fresh scratch project.
-Native macOS and Arm64 validation must be run on those platforms.
-
-Validation on 2026-12-25 (Cubase Pro 16.0.10.208 x64):
-
-| Check | Result |
-|---|---|
-| Release build and CTest | 13/13 passed, including unknown build identities, moved methods/fields, ambiguous/missing dependencies and strict time maps |
-| Host discovery and installer fixtures | 15, 16, 17, 99 and unnumbered hosts; unknown-version setup install/upgrade/uninstall passed |
-| Desktop clients and companion | Managed-registration preservation, 32 packaged skills, structured helper errors, offline companion checks passed |
-| Live integration scenarios | 166 assertions in 17 selected groups passed; one source-change warning because the final timing hardening was built during the run |
-| Final timing build `f22865071aae` | 51 additional assertions in six groups passed, zero errors/warnings; includes native timing reads, ramps, signatures, MIDI export/import and structured history |
-| Explicit host selection | HTTP and stdio accept the running major and reject a different unknown selector, rather than routing to the wrong host |
-| Companion live connection | HTTP and stdio agree on the active project, 98 tools |
-| Closed-project timing | Explicit `Cannot read project Tempo` failure; no fabricated 120 BPM or 4/4 |
-| Native export | Project-rate 48 kHz float32 WAV without resampling; AIFF delivery and audio quantization passed |
-
-These are focused regression scenarios, not a complete run of every live group.
-No Synthesizer V was used. The native macOS/Swift and Windows Arm64 checks were not
-run on this x64 machine. The macOS companion now also has an unknown-major bundle
-identifier fixture, to run with its native tests. Large host integration modules
-still contain further refactoring opportunities; the extracted timing, tool-effect,
-change-scope, resolver-state and assistant-process boundaries are the changes tested
-here. Local detailed logs are under `build/review-*.log` (not committed).
+See [compatibility](compatibility.md#cubase-15-and-16) for host and edition limits and
+[project and mixer workflows](capabilities.md#project-and-mixer-workflows) for examples.
