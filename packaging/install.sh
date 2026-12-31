@@ -407,7 +407,15 @@ if [ -d "$WORK/x/Cubase MCP.app" ]; then
         trash "$APP_DIR/Cubase MCP.app"
     fi
     ditto "$WORK/x/Cubase MCP.app" "$APP_DIR/Cubase MCP.app"
-    APP_NOTE="  Companion: $APP_DIR/Cubase MCP.app (optional menu bar app: setup, access, activity, A/B listening)"
+    APP_NOTE="  Companion: $APP_DIR/Cubase MCP.app (optional setup and diagnostics utility)"
+fi
+
+# Older ZIPs do not include the preset. Preserve existing files and links.
+presets="$HOME/Documents/Steinberg/Cubase/User Presets/Project Logical Editor"
+preset="$presets/MCP for Cubase - Select tracks.xml"
+if [ -f "$WORK/x/select-tracks.xml" ] && [ ! -e "$preset" ] && [ ! -L "$preset" ]; then
+    mkdir -p "$presets" && (set -C; cat "$WORK/x/select-tracks.xml" >"$preset") ||
+        say "Could not install the selection preset. See docs/install.md for manual setup."
 fi
 
 # package_release.sh embeds the helper for curl | bash.

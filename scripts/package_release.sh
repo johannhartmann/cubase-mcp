@@ -73,7 +73,7 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/zip"
 ditto "$VST3" "$STAGE/zip/CubaseMCP.vst3"
 ditto "$BRIDGE" "$STAGE/zip/cubase-mcp-stdio"
-cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$STAGE/zip/"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/packaging/pkg-scripts/select-tracks.xml" "$STAGE/zip/"
 # the Agent Skills inside the bundle: install.sh --skills links clients to them, and they change with every update
 python3 "$ROOT/scripts/build_plugin.py" "$STAGE/plugin"
 ditto "$STAGE/plugin/skills" "$STAGE/zip/CubaseMCP.vst3/Contents/Resources/skills"

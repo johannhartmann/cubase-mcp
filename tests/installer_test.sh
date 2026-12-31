@@ -107,6 +107,9 @@ cp "$T/before-cache" "$H/Library/Preferences/Cubase 17.5/VstPlugInfoV4.xml"
 cp "$T/before-cache" "$H/Library/Preferences/Other 16/VstPlugInfoV4.xml"
 check "install $VERSION" INSTALL --from "$DIST/CubaseMCP-macos-arm64.zip"
 check_names "$H" install.sh
+PRESET="$H/Documents/Steinberg/Cubase/User Presets/Project Logical Editor/MCP for Cubase - Select tracks.xml"
+check "ZIP installs the selection preset" cmp "$ROOT/packaging/pkg-scripts/select-tracks.xml" "$PRESET"
+echo 'personal preset' > "$PRESET"
 check "future Cubase preference folder" cmp "$T/expected-cache" "$H/Library/Preferences/Cubase 17.5/VstPlugInfoV4.xml"
 check "unrelated preference folder" cmp "$T/before-cache" "$H/Library/Preferences/Other 16/VstPlugInfoV4.xml"
 POLICY="$H/Library/Application Support/cubase-mcp/access.json"
@@ -118,6 +121,7 @@ LIC="$H/Library/Application Support/cubase-mcp/licenses"
 check "the license texts are installed (LICENSE, NOTICE, JSON for Modern C++, VST 3 SDK)" bash -c "for f in LICENSE NOTICE COMPONENTS.txt nlohmann-json-LICENSE.MIT vst3sdk-LICENSE.txt; do test -s '$LIC/'\$f || exit 1; done"
 
 check "upgrade to 9.9.9" INSTALL --from "$T/newer.zip"
+check "upgrade preserves existing selection preset" grep -qx 'personal preset' "$PRESET"
 check "upgrade preserves absent policy" test ! -e "$POLICY"
 check "versions after upgrade: 9.9.9" versions_are 9.9.9 9.9.9 9.9.9
 check "the replaced $VERSION is kept for rollback" test "$(ver "$PREV/CubaseMCP.vst3")" = "$VERSION"
