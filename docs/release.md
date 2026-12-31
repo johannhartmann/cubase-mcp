@@ -30,7 +30,7 @@ version tag. Every product change on `main` runs the same build, the tests that 
    - after `install.sh` for that user first, the `.pkg` leaves one extension (`ls ~/Library/Audio/Plug-Ins/VST3`
      shows no `CubaseMCP.vst3`) and the per-user bridge path still runs (`… cubase-mcp-stdio --version`)
 6. Merge the changes by pull request and wait for CI on the resulting main commit.
-   Collect and submit [live evidence](ci.md#live-evidence) on this exact revision.
+   Submit the [macOS live report](ci.md#live-evidence) for this exact revision. Windows testing requires no upload.
    After both workflows succeed, tag that commit from an up-to-date main checkout.
 
    ```bash

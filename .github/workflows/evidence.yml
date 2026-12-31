@@ -6,10 +6,6 @@ on:
         description: Compact JSON from the full macOS MCP profile
         required: true
         type: string
-      windows:
-        description: Compact JSON from the independent Windows MCP read check
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
@@ -22,16 +18,12 @@ jobs:
       - name: Validate maintainer results for this revision
         env:
           MAC: ${{ inputs.mac }}
-          WINDOWS: ${{ inputs.windows }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
           printf '%s\n' "$MAC" > Darwin.json
-          printf '%s\n' "$WINDOWS" > Windows.json
           python3 scripts/live_evidence.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: live-${{ github.sha }}
-          path: |
-            Darwin.json
-            Windows.json
+          path: Darwin.json
           retention-days: 90

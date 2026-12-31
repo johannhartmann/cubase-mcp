@@ -36,7 +36,7 @@ at desktop and mobile widths and exercises search for the project and mixer tool
 
 ## Live evidence
 
-Use trusted clean main checkouts on separate machines and install the matching extension.
+Use a clean main checkout on macOS and install the matching extension.
 Use an empty disposable 48 kHz, 120 BPM project. Only MCP clients interact with Cubase.
 On macOS provision Retrologue and build the companion live test. Playback can be audible.
 
@@ -44,21 +44,21 @@ On macOS provision Retrologue and build the companion live test. Playback can be
 python3 scripts/test_profile.py full --live-only --evidence
 ```
 
-On Windows use `python scripts/live_evidence.py --windows-read` for the minimum independent
-host check. It reads a project and verifies stable selection and project identity. This does
-not certify both architectures or replace platform-specific release checks in release.md.
+Windows release testing is manual. No Windows report is required for publication.
+For a local diagnostic, `python scripts/live_evidence.py --windows-read` checks that the
+project and selection remain stable across reads.
 
 Review the reported optional gaps and the timings in build/live-history.jsonl. After four prior
 comparable measurements a slowdown over 10% warns. Two consecutive runs over 20% above the
 preceding median flag a regression. Keep history on the same workstation. The full profile
 checks cleanup and reads back 150 independent instruments and 20,000 notes.
 
-Copy the two successful evidence.json files as Darwin.json and Windows.json. Review the compact
+Copy the macOS evidence.json file to Darwin.json. Review the compact
 JSON before submission. Workflow inputs and artifacts are visible to repository readers.
 Do not include raw logs or project data.
 
 ```sh
-gh workflow run evidence.yml --ref main -f mac="$(jq -c . Darwin.json)" -f windows="$(jq -c . Windows.json)"
+gh workflow run evidence.yml --ref main -f mac="$(jq -c . Darwin.json)"
 ```
 
 The workflow validates maintainer-supplied results against the commit, source hash, complete

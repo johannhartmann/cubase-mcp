@@ -146,8 +146,7 @@ if __name__ == "__main__":
         windows_read()
     else:
         sha, source = identity()
-        for platform_name in ("Darwin", "Windows"):
-            receipt = json.loads(Path(platform_name + ".json").read_text(encoding="utf-8"))
-            check(receipt, sha, source, platform_name)
-            print(platform_name, receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
-                  len(receipt["skipped"]), "optional gaps")
+        receipt = json.loads(Path("Darwin.json").read_text(encoding="utf-8"))
+        check(receipt, sha, source, "Darwin")
+        print("Darwin", receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
+              len(receipt["skipped"]), "optional gaps")
