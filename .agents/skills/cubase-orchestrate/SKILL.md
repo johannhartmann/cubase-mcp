@@ -99,6 +99,11 @@ the musician's words) and close it after the last (`end_changes`), so the whole 
 
 ## 4. Listen
 
+Use `find_tracks` by section and `find_events` at each handoff to check entries against the sketch.
+If asked to organize the score, put each new family in its own existing folder with `update_track`
+and `tracks`. Verify the direct children. For an approved whole-track family trim use `adjust_levels` on the players
+once, excluding their group and the sketch. Keep expression curves and solo lines independent.
+
 1. Render a short passage of each section of the ensemble (`export_mix` with `tracks`), then the whole ensemble in
    context. The first render right after loading an instrument can be silent: render again.
 2. Is the lead distinct? Is the harmony complete? Is the climax kept for the end? Support each answer with a

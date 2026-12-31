@@ -24,6 +24,10 @@ audio block reached you, say so and name what remains unheard.
 
 ## 1. Mark the cues
 
+- For each cue, query `find_events` with a short seconds-based window around the hit. Check the
+  start of overlapping clips against the picture and recheck after any tempo-map edit. If requested,
+  select the verified event IDs with `set_selection` and check `project_view` before zooming.
+
 - `write_markers` with `add`, one marker per cue at its time (`pos` in seconds, for example "12.32s"), named after
   the event ("Door slam"). A scene with a beginning and an end gets a cycle marker (`pos` and `end`).
 - `map_project_time` with the cue times in seconds (and `origin`) gives each cue's bar and beat under the current

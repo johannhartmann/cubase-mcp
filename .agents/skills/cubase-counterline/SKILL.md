@@ -21,6 +21,10 @@ If no audio block reached you, say so and name what remains unheard.
 
 ## 1. Map the lead
 
+- Use `find_tracks` to separate the lead from doubles. Search `find_events` with `kind: "note"`
+  on the lead and competing parts around each intended answer. Check earlier sustained notes before
+  declaring a gap. Keep the lead out of the edit targets.
+
 - `get_notes` of the lead: **keep this result** as its lock. List as bar positions:
   - its active spans (notes changing quickly);
   - its holds (a note of a beat or longer) and rests: the windows where a counterline may move;

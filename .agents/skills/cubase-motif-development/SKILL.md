@@ -21,6 +21,9 @@ by ear, in context. If no audio block reached you, say so and name what remains 
 
 ## 1. Pin down the motif
 
+- Search `find_events` on the motif track for its opening pitch. Use `get_notes` around each hit
+  to confirm the rhythm and interval pattern. Check transposed returns without the pitch filter.
+
 - `get_notes` over the motif: its pitches, onsets and lengths as positions. Name its identity in one line: the
   interval shape (for example "up a fourth, down a step, down a step"), the rhythm (for example "two eighths and a
   dotted quarter"), and its harmonic position (which chord tones it outlines: `get_chords_and_keys` or

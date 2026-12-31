@@ -1,14 +1,97 @@
 # SPDX-License-Identifier: Apache-2.0
 """Focused checks for project and mixer workflows in a new disposable Cubase project."""
+import argparse
+import json
+
 from live_test import ToolError, disposable, tool
 
 
-def run():
+def musical_passage(call, add):
+    """Two independent Retrologue parts. Compare the same two bars through a grouped fader edit."""
+    window = {"from": 1, "to": 3}
+    pair = [add("instrument", role) for role in ("Pulse", "Answer")]
+    for track, pitches, offset in zip(pair, [(38, 38, 45, 41), (62, 65, 69, 64)], [0, 0.75]):
+        call("set_instrument", track=track, plugin="Retrologue")
+        call("create_part", track=track, name="WF-Phrase-" + str(pitches[0]), start=1, end=3)
+        call("write_notes", track=track, start=1, notes=[
+            dict(pitch=p, start=2 * i + offset, length=0.5, velocity=48 if i == 1 else 82)
+            for i, p in enumerate(pitches)])
+    call("update_track", tracks=pair, prefix="Duo ")
+    found = call("find_tracks", name="Duo WF-", type="instrument")
+    assert found["total"] == 2 and {row["id"] for row in found["tracks"]} == set(pair)
+    parts = call("find_events", tracks=pair, kind="midi", **window)
+    assert parts["total"] == 2, parts
+    ids = [row["id"] for row in parts["events"]]
+    selected = call("set_selection", parts=ids)
+    assert {row["id"] for row in selected["parts"]} == set(ids)
+    assert call("project_view", action="zoom_selection", check_only=True)["enabled"]
+    assert call("project_view", action="zoom_selection")["executed"]
+    notes = call("find_events", tracks=pair, kind="note", pitch=65, velocity_max=50, **window)
+    assert notes["total"] == 1 and notes["events"][0]["track_id"] == pair[1], notes
+    accent = notes["events"][0]["id"]
+    call("edit_notes", changes=[{"id": accent, "velocity": 77}])
+    after = call("find_events", tracks=pair, kind="note", **window)
+    assert after["total"] == 8 and [n["id"] for n in after["events"] if n["velocity"] == 77] == [accent]
+    assert [n["track_id"] for n in after["events"] if n["velocity"] == 48] == [pair[0]]
+    print("PASS phrase selection, zoom and isolated accent across two parts")
+
+    call("set_mixer", tracks=pair, volume_db=-15)
+    call("set_mixer", track=pair[1], volume_db=-19)
+    for track in pair:
+        route = call("trace_signal", track=track)
+        assert len(route["path"]) >= 2, route
+    call("set_insert", tracks=pair, slot=1, plugin="DJ-Eq")
+    call("set_plugin_params", track=pair[0], slot=1, params=[dict(name="MidGain", value=-3)])
+    slots = dict(track=pair[0], slot=1, to_track=pair[1], to_slot=1)
+    diff = call("manage_inserts", action="compare", **slots)["steps"]
+    assert any(step["status"] != "same" for step in diff)
+    call("manage_inserts", action="copy", **slots)
+    assert call("manage_inserts", action="compare", **slots)["steps"] == diff
+    call("set_insert", tracks=pair, slot=1, bypass=True)
+    call("set_channel_eq", tracks=pair, bands=[dict(band=2, on=True, gain_db=-2)])
+    for track in pair:
+        assert call("get_inserts", track=track)["inserts"][0]["bypass"]
+        band = call("get_channel_strip", track=track, params=False)["eq"]["bands"][1]
+        assert band["on"] and band["gain_db"] == -2, band
+    print("PASS signal paths, insert preview without writes, shared bypass and channel EQ")
+
+    def render(label):
+        clip = call("export_mix", **window)
+        ref = {k: clip[k] for k in ("file", "revision")}
+        result = call("analyze_audio", **ref, timeline="none")
+        assert not result["silent"], label
+        level = result["loudness"]["integrated_lufs"]
+        print("RENDER", json.dumps(dict(label=label, lufs=level, **ref)))
+        return level
+
+    def levels():
+        channels = {row["id"]: row for row in call("get_mixer")["channels"]}
+        return [channels[t]["volume_db"] for t in pair]
+
+    for track in pair:
+        assert not call("analyze_audio", tracks=[track], **window)["silent"]
+    baseline = render("before")
+    call("begin_changes", name="Trim both parts by 3 dB")
+    try:
+        change = call("adjust_levels", tracks=pair, volume_delta_db=-3)
+    finally:
+        call("end_changes")
+    assert change["completed"] == 2 and levels() == [-18, -22]
+    quiet = render("trim")
+    plan = call("revert_changes", change_set=change["change_set"])
+    call("revert_changes", change_set=change["change_set"], plan_id=plan["plan_id"], confirm=True)
+    assert levels() == [-15, -19]
+    restored = render("restored")
+    assert abs(baseline - quiet - 3) < 0.6 and abs(restored - baseline) < 0.6
+    print("PASS both solo parts audible, relative balance, measured trim and recovery")
+
+
+def run(musical=False):
+    project = tool("cubase_status")["project"]["id"]
     initial = tool("project_overview")
     ok, why = disposable(initial, ["WF-"], tool("get_markers").get("markers", []))
     if not ok or any(row["name"].startswith("WF-") for row in initial["tracks"]):
         raise RuntimeError(why or "use a fresh test project")
-    project = tool("cubase_status")["project"]["id"]
     created = []
 
     def call(method, **args):
@@ -29,6 +112,9 @@ def run():
         raise AssertionError(f"{method} accepted invalid request")
 
     try:
+        if musical:
+            musical_passage(call, add)
+            return
         a = add("audio", "A & B")
         midi = add("midi", "Keys")
         b = add("audio", "C")
@@ -161,4 +247,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--musical", action="store_true", help="Run the two-part Retrologue render test instead")
+    run(parser.parse_args().musical)

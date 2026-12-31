@@ -70,6 +70,10 @@ Ask, or infer it from the words:
 
 ## 3. Build in order
 
+Keep imported sources and new parts separate. Before adding another layer, use `find_tracks` and
+`find_events` to check for an existing entry at the anchor. For a requested folder move, batch
+`update_track` with `tracks` containing only new parts’ track IDs. Recheck the originals after the move.
+
 1. **Drums**, then **bass**: the time map lives or dies here.
 2. **Chord rhythm**: write chord events (`write_chords`) where the track supports them, and the comping as notes.
    `write_chords` creates the chord track when there is none: say so, it is a project change too.

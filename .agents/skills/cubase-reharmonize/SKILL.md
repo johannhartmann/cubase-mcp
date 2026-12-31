@@ -23,6 +23,10 @@ block reached you, say so, work from the notes and name what remains unheard.
 
 ## 1. Read what is there
 
+- Find the bass, melody and chord-playing tracks with `find_tracks`. Use `find_events` to inspect
+  parts overlapping each chord change. Check ties in `get_notes` before treating a sustained pitch
+  as a clash or changing a chord beneath it.
+
 - `get_chords_and_keys` over the section (or `section` for a cycle marker): the authored chords, the key track and
   the tracks that already follow the chord track (`followers`).
 - `analyze_harmony` over the same range, resolution `half` if the harmonic rhythm is faster than a bar. Where the

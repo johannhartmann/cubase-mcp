@@ -15,6 +15,10 @@ Die Tabelle enthält Versuchsvorschläge. Bei reiner Kritik nur vorhandene Beleg
 
 ## Gegenproben nach Verdacht
 
+Vergleiche bei Verdacht auf mechanische Wiederholung mit `find_events` die Einsätze im auffälligen Takt
+und in der Wiederholung. Prüfe mit `get_notes` auch Pausen und Akzente. Gleiche Werte allein rechtfertigen
+keinen Eingriff.
+
 | Eindruck | Isolierende Probe | Zwei Alternativen |
 | --- | --- | --- |
 | Spieluhr unter jedem Wort | Figur stummschalten, Groove und Identität prüfen | Nur die Pausen beantworten oder einen gehaltenen Klang mit Filterbewegung verwenden |

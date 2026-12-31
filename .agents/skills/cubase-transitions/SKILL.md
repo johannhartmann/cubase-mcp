@@ -14,6 +14,10 @@ unheard (for example "the echo's colour against the first syllable was not heard
 
 ## 1. Resolve the boundary
 
+- Run `find_events` across both sides of the downbeat on the outgoing and incoming tracks. Check
+  overlapping audio tails separately from MIDI attacks. To show the boundary on request, select
+  the verified part IDs with `set_selection` and check `project_view` for selection zoom.
+
 - Find the sections and the target downbeat: `project_summary` (sections, locators), `get_markers`.
 - Find the outgoing phrase, the pickup and the first new line in the notes: `get_notes` of the lead (or vocal)
   over the bar before and after the downbeat. Write them down as positions, for example "phrase ends 16.2.3.0,

@@ -21,6 +21,10 @@ Bei Mono-Hörprobe räumliche Aussagen auf bestätigte Messwerte beschränken. I
 
 ## In drei Durchgängen hören
 
+Ordne im eigenen Projekt mit `find_events` die Einsätze dem Vergleichsabschnitt zu. Wenn eine Schicht
+unerwartet fehlt, prüfe ihren Signalweg mit `trace_signal`. Für die Referenzdatei bleiben Zeitmarken
+im freigegebenen Ausschnitt maßgeblich.
+
 - **Form und Stimme.** Zeitpunkt des ersten markanten Ereignisses, Länge bis zum Titel, Auftakt, Wiederholung, Registerwechsel, Konsonanten, Atemstellen. Wo wechselt die Dichte, was bleibt erkennbar?
 - **Band.** Kick und Bass auf gemeinsamen und getrennten Akzenten, Bassbewegung unter gehaltenen Stimmen, harmonischer Rhythmus, Gegenstimmen und Leerstellen. Exakte Töne und Akkorde nur bei belastbarer Transkription angeben. Eine Stereosumme verrät keine sicheren Einzelspurpegel.
 - **Klang.** Attack, Ausklang, Klangbewegung und Raum nach Rolle beschreiben. Mit analyze_audio und compare_reference Lautheit, True Peak, Crest, Frequenzbänder, Korrelation und Seite/Mitte prüfen. Gleiche Messverfahren und Fenster verwenden. Bei Verdacht auf Monosumme Quelle, isolierte Spur und Mix getrennt prüfen. Panning allein belegt keine erhaltene Stereobreite.

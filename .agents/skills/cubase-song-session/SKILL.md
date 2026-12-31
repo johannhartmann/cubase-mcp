@@ -45,6 +45,12 @@ Set the brief's `start` to `sentence`, `vocal`, `track` or `given`.
 
 ## 3. Open the ideas
 
+For each trial in an open project, use `find_tracks` to separate candidate layers from protected originals and `find_events`
+to check the target bars. Keep newly created IDs with the candidate. When organizing requested variants,
+use `update_track` with `tracks` for a common prefix or folder. Re-read membership after the batch.
+For an explicit activation request, select only the approved same-state audio, instrument or MIDI tracks
+with `set_selection` and check `project_view` before switching once. Use `export_mix` on the same range for each comparison.
+
 Use [ideas and concepts](references/concepts.md). With a free brief, the budget is six ideas, three concepts and
 three musical versions of each (the brief's `budget`); with a given melody, skip the melody search and spend the
 budget on words and interpretation.

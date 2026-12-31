@@ -44,6 +44,9 @@ Follow `cubase-listening`. Memorability is a musical judgment. Describe what a l
 
 ## 2. Change the accompaniment first
 
+- Use `find_events` to locate competing attacks at the hook entrance. If a double disappears, check
+  `trace_signal` on its channel and group first. Keep the hook locked while testing an accompaniment change.
+
 - Protect what the musician fixed: lyrics, pitches, rhythm.
 - Test an **accompaniment-only** change first, on the competing track's part. Examples:
   - thin a competing line (`create_variations` kind `sparse`);

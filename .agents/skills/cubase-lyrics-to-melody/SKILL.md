@@ -27,7 +27,8 @@ write it with `cubase-topline` first, or alongside: this skill hands it the stre
 
 ## 1. Read the melody as a grid
 
-- Find the lead: `project_overview` (track names), `get_notes` (a monophonic part, phrase shapes). If two tracks
+- Find the lead with `find_tracks`. Use `find_events` to separate overlapping guide parts, then
+  `get_notes` to confirm one voice and its phrase breaks. If two tracks
   are equally likely and the choice changes the words, ask.
 - Per phrase, from `get_notes`: each note's position, pitch and length, the rests (breaths), and the target note
   at the end. Under each long note, the chord: `get_chords_and_keys`, else `analyze_harmony`.

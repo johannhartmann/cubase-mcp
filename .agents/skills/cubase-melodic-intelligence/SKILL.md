@@ -9,6 +9,10 @@ Nur MCP for Cubase. Bei Analyse das Projekt unverändert lassen. Für neue synth
 
 ## Phrasenkarte
 
+Grenze bei mehreren Melodiespuren die gesuchte Stimme mit `find_tracks` ein. Vergleiche mit `find_events`
+die Noteneinsätze der Varianten im gleichen Zeitfenster. Berücksichtige beim Lesen der ganzen Phrase
+auch den Auftakt und übergebundene Töne.
+
 Lies mit get_notes Tonhöhen, Einsatz, Dauer und Lücken in Viertelschlägen. Notiere je Phrase ersten betonten Einsatz relativ zur Eins, Intervallschritte, längsten Ton, Bezug zum Akkord, Zielwort, Atemstelle und Verhältnis von Wiederholung zu Veränderung. Prüfe mit cubase-lyrics-to-melody die gesprochenen Betonungen. Markiere geschützte Silben, Tonumfang und Motive. Wenn die Stimme unbekannt ist, Register als vorläufig markieren.
 
 ## Freie Suche

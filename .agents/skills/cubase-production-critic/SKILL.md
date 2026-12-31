@@ -17,6 +17,10 @@ Bei gewünschter Referenznähe cubase-reference-intelligence einsetzen. Gestalte
 
 ## Wertung
 
+Bei einer fehlenden Stimme zuerst die hörbare Stelle festhalten. Prüfe anschließend mit `find_events`,
+ob dort Material liegt, und mit `trace_signal` den Kanal, seine Gruppen und die Sends. Halte einen
+Routingbefund getrennt vom musikalischen Urteil. Während der Bewertung bleibt der Mix unverändert.
+
 Die [Hörmaßstäbe](references/matrix.md) enthalten elf belegbare Dimensionen und die Profilgrenzen. Nur auf Wunsch Zahlen vergeben. Jede Wertung braucht eine tatsächlich gehörte Belegstelle, eine Grenze und eine Gegenprobe oder den nächsten Test. Fehlende Evidenz bleibt offen. Für die Rechnung bei Bedarf [score.py](scripts/score.py) mit Prüfmetadaten verwenden. Das Skript verarbeitet kein Audio und vergibt keine Hörurteile.
 
 ## Freigabe und Rückgabe

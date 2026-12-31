@@ -14,6 +14,10 @@ edits stay with the musician unless they ask separately.
 
 ## 1. What to watch
 
+For a named take, use `find_tracks` to separate the recording track from its doubles. Limit `find_events`
+to its ID and recording window. Keep overlapping takes distinct. If a phrase seems missing, check
+`trace_signal` and the isolated render before commenting on performance. Preserve selection and monitoring.
+
 - Resolve the project, the track and the phrase, for example the last line, bars 21 to 24 (`project_summary`,
   `get_markers`; for "this take", `get_selection`).
 - **One take the musician points at:** skip the watch and go to step 2 with that track and range.
