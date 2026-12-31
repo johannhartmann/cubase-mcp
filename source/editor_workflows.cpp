@@ -119,11 +119,6 @@ Form Workflows::show (const std::string& requested)
             button (f, "revoke:" + std::to_string (i), tr ("Revoke", "Widerrufen"));
         }
         button (f, "pick-reference", tr ("Add a reference…", "Referenz hinzufügen…"), !project.empty ());
-    } else if (page == "language") {
-        f.title = tr ("Language", "Sprache");
-        f.fields.push_back ({"language", "select", f.title, 0, {tr ("System language", "Systemsprache"), "English", "Deutsch", "Français", "Español", "Italiano", "Português", "日本語", "简体中文", "Русский"}});
-        button (f, "language", tr ("Save", "Speichern"));
-        label (f, tr ("Reopen the editor to change language.", "Zum Sprachwechsel den Editor erneut öffnen."));
     } else if (page == "auditions") {
         f.title = tr ("Blind comparison", "Blindvergleich");
         auditions = services.read ("auditions.json");
@@ -203,9 +198,6 @@ Form Workflows::action (const std::string& id, const json& fields)
             if (!j.contains ("references")) j["references"] = json::array ();
             j["references"].push_back ({{"id", "ref_" + services.token ().substr (0, 16)}, {"path", path}, {"revision", revision}, {"label", value (fields, "label")}, {"project", p}, {"created", timestamp ()}}); j["version"] = 1;
         });
-    } else if (id == "language") {
-        const char* codes[] = {"", "en", "de", "fr", "es", "it", "pt", "ja", "zh", "ru"};
-        int i = fields.value ("language", -1); if (i < 0 || i > 9) throw std::runtime_error ("Invalid language"); services.saveLanguage (codes[i]);
     } else if (id.rfind ("audition:", 0) == 0) {
         audition = auditions.at (index ("audition:"));
         if (!pending (audition, timestamp (-12 * 3600))) throw std::runtime_error ("Comparison expired");

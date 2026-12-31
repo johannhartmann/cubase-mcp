@@ -151,6 +151,24 @@ template<class Mutex> ResolverLock<Mutex> lock (Mutex& mutex) {
     return {std::move (preparation), std::move (result)};
 }
 inline bool interrupted () { return current && current->interrupted; }
+// Cubase can briefly stop processing while it rebuilds the mixer. Wait only on
+// the review worker, before acquiring any locks or reading the host.
+struct ReviewActivation {
+    double deadline = -1;
+    bool ready (bool running, bool paused, bool enabled, double nowMs) {
+        if (!running || paused)
+            throw std::runtime_error ("review not armed: Cubase's observer is paused or inactive");
+        if (enabled) {
+            deadline = -1;
+            return true;
+        }
+        if (deadline < 0) deadline = nowMs + 1000;
+        if (nowMs >= deadline)
+            throw std::runtime_error ("review not armed: Cubase's observer is inactive");
+        return false;
+    }
+};
+
 inline bool paused (bool flag, bool defaultPaused) { return flag || defaultPaused; }
 // Schedule from completion; expensive polls never immediately catch up.
 inline long long nextPoll (long long completed, int delay) { return completed + delay; }

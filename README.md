@@ -60,6 +60,8 @@ Use the [installation guide](docs/install.md) for signatures, source builds and 
    Start with **Read only**. Use **Pause AI** to suspend access across projects.
 4. Restart your assistant and open a new chat.
 
+The editor follows the system language and falls back to English.
+
 [![Project controls and access settings in the Cubase editor](docs/images/project-editor.png)](docs/companion.md)
 
 ## Check that it works

@@ -10,6 +10,13 @@ static int failed = 0;
 static void check (const char* name, bool pass) { printf ("%s %s\n", pass ? "ok" : "FAIL", name); failed += !pass; }
 static bool refused (const std::function<void ()>& job) { try { job (); return false; } catch (const std::exception&) { return true; } }
 int main () {
+    ReviewActivation review;
+    check ("review waits during host restart", !review.ready (true, false, false, 0));
+    check ("review resumes when processing returns", review.ready (true, false, true, 50));
+    check ("a later restart has its own deadline", !review.ready (true, false, false, 1200));
+    check ("inactive host times out", refused ([&] { review.ready (true, false, false, 2200); }));
+    check ("paused review fails immediately", refused ([] { ReviewActivation {}.ready (true, true, false, 0); }));
+    check ("stopped observer cannot arm", refused ([] { ReviewActivation {}.ready (false, false, true, 0); }));
     double now = 0;
     bool active = true;
     Budget b; b.clock = [&] { return now; }; b.allowed = [&] { return active; };

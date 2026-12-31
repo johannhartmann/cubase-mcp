@@ -13,7 +13,7 @@ Open a Cubase project, select the puzzle icon in the right zone and add **MCP fo
 - **Latest changes** lists the open project's changes. **Take back…** previews recovery before **Take back now**. A changed project, changed records or changed recovery plan requires a fresh review.
 - **References** approves a WAV or AIFF for the current project. Its code identifies the exact file revision. Revoke removes that approval.
 - **Blind comparison** opens prepared takes without revealing their labels. Take switches share one playback position; loudness matching, seeking and loop boundaries are available. Choosing a take confirms its revision and sends ranking and notes back to the assistant. Labels appear after Cubase confirms the choice.
-- **Language** selects the system language or English, German, French, Spanish, Italian, Portuguese, Japanese, Simplified Chinese or Russian. Reopen the editor after changing it. The setup utility uses the same preference on its next launch.
+- The editor uses the system language when opened. It supports English, German, French, Spanish, Italian, Portuguese, Japanese, Simplified Chinese and Russian. Other languages fall back to English.
 
 Audio comparisons play through the operating system's default output, independently of Cubase's transport. Renders must be mono or stereo WAV at the same sample rate. The loop ends at the shortest take. Closing the comparison or editor stops playback.
 
@@ -37,6 +37,6 @@ The utility is useful while Cubase is closed or the extension is unavailable. It
 
 The workflow model, file revision checks and streaming playback are shared C++; native Win32 and AppKit views render the forms. Host operations run on bounded server-owned workers, never on the editor's UI thread. Removing the editor or stopping the server releases its work and playback resources.
 
-`ctest` includes shared editor model/workflow tests. Native view harnesses load the actual VST3 and check attachment, lifetime, narrow layouts and all nine languages. The Windows harness also checks three DPI scales.
+`ctest` includes shared editor model/workflow tests. Native view harnesses load the actual VST3 and check attachment, lifetime, narrow layouts and system language selection. The macOS harness runs in all nine languages. The Windows harness checks three DPI scales and verifies that old language overrides are ignored.
 
 `scripts/build_companion.sh` builds the macOS utility and its core/connection probes. `scripts/companion_snapshot_check.sh` checks its three pages in all nine languages. On Windows, `scripts/build_companion.ps1` builds the utility; `Cubase MCP.exe --test REPORT` tests isolated layouts and `--live-check REPORT` checks HTTP and stdio against a running Cubase project.

@@ -23,7 +23,6 @@ struct Services {
     std::function<void (const std::string&, const std::function<void (json&)>&)> edit;
     std::function<std::string (const std::string&)> revision;
     std::function<std::string ()> token;
-    std::function<void (const std::string&)> saveLanguage;
 };
 class Workflows {
     Services services;

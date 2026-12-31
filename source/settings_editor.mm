@@ -13,13 +13,7 @@
 namespace {
 std::string editorLanguage ()
 {
-    // Do not read or write project preferences. The app selection is shared at view creation.
     NSString* code = NSLocale.preferredLanguages.firstObject;
-    if (NSBundle.mainBundle.bundleIdentifier.length) {
-        id selection = CFBridgingRelease (CFPreferencesCopyAppValue (CFSTR("interfaceLanguage"),
-            CFSTR("io.github.johannhartmann.cubase-mcp.companion")));
-        if ([selection isKindOfClass:NSString.class] && [selection length]) code = selection;
-    }
     return CubaseMcp::Editor::language (code.UTF8String ?: "en");
 }
 
@@ -217,7 +211,7 @@ NSButton* navigation (NSString* text, NSString* symbol, NSString* destination, i
         navigation (tr (@"Blind comparison", @"Blindvergleich"), @"headphones", @"page:auditions", self),
         divider (), label (tr (@"Settings", @"Einstellungen")),
         navigation (tr (@"Permissions", @"Berechtigungen"), @"lock", @"page:permissions", self),
-        navigation (tr (@"Language", @"Sprache"), @"globe", @"page:language", self), settings, help, problem]];
+        settings, help, problem]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.spacing = 4;
