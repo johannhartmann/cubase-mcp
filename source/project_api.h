@@ -30,6 +30,8 @@ nlohmann::json overview (const TimeMap& tm, bool includeSelection = false);
 std::map<std::string, std::pair<double, double>> eventSpans ();
 nlohmann::json getNotes (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json getSelection (const nlohmann::json& args, const TimeMap& tm);
+/** Only inside a guarded main-thread command precondition. Does not visit parts or editor windows. */
+nlohmann::json selectedTracksForCommand ();
 nlohmann::json createPart (const nlohmann::json& args, const TimeMap& tm);
 nlohmann::json listPresets (const nlohmann::json& args);
 nlohmann::json loadPreset (const nlohmann::json& args);

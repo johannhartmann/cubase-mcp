@@ -371,6 +371,19 @@ static void noteSelection ()
 static void projectWorkflows ()
 {
 	using namespace Workflows;
+	check ("only the track toggle uses selection eligibility",
+	       actions.at ("toggle_disabled").trackToggle &&
+	           std::count_if (actions.begin (), actions.end (), [] (const auto& entry) { return entry.second.trackToggle; }) == 1);
+	json targets = json::array ();
+	check ("toggle refuses empty selection", !trackToggleRefusal (targets).empty ());
+	for (const char* type : {"audio", "midi", "instrument"}) targets.push_back ({{"type", type}});
+	check ("toggle accepts recordable tracks together", trackToggleRefusal (targets).empty ());
+	for (const char* type : {"folder", "output", "unknown"})
+	{
+		targets.push_back ({{"type", type}});
+		check ("toggle refuses the entire mixed selection", !trackToggleRefusal (targets).empty ());
+		targets.erase (targets.end () - 1);
+	}
 	json tracks = {{{"id", "a"}, {"name", "Bass"}}, {{"id", "b"}, {"name", "Guitar"}}};
 	json channels = {{{"id", "a"}, {"track", "Bass"}, {"volume_db", -5}, {"output", "Bus"}, {"mute", true}},
 	                 {{"id", "b"}, {"track", "Bus"}, {"volume_db", -1}, {"output", nullptr}}};

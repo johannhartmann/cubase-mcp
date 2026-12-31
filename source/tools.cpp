@@ -3216,6 +3216,8 @@ json Handlers::trace_signal (const json& a)
 	return report;
 }
 
+static json runCommand (const json& a, bool trackToggle);
+
 static json projectCommand (Workflows::Command command, bool check = false)
 {
 	auto listed = Handlers::list_commands ({{"filter", command.name}, {"limit", 500}});
@@ -3228,6 +3230,13 @@ static json projectCommand (Workflows::Command command, bool check = false)
 		throw std::runtime_error (std::string ("missing or ambiguous Cubase command: ") + command.name);
 	json args = {{"category", command.category}, {"name", command.name},
 	             {"in", std::string (command.category) == "Process Logical Preset" ? "focused" : "project"}, {"check_only", true}};
+	// Cubase can report Disable/Enable Track as disabled for both states of
+	// an eligible track. Validate this one command's targets at dispatch.
+	if (command.trackToggle)
+	{
+		args["check_only"] = check;
+		return runCommand (args, true);
+	}
 	auto status = Handlers::run_command (args);
 	if (check) return status;
 	if (!status.value ("enabled", false)) throw std::runtime_error (std::string ("command disabled: ") + command.name);
@@ -3783,7 +3792,9 @@ json Handlers::transport(const json& a) {
 		              return json {{"action", act}, {"done", true}, {"position", tm.format (pos)}, {"position_s", pos}};
 	              }
 
-json Handlers::run_command(const json& a) {
+json Handlers::run_command (const json& a) { return runCommand (a, false); }
+
+static json runCommand (const json& a, bool trackToggle) {
 		              std::string in = a.value ("in", "focused");
 		              if (in != "focused" && in != "project")
 			              throw std::runtime_error ("in: 'focused' or 'project'");
@@ -3806,16 +3817,35 @@ json Handlers::run_command(const json& a) {
 		              else if (!MacUI::runOnMainAnyMode ([&] { target = MacUI::focusFrontWindow (); }, 2000))
 			              throw std::runtime_error ("Cubase's main thread did not answer within 2 s (a dialog open?); nothing was run");
 		              std::string window;
-		              auto r = Introspect::command (a.value ("category", ""), a.value ("name", ""), a.value ("check_only", false), [&] () -> std::string {
+		              const bool check = a.value ("check_only", false);
+		              json tracks;
+		              std::string refusal;
+		              auto r = Introspect::command (a.value ("category", ""), a.value ("name", ""), check, [&] () -> std::string {
 			              window = MacUI::focusWindowTitle ();
 			              if (target && MacUI::focusWindowNumber () != target)
 				              return (in == "project" ? "the focus moved away from the project window of '" + project + "'"
 				                                      : std::string ("the focus moved to another window")) +
 				                     " (now: '" + window + "') before the command ran; nothing was run";
+			              if (trackToggle)
+			              {
+				              tracks = P::selectedTracksForCommand ();
+				              refusal = Workflows::trackToggleRefusal (tracks);
+				              if (!check && !refusal.empty ()) return refusal + "; nothing was run";
+			              }
 			              return {};
 		              });
 		              if (r.contains ("error"))
 			              throw std::runtime_error (r["error"].get<std::string> ());
+		              if (trackToggle)
+		              {
+			              r["tracks"] = std::move (tracks);
+			              if (check)
+			              {
+				              r["host_check_enabled"] = r.at ("enabled");
+				              r["enabled"] = refusal.empty ();
+				              if (!refusal.empty ()) r["reason"] = refusal;
+			              }
+		              }
 		              if (r.contains ("executed") && !r["executed"].get<bool> ())
 			              throw std::runtime_error ("Cubase did not execute the command (unknown or not available now" +
 			                                        (window.empty () ? std::string (")") : "; the focused window is '" + window + "')"));
@@ -4197,6 +4227,8 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language",
         "CmArray::count", "CmArray::items"
     };
+    if (tool == "project_view" && args.value ("action", "") == "toggle_disabled")
+        ids.insert ("IProjectObject2::isSelected");
     if (tool == "get_selection" || tool == "set_selection")
     {
         for (auto id : {"GApplication::instance", "GApplication::activeDocument", "PArrangement::project",

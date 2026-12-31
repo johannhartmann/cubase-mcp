@@ -598,7 +598,9 @@ static std::vector<Tool> makeTools ()
 	for (auto& action : Workflows::actions) actions.push_back (action.first);
 	t.push_back ({"project_view", "Navigate and organize the project",
 	              "Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. "
-	              "Show/hide use console visibility. check_only checks availability without executing.",
+	              "Show/hide use console visibility. check_only checks availability without executing. "
+	              "toggle_disabled switches selected audio, MIDI or instrument tracks together. Select tracks in the same state. "
+	              "For this toggle enabled reports selection eligibility and host_check_enabled preserves Cubase's advisory check.",
 	              obj ({{"action", oneOf (actions, "Project action")}, {"check_only", boolean ("Check only")}}, {"action"}),
 	              {false, true, false}, Handlers::project_view, false, false, {M::Default, F::None, ToolContract::Command}, Handlers::recover_run_command ()});
 	t.push_back ({"trace_signal", "Trace a channel to its output",

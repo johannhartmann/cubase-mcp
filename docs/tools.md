@@ -583,7 +583,7 @@ Give tracks or unique named part/event ids (parts), or a native selection action
 
 **Navigate and organize the project**
 
-Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. Show/hide use console visibility. check_only checks availability without executing.
+Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. Show/hide use console visibility. check_only checks availability without executing. toggle_disabled switches selected audio, MIDI or instrument tracks together. Select tracks in the same state. For this toggle enabled reports selection eligibility and host_check_enabled preserves Cubase's advisory check.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

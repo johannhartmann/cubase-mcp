@@ -33,6 +33,31 @@ def run():
         midi = add("midi", "Keys")
         b = add("audio", "C")
         pair = [a, b]
+        instrument = add("instrument", "Toggle")
+
+        def mixer_ids():
+            return {ch["id"] for ch in call("get_mixer")["channels"]}
+
+        def toggle(targets):
+            call("set_selection", tracks=targets)
+            before = mixer_ids()
+            status = call("project_view", action="toggle_disabled", check_only=True)
+            assert status["enabled"] and isinstance(status["host_check_enabled"], bool), status
+            assert mixer_ids() == before
+            result = call("project_view", action="toggle_disabled")
+            assert result["executed"] and {row["id"] for row in result["tracks"]} == set(targets), result
+
+        original = mixer_ids()
+        assert {a, b, instrument} <= original
+        toggle([a])
+        assert mixer_ids() == original - {a}
+        toggle([a])
+        assert mixer_ids() == original
+        toggle([a, instrument, midi])
+        assert mixer_ids() == original - {a, instrument}
+        toggle([a, instrument, midi])
+        assert mixer_ids() == original
+        print("PASS track disable, re-enable, multi-selection and read-only check")
         assert call("find_tracks", name="WF-", type="audio", empty=True)["total"] == 2
         call("create_part", track=midi, name="WF-Part", start=1, end=3)
         call("write_notes", track=midi, start=1, notes=[dict(pitch=60, velocity=32, length=1, start=0),
@@ -112,6 +137,8 @@ def run():
         call("update_track", tracks=pair, folder=folder)
         assert call("find_tracks", folder="WF-Folder")["total"] == 2
         assert call("set_selection", tracks=[folder])["tracks"][0]["id"] == folder
+        assert not call("project_view", action="toggle_disabled", check_only=True)["enabled"]
+        refuse("project_view", action="toggle_disabled")
         assert call("project_view", action="fold")["executed"]
         assert call("project_view", action="unfold")["executed"]
         call("update_track", tracks=pair, folder=None)

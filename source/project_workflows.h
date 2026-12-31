@@ -104,13 +104,25 @@ inline json trace (const json& channels, const json& id)
 	        {"note", "Channel settings at the playhead. Solo and sends may affect audibility. No audio was measured."}};
 }
 
-struct Command { const char* category; const char* name; };
+inline std::string trackToggleRefusal (const json& tracks)
+{
+	if (!tracks.is_array () || tracks.empty ()) return "select at least one audio, MIDI or instrument track";
+	for (const auto& track : tracks)
+	{
+		const auto type = track.value ("type", "");
+		if (type != "audio" && type != "midi" && type != "instrument")
+			return "cannot toggle this selection: expected only audio, MIDI or instrument tracks";
+	}
+	return {};
+}
+
+struct Command { const char* category; const char* name; bool trackToggle = false; };
 inline const std::map<std::string, Command> actions = {
 	{"zoom_selection", {"Zoom", "Zoom to Selection"}}, {"zoom_full", {"Zoom", "Zoom Full"}},
 	{"zoom_locators", {"Zoom", "Zoom to Locators"}}, {"undo_zoom", {"Zoom", "Undo Zoom"}},
 	{"zoom_in", {"Zoom", "Zoom In"}}, {"zoom_out", {"Zoom", "Zoom Out"}},
 	{"hide", {"Mixer", "HideSelected"}}, {"show_only", {"Mixer", "ShowSelected"}}, {"show_all", {"Mixer", "ShowAll"}},
-	{"toggle_disabled", {"Audio", "Disable/Enable Track"}}, {"toggle_folder", {"Project", "Folding: Toggle Selected Track"}},
+	{"toggle_disabled", {"Audio", "Disable/Enable Track", true}}, {"toggle_folder", {"Project", "Folding: Toggle Selected Track"}},
 	{"fold", {"Project", "Folding: Fold Tracks"}}, {"unfold", {"Project", "Folding: Unfold Tracks"}},
 	{"up", {"Project", "Move Selected Tracks/Channels to Previous Available Position"}},
 	{"down", {"Project", "Move Selected Tracks/Channels to Next Available Position"}},

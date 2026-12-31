@@ -1160,6 +1160,21 @@ json overview (const TimeMap& tm, bool includeSelection)
 	});
 }
 
+static json selectedTrackRows (Session& s)
+{
+	json rows = json::array ();
+	for (auto* t : s.tracks ())
+		if (vcall<int32> (t->po, Slot::IsSelected) & 1)
+			rows.push_back ({{"id", idOf ("trk_", t->po)}, {"name", Session::name (t->po)}, {"type", trackType (*t)}});
+	return rows;
+}
+
+json selectedTracksForCommand ()
+{
+	Session s (Session::Tree::Tracks);
+	return selectedTrackRows (s);
+}
+
 static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 {
 		const int maxNotes = std::clamp (args.value ("max_notes", 500), 0, 5000);
@@ -1219,12 +1234,7 @@ static json selectionOf (Session& s, const json& args, const TimeMap& tm)
 		bool tracksReadable = includeTracks;
 		if (includeTracks) try
 		{
-			for (auto* t : s.tracks ())
-				if (sel (t->po))
-				{
-					auto name = Session::name (t->po);
-					selectedTracks.push_back ({{"id", idOf ("trk_", t->po)}, {"name", name}, {"type", trackType (*t)}});
-				}
+			selectedTracks = selectedTrackRows (s);
 			for (const auto& track : selectedTracks)
 				touched.insert (track.at ("name").get<std::string> ());
 		}
