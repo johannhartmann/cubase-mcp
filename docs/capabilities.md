@@ -90,9 +90,40 @@ use `apply: true` only after approval. Moving, swapping or overwriting requires 
 Only exposed writable parameters and bypass transfer. Automation, side-chain routing and private state
 such as loaded samples can be lost when an instance is replaced.
 
+## Audio comping
+
+Ask [cubase-comping](../.agents/skills/cubase-comping/SKILL.md) to assemble an editable performance
+from recorded audio. Keep MIDI take combination and listening-only feedback separate.
+
+1. Stop transport. Use `find_tracks` to resolve IDs. For native lanes pass one audio track in
+   `get_audio_takes.tracks`. For separate tracks, duplicate the lead once with `duplicate_track`
+   and `parts: false`, check its output and put the empty copy first followed by the sources.
+2. Keep the returned track order, `project_id`, `revision` and sample rate. All positions are
+   project samples and the end is exclusive. A lane is a track plus the native vertical value.
+   The event ID selects a particular recording segment. The visible event bounds limit handles.
+   Equal priorities have no reliable tie-break. A null active value calls for listening.
+3. For an audition, give `preview_audio_take` those IDs and revision plus one `segments` entry
+   with `event`, `start` and `end`. The limit is 30 seconds. The render passes through the first
+   track. For a comparison without lead inserts, start with an empty clean track and include the
+   source tracks. Check the output path since master processing can still color the result.
+   Use the returned file revision with `preview_audio`.
+4. Preview `apply_audio_comp` with contiguous segments and a `reason` for each choice. At 48 kHz,
+   a centered 10 ms transition needs `crossfade_samples: 480` and 240 samples from each side
+   beyond the cut. Protect the whole locked phrase, including the pickup. Repeat with
+   `apply: true` only after checking the proposed map. Restoring an earlier map requires fresh
+   IDs and revision after undoing edits.
+5. Verify the created IDs, sample offsets and fade lengths. Render the joins and the full lead.
+   Crossfade shapes follow Cubase's settings. Zero overlap gives hard cuts. Use a named change
+   set for the whole operation, including any destination track.
+
+Audition uses temporary undoable edits and can replace a pending redo branch.
+When the native priority setter is unavailable, the tool can switch a complete
+pass by muting the original events reversibly. Partial promotion then stops.
+See [runtime requirements and live measurements](research/comping.md).
+
 ## What it can do
 
-The catalog includes 105 public tools, including `sing_melody` when Omnivocal is installed.
+The catalog includes 108 public tools, including `sing_melody` when Omnivocal is installed.
 Use `tools/list` to see what the running server offers. The [download catalog](https://johannhartmann.github.io/cubase-mcp/catalog.html)
 lets you search tools and skills.
 The [tool reference](tools.md) also lists five development tools that are disabled by default.

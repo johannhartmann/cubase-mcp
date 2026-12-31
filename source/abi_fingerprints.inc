@@ -10245,6 +10245,7 @@ static const MethodDef kMethodDefs[] = {
     {"IProjectObject2::children", "N9Steinberg15IProjectObject2E", 28},
     {"IProjectObject2::setSelected", "N9Steinberg15IProjectObject2E", 13},
     {"IProjectObject2::priority", "N9Steinberg15IProjectObject2E", 16},
+    {"IProjectObject2::setPriority", "N9Steinberg15IProjectObject2E", 17},
     {"IProjectObject2::vertical", "N9Steinberg15IProjectObject2E", 18},
     {"IProjectObject2::color", "N9Steinberg15IProjectObject2E", 30},
     {"IProjectObject2::setColor", "N9Steinberg15IProjectObject2E", 31},

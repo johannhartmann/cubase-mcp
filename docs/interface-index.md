@@ -127,6 +127,7 @@ Unreviewed ABI entries default to RE_STATIC. Slots describe the reference build.
 | IProjectObject2::setMuted | 15 | RE_STATIC |
 | IProjectObject2::setName | 11 | RE_STATIC |
 | IProjectObject2::setOffset | 27 | RE_STATIC |
+| IProjectObject2::setPriority | 17 | RE_STATIC |
 | IProjectObject2::setSelected | 13 | RE_STATIC |
 | IProjectObject2::setStart | 21 | RE_STATIC |
 | IProjectObject2::start | 20 | RE_STATIC |

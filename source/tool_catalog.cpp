@@ -729,6 +729,33 @@ static std::vector<Tool> makeTools ()
 	              false,
 	              {M::Default, F::None}});
 
+	const json takeTracks = {{"type", "array"}, {"items", str ("Audio track ID")}, {"minItems", 1}, {"maxItems", 32},
+	                         {"description", "Ordered audio track IDs. First is the playback destination. One track for native lanes, or an empty duplicate followed by separate sources."}};
+	const json segment = obj ({{"event", str ("Source event ID")}, {"start", integer ("First project sample")},
+	                           {"end", integer ("Exclusive end sample")}, {"reason", str ("Choice or locked phrase")}},
+	                          {"event", "start", "end"});
+	t.push_back ({"get_audio_takes", "Inspect native lanes and overlapping audio takes",
+	              "Read sample_rate, event IDs, lane and priority, mute, offset, fades and half-open intervals in project samples. "
+	              "Handles are bounded by each event's start and end. Active is null for tied priorities. Verify playback by rendering.",
+	              obj ({{"tracks", takeTracks}}, {"tracks"}), {true, false, true}, Handlers::get_audio_takes, false, false, {M::Never, F::None}});
+	auto compInput = obj ({{"tracks", takeTracks}, {"project_id", str ("Project from get_audio_takes")},
+	                       {"revision", str ("Exact take inventory revision")},
+	                       {"segments", {{"type", "array"}, {"items", segment}, {"minItems", 1}, {"maxItems", 64}}}},
+	                      {"tracks", "project_id", "revision", "segments"});
+	auto previewInput = compInput;
+	previewInput["properties"]["segments"]["maxItems"] = 1;
+	t.push_back ({"preview_audio_take", "Audition one audio take",
+	              "Render one segment up to 30 seconds through the first track. Use an empty clean audio track first for an audition without the lead inserts. "
+	              "Temporarily edits the project, verifies restoration and returns a WAV revision for preview_audio. Stop transport first.",
+	              previewInput, {false, false, false}, Handlers::preview_audio_take, false, false, {M::Default, F::None, ToolContract::Command}});
+	compInput["properties"]["crossfade_samples"] = integer ("Total centered overlap at each cut, 0 for hard cuts. Requires handles on both sides.");
+	compInput["properties"]["apply"] = boolean ("Default false previews the source map. True commits the native edit.");
+	t.push_back ({"apply_audio_comp", "Assemble editable audio from chosen takes",
+	              "Preview or apply contiguous segments in project samples using get_audio_takes IDs and revision. "
+	              "One track promotes native clips. For separate tracks use duplicate_track with parts false as the first track and include the full source range. "
+	              "The originals remain available. Native crossfades use Cubase's current curves. Verify joins by ear.",
+	              compInput, {false, true, false}, Handlers::apply_audio_comp, false, false, {M::Apply, F::None, ToolContract::Command}});
+
 	t.push_back ({"quantize_audio",
 	              "Quantize audio (slice at attacks)",
 	              "Tighten the timing of an audio track: finds the attacks (drum hits, picked notes) in what the track "

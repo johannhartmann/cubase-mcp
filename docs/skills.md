@@ -71,6 +71,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-phrase-to-part` | A hummed, sung or beatboxed idea turned into a MIDI part |
 | `cubase-mix-by-ear` | A masked word or a muddy passage: cause found, smallest change tried |
 | `cubase-preset-by-role` | A preset chosen by how it plays under the vocal or in its role |
+| `cubase-comping` | Compare recorded takes and build an editable audio comp with native crossfades |
 | `cubase-take-coach` | One performance note per recorded take; observes only |
 | `cubase-orchestrate` | A piano sketch arranged for strings, winds and brass |
 | `cubase-adapt-reference` | A reference's production decision applied with the song's own material |
@@ -303,6 +304,13 @@ Case `synth-gain`, fixture `gain_only`: no parameter changes. Also test these ca
 
 Restoration must work after cancellation, also while the trial's change set is still open, and must keep a value
 changed by hand after the trial.
+
+### cubase-comping
+
+“Build a single lead from these takes. Favor expression and keep take 3 in the second verse.”
+The assistant compares phrases by ear, preserves pickups, checks the chosen source map and
+listens across every join. For separate tracks it starts from an empty copy of the lead channel.
+See the [audio comping workflow](capabilities.md#audio-comping).
 
 ### cubase-take-coach
 

@@ -62,6 +62,9 @@ Generated from `tools/list` by `scripts/gen_tool_docs.py`. See the [project and 
 | [`get_controllers`](#get_controllers) | Read MIDI controllers | read-only, idempotent |
 | [`write_controllers`](#write_controllers) | Write MIDI controllers | destructive |
 | [`quantize_notes`](#quantize_notes) | Quantize notes | destructive |
+| [`get_audio_takes`](#get_audio_takes) | Inspect native lanes and overlapping audio takes | read-only, idempotent |
+| [`preview_audio_take`](#preview_audio_take) | Audition one audio take |  |
+| [`apply_audio_comp`](#apply_audio_comp) | Assemble editable audio from chosen takes | destructive |
 | [`quantize_audio`](#quantize_audio) | Quantize audio (slice at attacks) | destructive |
 | [`humanize_notes`](#humanize_notes) | Humanize notes | destructive |
 | [`add_track`](#add_track) | Add a track |  |
@@ -711,6 +714,52 @@ Move note starts of a track (optionally only in [from, to) and only some pitches
 | `swing` | number |  | 0-1, default 0 |
 | `to` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
 | `track` | string or integer | yes | Track id, index or name |
+
+## get_audio_takes
+
+**Inspect native lanes and overlapping audio takes**
+
+Read sample_rate, event IDs, lane and priority, mute, offset, fades and half-open intervals in project samples. Handles are bounded by each event's start and end. Active is null for tied priorities. Verify playback by rendering.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `tracks` | array of string | yes | Ordered audio track IDs. First is the playback destination. One track for native lanes, or an empty duplicate followed by separate sources. |
+
+## preview_audio_take
+
+**Audition one audio take**
+
+Render one segment up to 30 seconds through the first track. Use an empty clean audio track first for an audition without the lead inserts. Temporarily edits the project, verifies restoration and returns a WAV revision for preview_audio. Stop transport first.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `project_id` | string | yes | Project from get_audio_takes |
+| `revision` | string | yes | Exact take inventory revision |
+| `segments` | array of objects | yes |  |
+| `segments[].end` | integer | yes | Exclusive end sample |
+| `segments[].event` | string | yes | Source event ID |
+| `segments[].reason` | string |  | Choice or locked phrase |
+| `segments[].start` | integer | yes | First project sample |
+| `tracks` | array of string | yes | Ordered audio track IDs. First is the playback destination. One track for native lanes, or an empty duplicate followed by separate sources. |
+
+## apply_audio_comp
+
+**Assemble editable audio from chosen takes**
+
+Preview or apply contiguous segments in project samples using get_audio_takes IDs and revision. One track promotes native clips. For separate tracks use duplicate_track with parts false as the first track and include the full source range. The originals remain available. Native crossfades use Cubase's current curves. Verify joins by ear.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `apply` | boolean |  | Default false previews the source map. True commits the native edit. |
+| `crossfade_samples` | integer |  | Total centered overlap at each cut, 0 for hard cuts. Requires handles on both sides. |
+| `project_id` | string | yes | Project from get_audio_takes |
+| `revision` | string | yes | Exact take inventory revision |
+| `segments` | array of objects | yes |  |
+| `segments[].end` | integer | yes | Exclusive end sample |
+| `segments[].event` | string | yes | Source event ID |
+| `segments[].reason` | string |  | Choice or locked phrase |
+| `segments[].start` | integer | yes | First project sample |
+| `tracks` | array of string | yes | Ordered audio track IDs. First is the playback destination. One track for native lanes, or an empty duplicate followed by separate sources. |
 
 ## quantize_audio
 

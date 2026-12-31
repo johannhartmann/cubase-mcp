@@ -57,6 +57,9 @@ nlohmann::json copyParts (const nlohmann::json& copies, const nlohmann::json& tr
 /** split MIDI parts and audio events at a position (seconds) */
 nlohmann::json splitParts (const nlohmann::json& ids, double at, const TimeMap& tm);
 /** mute parts and audio events; volume (dB) and fades of audio events: [{id, muted, volume_db, fade_in, fade_out}] */
+nlohmann::json audioTakes (const nlohmann::json& args);
+nlohmann::json audioComp (const nlohmann::json& args, bool audition);
+nlohmann::json restoreAudition (const nlohmann::json& args, const nlohmann::json& temporary);
 nlohmann::json updateEvents (const nlohmann::json& changes, const TimeMap& tm);
 /** positions (seconds) of the tempo events that ramp from the event before (GetMusicalTrack does not say) */
 std::vector<double> tempoRampTimes ();

@@ -49,6 +49,7 @@ constexpr Abi::Method SetEnd {"IProjectObject2::setEnd", 25};
 constexpr Abi::Method Children {"IProjectObject2::children", 28};
 constexpr Abi::Method SetSelected {"IProjectObject2::setSelected", 13};
 constexpr Abi::Method Priority {"IProjectObject2::priority", 16};
+constexpr Abi::Method SetPriority {"IProjectObject2::setPriority", 17};
 constexpr Abi::Method Vertical {"IProjectObject2::vertical", 18};
 constexpr Abi::Method Color {"IProjectObject2::color", 30};
 constexpr Abi::Method SetColor {"IProjectObject2::setColor", 31};
