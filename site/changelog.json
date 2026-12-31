@@ -1,0 +1,42 @@
+{
+  "1.0.6": {
+    "date": "2026-12-31",
+    "title": "Find tracks and edit the mix from chat",
+    "new": [
+      "Ask your assistant to select all the backing vocals in the chorus, find a MIDI note or jump to an event. You can adjust several channels together and copy, move or swap insert effects.",
+      "Open MCP for Cubase in the right zone or a floating window to pause your assistant, set permissions and review changes. The editor follows your system language.",
+      "Cubase MCP is now called MCP for Cubase. Your existing connections and permissions carry over."
+    ],
+    "fixed": [
+      "If Cubase is rebuilding the mixer, your assistant now waits briefly before checking the mix.",
+      "All installers now include the preset needed to select tracks. Quit Cubase before updating and reopen it to load the preset. Your own presets stay in place."
+    ]
+  },
+  "1.0.5": {
+    "date": "2026-12-29",
+    "title": "Work with the exact range you selected",
+    "new": [
+      "Select a range in the Project window and ask your assistant where it starts and ends. On Mac and Windows, it can also tell which tracks you selected separately from the events.",
+      "On Apple silicon, you can use Cubase Pro 16.0.10.208 as well as 16.0.5.174.",
+      "Control access to individual Cubase commands. New installations start in Assist mode. Updates keep your existing permissions."
+    ],
+    "fixed": [
+      "You can undo several send changes on one channel together. If you adjusted a send afterwards, your edit is protected.",
+      "Splitting a MIDI part keeps its settings. Changes you make to solo or mute during a render are preserved.",
+      "On Windows, setup and preset searches now handle paths with accented letters and other non-English characters."
+    ]
+  },
+  "1.0.4": {
+    "date": "2026-12-27",
+    "title": "Compare sections of the same recording",
+    "new": [
+      "Ask your assistant to compare the level of a verse and chorus in a single recording. It can measure up to 32 sections at once.",
+      "Mix exports now use 32-bit floating-point WAV at your project’s sample rate. You can reuse the same Omnivocal take across mixes to hear what changed in the mix.",
+      "The setup app has fewer controls. The separate comparison archive, waveform player and export controls are gone. Your saved comparisons remain on disk."
+    ],
+    "fixed": [
+      "Stereo imports keep the left and right channels separate. After a solo export, even one you cancel, the assistant checks that the mixer returned to its previous state.",
+      "On Windows, you can see export progress and cancel a render while it is running. Update checks also explain connection errors."
+    ]
+  }
+}

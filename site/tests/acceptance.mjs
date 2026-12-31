@@ -28,10 +28,28 @@ try {
         }));
         return document.documentElement.scrollWidth - document.documentElement.clientWidth;
       });
-      assert.ok(overflow <= 1, page.url() + " overflows at " + width);
+      assert.ok(overflow <= 1, page.url() + " overflows at " + page.viewportSize().width);
     }
     await page.goto(address("index"));
     await checkLayout();
+    await page.locator('.hero a[href="changelog.html"]').click();
+    await page.waitForURL(address("changelog"));
+    await checkLayout();
+    if (width === 375) {
+      await page.setViewportSize({ width: 320, height: 800 });
+      await checkLayout();
+      await page.setViewportSize({ width, height: 850 });
+    }
+    assert.equal(await page.locator('nav [aria-current="page"]').innerText(), "What’s new");
+    for (const v of ["1.0.6", "1.0.5", "1.0.4"]) {
+      await page.locator(`a[href="#v${v}"]`).click();
+      await page.waitForURL(address("changelog") + "#v" + v);
+      const section = page.locator(`section[id="v${v}"]`);
+      assert.deepEqual(await section.locator("h3").allTextContents(), ["New and changed", "Fixed"]);
+      assert.ok(await section.locator("li").count() >= 2);
+    }
+    await page.locator('.changelog a[href="index.html"]').click();
+    await page.waitForURL(address("index"));
     const mac = page.locator(".download.mac");
     // Exercise the real setup link without fetching an installer.
     await mac.evaluate(a => a.addEventListener("click", e => e.preventDefault(), { once: true }));
