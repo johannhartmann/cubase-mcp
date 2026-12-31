@@ -838,7 +838,7 @@ static std::vector<Tool> makeTools ()
 	              Handlers::update_track,
 	              false,
 	              false,
-	              {M::Layout, F::None}});
+	              {M::Default, F::None, ToolContract::LayoutPreview}});
 
 	// --- mixer ---------------------------------------------------------
 	t.push_back ({"get_mixer",

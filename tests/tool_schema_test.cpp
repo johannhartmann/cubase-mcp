@@ -110,6 +110,25 @@ int main (int argc, char** argv)
     check ("manage_inserts", R"({"track":"Bass","slot":2,"to_slot":4,"action":"swap"})");
     check ("update_track", R"({"track":1,"version":2,"folder":null})");
     check ("update_track", R"({"track":"Bass","version":"Original","folder":3})");
+    // The existing write policy applies to ordinary edits and to a confirmed
+    // layout. Only the new layout preview is read-only.
+    const auto update = std::find_if (catalog.begin (), catalog.end (), [] (const auto& t) {
+        return t.name == "update_track";
+    });
+    if (update == catalog.end ()) return 1;
+    auto editsProject = [&] (const json& args, bool expected) {
+        ++checks;
+        if (update->contract.evaluate (args).changesProject != expected) {
+            std::cerr << "FAIL update_track write policy for " << args << '\n';
+            ++failures;
+        }
+    };
+    editsProject ({{"track", 1}, {"name", "Bass"}}, true);
+    editsProject ({{"tracks", {1, 2}}, {"prefix", "Vox"}}, true);
+    json layout = {{"project_id", "p"}, {"layout", json::array ({{{"id", "t"}, {"name", "Bass"}}})}};
+    editsProject (layout, false);
+    layout["revision"] = "previous";
+    editsProject (layout, true);
     check ("set_mixer", R"({"track":1,"volume_db":"-inf","output":null})");
     check ("set_send", R"({"track":1,"slot":1,"volume_db":"-6 dB","destination":null})");
     check ("set_recording_setup", R"({"tracks":[{"track":1,"input":null},{"track":"Voice","input":"Stereo In"}]})");
