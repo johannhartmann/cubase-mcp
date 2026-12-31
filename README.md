@@ -107,6 +107,9 @@ pending decision in the MCP for Cubase editor, listen at matched loudness and ch
 
 **In your own songs**, for example:
 
+- *"Select the backing vocal tracks, lower each by 2 dB and keep their level differences."*
+- *"Trace the bass to its output and check whether mute or automation could explain the silence."*
+- *"Compare the inserts in these two slots before copying the compressor settings."*
 - *"Render the chorus and tell me if the low end is muddy."*
 - *"Quantize the selected notes to eighths, 70 %."*
 - *"The chorus does not stand out although it is loud enough. Suggest three arrangement changes and let me hear them."*
@@ -114,6 +117,25 @@ pending decision in the MCP for Cubase editor, listen at matched loudness and ch
 - *"Make the chorus punchier, then show me what you changed."* … *"Take that back."*
 
 Save your project before a bigger session, as you would before any larger edit.
+
+### Project and mixer workflows
+
+Use `find_tracks` and `find_events` to narrow down the project. Pass the returned track or part IDs to
+`set_selection`. The installer adds a managed **MCP for Cubase - Select tracks** Project Logical Editor
+preset in the user's Cubase presets. Restart Cubase after installation. The preset matches unique names,
+then the tool checks the selected IDs. Use `color` with a palette name such as `Color 4` to color
+the matching tracks or parts. Verify the color visually. For individual notes, pass the IDs from `find_events` to
+`edit_notes`. Use `project_view` with `check_only` to check a navigation or track command in the current window.
+
+`update_track`, `set_mixer`, `set_send`, `set_insert` and `set_channel_eq` accept a list of up to 64
+distinct `tracks` in place of `track`. For example, `adjust_levels` with `{"tracks":["Lead","Double"],"volume_delta_db":-2}`
+lowers both faders. A batch stops on the first failure. Check the completed steps and their recovery
+entries before retrying. `trace_signal` follows the main output path and lists sends separately.
+
+`manage_inserts` previews a comparison, copy, move or swap. Review the plan before passing `apply:true`.
+It copies exposed writable parameters and bypass. Automation, side-chain routing and private plug-in
+state such as loaded samples are outside this transfer. Moving, swapping or overwriting settings
+requires `discard:true`. Save the project first.
 
 ## Review or take back changes
 

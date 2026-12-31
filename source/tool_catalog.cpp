@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "tool_definition.h"
+#include "project_workflows.h"
 #include "recording_setup.h"
 #include <set>
 namespace CubaseMcp::Tools {
@@ -568,6 +569,54 @@ static std::vector<Tool> makeTools ()
 	              false,
 	              false,
 	              {M::Confirm, F::None}});
+
+	const json targets = {{"type", "array"}, {"items", kTrack}, {"minItems", 1}, {"maxItems", 64},
+	                      {"description", "1-64 distinct track names, indices or ids"}};
+	const json limit = {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}, {"description", "Maximum results (default 100)"}};
+	t.push_back ({"find_tracks", "Find tracks",
+	              "Combine filters. Empty means no parts or events on an inspected track. Returns ids for selection and batches.",
+	              obj ({{"name", str ("Name contains")}, {"type", str ("Track type")}, {"folder", str ("Direct parent name")},
+	                    {"empty", boolean ("No parts or events")}, {"mute", boolean ("Channel mute")}, {"solo", boolean ("Channel solo")},
+	                    {"output", {{"type", {"string", "null"}}, {"description", "Group or bus name, null for disconnected"}}}, {"limit", limit}}),
+	              {true, false, true}, Handlers::find_tracks, false, false, {M::Never, F::None}});
+	t.push_back ({"find_events", "Find parts, audio events or MIDI notes",
+	              "Search tracks or the whole project. Parts overlap [from,to), notes start in it. Use kind note for pitch and velocity.",
+	              obj ({{"tracks", targets}, {"kind", oneOf ({"part", "audio", "midi", "note"}, "Default part includes audio and MIDI")},
+	                    {"from", kPos}, {"to", kPos}, {"name", str ("Part or event name contains")}, {"muted", boolean ("Part mute")},
+	                    {"pitch", integer ("MIDI pitch")}, {"velocity_min", integer ("Minimum velocity")}, {"velocity_max", integer ("Maximum velocity")},
+	                    {"limit", limit}}),
+	              {true, false, true}, Handlers::find_events, false, false, {M::Never, F::None}});
+	t.push_back ({"set_selection", "Select tracks, parts or events",
+	              "Give tracks or unique named part/event ids (parts), or a native selection action on the current project. "
+	              "Explicit selections use a managed Project Logical Editor preset and verify the resulting ids. "
+	              "For individual MIDI notes use find_events and pass note ids directly to edit_notes.",
+	              obj ({{"tracks", targets}, {"parts", {{"type", "array"}, {"items", str ("Part id")}, {"minItems", 1}, {"maxItems", 64}}},
+	                    {"color", str ("After verifying tracks or parts, request a palette name such as Color 4. Color has no readback.")},
+	                    {"action", oneOf ({"clear", "loop", "under_cursor", "on_tracks", "cycle_notes"}, "Select events. cycle_notes needs a focused MIDI editor.")}}),
+	              {false, false, false}, Handlers::set_selection, false, false, {M::Default, F::None, ToolContract::Command}, Handlers::recover_run_command ()});
+	std::vector<std::string> actions;
+	for (auto& action : Workflows::actions) actions.push_back (action.first);
+	t.push_back ({"project_view", "Navigate and organize the project",
+	              "Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. "
+	              "Show/hide use console visibility. check_only checks availability without executing.",
+	              obj ({{"action", oneOf (actions, "Project action")}, {"check_only", boolean ("Check only")}}, {"action"}),
+	              {false, true, false}, Handlers::project_view, false, false, {M::Default, F::None, ToolContract::Command}, Handlers::recover_run_command ()});
+	t.push_back ({"trace_signal", "Trace a channel to its output",
+	              "Follow main outputs and report mute, silent faders, solo, automation, sends and inserts. Does not measure audio.",
+	              obj ({{"track", kTrack}}, {"track"}), {true, false, true}, Handlers::trace_signal, false, false, {M::Never, F::None}});
+	t.push_back ({"adjust_levels", "Offset channel levels",
+	              "Add dB to each finite fader. Rejects duplicates, clipping, silent faders and volume following automation. "
+	              "Returns per-track set_mixer recovery. Check the completed steps before retrying.",
+	              obj ({{"tracks", targets}, {"volume_delta_db", number ("dB to add to each fader")}}, {"tracks", "volume_delta_db"}),
+	              {false, true, false}, Handlers::set_mixer, false, false, {M::Default, F::None, ToolContract::PreserveNotes}});
+	t.push_back ({"manage_inserts", "Compare, copy, move or swap insert settings",
+	              "Preview by default. Transfers exposed writable parameters and bypass only, never hidden state, automation or side-chain routing. "
+	              "Use apply:true to run. Moving, swapping or replacing needs discard:true and can lose hidden settings.",
+	              obj ({{"track", kTrack}, {"slot", integer ("Source slot")}, {"to_track", kTrack}, {"to_slot", integer ("Destination slot")},
+	                    {"action", oneOf ({"compare", "copy", "move", "swap"}, "Operation")},
+	                    {"apply", boolean ("Perform the planned changes")}, {"discard", boolean ("Accept loss of unexposed settings")}},
+	                   {"track", "slot", "to_slot", "action"}),
+	              {false, true, false}, Handlers::manage_inserts, false, false, {M::Apply, F::None}});
 
 	t.push_back ({"get_selection",
 	              "What is selected in Cubase",
@@ -2333,6 +2382,18 @@ t.push_back ({"list_presets",
 		if (x.debug || !x.input.contains ("properties"))
 			continue;
 		auto& pr = x.input["properties"];
+		if (Workflows::batchTools.count (x.name))
+		{
+			pr["tracks"] = targets;
+			auto& required = x.input["required"];
+			required.erase (std::remove (required.begin (), required.end (), json ("track")), required.end ());
+			x.description += " Give track or tracks. Batches stop on the first failure and report per-track recovery.";
+			if (x.name == "update_track")
+			{
+				pr["prefix"] = str ("Prepend to each track name");
+				pr["suffix"] = str ("Append to each track name");
+			}
+		}
 		if ((pr.contains ("from") && pr.contains ("to")) || (pr.contains ("left") && pr.contains ("right")))
 		{
 			pr["section"] = kSection;

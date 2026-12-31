@@ -182,6 +182,7 @@ bool findMarker (const std::string& name, double& startSeconds, double& endSecon
 /** MIDI note number <-> name (Cubase convention: C3 = 60). */
 std::string noteName (int pitch);
 std::string trackId (const nlohmann::json& selector);
+nlohmann::json trackRows (const nlohmann::json& selectors = nullptr);
 nlohmann::json trackIds ();                // ids of the open project's tracks, in order (cheap: no parts)
 nlohmann::json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target);
 nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one

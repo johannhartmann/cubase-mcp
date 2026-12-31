@@ -2,6 +2,10 @@
 project_summary
 project_overview
 get_selection
+find_tracks
+find_events
+set_selection
+project_view
 get_markers
 write_markers
 map_project_time
@@ -49,11 +53,14 @@ find_similar_sounds
 load_preset
 get_inserts
 set_insert
+manage_inserts
 get_plugin_params
 set_plugin_params
 @Mix and automation
 get_mixer
 set_mixer
+trace_signal
+adjust_levels
 capture_mix_setup
 apply_mix_setup
 get_channel_strip

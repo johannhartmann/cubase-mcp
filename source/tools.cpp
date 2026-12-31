@@ -32,6 +32,8 @@
 #include "variations.h"
 #include "tune_search.h"
 #include "mix_setup.h"
+#include "project_workflows.h"
+#include "atomic_file.h"
 #include "revert_plan.h"
 #include "mix_review.h"
 #include "automation_shapes.h"
@@ -3107,6 +3109,220 @@ static json importMidi (const json& a)
 	}
 }
 
+static bool nameMatches (const json& item, const json& args)
+{
+	return !args.contains ("name") || lower (item.value ("name", "")).find (lower (args.at ("name"))) != std::string::npos;
+}
+
+json Handlers::find_tracks (const json& a)
+{
+	json rows = a.contains ("empty") ? project_overview ({})["tracks"] : checked (P::trackRows ());
+	const bool mix = a.contains ("mute") || a.contains ("solo") || a.contains ("output");
+	json channels = mix ? get_mixer (json::object ())["channels"] : json::array ();
+	json matches = json::array ();
+	int count = 0;
+	for (auto& row : rows)
+	{
+		if (!nameMatches (row, a) || (a.contains ("type") && row.at ("type") != a["type"]) ||
+		    (a.contains ("folder") && row.value ("folder", "") != a["folder"])) continue;
+		if (a.contains ("empty"))
+		{
+			if (!row.contains ("parts") || row.contains ("unrecognized") || row.value ("inspection_incomplete", false) ||
+			    row["parts"].empty () != a.at ("empty").get<bool> ()) continue;
+			row["part_count"] = row["parts"].size ();
+			row.erase ("parts");
+		}
+		if (mix)
+		{
+			auto ch = Workflows::channel (channels, row.at ("id"));
+			if (!ch) continue;
+			bool match = true;
+			for (auto key : {"mute", "solo", "output"})
+				if (a.contains (key) && (!ch->contains (key) || ch->at (key) != a[key])) match = false;
+			if (!match) continue;
+		}
+		if (++count <= a.value ("limit", 100)) matches.push_back (std::move (row));
+	}
+	return {{"tracks", matches}, {"total", count}};
+}
+
+json Handlers::find_events (const json& a)
+{
+	auto tm = timeMap ();
+	const auto from = a.contains ("from") ? tm.parsePosition (a["from"]) : -1e18;
+	const auto to = a.contains ("to") ? tm.parsePosition (a["to"]) : 1e18;
+	if (from >= to) throw std::runtime_error ("from must precede to");
+	const auto kind = a.value ("kind", "part");
+	if (kind != "note" && (a.contains ("pitch") || a.contains ("velocity_min") || a.contains ("velocity_max")))
+		throw std::runtime_error ("pitch and velocity require kind note");
+	const int lo = a.value ("velocity_min", 0), hi = a.value ("velocity_max", 127);
+	if (lo < 0 || hi > 127 || lo > hi || (a.contains ("pitch") && (a["pitch"] < 0 || a["pitch"] > 127)))
+		throw std::runtime_error ("invalid MIDI filter range");
+	json events = json::array ();
+	int count = 0;
+	auto add = [&] (json item, const json& track) {
+		if (++count > a.value ("limit", 100)) return;
+		item["track_id"] = track.at ("id");
+		item["track"] = track.at ("name");
+		events.push_back (std::move (item));
+	};
+	std::set<std::string> ids;
+	if (a.contains ("tracks"))
+		for (auto& track : checked (P::trackRows (a["tracks"]))) ids.insert (track.at ("id").get<std::string> ());
+	json rows = kind == "note" ? checked (P::trackRows ()) : checked (P::overview (tm))["tracks"];
+	for (auto& track : rows)
+	{
+		if (!ids.empty () && !ids.count (track.at ("id").get<std::string> ())) continue;
+		if (kind == "note")
+		{
+			if (track["type"] != "instrument" && track["type"] != "midi") continue;
+			json query = {{"track", track.at ("id")}};
+			for (auto key : {"from", "to"}) if (a.contains (key)) query[key] = a[key];
+			track["parts"] = checked (P::getNotes (query, tm)).at ("parts");
+		}
+		if (!track.contains ("parts")) continue;
+		for (auto& part : track["parts"])
+		{
+			if (!nameMatches (part, a) || (a.contains ("muted") && part["muted"] != a["muted"])) continue;
+			if (kind != "note")
+			{
+				if ((kind == "part" || part["type"] == kind) && part.at ("start_s") < to && part.at ("end_s") > from)
+					add (part, track);
+				continue;
+			}
+			for (auto& note : part.at ("notes"))
+				if ((!a.contains ("pitch") || note["pitch"] == a["pitch"]) && note["velocity"] >= lo && note["velocity"] <= hi)
+				{
+					note["part_id"] = part.at ("id");
+					add (note, track);
+				}
+		}
+	}
+	return {{"events", events}, {"total", count}};
+}
+
+json Handlers::trace_signal (const json& a)
+{
+	auto report = Workflows::trace (get_mixer (json::object ()).at ("channels"), P::trackId (a.at ("track")));
+	for (auto& ch : report["path"])
+	{
+		json query = {{"track", ch.at ("id")}};
+		for (std::string key : {"sends", "inserts"})
+		{
+			try { ch[key] = (key == "sends" ? get_sends (query) : get_inserts (query)).at (key); }
+			catch (const std::exception& e) { ch[key + "_unavailable"] = e.what (); }
+		}
+	}
+	return report;
+}
+
+static json projectCommand (Workflows::Command command, bool check = false)
+{
+	auto listed = Handlers::list_commands ({{"filter", command.name}, {"limit", 500}});
+	int count = 0;
+	for (auto& entry : listed.at ("commands"))
+		if (entry.at ("category") == command.category && entry.at ("name") == command.name) ++count;
+	// Key Commands.xml is written on exit and can lag the running preset registry.
+	// Only the managed preset has an independent, verified file and ID readback.
+	if (count > 1 || (!count && std::string (command.name) != Workflows::selector))
+		throw std::runtime_error (std::string ("missing or ambiguous Cubase command: ") + command.name);
+	json args = {{"category", command.category}, {"name", command.name},
+	             {"in", std::string (command.category) == "Process Logical Preset" ? "focused" : "project"}, {"check_only", true}};
+	auto status = Handlers::run_command (args);
+	if (check) return status;
+	if (!status.value ("enabled", false)) throw std::runtime_error (std::string ("command disabled: ") + command.name);
+	args["check_only"] = false;
+	return Handlers::run_command (args);
+}
+
+json Handlers::project_view (const json& a)
+{
+	return projectCommand (Workflows::actions.at (a.at ("action").get<std::string> ()), a.value ("check_only", false));
+}
+
+static std::filesystem::path selectionPreset ()
+{
+#ifdef _WIN32
+	auto root = userDocuments ();
+#else
+	const char* home = getenv ("HOME");
+	if (!home || !*home) throw std::runtime_error ("home folder unavailable");
+	auto root = std::filesystem::path (home) / "Documents";
+#endif
+	return root / "Steinberg/Cubase/User Presets/Project Logical Editor" / (std::string (Workflows::selector) + ".xml");
+}
+
+json Handlers::set_selection (const json& a)
+{
+	if (a.contains ("tracks") + a.contains ("parts") + a.contains ("action") != 1)
+		throw std::runtime_error ("give exactly one of tracks, parts or action");
+	if (a.contains ("action"))
+	{
+		if (a.contains ("color")) throw std::runtime_error ("color requires explicit tracks or parts");
+		static const std::map<std::string, Workflows::Command> commands = {
+		    {"cycle_notes", {"Process Logical Preset", "Select Notes in Cycle Range"}},
+		    {"clear", {"Edit", "Select None"}}, {"loop", {"Edit", "Select in Loop"}},
+		    {"under_cursor", {"Edit", "Select Events under Cursor"}}, {"on_tracks", {"Edit", "Select All on Tracks"}}};
+		projectCommand (commands.at (a.at ("action").get<std::string> ()));
+		return get_selection ({});
+	}
+	const bool parts = a.contains ("parts");
+	const auto project = P::projectId ();
+	std::set<std::string> wanted, actual;
+	std::map<std::string, int> counts;
+	std::vector<std::string> names;
+	auto inspect = [&] (const json& row) {
+		auto name = row.at ("name").get<std::string> ();
+		++counts[lower (name)];
+		if (wanted.count (row.at ("id").get<std::string> ())) names.push_back (name);
+	};
+	if (parts)
+	{
+		for (auto& id : a.at ("parts")) wanted.insert (id.get<std::string> ());
+		auto overview = project_overview ({});
+		for (auto& track : overview["tracks"])
+			for (auto& part : track.value ("parts", json::array ())) inspect (part);
+	}
+	else
+	{
+		for (auto& t : checked (P::trackRows (a.at ("tracks")))) wanted.insert (t.at ("id").get<std::string> ());
+		for (auto& t : checked (P::trackRows ())) inspect (t);
+	}
+	if (names.size () != wanted.size ()) throw std::runtime_error ("unknown selection id");
+	for (auto& n : names)
+		if (counts.at (lower (n)) != 1) throw std::runtime_error ("selection requires unique names: " + n);
+	const auto color = a.value ("color", "");
+	if (a.contains ("color") && (color.empty () || color.size () > 128)) throw std::runtime_error ("give a project palette color name");
+	auto xml = Workflows::selectionXml (names, parts);
+	const auto colorXml = color.empty () ? std::string () : Workflows::selectionXml (names, parts, color);
+	auto path = selectionPreset ();
+	if (!std::filesystem::is_regular_file (std::filesystem::symlink_status (path)) || std::filesystem::file_size (path) > 65536)
+		throw std::runtime_error ("managed selection preset unavailable; install the preset and restart Cubase");
+	std::ifstream file (path, std::ios::binary);
+	std::string seed ((std::istreambuf_iterator<char> (file)), {});
+	file.close ();
+	if (seed.find (Workflows::owner) == std::string::npos) throw std::runtime_error ("selection preset is not managed by MCP");
+	auto execute = [&] (const std::string& data) {
+		if (project != P::projectId ()) throw std::runtime_error ("project changed");
+		writeAtomic (path, data);
+		try { projectCommand ({"Process Project Logical Editor", Workflows::selector}); }
+		catch (...) { writeAtomic (path, seed); throw; }
+		writeAtomic (path, seed);
+	};
+	execute (xml);
+	auto selection = get_selection ({});
+	for (auto& row : selection.at (parts ? "parts" : "tracks")) actual.insert (row.at ("id").get<std::string> ());
+	if (project != P::projectId () || actual != wanted)
+		throw std::runtime_error ("Cubase selection changed but did not match the requested ids; check get_selection");
+	if (!color.empty ())
+	{
+		execute (colorXml);
+		selection["color_requested"] = color;
+		selection["color_verified"] = false; // no independent palette readback
+	}
+	return selection;
+}
+
 json Handlers::project_overview(const json&) { return checked (P::overview (timeMap ())); }
 
 json Handlers::get_notes(const json& a) { return checked (P::getNotes (a, timeMap ())); }
@@ -3774,6 +3990,8 @@ static void resolveMarkerRefs (json& v)
 static json checkArgs (const Tool& t, const json& given)
 {
     json a = ToolArguments::normalize (t.input, given, debugEnabled ());
+	if (Workflows::batchTools.count (t.name) && a.contains ("tracks") == a.contains ("track"))
+		throw std::runtime_error ("give exactly one of track or tracks");
 	if (t.rangeRequired && !a.contains ("section"))
 	{
 		bool lr = t.input.at ("properties").contains ("left");
@@ -3829,7 +4047,7 @@ struct Feature
 static const std::vector<Feature>& features ()
 {
 	static const std::vector<Feature> f = {
-	    {"read_project", "Read the project", {"project_overview", "project_summary", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger", "export_midi"},
+	    {"read_project", "Read the project", {"project_overview", "project_summary", "find_tracks", "find_events", "get_notes", "get_controllers", "get_markers", "get_automation", "get_chords_and_keys", "get_arranger", "export_midi"},
 	     {"IProjectInformation::activeProject", "IProjectObject2::name", "IProjectObject2::children", "IProjectIterator::next", "IMidiEvent::pitch",
 	      "IProject4::tempoTrack", "IProject4::signatureTrack", "IProject4::sampleRate", "ITempoTrack::isFixed",
 	      "ITempoTrack::fixedTempo", "ITempoObject::type", "ITempoObject::bpm"},
@@ -3878,7 +4096,7 @@ static const std::vector<Feature>& features ()
 	      "PChordTrackAtrributesController::follower", "PChordTrackParam::voice", "PChordTrackParam::flags", "PChordTrackParam::mode",
 	      "MTrackEvent::chordTrackParam", "GActionNode::previous", "GUndoManager::current"},
 	     [] { timeMap (); }},
-	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
+	    {"mixer", "Mixer: volume, pan, mute, solo, routing, sends, side-chains", {"get_mixer", "set_mixer", "adjust_levels", "trace_signal", "get_sends", "set_send", "set_sidechain", "list_automation_targets"},
 	     {"Binding::Value::beginEdit", "Binding::Value::performEdit", "Binding::Value::endEdit", "VSTVolumeValue::setGain", "VSTVolumeValue::dbToPosition"},
 	     [] { P::getMixer (json::object ()); }},
 	    {"recording", "Recording setup: arm, monitor, input, metronome, count-in", {"get_recording_setup", "set_recording_setup"},
@@ -3886,7 +4104,7 @@ static const std::vector<Feature>& features ()
 	      "TMetronomeController::create", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::getRecordingSetup (json::object ()); }},
 	    {"effects", "Insert effects, plug-in parameters, channel strip, instruments",
-	     {"list_plugins", "get_inserts", "set_insert", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument",
+	     {"list_plugins", "get_inserts", "set_insert", "manage_inserts", "get_plugin_params", "set_plugin_params", "get_channel_strip", "set_channel_eq", "set_channel_strip", "set_instrument",
 	      "capture_mix_setup", "apply_mix_setup"},
 	     {"VstParamValue::plugin", "VstParamValue::index", "PlugIn::parameterHost", "ParameterHost::editController", "UMenuValue::populateMenu", "UMenuValue::updateRange", "UCommandMenuItem::tag"},
 	     [] { P::listPlugins (json::object ()); }},
@@ -3901,7 +4119,7 @@ static const std::vector<Feature>& features ()
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
 	     }},
-	    {"transport", "Transport, locators, undo, Cubase commands", {"transport", "locators", "undo", "run_command", "list_commands"}, {},
+	    {"transport", "Transport, locators, undo, Cubase commands", {"transport", "locators", "undo", "run_command", "list_commands", "set_selection", "project_view"}, {},
 	     [] { cubase ({{"command", "Locators"}, {"action", "Get"}}); }},
 	    // no tools of their own to refuse: get_events and wait_for_event work without these, only some events are missing
 	    {"events", "Events from Cubase: edits by hand, mixer, playback, selection (get_events, wait_for_event, events/stream)", {},
@@ -3936,6 +4154,8 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
     if (groups.empty () || tool == "create_variations" || tool == "sing_melody" ||
         tool == "audition_sounds" || tool == "find_similar_sounds")
         for (const auto& f : features ()) groups.insert (f.id);
+    if (tool == "find_tracks" && (args.contains ("mute") || args.contains ("solo") || args.contains ("output"))) groups.insert ("mixer");
+    if (tool == "trace_signal") groups.insert ("effects");
     if (groups.count ("render") || groups.count ("presets") || groups.count ("effects")) {
         groups.insert ("mixer"); groups.insert ("effects");
     }
@@ -3959,7 +4179,7 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
         "ScLyricAttrib::tail", "ScLyricAttrib::tailPosition", "ScLyricAttrib::language",
         "CmArray::count", "CmArray::items"
     };
-    if (tool == "get_selection")
+    if (tool == "get_selection" || tool == "set_selection")
     {
         for (auto id : {"GApplication::instance", "GApplication::activeDocument", "PArrangement::project",
                         "projectOf(MTrackEvent)", "UDesktop::instance", "UDesktop::firstDocument",
@@ -5870,18 +6090,12 @@ static json runDirect (const std::string& name, const json& args)
 //------------------------------------------------------------------------
 // Mix setups (issue #61): capture channels as a local recipe, plan and apply it on other channels
 //------------------------------------------------------------------------
-/** One channel as a mix setup holds it: level, pan, output, inserts with their writable parameters, EQ, strip modules,
- *  sends; exact values (for restores and comparisons). Read only. */
-static json captureChannel (const json& track, const json* owner)
+static json captureInserts (const json& track, int slot, const json& ins)
 {
-    json m = owner ? owner->at ("mixer") : checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
-	json ch = {{"key", m.value ("track", std::string ())},
-	           {"id", m.value ("id", std::string ())},
-	           {"mixer", {{"volume_db", m.value ("volume_db", json ())}, {"pan", m.value ("pan", json ())}, {"output", m.value ("output", json ())}}}};
-	json ins = checked (P::getInserts ({{"track", track}}));
 	json inserts = json::array ();
 	for (auto& i : ins.value ("inserts", json::array ()))
 	{
+		if (slot && i.at ("slot") != slot) continue;
 		json e = {{"slot", i["slot"]}, {"plugin", i.value ("plugin", json ())}, {"bypass", i.value ("bypass", false)}};
 		if (i.contains ("class_id"))
 			e["class_id"] = i["class_id"]; // the plug-in's identity (issue #61)
@@ -5900,7 +6114,55 @@ static json captureChannel (const json& track, const json* owner)
 			e["sidechain"] = i["sidechain"];
 		inserts.push_back (e);
 	}
-	ch["inserts"] = inserts;
+	return inserts;
+}
+
+json Handlers::manage_inserts (const json& a)
+{
+	const std::string action = a.at ("action");
+	auto src = P::trackId (a.at ("track")), dst = P::trackId (a.value ("to_track", a.at ("track")));
+	const int from = a.at ("slot"), to = a.at ("to_slot");
+	if (src == dst && from == to) throw std::runtime_error ("choose two different insert slots");
+	if (from < 1 || from > 16 || to < 1 || to > 16) throw std::runtime_error ("insert slot outside 1-16");
+	auto left = captureInserts (src, from, get_inserts ({{"track", src}}));
+	auto right = captureInserts (dst, to, get_inserts ({{"track", dst}}));
+	if (left.empty () || (action == "swap" && right.empty ())) throw std::runtime_error ("source slot is empty");
+	const bool apply = a.value ("apply", false);
+	if (apply && action == "compare") throw std::runtime_error ("compare is read-only");
+	const bool discard = !right.empty () || action == "move";
+	if (apply && discard && !a.value ("discard", false)) throw std::runtime_error ("discard:true required; hidden state may be lost");
+	for (auto* side : {&left, &right})
+		if (!side->empty () && side->at (0).contains ("sidechain") && side->at (0).at ("sidechain").value ("active", false) && apply)
+			throw std::runtime_error ("cannot transfer an active side-chain");
+	auto transfer = [] (json source, const json& target, const std::string& id, int slot) {
+		source.at (0)["slot"] = slot;
+		MixSetup::Options options;
+		options.include = {"inserts"};
+		options.replaceOccupied = true;
+		return MixSetup::planChannel ({{"inserts", source}}, {{"inserts", target}}, id, options, {});
+	};
+	auto steps = transfer (left, right, dst, to);
+	// Never clear or replace the source until the destination reads back as expected.
+	auto firstLeg = std::count_if (steps.begin (), steps.end (), [] (const json& step) { return step.at ("status") == "apply"; });
+	if (action == "swap")
+		for (auto& step : transfer (right, left, src, from)) steps.push_back (step);
+	if (action == "move")
+		steps.push_back ({{"tool", "set_insert"}, {"status", "apply"}, {"what", "clear source"},
+		                  {"arguments", {{"track", src}, {"slot", from}, {"plugin", nullptr}, {"discard", true}}}});
+	return {{"steps", steps}, {"requires_discard", discard}, {"limits", MixSetup::limits ()},
+	        {"source", src}, {"destination", dst}, {"first_leg", firstLeg}};
+}
+
+/** One channel as a mix setup holds it: level, pan, output, inserts with their writable parameters, EQ, strip modules,
+ *  sends; exact values (for restores and comparisons). Read only. */
+static json captureChannel (const json& track, const json* owner)
+{
+    json m = owner ? owner->at ("mixer") : checked (P::getMixer ({{"track", track}, {"_exact", true}}))["channels"].at (0);
+	json ch = {{"key", m.value ("track", std::string ())},
+	           {"id", m.value ("id", std::string ())},
+	           {"mixer", {{"volume_db", m.value ("volume_db", json ())}, {"pan", m.value ("pan", json ())}, {"output", m.value ("output", json ())}}}};
+	json ins = checked (P::getInserts ({{"track", track}}));
+	ch["inserts"] = captureInserts (track, 0, ins);
 	if (ins.value ("instrument", json ()).is_string ())
 		ch["instrument"] = ins["instrument"];
 	json strip = checked (P::getChannelStrip ({{"track", track}, {"params", true}, {"_exact", true}}));
@@ -7545,7 +7807,86 @@ json mayConflict (const std::vector<std::string>& trackIds, const std::vector<st
 	return out;
 }
 
-static Result callTool (const std::string& name, const json& args, CallContext* ctx);
+static Result callTool (const std::string& name, const json& args, CallContext* ctx, bool underLock = false);
+
+// Called after schema, access and dependency checks, under the same change lock
+// as one write. Each child goes through normal before/after and history handling.
+static Result executeSteps (const std::string& name, const json& args, CallContext* ctx)
+{
+	Result result;
+	auto& out = result.structured;
+	out = {{"results", json::array ()}, {"completed", 0}};
+	bool opened = false;
+	try
+	{
+		auto project = P::projectId ();
+		json steps = json::array (), verification;
+		int firstLeg = -1;
+		if (name == "manage_inserts")
+		{
+			auto plan = Handlers::manage_inserts (args);
+			firstLeg = plan.at ("first_leg").get<int> ();
+			verification = {{"track", plan.at ("source")}, {"slot", args.at ("slot")}, {"action", "compare"},
+			                {"to_track", plan.at ("destination")}, {"to_slot", args.at ("to_slot")}};
+			out["limits"] = plan.at ("limits");
+			for (auto& step : plan.at ("steps"))
+			{
+				if (step.at ("status") == "same") continue;
+				if (step.at ("status") != "apply") throw std::runtime_error (step.value ("why", "cannot transfer settings"));
+				steps.push_back (step);
+			}
+		}
+		else
+		{
+			auto refs = args.contains ("tracks") ? args.at ("tracks") : json::array ({args.at ("track")});
+			auto targets = checked (P::trackRows (refs));
+			json channels = name == "update_track" ? json::array () : checked (P::getMixer ({{"_exact", true}})).at ("channels");
+			for (auto& step : Workflows::plan (name, args, targets, channels))
+				steps.push_back ({{"tool", name == "adjust_levels" ? "set_mixer" : name}, {"arguments", step}});
+		}
+		out["planned"] = steps.size ();
+		std::string set;
+		{
+			std::lock_guard<std::mutex> lock (gHistMutex);
+			if (auto it = gOpenSet.find (clientKey ()); it != gOpenSet.end ()) set = it->second;
+		}
+		if (set.empty () && !steps.empty ())
+		{
+			set = beginChanges ({{"name", name}}).at ("change_set").get<std::string> ();
+			opened = true;
+		}
+		if (!set.empty ()) out["change_set"] = set;
+		int completed = 0;
+		auto verifyDestination = [&] {
+			if (completed != firstLeg) return;
+			auto readback = Handlers::manage_inserts (verification);
+			for (auto& item : readback.at ("steps"))
+				if (item.at ("status") != "same")
+					throw std::runtime_error ("destination insert differs after transfer; source retained");
+		};
+		for (auto& step : steps)
+		{
+			if (ctx && ctx->cancelled) throw std::runtime_error ("cancelled");
+			if (P::projectId () != project) throw std::runtime_error ("active project changed");
+			verifyDestination ();
+			auto& a = step.at ("arguments");
+			auto r = callTool (step.at ("tool"), a, ctx, true);
+			out["results"].push_back ({{"tool", step.at ("tool")}, {"track", a.at ("track")}, {"result", r.structured}});
+			if (r.isError || !r.known) throw std::runtime_error (r.text);
+			out["completed"] = ++completed;
+		}
+		verifyDestination ();
+	}
+	catch (const std::exception& e)
+	{
+		result.isError = true;
+		out["error"] = e.what ();
+	}
+	if (opened) endChanges ({});
+	result.text = out.dump ();
+	return result;
+}
+
 
 /** A tool call; nothing may escape from here (it runs on a connection thread, where an exception ends Cubase). */
 Result call (const std::string& name, const json& args, CallContext* ctx)
@@ -7572,7 +7913,7 @@ Result call (const std::string& name, const json& args, CallContext* ctx)
 	}
 }
 
-static Result callTool (const std::string& name, const json& args, CallContext* ctx)
+static Result callTool (const std::string& name, const json& args, CallContext* ctx, bool underLock)
 {
 	Result r;
 	struct Scope
@@ -7663,7 +8004,7 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 	if (changes)
 	{
 		// one change at a time; but never waiting without end behind a call that hangs in a blocked Cubase
-		while (!changeLock.try_lock_for (std::chrono::milliseconds (200)))
+		while (!underLock && !changeLock.try_lock_for (std::chrono::milliseconds (200)))
 		{
 			std::string why = Introspect::mainThreadRefusal ();
 			if (why.empty () && !(ctx && ctx->cancelled))
@@ -7674,6 +8015,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			return r;
 		}
 		if (HostSafety::restartRequired) { r.isError = true; r.text = HostSafety::restartMessage; return r; }
+		if (!underLock && (Workflows::batch (name, args) || name == "adjust_levels" || name == "manage_inserts"))
+			return executeSteps (name, checkArgs (*it, args), ctx);
 		if (!it->contract.preservesNotes) gExpectedNotes = {};
 		try { Watch::observeProject (); }
 		catch (const std::exception& e) { log ("tool %s: the project is not observed: %s", name.c_str (), e.what ()); }

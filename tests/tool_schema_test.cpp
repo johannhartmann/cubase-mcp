@@ -100,6 +100,14 @@ int main (int argc, char** argv)
     check ("quantize_notes", R"({"track":1,"grid":"1/16","notes":["note_1"]})");
     check ("quantize_audio", R"({"track":1,"grid":0.25})");
     check ("quantize_audio", R"({"track":1,"grid":"1/8"})");
+    check ("find_tracks", R"({"empty":true,"output":null})");
+    check ("find_events", R"({"kind":"note","tracks":[1,"Bass"],"velocity_max":32})");
+    check ("set_selection", R"({"tracks":[]})", false);
+    check ("project_view", R"({"action":"arbitrary command"})", false);
+    check ("adjust_levels", R"({"tracks":["Bass",2],"volume_delta_db":-3})");
+    check ("set_mixer", R"({"tracks":[1,2],"mute":true})");
+    check ("set_send", R"({"tracks":[1,2],"destination":"Bus"})", false);
+    check ("manage_inserts", R"({"track":"Bass","slot":2,"to_slot":4,"action":"swap"})");
     check ("update_track", R"({"track":1,"version":2,"folder":null})");
     check ("update_track", R"({"track":"Bass","version":"Original","folder":3})");
     check ("set_mixer", R"({"track":1,"volume_db":"-inf","output":null})");

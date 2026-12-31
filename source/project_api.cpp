@@ -9135,6 +9135,32 @@ std::string trackId (const json& selector)
 	});
 }
 
+// Resolve the complete request in one track-only session, before any edits.
+json trackRows (const json& selectors)
+{
+	return run ([&] {
+		Session s (Session::Tree::Tracks);
+		auto all = s.tracks ();
+		json rows = json::array ();
+		auto add = [&] (Node* t, int index) {
+			json row = {{"id", idOf ("trk_", t->po)}, {"name", Session::name (t->po)}, {"type", trackType (*t)}, {"index", index}};
+			if (t->parent && t->parent != &s.root) row["folder"] = Session::name (t->parent->po);
+			rows.push_back (std::move (row));
+		};
+		if (selectors.is_null ())
+		{
+			int index = 0;
+			for (auto* t : all) add (t, ++index);
+		}
+		else for (auto& ref : selectors)
+		{
+			auto* t = &s.track (ref);
+			add (t, 1 + (int)(std::find (all.begin (), all.end (), t) - all.begin ()));
+		}
+		return rows;
+	});
+}
+
 json trackIds ()
 {
 	return run ([&] {

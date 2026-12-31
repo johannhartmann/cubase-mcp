@@ -39,19 +39,19 @@ These groups cover the [tool reference](tools.md). The [MIDI Remote API](https:/
 
 | Tools | Public coverage and remaining dependency |
 |---|---|
-| project_overview project_summary get_selection | MIDI Remote mTrackSelection covers the selected channel. Full project traversal and event selection require Cubase. |
+| project_overview project_summary get_selection find_tracks find_events | MIDI Remote mTrackSelection covers the selected channel. Full project traversal and event selection require Cubase. |
 | get_notes create_part write_notes edit_notes get_controllers write_controllers quantize_notes humanize_notes transfer_groove create_variations | VST3 IEventList carries processing events. It cannot enumerate or commit edits to stored parts. |
 | get_chords_and_keys write_chords follow_chord_track get_arranger write_arranger write_arranger_chain get_expression_maps set_expression_map delete_expression_map get_articulations set_articulations | No equivalent project model found. ProcessContext provides limited playback context. |
 | analyze_harmony analyze_timing compare_structure review_passage | Analysis can run locally once project data is available. |
 | begin_changes end_changes list_changes revert_changes undo | Local journal and Cubase history. A command binding can invoke Undo but cannot validate selective recovery. |
 | add_track duplicate_track update_track edit_time edit_arrangement update_events quantize_audio | Individual commands may be bound. No general target, transaction or result API found. |
-| get_mixer set_mixer get_recording_setup set_recording_setup | MIDI Remote mMixConsole and mRecordEnable cover mapped channels and controls. Routing and full setup snapshots remain host-specific. |
+| get_mixer set_mixer adjust_levels trace_signal get_recording_setup set_recording_setup | MIDI Remote mMixConsole and mRecordEnable cover mapped channels and controls. Routing and full setup snapshots remain host-specific. |
 | list_plugins list_presets load_preset | Public factory metadata and preset streams cover accessible plug-ins. Cubase inventory, MediaBay and instance assignment remain host-specific. |
-| get_inserts set_insert set_instrument get_plugin_params set_plugin_params | IEditController exposes parameter metadata and values once the instance is available. MIDI Remote exposes mapped parameters. Neither grants arbitrary project instance access. |
+| get_inserts set_insert manage_inserts set_instrument get_plugin_params set_plugin_params | IEditController exposes parameter metadata and values once the instance is available. MIDI Remote exposes mapped parameters. Neither grants arbitrary project instance access. |
 | get_channel_strip set_channel_eq set_channel_strip get_sends set_send set_sidechain | Partial MIDI Remote coverage through mChannelEQ, mInsertAndStripEffects and mSends. Preserve host routing and readback. |
 | list_automation_targets get_automation write_automation automation_gesture | VST3 edit gestures and MIDI Remote automation switches cover controls, not arbitrary stored curves. |
 | get_markers write_markers set_tempo set_time_signature map_project_time locators transport | MIDI Remote supports transport, cycle displays and setTempoBPM. VST3 ITransportControl requests supported actions. Marker and tempo maps need project access. |
-| run_command list_commands | makeCommandBinding binds a known command. Discovery, availability and execution status remain host-specific. |
+| run_command list_commands set_selection project_view | makeCommandBinding binds a known command. Discovery, availability and execution status remain host-specific. |
 | import_audio import_midi export_midi save_project export_mix | File codecs can run locally. Cubase project integration, save and mix export require the host. |
 | analyze_audio preview_audio measure_render_variation watch_sound audition_takes compare_reference export_delivery render_contexts check_delivery compare_tracks review_mix | File analysis and packaging can run locally. Project renders still require the host. |
 | audition_sounds find_similar_sounds sing_melody capture_mix_setup apply_mix_setup try_mix_experiment tune_to_target | Local search and comparison can use captured data. Instrument configuration, rendering and restoration require host access. |

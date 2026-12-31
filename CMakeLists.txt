@@ -140,7 +140,7 @@ else()
     set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc" APPEND PROPERTY
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icons/Cubase-MCP.ico")
     target_sources(CubaseMCP PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/editor_resources.rc")
-    target_sources(CubaseMCP PRIVATE source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp source/settings_editor_win.cpp)
+    target_sources(CubaseMCP PRIVATE source/windows_env.cpp source/windows_host.cpp source/windows_resolver.cpp source/windows_ui.cpp source/settings_editor_win.cpp)
     target_link_libraries(CubaseMCP PRIVATE bcrypt comdlg32 winmm uxtheme cubase-mcp-skills ws2_32 winsqlite3 version)
     target_compile_options(CubaseMCP PRIVATE /bigobj /utf-8)
     target_compile_options(cubase-mcp-skills PRIVATE /utf-8)

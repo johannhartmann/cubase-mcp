@@ -51,6 +51,13 @@ Generated from `tools/list` of MCP for Cubase 1.0.5 by `scripts/gen_tool_docs.py
 | [`end_changes`](#end_changes) | Finish the change set | idempotent |
 | [`list_changes`](#list_changes) | What was changed | read-only, idempotent |
 | [`revert_changes`](#revert_changes) | Take a change set back | destructive |
+| [`find_tracks`](#find_tracks) | Find tracks | read-only, idempotent |
+| [`find_events`](#find_events) | Find parts, audio events or MIDI notes | read-only, idempotent |
+| [`set_selection`](#set_selection) | Select tracks, parts or events |  |
+| [`project_view`](#project_view) | Navigate and organize the project | destructive |
+| [`trace_signal`](#trace_signal) | Trace a channel to its output | read-only, idempotent |
+| [`adjust_levels`](#adjust_levels) | Offset channel levels | destructive |
+| [`manage_inserts`](#manage_inserts) | Compare, copy, move or swap insert settings | destructive |
 | [`get_selection`](#get_selection) | What is selected in Cubase | read-only, idempotent |
 | [`get_controllers`](#get_controllers) | Read MIDI controllers | read-only, idempotent |
 | [`write_controllers`](#write_controllers) | Write MIDI controllers | destructive |
@@ -522,6 +529,104 @@ Take back a change set while keeping what the user did since. First call without
 | `confirm` | boolean |  | Apply the plan (default false: only show it) |
 | `plan_id` | string |  | With confirm: the plan_id of the preview being confirmed (default: the set's last preview) |
 
+## find_tracks
+
+**Find tracks**
+
+Combine filters. Empty means no parts or events on an inspected track. Returns ids for selection and batches.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `empty` | boolean |  | No parts or events |
+| `folder` | string |  | Direct parent name |
+| `limit` | integer |  | Maximum results (default 100) |
+| `mute` | boolean |  | Channel mute |
+| `name` | string |  | Name contains |
+| `output` | string or null |  | Group or bus name, null for disconnected |
+| `solo` | boolean |  | Channel solo |
+| `type` | string |  | Track type |
+
+## find_events
+
+**Find parts, audio events or MIDI notes**
+
+Search tracks or the whole project. Parts overlap [from,to), notes start in it. Use kind note for pitch and velocity.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `from` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `kind` | `part` \| `audio` \| `midi` \| `note` |  | Default part includes audio and MIDI |
+| `limit` | integer |  | Maximum results (default 100) |
+| `muted` | boolean |  | Part mute |
+| `name` | string |  | Part or event name contains |
+| `pitch` | integer |  | MIDI pitch |
+| `section` | string |  | Cycle marker name: its range instead of from/to |
+| `to` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
+| `velocity_max` | integer |  | Maximum velocity |
+| `velocity_min` | integer |  | Minimum velocity |
+
+## set_selection
+
+**Select tracks, parts or events**
+
+Give tracks or unique named part/event ids (parts), or a native selection action on the current project. Explicit selections use a managed Project Logical Editor preset and verify the resulting ids. For individual MIDI notes use find_events and pass note ids directly to edit_notes.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `clear` \| `loop` \| `under_cursor` \| `on_tracks` \| `cycle_notes` |  | Select events. cycle_notes needs a focused MIDI editor. |
+| `color` | string |  | After verifying tracks or parts, request a palette name such as Color 4. Color has no readback. |
+| `parts` | array of string |  |  |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
+
+## project_view
+
+**Navigate and organize the project**
+
+Run one available Cubase action on the current selection. Use set_selection first. Up/down/first/last move selected tracks. Show/hide use console visibility. check_only checks availability without executing.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `down` \| `first` \| `fold` \| `hide` \| `key_editor` \| `last` \| `next_event_color` \| `show_all` \| `show_only` \| `toggle_disabled` \| `toggle_folder` \| `undo_zoom` \| `unfold` \| `up` \| `zoom_full` \| `zoom_in` \| `zoom_locators` \| `zoom_out` \| `zoom_selection` | yes | Project action |
+| `check_only` | boolean |  | Check only |
+
+## trace_signal
+
+**Trace a channel to its output**
+
+Follow main outputs and report mute, silent faders, solo, automation, sends and inserts. Does not measure audio.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `track` | string or integer | yes | Track id, index or name |
+
+## adjust_levels
+
+**Offset channel levels**
+
+Add dB to each finite fader. Rejects duplicates, clipping, silent faders and volume following automation. Returns per-track set_mixer recovery. Check the completed steps before retrying.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `tracks` | array of string or integer | yes | 1-64 distinct track names, indices or ids |
+| `volume_delta_db` | number | yes | dB to add to each fader |
+
+## manage_inserts
+
+**Compare, copy, move or swap insert settings**
+
+Preview by default. Transfers exposed writable parameters and bypass only, never hidden state, automation or side-chain routing. Use apply:true to run. Moving, swapping or replacing needs discard:true and can lose hidden settings.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `action` | `compare` \| `copy` \| `move` \| `swap` | yes | Operation |
+| `apply` | boolean |  | Perform the planned changes |
+| `discard` | boolean |  | Accept loss of unexposed settings |
+| `slot` | integer | yes | Source slot |
+| `to_slot` | integer | yes | Destination slot |
+| `to_track` | string or integer |  | Track id, index or name |
+| `track` | string or integer | yes | Track id, index or name |
+
 ## get_selection
 
 **What is selected in Cubase**
@@ -667,14 +772,17 @@ Copy an audio, MIDI or instrument track right below it, with everything: parts, 
 
 **Rename, move, delete a track or switch its Track Version**
 
-Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step. version: make one of the track's Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "Switch to Version", for this track only, one undo step of its own.
+Rename a track, move it into a folder track (folder: the folder's name or id; null = out of any folder, to the top level; it goes to the end of the folder and keeps its parts and its channel), or delete it together with all its parts (delete: true). One undo step. version: make one of the track's Track Versions the active one (its index or name, as project_overview lists them); Cubase's own "Switch to Version", for this track only, one undo step of its own. Give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `delete` | boolean |  | Delete the track |
 | `folder` | string or integer or null |  | Folder track to move into; null = top level |
 | `name` | string |  | New name |
-| `track` | string or integer | yes | Track id, index or name |
+| `prefix` | string |  | Prepend to each track name |
+| `suffix` | string |  | Append to each track name |
+| `track` | string or integer |  | Track id, index or name |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 | `version` | integer or string |  | Track Version to activate: index (1 = first) or name |
 
 ## get_mixer
@@ -691,7 +799,7 @@ Channel settings of audio, instrument and group tracks (all, or one 'track'): vo
 
 **Set volume, pan, mute, solo, output**
 
-Set mixer values of a track's channel; only the given fields change. volume_db: fader level in dB (at most +6; "-inf" or <= -120 = silent), pan: -100 (left) .. 100 (right), mute and solo: true/false, output: where the channel goes (a group track's name, an output bus such as "Stereo Out", null = not connected; Cubase offers only routings without feedback, an error lists them). Mixer changes are not undo steps in Cubase: the result's recovery holds the set_mixer call that puts the old values back. automation_read / automation_write: the track's R and W buttons. While W is on, every value of this channel that changes during playback (by a tool or by hand: fader, pan, sends, plug-in parameters) is recorded as automation by Cubase itself, until W is switched off (to write a curve without playback, use write_automation). Returns the new values.
+Set mixer values of a track's channel; only the given fields change. volume_db: fader level in dB (at most +6; "-inf" or <= -120 = silent), pan: -100 (left) .. 100 (right), mute and solo: true/false, output: where the channel goes (a group track's name, an output bus such as "Stereo Out", null = not connected; Cubase offers only routings without feedback, an error lists them). Mixer changes are not undo steps in Cubase: the result's recovery holds the set_mixer call that puts the old values back. automation_read / automation_write: the track's R and W buttons. While W is on, every value of this channel that changes during playback (by a tool or by hand: fader, pan, sends, plug-in parameters) is recorded as automation by Cubase itself, until W is switched off (to write a curve without playback, use write_automation). Returns the new values. Give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -701,7 +809,8 @@ Set mixer values of a track's channel; only the given fields change. volume_db: 
 | `output` | string or null |  | Output: group track or output bus name; null = not connected |
 | `pan` | number |  | -100 (left) .. 100 (right) |
 | `solo` | boolean |  | Solo |
-| `track` | string or integer | yes | Track id, index or name |
+| `track` | string or integer |  | Track id, index or name |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 | `volume_db` | number or string |  | dB, e.g. -6.5; "-inf" for silence |
 
 ## get_recording_setup
@@ -760,7 +869,7 @@ Occupied insert slots of a track's channel (audio, instrument, group): slot numb
 
 **Put an effect into an insert slot**
 
-Load an effect into insert slot 1-16 (fewer in smaller editions, see cubase_status limits) of a track ('plugin': name or "Category/Name" from list_plugins; null or "" empties the slot), and/or switch its bypass. Not an undo step in Cubase: the result's recovery says how to take it back. Replacing or removing a plug-in throws its settings away for good, so it is refused unless discard: true; the same plug-in again keeps it as it is.
+Load an effect into insert slot 1-16 (fewer in smaller editions, see cubase_status limits) of a track ('plugin': name or "Category/Name" from list_plugins; null or "" empties the slot), and/or switch its bypass. Not an undo step in Cubase: the result's recovery says how to take it back. Replacing or removing a plug-in throws its settings away for good, so it is refused unless discard: true; the same plug-in again keeps it as it is. Give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -768,7 +877,8 @@ Load an effect into insert slot 1-16 (fewer in smaller editions, see cubase_stat
 | `discard` | boolean |  | Confirm that settings which cannot be restored may be thrown away (see the description) |
 | `plugin` | string or null |  | Effect name, or null to empty the slot |
 | `slot` | integer | yes | Insert slot 1-16 |
-| `track` | string or integer | yes | Track id, index or name |
+| `track` | string or integer |  | Track id, index or name |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 
 ## list_presets
 
@@ -938,7 +1048,7 @@ The channel strip of an audio, instrument or group track: the 4-band channel EQ 
 
 **Set the channel EQ**
 
-Set bands of a track's channel EQ; only the given fields change. A band is inaudible until on: true. All values are checked before anything changes. bypass: true bypasses the whole EQ. Not an undo step in Cubase: the result's recovery holds the call that puts the old values back. Returns the EQ.
+Set bands of a track's channel EQ; only the given fields change. A band is inaudible until on: true. All values are checked before anything changes. bypass: true bypasses the whole EQ. Not an undo step in Cubase: the result's recovery holds the call that puts the old values back. Returns the EQ. Give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -952,7 +1062,8 @@ Set bands of a track's channel EQ; only the given fields change. A band is inaud
 | `bands[].q` | number |  | 0.5..12 |
 | `bands[].type` | string |  | Filter type as get_channel_strip shows it for this band, e.g. "Parametric II", "Low Shelf I", "High Pass II" |
 | `bypass` | boolean |  | Bypass the EQ |
-| `track` | string or integer | yes | Track id, index or name |
+| `track` | string or integer |  | Track id, index or name |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 
 ## set_channel_strip
 
@@ -987,7 +1098,7 @@ Used sends of a track's channel: slot, destination (FX channel or group), on, vo
 
 **Route and level a send**
 
-Set send 1-8 (1-4 in Cubase AI and LE) of a track: destination (name of an FX channel or group track, null to clear), volume_db, on, pre_fader. Only the given fields change; new sends start switched off, so pass on: true. Not an undo step in Cubase: the result's recovery holds the call that puts the old send back.
+Set send 1-8 (1-4 in Cubase AI and LE) of a track: destination (name of an FX channel or group track, null to clear), volume_db, on, pre_fader. Only the given fields change; new sends start switched off, so pass on: true. Not an undo step in Cubase: the result's recovery holds the call that puts the old send back. Give track or tracks. Batches stop on the first failure and report per-track recovery.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -995,7 +1106,8 @@ Set send 1-8 (1-4 in Cubase AI and LE) of a track: destination (name of an FX ch
 | `on` | boolean |  | Send active |
 | `pre_fader` | boolean |  | Pre-fader send |
 | `slot` | integer | yes | Send 1-8 |
-| `track` | string or integer | yes | Track id, index or name |
+| `track` | string or integer |  | Track id, index or name |
+| `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 | `volume_db` | number or string |  | Send level in dB (at most +6) |
 
 ## set_sidechain

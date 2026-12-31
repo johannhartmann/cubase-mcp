@@ -201,6 +201,15 @@ if ($replacePlugin -or $replaceRuntime) {
     [IO.Directory]::Delete($stage, $false)
 } else { Write-Host 'The installed files and configuration are current.' }
 Write-Host "Installed $bundle and $bridge"
+# Cubase discovers Project Logical Editor presets at startup.
+try {
+    $presetRoot = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Steinberg\Cubase\User Presets\Project Logical Editor'
+    $preset = Join-Path $presetRoot 'MCP for Cubase - Select tracks.xml'
+    if (-not (Test-Path -LiteralPath $preset)) {
+        [void][IO.Directory]::CreateDirectory($presetRoot)
+        [IO.File]::Copy((Join-Path $Source 'select-tracks.xml'), $preset, $false)
+    }
+} catch { Write-Warning "Selection preset unavailable. $($_.Exception.Message)" }
 # Cubase keeps the plug-in name from the first activation. An old label must not fail the installation.
 try {
     if (-not ('CubaseCompanion.DisplayName' -as [type])) {

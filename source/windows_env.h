@@ -6,6 +6,7 @@
 #include <string>
 
 namespace CubaseMcp {
+std::filesystem::path userDocuments ();
 /** An environment variable as UTF-8 (a user folder with characters outside the ANSI code page stays intact); empty if
  *  it is not set. The name is ASCII. */
 inline std::string envUtf8 (const char* name)

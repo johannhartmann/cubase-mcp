@@ -205,7 +205,7 @@ if [ -n "${INSTALLER_IDENTITY:-}" ] || [ "${UNSIGNED_PKG:-0}" = 1 ]; then
         mkdir -p "$scripts"
         cp "$ROOT/packaging/pkg-scripts/postinstall" "$scripts/postinstall"
         if [ "$name" = core ]; then
-            cp "$ROOT/packaging/pkg-scripts/preinstall" "$ROOT/packaging/pkg-scripts/migrate-display-name.pl" "$scripts/"
+            cp "$ROOT/packaging/pkg-scripts/preinstall" "$ROOT/packaging/pkg-scripts/migrate-display-name.pl" "$ROOT/packaging/pkg-scripts/select-tracks.xml" "$scripts/"
         fi
         printf '%s\n' "$name" >"$scripts/component"
         pkgbuild --root "$root" --component-plist "$plist" --scripts "$scripts" --identifier "$id" \
