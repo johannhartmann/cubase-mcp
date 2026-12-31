@@ -92,7 +92,7 @@ Hand the versions to `cubase-song-audition`: same window, same lead-in, matched 
 change, equal or undecidable, with times and something to try.
 
 - From nine sketches keep three versions that differ in approach.
-- **Gate: hook.** The musician picks in the companion's Auditions page. Record the pick in the brief's `gates`.
+- **Gate: hook.** The musician picks in the Cubase editor’s Blind comparison window. Record the pick in the brief's `gates`.
 - Test one change at a time against the current favourite. A tie keeps the unchanged version. After the budget's
   repairs per spot (two by default) without a gain, keep the best version heard and record the conflict in `open`.
 

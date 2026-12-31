@@ -170,20 +170,6 @@ matches and conflicting anchors. `tests/windows/abi_runtime_test.cpp` exercises 
 with an unknown build identity, a moved field witness and conflicting layout evidence, plus interface
 calls that remain available when another dependency is missing. It runs with the catalog of the architecture it is
 built for. `tests/windows/abi_image_test.cpp` checks the resolver against a private mapping of an installed Cubase,
-relinked in memory ([windows.md](windows.md)). None of this certifies every future compiler output, and only one
-Arm64EC version of Cubase (16.0.10.208) has been available so far. The macOS resolver remains unchanged;
-project/tool implementations stay shared. A separate shared fix allows read-only audio-quantization
-timing analysis on faded events, reporting `cannot_apply` while preserving the editing guard.
-
-## 9. Status and next steps
-
-Done and verified live in Cubase 16.0.5.174: `cubase_abi.h`, fingerprint generator (checks offline that every
-pattern occurs exactly once), run-time resolver for all class-tier methods and all non-virtual functions/data,
-`cubase_status` report per method and class, resolver unit test. Patterns carry constraints (the vtable or
-string they load), and identical copies (same instructions, same absolute targets, e.g. complete/base-object
-constructors) count as one function.
-
-| Next | Content |
-|---|---|
-| Alternatives | the remaining routes of §5 (volume curve, undo label, setters via IValue2) |
-| — | Ask Steinberg for official access to the Project Plugin / project APIs |
+relinked in memory ([windows.md](windows.md)). A passing image test covers the supplied binary. Repeat it on the target architecture
+when the host changes. Use [diagnostics](compatibility.md#what-the-extension-reports) and a disposable
+project to confirm behavior in Cubase.

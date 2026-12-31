@@ -1,7 +1,6 @@
 # Permissions and security
 
-What assistants may do in Cubase, and how to set it. The MCP for Cubase editor on both platforms sets
-the same file under **MCP for Cubase editor > Permissions**. In the Mac project editor, **Default access** changes the
+On Windows and macOS open **Permissions** in the MCP for Cubase editor. **Default access** sets the
 fallback for all projects. **Pause AI** pauses all assistants, including those with individual grants.
 Status and diagnostics remain available. Changing the default does not clear individual grants.
 Review **Individual assistants** and **Extra permissions for editing** before allowing changes.
@@ -10,7 +9,7 @@ The server listens on 127.0.0.1 and rejects non-local web origins. Any local pro
 New installations start in assist mode. Updates preserve existing settings, including an absent file (full access).
 A malformed client mode restricts that client to observe. An invalid clients container falls back to observe. Set the policy in `%LOCALAPPDATA%\cubase-mcp\access.json`
 on Windows or `~/Library/Application Support/cubase-mcp/access.json` on macOS. Changes apply on the next
-call. On macOS the setup utility sets it under MCP for Cubase editor > Permissions. Here is an example policy.
+call. This example gives one authenticated client full access.
 
 ```json
 {
@@ -28,6 +27,10 @@ call. On macOS the setup utility sets it under MCP for Cubase editor > Permissio
 | `observe` | read, render and analyze, play and stop, dry runs and revert plans; no changes |
 | `assist` | Editing supports undo and restoration where history permits. Grant `run_command`, recording (`record`), `discard: true` and saving over the project's file (`save`) via `allow` only if you accept their effects |
 | `full` | everything (the default without the file) |
+
+Track selection (`set_selection`) and project actions (`project_view`) use the `run_command` permission.
+Track and event searches and `trace_signal` only read project data. Preview `manage_inserts` before applying a
+transfer. Moving, swapping or overwriting also requires permission to discard settings.
 
 Clients are matched by the start of their name (from `initialize` `clientInfo`, otherwise the HTTP User-Agent),
 the longest match wins. A client chooses its name, so a name alone can only lower its rights below the default.

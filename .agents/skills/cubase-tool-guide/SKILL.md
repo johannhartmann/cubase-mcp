@@ -45,8 +45,8 @@ The tool descriptions have the parameters; read the one you call.
   old settings would be `lost`.
 - **Never save on your own.** `save_project` only when the musician asks or agrees: a save cannot be undone. A
   `save_project` with `copy: true` is a safe way back before a big change, and leaves the project file alone.
-- **Access modes are the musician's decision.** A refusal that names the access mode (listen only, change with a way
-  back, everything): tell the musician; do not work around it with other tools.
+- **Access modes are the musician's decision.** A refusal that names the access mode (Read only, Edit together,
+  Full access): tell the musician; do not work around it with other tools.
 - **Audible changes are checked by ear.** After a change that should sound different, render the passage and judge it
   as `cubase-listening` says, against the version before. A setter's success is not proof that it sounds different.
 
@@ -58,6 +58,9 @@ The tool descriptions have the parameters; read the one you call.
 | --- | --- |
 | The project at a glance | `project_summary`, `project_overview` |
 | What is selected | `get_selection` |
+| Search by track, folder or output and find parts or notes in a passage | `find_tracks`, `find_events` |
+| Select tracks or parts by ID and verify the result | `set_selection`. For individual notes pass IDs to `edit_notes` instead. |
+| Zoom, fold folders, move or disable selected tracks | `project_view`. Check availability first. Toggle only audio, MIDI or instrument tracks in the same state and verify before repeating. |
 | Notes, controllers, articulations | `get_notes`, `get_controllers`, `get_articulations`, `get_expression_maps` |
 | Chords and keys on the chord track | `get_chords_and_keys` |
 | Chords and key from the notes themselves | `analyze_harmony` |
@@ -103,6 +106,7 @@ The tool descriptions have the parameters; read the one you call.
 | Rank presets by how close they sound to a reference | `find_similar_sounds` |
 | Load the instrument of a track | `set_instrument` |
 | Load a sound or effect preset | `load_preset` |
+| Compare, copy, move or swap insert settings | `manage_inserts`. Preview first. Only exposed writable parameters and bypass transfer. |
 | Put an effect in an insert slot | `get_inserts`, `set_insert` |
 | Effect parameters | `get_plugin_params`, `set_plugin_params` |
 | Keep a sound while the musician tweaks a plug-in by hand, then compare | `watch_sound` |
@@ -111,6 +115,8 @@ The tool descriptions have the parameters; read the one you call.
 
 | Task | Tool |
 | --- | --- |
+| Trace a silent channel through main outputs | `trace_signal`. Check the sends separately and render to verify sound. |
+| Change several faders by the same number of dB | `adjust_levels`. Read completed steps before retrying a partial batch. |
 | Volume, pan, mute, solo, output | `get_mixer`, `set_mixer` |
 | A level to a **measured** target (e.g. bass 2 LU down in the chorus) | `tune_to_target` |
 | Channel EQ; gate, compressor, limiter | `get_channel_strip`, `set_channel_eq`, `set_channel_strip` |

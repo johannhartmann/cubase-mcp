@@ -12,7 +12,7 @@ parameter is [tools.md](tools.md); the [README](../README.md) has the short vers
 | Replacing or removing a plug-in, a strip module or an instrument | Its settings are lost for good: refused unless the call says `discard: true` |
 | Recording a take | Undo removes the events. Audio files can remain in the project's Audio folder |
 | Saving a project | Undo does not restore an overwritten file. Use `copy: true` on a saved project to keep a separate copy before editing |
-| `run_command` | Depends on the Cubase command: reported as unknown |
+| `run_command`, `project_view`, `set_selection` | Depends on the Cubase command: reported as unknown |
 
 Changes are grouped into **change sets**: `begin_changes` / `end_changes` give a request like "make the chorus
 punchier" a name, and every call outside a named set is a set of its own. `list_changes` shows what was changed, by
@@ -32,13 +32,59 @@ modules, playback started or stopped, another project, a new selection. `wait_fo
 edit or selection. Clients that support the MCP Events extension (SEP-3415) can subscribe instead. Details and
 limits: [docs/events.md](events.md).
 
+## Project and mixer workflows
+
+**Find the right material first.** Ask “Which backing vocals in the Vocals folder are muted?” Use
+[`find_tracks`](tools.md#find_tracks) to combine a name, type, direct parent folder, output, mute, solo or empty
+filter. [`find_events`](tools.md#find_events) searches parts, audio events and MIDI notes on those tracks or
+across the project. Give a cycle marker or a time range. Parts may overlap the range. Notes must start in it,
+including the start and excluding the end. Use `kind: "note"` for pitch and velocity filters and pass note IDs
+directly to `edit_notes`. Check the result count before acting on a limited list.
+
+**Select and navigate.** Pass the returned track IDs in `tracks` or uniquely named part and event IDs in `parts`
+to [`set_selection`](tools.md#set_selection). Explicit selection uses the [managed preset](install.md#selection-preset).
+Resolve duplicate names before retrying. Check the resulting IDs and verify any requested palette color visually.
+For `cycle_notes`, focus the MIDI editor. Both selection and [`project_view`](tools.md#project_view) use
+[Cubase command access](permissions.md). Check a view action with `check_only: true` before changing zoom,
+track order, folder folding or MixConsole visibility.
+
+**Disable a track without muting it.** Select only audio, MIDI or instrument tracks in the same activation state.
+Check `{"action":"toggle_disabled","check_only":true}`. Here `enabled` describes whether the selection qualifies.
+`host_check_enabled` preserves Cubase’s own availability hint, which can be false in either state.
+Run `{"action":"toggle_disabled"}` once and inspect the tracks in Cubase before repeating it.
+Cubase switches the selection together. A second call can turn the tracks back on.
+
+**Diagnose a silent channel.** [`trace_signal`](tools.md#trace_signal) follows the main output path and lists
+sends separately. Check mute, solo, automation, faders and inserts along the route. Use `analyze_audio` or
+a short render to check what actually reaches the mix.
+
+**Keep the relative levels.** [`adjust_levels`](tools.md#adjust_levels) with
+`{"tracks":["Lead","Double"],"volume_delta_db":-2}` lowers both faders by 2 dB. Silent or automated
+faders and out-of-range levels need individual attention. To set the same value across channels, pass
+`tracks` instead of `track` to `set_mixer`, `set_send`, `set_insert`, `set_channel_eq` or `update_track`.
+Use 1–64 distinct tracks. A batch stops on the first failure. Inspect completed steps and their
+recovery entries before retrying, especially for relative changes.
+
+**Compare inserts before transferring settings.** Start with [`manage_inserts`](tools.md#manage_inserts)
+and `{"action":"compare","track":"Lead","slot":1,"to_track":"Double","to_slot":1}`. Preview a
+`copy`, `move` or `swap` by omitting `apply`. Review the destination, save a copy of the project and
+use `apply: true` only after approval. Moving, swapping or overwriting requires `discard: true`.
+Only exposed writable parameters and bypass transfer. Automation, side-chain routing and private state
+such as loaded samples can be lost when an instance is replaced.
+
 ## What it can do
 
-The standard catalog in 1.0.0 contains 98 tools. Call `tools/list` for the installed version.
+The catalog includes 105 public tools, including `sing_melody` when Omnivocal is installed.
+Use `tools/list` to see what the running server offers. The [download catalog](https://johannhartmann.github.io/cubase-mcp/catalog.html)
+lets you search tools and skills.
 The [tool reference](tools.md) also lists five development tools that are disabled by default.
 
 | Tool | What it does |
 |---|---|
+| `find_tracks`, `find_events` | Filter tracks, parts, events and individual notes |
+| `set_selection`, `project_view` | Verify selections, navigate the project, fold folders and switch track activation |
+| `trace_signal`, `adjust_levels` | Inspect the route to the output and offset faders together |
+| `manage_inserts` | Compare, copy, move or swap exposed insert settings |
 | `project_summary` | A short, bounded summary of a large project: length, tempo and meter changes, key (if the project has a key track), sections, tracks with content, selection, the section the user is in |
 | `project_overview` | Tempo map, time signatures, all tracks with their parts |
 | `analyze_harmony` | Chords (with inversions, confidence and alternatives) and key (candidates, ambiguity, modulations) estimated from the notes, apart from what the chord track says |

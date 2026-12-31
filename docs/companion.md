@@ -2,9 +2,11 @@
 
 The project controls live in MCP for Cubase's editor on Windows and macOS. The companion is an on-demand utility for connecting assistants, installing their skills, checking updates and diagnosing connections. It has no tray or menu-bar surface, does not subscribe to project events and does not poll the project in the background. Closing its last window quits it. Installers do not launch it automatically.
 
-## macOS controls
+## Editor controls
 
-Open a Cubase project, select the puzzle icon in the right zone and add **MCP for Cubase**. Use its arrow to open the editor in a floating window. The same controls are available on Windows; narrow views scroll vertically.
+![Editor access and project controls on macOS](images/project-editor.png)
+
+Open a Cubase project, select the puzzle icon in the right zone and add **MCP for Cubase**. Use its arrow to open the editor in a floating window. Windows and macOS share these controls. Scroll vertically in narrow views.
 
 - **Pause AI** and **Default access** apply across projects.
 - **Permissions** manages extra permissions and individual assistant keys. Existing policy entries are preserved.
@@ -15,11 +17,19 @@ Open a Cubase project, select the puzzle icon in the right zone and add **MCP fo
 
 Audio comparisons play through the operating system's default output, independently of Cubase's transport. Renders must be mono or stereo WAV at the same sample rate. The loop ends at the shortest take. Closing the comparison or editor stops playback.
 
+### Working with the selection
+
+Check the highlighted tracks before asking for a change. For a folder or a group of channels, ask the
+assistant to list matching tracks first. Use **Latest changes** to check completed edits if a batch stops.
+See [project and mixer workflows](capabilities.md#project-and-mixer-workflows) for examples.
+
 ## Setup and diagnosis
 
 Open **MCP for Cubase** from Applications or the Windows Start menu, or use **Settings** / **Troubleshooting** in the editor.
 
 **Assistants** detects supported local clients and connects them with the existing installer scripts, including skills. **Updates** checks GitHub when requested. **Troubleshooting** checks HTTP and the installed stdio bridge and can copy a diagnosis or connection configuration. **Show setup** explains how to activate the extension in Cubase. **Check display name** replaces an old plug-in name in the Cubase preferences.
+
+![Connection checks in the macOS utility](images/companion-diagnosis.png)
 
 The utility is useful while Cubase is closed or the extension is unavailable. It is not required for normal MCP operation: assistants connect directly to the extension.
 

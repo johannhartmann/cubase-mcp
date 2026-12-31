@@ -704,17 +704,14 @@ objects. [insp.py](../tools/research/macos/insp.py) is a small Python client.
 
 ## Project access, selection and insert recovery
 
-- In v1.0.2, Windows slotOf called supported() before even looking up an interface. That required
-  16.0.10.208 and its exact image timestamp and size. The reported 16.0.5.174 therefore failed
-  deterministically even with a valid project. projectSummary then iterated the error as an empty
-  overview. The v1.0.4 tag includes per-interface resolution (4d5e13d) and a checked summary
-  (36eefba). The shared session now also queries IProjectInformation like the Windows status probe.
-  If activeProject is missing or returns null,
-  only a separately validated count of one and a separately validated projectAt(0) identify a project.
-  An unknown project is an error, never a successful scan with zero tracks. Validation on the reported
-  Windows x64 16.0.5.174 installation is outstanding (#100).
-- get_selection reads track flags and the project editor range only on request (macOS and Windows x64). A readable
-  empty range is null. A missing dependency leaves selection_range in unsupported (#107).
+- Windows resolves interfaces individually. The shared session queries `IProjectInformation`.
+  If `activeProject` is absent or returns null, only a validated count of one and a validated
+  `projectAt(0)` can identify the project. An unknown project is an error.
+- `get_selection` reads track flags and the project editor range on request on macOS, Windows x64
+  and Windows Arm64EC. An empty range is null. A missing dependency puts `selection_range` in
+  `unsupported`. Explicit selections use the managed Project Logical Editor preset and verify IDs.
+- The track toggle checks the selected track types in the project window at dispatch. The host command
+  availability hint alone cannot distinguish an active track from a disabled one.
 - set_insert changes a channel outside the project edit stack. A snapshot of exposed parameters cannot
   prove recovery of opaque plug-in state. The command catalogue can identify a MixConsole undo operation,
   but availability alone does not establish ownership of its next step. Never invoke a global undo

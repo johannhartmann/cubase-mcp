@@ -49,7 +49,8 @@ the same ones Cubase's editors make and show up in the UI at once; each result s
 | `source/version.h` | The version (from `project(VERSION)` in `CMakeLists.txt`) and the project plug-in class category. |
 | `source/projectplugin_iface.h` | Reconstructed declarations of the project plug-in interfaces. |
 | `source/*.h` (pure logic) | Parts without Cubase, tested in `tests/unit_test.cpp`: which notes a call means (`note_selection.h`), whether a change set may be undone (`revert_plan.h`), variations, revoicing and take combining (`variations.h`, `revoice.h`, `takes.h`), automation shapes, mix setups and findings, delivery sets, batch time mapping (`time_batch.h`), what a save writes where (`save_plan.h`), the gain search of `tune_to_target` (`tune_search.h`), reading and writing MIDI files (`midi_file.h`), passage review (`review.h`), listening comparisons (`listening.h`), the project window choice (`window_choice.h`) and the verified builds (`verified_builds.h`). |
-| `companion/` | The optional setup utility `Cubase MCP.app` (Swift, [companion.md](companion.md)): it talks to the extension only over MCP, like any client. |
+| `source/project_workflows.h` | Shared selection checks, project actions and mixer workflow logic. The command handler verifies focus and the selected tracks before toggling activation. |
+| `companion/` | Optional setup and diagnostics utility for macOS and Windows. The [embedded editor](companion.md) owns permissions, change review, approvals and blind comparisons. |
 
 ## Threading
 

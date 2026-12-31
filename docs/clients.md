@@ -3,16 +3,16 @@
 How to connect an AI assistant to MCP for Cubase, check that it works, keep it up to date and remove it again. One
 section per assistant; you need only yours.
 
-First install the extension on [Windows x64](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
-On macOS open **MCP for Cubase** in Applications. Check **MCP for Cubase editor > Permissions**, then choose
+First install the extension on [Windows x64 or Arm](install.md#windows-setup) or [macOS](install.md#macos-installer-package).
+On macOS open **MCP for Cubase** in Applications. Choose
 **Connect** next to the desired app under **Assistants**. The installer also offers **Connect all installed
 assistants** under **Customize**. Choose it only if you want to configure every supported app on this account.
-Open a Cubase project, then use the puzzle icon in the right zone to add **MCP for Cubase**. Restart the
+Open a Cubase project, then use the puzzle icon in the right zone to add **MCP for Cubase**. Review **Permissions** in the editor. Restart the
 assistant and begin a new chat. Use the manual instructions below for other clients or a custom setup.
 
-![Mac assistant list with a separate Connect button for Claude Desktop](images/companion-assistants.png)
+![Assistants and their connection status on macOS](images/companion-assistants.png)
 
-Starting in 1.0.1, the [Windows wizard](windows.md#desktop-connections) preselects ChatGPT Desktop,
+The [Windows wizard](windows.md#desktop-connections) preselects ChatGPT Desktop,
 Claude Desktop and Google Antigravity when detected and bundles the skills. Gemini for Windows
 is a separate client. If setup registered `cubase-mcp-16` or `cubase-mcp` for your client,
 [check the existing connection](#check-that-it-works)
@@ -138,12 +138,12 @@ mode, or in a new chat when you mention them with @.
 
 ## Antigravity
 
-On Windows, the [1.0.1 setup wizard](windows.md#desktop-connections) can register
+On Windows, the [setup wizard](windows.md#desktop-connections) can register
 the server with `agy mcp add --type http cubase-mcp http://127.0.0.1:7720/mcp`
 and install the skills locally. Check `agy mcp list` and **Plugins → Installed**
 in Antigravity Desktop. These standalone skills and the server do not create an
-entry in `agy plugin list`. In two tests, Gemini Desktop for Windows 1.29.2
-could not call `cubase_status` through this configuration.
+entry in `agy plugin list`. Check Gemini Desktop separately by asking it to call `cubase_status`.
+An Antigravity registration alone does not confirm access from Gemini Desktop.
 
 If you prefer the plugin, skip the wizard's Antigravity and skills tasks and run
 
@@ -152,7 +152,7 @@ agy plugin install https://github.com/johannhartmann/cubase-mcp-plugin
 ```
 
 Without `agy` in your terminal, use the one inside Gemini for Mac (above); both write to `~/.gemini/config`.
-`agy plugin list` shows `32 skills, 1 MCP server`.
+Use `agy plugin list` to verify the skills and server.
 
 - **Update:** run the command again.
 - **Remove:** `agy plugin uninstall cubase-mcp`
@@ -251,7 +251,7 @@ others) and can see spectrograms. The skills tell it to say so then, instead of 
 | Every tool appears twice | Server added by hand and by the plugin: remove the entry by hand, for example `claude mcp remove --scope user cubase-mcp`, `codex mcp remove cubase-mcp`, `agy mcp remove cubase-mcp` |
 | Skills, but no tools (Claude Desktop) | The plugin brings only the skills there; also install `cubase-mcp.mcpb` |
 | The assistant says a tool from a skill is missing | Plugin and MCP for Cubase are of different versions: update both |
-| A change is refused with the name of an access mode | Your own setting: the setup utility (MCP for Cubase editor > Permissions), or `access.json` ([Security](permissions.md)) |
+| A change is refused with the name of an access mode | Your own setting: the Cubase editor (**Permissions**), or `access.json` ([Security](permissions.md)) |
 | Everything waits | Cubase shows a dialog: close it |
 
 More: [If something does not work](../README.md#if-something-does-not-work) in the README.

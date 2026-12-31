@@ -148,7 +148,7 @@ It runs, against a test host on port 7799 (third argument to change it), and wri
 CI runs the same script on every push and pull request, then packages the release files and checks them
 (`scripts/package_release.sh`, `scripts/verify_release.sh`) and tests the installer in a throwaway home folder.
 
-The menu bar companion: `scripts/build_companion.sh` builds it and `build/companion/companion-core-test` tests its
+The macOS setup utility builds with `scripts/build_companion.sh` and `build/companion/companion-core-test` tests its
 core (states, `access.json`, client configurations, blind choices, render revisions and rollback);
 CI runs both, and `tests/installer_test.sh dist` after packaging. `"build/companion/Cubase MCP.app/Contents/MacOS/Cubase MCP" --snapshot DIR`
 renders the menu and take-back views, every Settings tab, the setup and the blind comparison window in
@@ -188,7 +188,7 @@ you close it without saving. Never run the suites in a real song: they add and d
    --only accepts exact scenario IDs separated by commas. An unknown ID fails before project edits.
    --test-instrument selects the controlled Test Keys fixtures. Standard runs use installed Steinberg
    content. --require-all rejects optional gaps, including missing debug support. Recording and saving
-   are separate explicit --only scenarios. Companion choices and reference approvals are never forged
+   are separate explicit --only scenarios. Editor choices and reference approvals are never forged
    on a live installation. Test their file protocols only in a temporary test-host home.
 
    ```bash
@@ -232,7 +232,7 @@ another, and the variant comparison of `cubase-song-session`. Every run gets its
 project, a fresh folder with only its method's skills, and must leave a sung hook. Per method it counts failures,
 lock violations, sung lines against the budget, usable demos, time per usable demo and really different ideas.
 Per brief the three hooks go into a blind audition with an identical and a level-only control and a second round in
-another order; you pick in the companion's blind comparison window, and `report` shows the choices, whether a preference
+another order; you pick in the Cubase editor’s blind comparison window, and `report` shows the choices, whether a preference
 followed the place and whether the controls held. Any agent client that loads Agent Skills and calls MCP tools works
 (`CUBASE_MCP_EVAL_AGENT`, a JSON list with `{dir}` and `{prompt}`, as for `tests/listening_eval.py`). The
 hooks are sung by Omnivocal, whose terms of use have to be accepted once in its window:

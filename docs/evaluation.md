@@ -268,7 +268,7 @@ An agent should do clearly better.
 
 ### Live run, 2026-12-22 (Claude Code 2.1.347, default model, one case per skill)
 
-Isolated: `--setting-sources project,local` (no user skills, the installed 1.0.1 skills in `~/.claude/skills` stay
+Isolated: `--setting-sources project,local` (no user skills, the installed skills in `~/.claude/skills` stay
 out), `--strict-mcp-config` (no MCP server), the skills in the run's `.claude/skills`. Budget 2 USD per condition;
 a run cost 0.13 to 0.19 USD, so 12 of the 27 chosen cases ran per condition (the same 12 in both).
 
@@ -290,7 +290,7 @@ a run cost 0.13 to 0.19 USD, so 12 of the 27 chosen cases ran per condition (the
 ### Live run with the tool list, 2026-12-22 (same 12 cases)
 
 As above, plus `--mcp-config` with the test host (`cubase-mcp-testhost`, no Cubase): the agent sees the real
-`tools/list` (98 tools) and is told not to call any. A case whose skill was left out of the run (the guide, in the
+`tools/list` and is told not to call any. A case whose skill was left out of the run (the guide, in the
 run without it) is scored apart.
 
 | Condition | Skill right | First tool right | Cost |

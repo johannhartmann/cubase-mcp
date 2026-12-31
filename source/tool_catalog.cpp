@@ -1724,7 +1724,7 @@ t.push_back ({"list_presets",
 	                    {"from_bar", integer ("First bar (instead of offset_s), when the render's bars are known")},
 	                    {"to_bar", integer ("Bar the excerpt ends at (exclusive)")},
 	                    {"reference", str ("Instead of file: a reference recording the musician selected for the open project in the "
-	                                       "companion (Settings > References), as its reference_id; offset_s / length_s in its own seconds, never bars")},
+	                                       "MCP for Cubase editor (References), as its reference_id; offset_s / length_s in its own seconds, never bars")},
 	                    {"audition", str ("Instead of file: an audition from audition_takes; with take, plays that take as the musician hears it "
 	                                      "(the render pinned at prepare, at its matched level). While blind nothing names its source")},
 	                    {"take", {{"description", "With audition: the take heard, a number (1 ...) or letter (A ...)"}}},
@@ -1802,13 +1802,13 @@ t.push_back ({"list_presets",
 	              "to its exact render (file and revision), measures it, matches levels (every take turned down to the quietest, "
 	              "never up, so nothing clips that did not), lists what limits the comparison (lengths, rates, silent takes) "
 	              "and, blind (default), shuffles the takes once and hides names and metrics behind numbers (letters A, B, C "
-	              "... in the companion). The musician plays and picks in the companion's blind comparison window (synchronized, "
+	              "... in the editor). The musician plays and picks in the editor's Blind comparison window (synchronized, "
 	              "level-matched, looped); status then shows the choice, its ranking and notes, and what it was. vote: a "
 	              "preference (and feedback) against the exact take heard; refused once that take's file was re-rendered; "
 	              "it does not reveal. round_of prepares another round of an audition (the same takes, every one in another place); "
 	              "controls adds an identical copy or a level-only copy of a take, hidden among the takes. reveal: what each take "
 	              "was, with its votes, the control checks and, for rounds, whether each voter preferred the same take in every "
-	              "round; a blind audition is revealed only after the musician's pick in the companion (in any round of it). "
+	              "round; a blind audition is revealed only after the musician's pick in the editor (in any round of it). "
 	              "status: the same "
 	              "without revealing. list: the kept auditions. Kept across restarts. Plays nothing and changes nothing in "
 	              "the project.",

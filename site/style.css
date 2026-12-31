@@ -47,7 +47,7 @@ section:not(.hero){padding:clamp(48px,6vw,90px) 0}
 .intro+a{display:inline-block;margin-bottom:40px}
 .next{display:block;font-weight:680;width:fit-content;margin-top:13px}
 .next span{display:inline-block;margin-left:6px}
-.studio-panel{background:linear-gradient(135deg,#d2ebe8,#a0c9d0);display:grid;place-items:start center;padding:42px 25px 0;height:380px;overflow:hidden;border-radius:16px}
+.studio-panel{background:linear-gradient(135deg,#d2ebe8,#a0c9d0);display:grid;place-items:start center;padding:30px;height:auto;overflow:hidden;border-radius:16px}
 .studio-panel img{width:min(100%,358px);box-shadow:0 18px 38px #1235;border-radius:14px}
 .choice,figure,.prompt{border-radius:16px;background:#e2eeec;margin:0;padding:clamp(20px,3vw,40px)}
 .choice .download{display:inline-flex;margin:5px 5px 5px 0}
@@ -66,7 +66,7 @@ details figure{margin-block:20px}
 figure{text-align:center}
 figure img{display:block;max-width:100%;margin:auto;border-radius:9px;box-shadow:0 8px 22px #192a381a;background:white}
 .live-editor{background:linear-gradient(145deg,#d2ebe8,#a0c9d0);padding:24px;border-radius:16px}
-.live-editor img{width:min(100%,260px);border-radius:11px}
+.live-editor img{width:min(100%,416px);border-radius:11px}
 .live-editor figcaption{color:var(--ink);max-width:38ch;margin-inline:auto}
 figcaption{font-size:14px;color:#2d555b;margin-top:17px}
 .project a:before{right:4.2%;top:1.4%;width:6.5%}
@@ -100,7 +100,7 @@ nav a{padding:10px 0 15px}
 .intro h1{font-size:40px}
 h2{font-size:34px}
 section:not(.hero){padding:40px 0}
-.studio-panel{height:320px}
+.studio-panel{padding:20px}
 footer p{width:100%}
 }
 @media(max-width:420px){
