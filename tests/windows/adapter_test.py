@@ -21,7 +21,10 @@ EDITOR_COMMON = {"UDesktop::firstDocument", "UWindow::controller", "UWindow::nex
                  "MTimeView::selection", "PRangeSelection::isEmpty"}
 WINDOWS_RANGE = {"PRangeSelection::readTimes", "Transport::TTime::constructSeconds", "Transport::TTime::destroy",
                  "Transport::TTime::size", "Transport::TTime::value", "Transport::TTime::format", "Transport::TTime::scale"}
-OPTIONAL_GAPS = {"x64": set(), "arm64ec": set()}
+# Without a native disabled predicate, layout reports active=null and refuses
+# explicit state changes. Never reuse the x64 predicate on Arm64EC.
+ACTIVATION = "MTrackEvent::isDisabled"
+OPTIONAL_GAPS = {"x64": set(), "arm64ec": {ACTIVATION}}
 
 SOURCE = Path(__file__).resolve().parents[2] / "source"
 
@@ -126,6 +129,8 @@ def check(arch, catalog, shared, windows, project, tools):
     stale = OPTIONAL_GAPS[arch] & available
     if stale:
         raise ValueError(f"Remove resolved optional {arch} gaps: {sorted(stale)}")
+    if ACTIVATION not in OPTIONAL_GAPS[arch] and ACTIVATION not in tables["function"]:
+        raise ValueError(f"Missing native Windows {arch} activation predicate")
     if (EDITOR_COMMON | WINDOWS_RANGE) - available - OPTIONAL_GAPS[arch]:
         raise ValueError(f"Incomplete Windows {arch} editor-range adapter")
     if 'Abi::windowsRangeSeconds (' not in project or 'r["unsupported"].push_back ("selection_range")' not in tools:
@@ -158,7 +163,7 @@ def check(arch, catalog, shared, windows, project, tools):
         raise ValueError(f"Missing Windows {arch} adapters: " + ", ".join(sorted(missing)))
     print(f"Static Windows {arch} binding inventory: {len(interfaces)} interface methods, {len(methods - interfaces)} concrete methods, "
           f"{len(patterns - anchors)} native dependencies and {len(anchors)} macOS-only lookup anchors. "
-          f"Known mapping gaps: {sorted(KNOWN_GAPS[arch])}; optional editor gaps: {sorted(OPTIONAL_GAPS[arch])}. "
+          f"Known mapping gaps: {sorted(KNOWN_GAPS[arch])}; optional gaps: {sorted(OPTIONAL_GAPS[arch])}. "
           "Runtime support requires the DLL and live tests.")
 
 

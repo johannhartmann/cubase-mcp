@@ -134,6 +134,7 @@ cubase-vocal-arrangement Arrange doubles, harmonies and vocal responses
 cubase-score-to-picture Match musical cues to picture
 @Skills · Production and sound
 cubase-tool-guide Choose a tool for a task
+cubase-organize-project Sort tracks into folders and match names and colors while preserving the mix
 cubase-creative-director Plan and evaluate a production in stages
 cubase-anti-triviality Diagnose generic or mechanical passages
 cubase-production-critic Review a production using audible evidence
