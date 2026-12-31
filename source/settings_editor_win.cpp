@@ -28,11 +28,6 @@ std::wstring wide (const std::string& text)
 
 std::string editorLanguage ()
 {
-    std::string saved;
-    std::ifstream input (windowsData () / "language.txt");
-    input >> saved;
-    for (auto code : {"en", "de", "fr", "es", "it", "pt", "ja", "zh", "ru"})
-        if (saved == code) return code;
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] {};
     LCIDToLocaleName (MAKELCID (GetUserDefaultUILanguage (), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0);
     return Editor::language (std::string (locale, locale + wcslen (locale)));
@@ -72,7 +67,7 @@ bool changePolicy (const char* key, const nlohmann::json& value)
 
 class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IPlugViewContentScaleSupport
 {
-    enum Control { Logo = 90, ProjectHeading, SettingsHeading, Divider1, Divider2, FormTitle, Title = 100, Status, Client, Pause, Access, Mode, Notice, Permissions, Changes, References, Auditions, Language, Settings, Help, Problem };
+    enum Control { Logo = 90, ProjectHeading, SettingsHeading, Divider1, Divider2, FormTitle, Title = 100, Status, Client, Pause, Access, Mode, Notice, Permissions, Changes, References, Auditions, Settings, Help, Problem };
     HWND panel = nullptr;
     HFONT font = nullptr, heading = nullptr, small = nullptr, symbols = nullptr;
     HICON logo = nullptr;
@@ -275,7 +270,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
         words.top += std::max (0L, (bounds.bottom - bounds.top - (measure.bottom - measure.top)) / 2);
         DrawTextW (dc, label, -1, &words, DT_WORDBREAK | DT_NOPREFIX | (navigation || toggle || checkbox ? DT_LEFT : DT_CENTER));
         if (navigation) {
-            wchar_t icon = id == Permissions ? 0xE72E : id == Changes ? 0xE81C : id == References ? 0xE8A5 : id == Auditions ? 0xE7F6 : id == Language ? 0xE774 : id == Settings ? 0xE713 : id == Back ? 0xE72B : 0xE9D9;
+            wchar_t icon = id == Permissions ? 0xE72E : id == Changes ? 0xE81C : id == References ? 0xE8A5 : id == Auditions ? 0xE7F6 : id == Settings ? 0xE713 : id == Back ? 0xE72B : 0xE9D9;
             SelectObject (dc, symbols); SetTextColor (dc, muted);
             RECT r {px (5), bounds.top, px (23), bounds.bottom}; DrawTextW (dc, &icon, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             if (id != Back) { wchar_t chevron = 0xE76C; r = {bounds.right - px (16), bounds.top, bounds.right - px (3), bounds.bottom}; DrawTextW (dc, &chevron, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); }
@@ -385,7 +380,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
             row (Client); y += px (5); separator ();
             row (Pause); y += px (4); row (Access); row (Mode); row (Notice); y += px (8); separator ();
             row (ProjectHeading); row (Changes); row (References); row (Auditions); y += px (12); separator ();
-            row (SettingsHeading); row (Permissions); row (Language); row (Settings); row (Help); row (Problem);
+            row (SettingsHeading); row (Permissions); row (Settings); row (Help); row (Problem);
         } else {
             separator (); row (Back); y += px (10); row (FormTitle); y += px (12);
             for (int id : controls) if (id >= FormBase) row (id);
@@ -418,7 +413,7 @@ class SettingsEditor final : public Steinberg::CPluginView, public Steinberg::IP
     }
     void command (int id, int notification) {
         if (id >= Back) { workflowCommand (id, notification); return; }
-        if (id >= Permissions && id <= Language) { const char* pages[] = {"permissions", "changes", "references", "auditions", "language"}; launch (std::string ("page:") + pages[id - Permissions]); return; }
+        if (id >= Permissions && id <= Auditions) { const char* pages[] = {"permissions", "changes", "references", "auditions"}; launch (std::string ("page:") + pages[id - Permissions]); return; }
         if (id == Settings || id == Help) {
             auto app = windowsData () / L"runtime/companion/Cubase MCP.exe";
             SHELLEXECUTEINFOW open {sizeof open};
@@ -527,7 +522,6 @@ public:
         control (Changes, L"BUTTON", tr ("Latest changes", "Letzte Änderungen"), WS_TABSTOP | BS_MULTILINE);
         control (References, L"BUTTON", tr ("References", "Referenzen"), WS_TABSTOP | BS_MULTILINE);
         control (Auditions, L"BUTTON", tr ("Blind comparison", "Blindvergleich"), WS_TABSTOP | BS_MULTILINE);
-        control (Language, L"BUTTON", tr ("Language", "Sprache"), WS_TABSTOP | BS_MULTILINE);
         control (Settings, L"BUTTON", tr ("Assistants", "Assistenten"), WS_TABSTOP | BS_MULTILINE);
         control (Help, L"BUTTON", tr ("Troubleshooting", "Fehlersuche"), WS_TABSTOP | BS_MULTILINE);
         control (Problem, L"STATIC", L"");

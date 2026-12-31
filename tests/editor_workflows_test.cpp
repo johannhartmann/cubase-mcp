@@ -9,13 +9,12 @@ int main () {
     try {
         json files = {{"access.json", {{"default", "assist"}, {"custom", 42}, {"allow", {"unknown"}}}}, {"references.json", {{"references", json::array ()}}}, {"auditions.json", json::array ()}};
         json edit = {{"project", "p"}, {"change_set", "cs_1"}, {"started", "2026-01-01"}, {"status", "finished"}, {"records", {{{"seq", 1}}}}};
-        std::string project = "p", language; int writes = 0, confirms = 0; bool malformed = false, changePlan = false;
+        std::string project = "p"; int writes = 0, confirms = 0; bool malformed = false, changePlan = false;
         Services s;
         s.read = [&] (auto name) { return files.contains (name) ? files[name] : json::object (); };
         s.edit = [&] (auto name, auto change) { auto copy = s.read (name); change (copy); files[name] = copy; ++writes; };
         s.token = [] { return std::string (64, 'a'); };
         s.revision = [] (auto path) { return path == "reference.wav" ? "rv_test" : ""; };
-        s.saveLanguage = [&] (auto code) { language = code; };
         s.call = [&] (auto tool, const json& args) -> json {
             if (tool == "cubase_status") return {{"project", {{"id", project}, {"name", "Fixture"}, {"open", !project.empty ()}}}};
             if (tool == "list_changes") return args.contains ("change_set") ? edit : json {{"change_sets", {edit}}};
@@ -27,7 +26,7 @@ int main () {
         };
         for (auto code : {"en", "de", "fr", "es", "it", "pt", "ja", "zh", "ru"}) {
             Workflows w (s, code);
-            for (auto page : {"permissions", "references", "language", "changes", "auditions"}) check (!w.show (page).title.empty (), "empty translated page");
+            for (auto page : {"permissions", "references", "changes", "auditions"}) check (!w.show (page).title.empty (), "empty translated page");
         }
         Workflows w (s, "en"); w.show ("permissions");
         w.action ("allow", {{"save", true}});
@@ -48,7 +47,6 @@ int main () {
         files["references.json"]["references"].insert (files["references.json"]["references"].begin (), json {{"id", "unrelated"}});
         check (w.action ("reference-code:0").copy == id, "reference copy changed after refresh");
         w.action ("revoke:1"); check (files["references.json"]["references"].size () == 1, "reference revocation");
-        w.show ("language"); w.action ("language", {{"language", 9}}); check (language == "ru", "language selection");
         check (Workflows::ranking ("B A", 2, 2) == json::array ({2, 1}), "ranking");
         for (auto bad : {"B B", "B C", "A B"}) refuses ([&] { Workflows::ranking (bad, 2, 2); });
         json audition = {{"created", "2026-01-01T10:00:00"}, {"takes", {json::object (), json::object ()}}, {"order", {1, 0}}};

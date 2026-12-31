@@ -21,7 +21,7 @@ See the [illustrated setup guide](https://johannhartmann.github.io/cubase-mcp/) 
 
 ### Selection preset
 
-The Windows installer and macOS package place `MCP for Cubase - Select tracks.xml` in the installing
+The Windows installer, macOS package and macOS per-user installer place `MCP for Cubase - Select tracks.xml` in the installing
 user’s `Documents/Steinberg/Cubase/User Presets/Project Logical Editor` folder. Cubase indexes presets at
 startup. Restart Cubase before using [explicit track or event selection](capabilities.md#project-and-mixer-workflows).
 The installer preserves an existing file. Keep personal presets under different names.

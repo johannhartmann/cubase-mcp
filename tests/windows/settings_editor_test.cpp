@@ -46,9 +46,18 @@ int wmain (int argc, wchar_t** argv)
             check (factory->createInstance (info.cid, INLINE_UID_OF (Vst::IEditController), (void**)&controller) == kResultOk, "controller");
             check (!controller->createView (nullptr) && !controller->createView ("unknown"), "unsupported view");
             if (kind == 1) { check (!controller->createView (Vst::ViewType::kEditor), "insert has no editor"); controller->release (); continue; }
-            const wchar_t* expected[] = {L"Pause AI", L"KI pausieren", L"Pause IA", L"Pausar IA", L"Pausa IA", L"Pausar IA", L"AI を一時停止", L"暂停 AI", L"Пауза ИИ"};
-            int languageIndex = 0;
-            for (auto language : {"en", "de", "fr", "es", "it", "pt", "ja", "zh", "ru"}) {
+            const wchar_t* expected = L"Pause AI";
+            switch (PRIMARYLANGID (GetUserDefaultUILanguage ())) {
+                case LANG_GERMAN: expected = L"KI pausieren"; break;
+                case LANG_FRENCH: expected = L"Pause IA"; break;
+                case LANG_SPANISH: case LANG_PORTUGUESE: expected = L"Pausar IA"; break;
+                case LANG_ITALIAN: expected = L"Pausa IA"; break;
+                case LANG_JAPANESE: expected = L"AI を一時停止"; break;
+                case LANG_CHINESE: expected = L"暂停 AI"; break;
+                case LANG_RUSSIAN: expected = L"Пауза ИИ"; break;
+            }
+            // An old companion preference must never override the Windows UI language.
+            for (auto language : {"en", "de"}) {
                 std::ofstream (root / "cubase-mcp/language.txt") << language;
                 save (policy, {{"default", "assist"}, {"custom", 42}, {"keys", {{"example", "test-marker-preserved"}}}});
                 auto view = controller->createView (Vst::ViewType::kEditor); check (view, "project editor");
@@ -66,12 +75,12 @@ int wmain (int argc, wchar_t** argv)
                     check (view->attached (host, kPlatformTypeHWND) == kResultTrue, "attach");
                     check (view->attached (host, kPlatformTypeHWND) != kResultTrue, "double attach");
                     HWND panel = FindWindowExW (host, nullptr, L"CubaseMCPSettingsEditor", nullptr); check (panel, "child panel");
-                    check (text (GetDlgItem (panel, 103)) == expected[languageIndex], "translated pause");
+                    check (text (GetDlgItem (panel, 103)) == expected, "translated pause");
                     for (int width : {188, 197, 288, 416}) {
                         ViewRect size (0, 0, int (width * scale), int (400 * scale));
                         check (view->onSize (&size) == kResultTrue, "resize");
                         RECT area {}; GetClientRect (panel, &area);
-                        for (int id = 100; id <= 114; ++id) {
+                        for (int id = 100; id <= 113; ++id) {
                             HWND control = GetDlgItem (panel, id); check (control, "control exists");
                             RECT r {}; GetWindowRect (control, &r); MapWindowPoints (nullptr, panel, reinterpret_cast<POINT*> (&r), 2);
                             check (r.left >= 0 && r.right <= area.right, "horizontal clipping");
@@ -84,7 +93,7 @@ int wmain (int argc, wchar_t** argv)
                     SetKeyboardState (keyboard);
                     SendMessageW (GetDlgItem (panel, 103), WM_KEYDOWN, VK_TAB, 0);
                     if (GetFocus () != GetDlgItem (panel, 105))
-                        std::cerr << "language=" << language << " scale=" << scale << " focused=" << GetDlgCtrlID (GetFocus ()) << " mode_enabled=" << IsWindowEnabled (GetDlgItem (panel, 105)) << '\n';
+                        std::cerr << "legacy preference=" << language << " scale=" << scale << " focused=" << GetDlgCtrlID (GetFocus ()) << " mode_enabled=" << IsWindowEnabled (GetDlgItem (panel, 105)) << '\n';
                     check (GetFocus () == GetDlgItem (panel, 105), "Tab to access mode");
                     check (view->onKeyDown (0, KEY_TAB, kShiftKey) == kResultTrue && GetFocus () == GetDlgItem (panel, 103), "host Shift-Tab");
                     HWND pause = GetDlgItem (panel, 103), mode = GetDlgItem (panel, 105);
@@ -106,7 +115,7 @@ int wmain (int argc, wchar_t** argv)
                     HANDLE lock = CreateFileW ((policy.wstring () + L".lock").c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr);
                     check (lock != INVALID_HANDLE_VALUE, "lock");
                     SendMessageW (GetDlgItem (panel, 103), BM_CLICK, 0, 0);
-                    check (!read (policy).value ("paused", false) && !text (GetDlgItem (panel, 114)).empty (), "locked save rejected");
+                    check (!read (policy).value ("paused", false) && !text (GetDlgItem (panel, 113)).empty (), "locked save rejected");
                     CloseHandle (lock);
                     SendMessageW (GetDlgItem (panel, 103), BM_CLICK, 0, 0);
                     check (read (policy).value ("paused", false), "pause saved");
@@ -130,7 +139,7 @@ int wmain (int argc, wchar_t** argv)
                     check (view->removed () == kResultTrue && !IsWindow (panel), "remove");
                     check (view->removed () == kResultTrue, "repeated remove");
                 }
-                scaling->release (); view->release (); ++languageIndex;
+                scaling->release (); view->release ();
             }
             // Host destruction before removed must be safe too.
             auto view = controller->createView (Vst::ViewType::kEditor);
@@ -139,7 +148,7 @@ int wmain (int argc, wchar_t** argv)
         }
         factory->release (); check (exitDll (), "ExitDll"); FreeLibrary (dll);
         fs::remove_all (root);
-        std::cout << "Native editor: nine languages, three scales, four widths, policy lock and lifecycle passed\n";
+        std::cout << "Native editor: system language, three scales, four widths, policy lock and lifecycle passed\n";
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what () << '\n'; return 1; }
 }

@@ -30,6 +30,8 @@ int main ()
         check (s.mode == 2 && s.client == translate (code, "Last active: ", "Zuletzt aktiv: ") + "Codex");
     }
     check (language ("ZH-Hans") == "zh" && language ("pt_BR") == "pt");
+    check (translate (language ("nl-NL"), "Pause AI", "KI pausieren") == "Pause AI");
+    check (translate (language (""), "Pause AI", "KI pausieren") == "Pause AI");
     check (translate ("ja", "Pause AI", "KI pausieren") == "AI を一時停止");
     std::cout << "Shared editor state and nine languages passed\n";
 }

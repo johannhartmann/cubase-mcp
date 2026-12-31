@@ -53,7 +53,7 @@ run `Get-Content "$env:TEMP\CubaseMCP.log" -Tail 30` in PowerShell. The diagnost
 
 The on-demand companion has three pages: **Assistants**, **Updates**, and **Troubleshooting**. It lives at `%LOCALAPPDATA%\cubase-mcp\runtime\companion\Cubase MCP.exe` and can be opened from the Start menu or editor. Closing its last window quits it; there is no tray menu, background project polling or automatic post-install launch.
 
-Permissions, change review, reference approvals, blind comparisons and language selection live in the embedded MCP for Cubase editor. Both platforms share the workflow implementation. See [the editor and utility guide](companion.md).
+Permissions, change review, reference approvals and blind comparisons live in the embedded MCP for Cubase editor. It follows the Windows display language and falls back to English. Both platforms share the workflow implementation. See [the editor and utility guide](companion.md).
 
 ### Desktop connections
 
@@ -187,7 +187,6 @@ The companion uses the Visual Studio MSBuild C# compiler and the .NET Framework
 4.8 targeting pack. To build just the app, run
 `./scripts/build_companion.ps1 -Output build/companion-win -Version $version` with the project
 version from `CMakeLists.txt`. Use `--test <report-file>` for isolated checks of the utility.
-Choose a language in the Cubase editor and reopen the utility to apply it.
 With Cubase running and the bridge installed,
 `--live-check <report-file>` checks both transports against the same project.
 The portable Inno Setup compiler download is pinned and checked by SHA-256.

@@ -315,7 +315,7 @@ static void checkContent (bool clientsChange)
 	bool markers = now["markers"] != gBaseline["markers"], tempo = now["tempo"] != gBaseline["tempo"];
 	gBaseline = now;
 	if (tracks.empty () && !markers && !tempo)
-		return; // nothing cubase-mcp reads (automation, controllers, mixer): no event
+		return; // nothing MCP for Cubase reads (automation, controllers, mixer): no event
 	std::string summary = "The user edited " + label (now.value ("name", "")) + " in Cubase:";
 	std::string sep = " ";
 	for (auto& t : tracks)
@@ -991,21 +991,27 @@ void observeProject ()
 std::unique_lock<std::timed_mutex> lockObservedProject (const std::string& project, const std::function<void ()>& checkCancelled)
 {
     if (onMainThread ()) throw std::runtime_error ("arming a review must not wait on Cubase's UI thread");
-    checkCancelled ();
-    if (!allowed ()) throw std::runtime_error ("review not armed: Cubase's observer is paused or inactive");
-    observeProject ();
+    BackgroundRead::ReviewActivation activation;
+    bool observed = false;
     const auto until = std::chrono::steady_clock::now () + std::chrono::seconds (20);
     while (std::chrono::steady_clock::now () < until)
     {
         checkCancelled ();
-        if (!allowed ()) throw std::runtime_error ("review not armed: Cubase's observer is paused or inactive");
+        if (!activation.ready (gRunning, Tools::paused (), gEnabled, BackgroundRead::clockMs ())) {
+            std::this_thread::sleep_for (std::chrono::milliseconds (25));
+            continue;
+        }
         if (!Events::interested ()) throw std::runtime_error ("review not armed: no event listener");
         if (auto why = Introspect::mainThreadRefusal (); !why.empty ()) throw std::runtime_error (why);
+        if (!observed) {
+            observeProject ();
+            observed = true;
+        }
         std::unique_lock<std::timed_mutex> change (Tools::changeMutex (), std::defer_lock);
         if (change.try_lock_for (std::chrono::milliseconds (50)))
         {
             std::unique_lock<std::timed_mutex> state (gStateMutex, std::try_to_lock);
-            if (state.owns_lock () && gObservedGeneration == gGeneration.load ())
+            if (state.owns_lock () && allowed () && gObservedGeneration == gGeneration.load ())
             {
                 if (gProjectId != project) throw std::runtime_error ("review not armed: the active project changed");
                 if (!gWatched) throw std::runtime_error ("review not armed: project change notifications unavailable");

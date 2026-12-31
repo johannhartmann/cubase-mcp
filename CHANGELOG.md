@@ -6,15 +6,20 @@ release.
 
 ## [Unreleased]
 
-### Planned for 1.0.6 on macOS
+## [1.0.6] - 2026-12-31
 
-- The new name is **MCP for Cubase**. The server ID stays `cubase-mcp`. Existing assistant connections need no changes.
-- Open MCP for Cubase in the right zone or a floating editor to see server status and the last active assistant. Pause access, change default permissions or open the companion directly.
-- Choose any of the nine Cubase interface languages in the Mac and Windows companions. The Mac project editor shares this preference. The web guide is in English.
-- Navigate the Mac companion from a sidebar. See app connections, access settings and the next setup step at a glance.
-- Choose assistants individually. Connecting all supported apps in the installer is now opt-in. Existing connections and permissions remain in place.
-- Find the menu bar logo in every state, follow illustrated setup steps and check connections separately from assistant registration.
-- Repair old “Cubase MCP” and “Flow MCP Bridge” labels in Cubase preferences with automatic backups. Quit Cubase and use **Check display name** under **Troubleshooting** to retry. Windows setup and the Windows companion do the same.
+### MCP for Cubase
+
+- Cubase MCP is now **MCP for Cubase**. The server ID stays `cubase-mcp`. Existing assistant connections and access settings carry over.
+- Open the editor in Cubase’s right zone or in a floating window to see activity, pause assistants, manage permissions and review changes. The editor follows the system language and uses English when a translation is unavailable.
+- Use the optional setup utility to connect assistants, check for updates and diagnose connections. It closes when you close its last window.
+- Installers update old plug-in names in Cubase preferences and back up changed files. To retry, quit Cubase and choose **Check display name** under **Troubleshooting**.
+
+### Project and mixer workflows
+
+- Search tracks, events and MIDI notes, select results and navigate the project. Apply changes to several channels together and copy, move or swap inserts.
+- Updated assistant skills use the new project and mixer tools. Background reviews wait briefly when Cubase rebuilds the mixer.
+- Windows setup, the macOS package and the macOS per-user installer include the selection preset. Quit Cubase before upgrading and reopen it to load the preset. Existing presets are preserved.
 
 ## [1.0.5] - 2026-12-29
 

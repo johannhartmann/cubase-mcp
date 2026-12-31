@@ -11,7 +11,6 @@
 #else
 #include <sys/file.h>
 #include <unistd.h>
-#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 namespace CubaseMcp::Editor {
@@ -74,16 +73,6 @@ std::shared_ptr<Workflows> makeWorkflows (const std::string& language)
         auto result = Tools::call (name, args, context);
         if (!result.known || result.isError) throw std::runtime_error (result.text);
         return result.structured;
-    };
-    services.saveLanguage = [] (const std::string& code) {
-#ifdef _WIN32
-        std::filesystem::create_directories (home ()); writeAtomic (home () / "language.txt", code);
-#else
-        auto value = CFStringCreateWithCString (nullptr, code.c_str (), kCFStringEncodingUTF8);
-        CFPreferencesSetAppValue (CFSTR("interfaceLanguage"), value, CFSTR("io.github.johannhartmann.cubase-mcp.companion"));
-        CFRelease (value);
-        if (!CFPreferencesAppSynchronize (CFSTR("io.github.johannhartmann.cubase-mcp.companion"))) throw std::runtime_error ("Could not save language");
-#endif
     };
     return std::make_shared<Workflows> (std::move (services), language);
 }
