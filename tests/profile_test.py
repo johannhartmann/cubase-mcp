@@ -14,6 +14,19 @@ from live_access import temporary_policy
 
 
 class Profiles(unittest.TestCase):
+    def test_scale_requires_the_same_project_after_a_stall(self):
+        import live_instrument_scale as scale
+        busy = {"main_thread": {"responding": False}}
+        before = {"project": "a"}
+        with patch.object(scale.time, "sleep"), patch.object(scale, "tool", side_effect=[
+                busy, {"project": {"id": "a", "count": 1}},
+                busy, {"project": {"id": "b", "count": 1}},
+                {"project": {"id": "a", "count": 2}}, {}]):
+            scale.check_project(before)
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    scale.check_project(before)
+
     def test_temporary_policy_ownership(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "access.json"

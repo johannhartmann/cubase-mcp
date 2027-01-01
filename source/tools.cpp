@@ -21,6 +21,7 @@
 #include "abi_resolver.h"
 #include "audio_analysis.h"
 #include "audio_import.h"
+#include "host_image.h"
 #include "delivery.h"
 #include "time_batch.h"
 #include "review.h"
@@ -4070,7 +4071,8 @@ json Handlers::cubase_status(const json&) {
 		              r["host_interfaces"] = {{"IHostClasses", bridge.hasHostClasses ()}, {"IProjectPluginHost", bridge.hasHost ()}};
 		              r.update (Compat::report ());
 #ifdef _WIN32
-		              r["cubase"].update (json {{"major", 16}, {"pid", GetCurrentProcessId ()}, {"entry", "project"}});
+		              r["cubase"].update (json {{"major", HostImage::majorFromVersion (Compat::build ().version)},
+		                                         {"pid", GetCurrentProcessId ()}, {"entry", "project"}});
 #endif
 		              r["cubase"].update (editionInfo ());
 		              r["cubase"]["limits"] = editionLimitsJson ();
@@ -6160,7 +6162,7 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		if (RevertPlan::needsFingerprint (r.undo))
         {
             auto written = t.name == "write_notes" ? res.structured.value ("track_id", "") : std::string ();
-            auto tm = written.empty () ? timeMap () : noteTiming ();
+            auto tm = t.name == "add_track" || !written.empty () ? noteTiming () : timeMap ();
             if (r.ok && !setAtStart.empty () && (t.name == "add_track" || !written.empty ()))
             {
                 gExpectedNotes.prepare (r.project, setAtStart, tm.describe ().dump (), Watch::handEdits (false), written);

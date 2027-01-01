@@ -90,6 +90,7 @@ static void hostImage ()
 {
 	using namespace HostImage;
 	check ("host selector: future major is an identity", majorSelector ("99") == 99 && majorFromName (L"Cubase 99.exe") == 99);
+	check ("status: host major follows the actual build", majorFromVersion ("99.4.0.93") == 99 && majorFromVersion ("unknown") == 0);
 	check ("host selector: malformed and overflowing selectors rejected", majorSelector ("16junk") == 0 && majorSelector ("-1") == 0 && majorSelector ("99999999999999") == 0);
 
 	check ("host name: Cubase versions are not allowlisted", isCubaseExecutable (L"Cubase15.exe") &&

@@ -42,10 +42,15 @@ inline int majorSelector (std::string_view text)
 }
 
 /** A requested host identity must match; this is routing, never a compatibility gate. */
+inline int majorFromVersion (std::string_view version)
+{
+    return majorSelector (version.substr (0, version.find ('.')));
+}
+
 inline bool matchesMajor (std::string_view selector, std::string_view version)
 {
     return selector.empty () || (majorSelector (selector) > 0 &&
-        majorSelector (selector) == majorSelector (version.substr (0, version.find ('.'))));
+        majorSelector (selector) == majorFromVersion (version));
 }
 
 inline int majorFromName (std::wstring_view name)

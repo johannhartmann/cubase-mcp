@@ -46,6 +46,8 @@ if __name__ == "__main__":
     bridge = str(Path(sys.argv[1]).resolve())
     status = http()["result"]["structuredContent"]
     major = int(status["cubase"]["version"].split(".")[0])
+    if sys.platform == "win32":
+        assert status["cubase"]["major"] == major
     unknown = major + 1000
     assert http(major)["result"]["structuredContent"]["connected"]
     assert http(unknown)["error"]["code"] == -32000

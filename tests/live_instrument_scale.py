@@ -36,9 +36,16 @@ def export(a, b):
 
 
 def check_project(before):
-    project = tool("cubase_status")["project"]
-    if project["id"] != before["project"] or project["count"] != 1:
-        raise RuntimeError("active project changed")
+    deadline = time.monotonic() + 15
+    status = tool("cubase_status")
+    while status.get("main_thread", {}).get("responding") is False and time.monotonic() < deadline:
+        # A stalled host returns a status without project details. Retry only
+        # the read and never guess the owner of the tracks during cleanup.
+        time.sleep(.25)
+        status = tool("cubase_status")
+    project = status.get("project", {})
+    if project.get("id") != before["project"] or project.get("count") != 1:
+        raise RuntimeError(status.get("note", "active project changed or could not be verified"))
 
 
 def exercise(ids, before, close_times):
@@ -60,15 +67,15 @@ def exercise(ids, before, close_times):
         _, row["set_instrument"] = timed("set_instrument", dict(track=tid, plugin="Retrologue"))
         params = [dict(name="Filter Cutoff", normalized=cutoff(i))]
         _, row["set_plugin_params"] = timed("set_plugin_params", dict(track=tid, slot="instrument", params=params))
+        if supported:
+            check_project(before)
+            _, row["close_editors"] = timed("run_command", {**close, "in": "project"})
         _, row["write_notes"] = timed("write_notes", dict(track=tid, start=1, notes=pattern(i)))
         row["total"] = round(1000 * (time.monotonic() - start), 2)
         print("setup_ms", json.dumps(row))
         timings.append(row)
         if len(ids) % 10 == 0:
             print("created", len(ids), stats([r["total"] for r in timings[-10:]]))
-            if supported:
-                check_project(before)
-                tool("run_command", {**close, "in": "project"})
         # Keep each group below the server's 500-record history capacity.
         if len(ids) == 75:
             closed, ms = timed("end_changes")
