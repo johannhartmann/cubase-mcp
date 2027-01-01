@@ -183,3 +183,15 @@ and write_notes under 100 ms. Median total growth from the first ten must stay u
 Each group must close in under 120 ms per instrument, including MCP overhead. These limits
 were chosen against the measured macOS regression (744, 288, 939 and 267 ms respectively).
 The dense snapshot and signal checks still apply to the combined project.
+
+Run the instrument test with just one disposable project open. For repeatable setup
+measurements, turn off automatic opening of plug-in editors in the test profile.
+Otherwise Cubase can open 150 windows during setup. The script leaves preferences
+and windows alone. Closing editors with a general host command between writes would
+invalidate the cached undo expectations for all previously written parts.
+Keep the editor preference the same for baseline comparisons. A slow instrument
+load can fail the total growth budget even when the note and track operations meet
+their individual limits.
+
+If the host briefly reports only its main-thread state, the test waits for a verified
+project identity before continuing. It never retries an edit.

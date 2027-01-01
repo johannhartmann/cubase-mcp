@@ -36,8 +36,16 @@ def export(a, b):
 
 
 def check_project(before):
-    if tool("cubase_status")["project"]["id"] != before["project"]:
-        raise RuntimeError("active project changed")
+    deadline = time.monotonic() + 15
+    status = tool("cubase_status")
+    while status.get("main_thread", {}).get("responding") is False and time.monotonic() < deadline:
+        # A stalled host returns a status without project details. Retry only
+        # the read and never guess the owner of the tracks during cleanup.
+        time.sleep(.25)
+        status = tool("cubase_status")
+    project = status.get("project", {})
+    if project.get("id") != before["project"] or project.get("count") != 1:
+        raise RuntimeError(status.get("note", "active project changed or could not be verified"))
 
 
 def exercise(ids, before, close_times):
@@ -133,7 +141,7 @@ def main():
     before = snapshot(tool)
     ok, reason = disposable({"tracks": before["tracks"]}, [], before["markers"])
     status = tool("cubase_status")
-    require(ok and not before["markers"] and before["position"] == "1.1.1.0"
+    require(ok and status["project"]["count"] == 1 and not before["markers"] and before["position"] == "1.1.1.0"
             and status["project"]["sample_rate"] == 48000
             and before["tempo"] == [{"at": "1.1.1.0", "bpm": 120}]
             and before["meter"] == [{"bar": 1, "signature": "4/4"}]
@@ -149,7 +157,11 @@ def main():
             closed, ms = timed("end_changes")
             close_times.append(ms / 75)
             print("close_ms", closed["changes"], ms)
-        for key, ms in performance(timings, close_times).items():
+        results = performance(timings, close_times)
+        print("METRIC", json.dumps({key + "_ms": ms for key, ms in results.items() if ms > 0}))
+        print("METRIC", json.dumps({"set_plugin_params_ms": statistics.median(
+            row["set_plugin_params"] for row in timings[-10:])}))
+        for key, ms in results.items():
             require(ms < LIMITS_MS[key], key, round(ms, 2), "ms, limit", LIMITS_MS[key])
     finally:
         check_project(before)

@@ -103,7 +103,7 @@ void* activeChainCommand (void* track, void* chain)
 // IOptionMenu::populateMenu forwards to the primary table, whereas updateRange
 // is implemented directly on IOptionMenu and reads each IMenuItem's tag.
 struct Secondary { const char* base; Method method; };
-static const std::map<std::string, Secondary> secondary {
+static const std::map<std::string_view, Secondary> secondary {
 	{"Binding::Value::getNormalized", {"Steinberg::IValue2", {"IValue2::getNormalized", 28}}},
 	{"UMenuValue::populateMenu", {"Steinberg::IOptionMenu", {"IOptionMenu::populateMenu", 7}}},
 	{"UMenuValue::updateRange", {"Steinberg::IOptionMenu", {"IOptionMenu::updateRange", 6}}},

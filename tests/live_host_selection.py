@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Read-only live routing check. Usage: python host_selection_live_test.py <bridge.exe>"""
+"""Read-only live routing check. Usage: python tests/live_host_selection.py <bridge>"""
 import json
 from pathlib import Path
 import queue
@@ -46,6 +46,8 @@ if __name__ == "__main__":
     bridge = str(Path(sys.argv[1]).resolve())
     status = http()["result"]["structuredContent"]
     major = int(status["cubase"]["version"].split(".")[0])
+    if sys.platform == "win32":
+        assert status["cubase"]["major"] == major
     unknown = major + 1000
     assert http(major)["result"]["structuredContent"]["connected"]
     assert http(unknown)["error"]["code"] == -32000

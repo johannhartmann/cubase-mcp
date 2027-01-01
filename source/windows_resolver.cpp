@@ -24,7 +24,8 @@ struct ResolverContext {
     std::map<std::string, uintptr_t> values;
     std::map<std::string, std::string> misses;
     std::map<std::pair<const void*, std::string>, int> slots;
-    std::map<std::pair<const void*, std::string>, const void*> interfaceTargets;
+    struct InterfaceTarget { const void* code; std::string id; };
+    std::map<std::pair<const void*, int>, InterfaceTarget> interfaceTargets;
     std::map<std::pair<const void*, std::string>, std::string> slotMisses;
     std::optional<std::vector<uintptr_t>> tables;
 #ifdef CUBASE_MCP_ABI_TEST
@@ -317,19 +318,21 @@ int slotOf (const void* obj, const Method& m)
 	auto receiver = reinterpret_cast<uintptr_t> (table);
 	if (isInterface (m.id))
 	{
-        const auto key = std::make_pair (static_cast<const void*> (table), std::string (m.id));
+        // Avoid allocating an identifier for every getter of every MIDI note.
+        const auto key = std::make_pair (static_cast<const void*> (table), m.slot);
         const void* target = nullptr;
         if (m.slot < 0 || m.slot > 1024 || !read (table + m.slot, &target, sizeof target)) {
             context.interfaceTargets.erase (key);
             missing (m.id, "invalid interface target", receiver);
         }
         auto cached = context.interfaceTargets.find (key);
-        if (cached != context.interfaceTargets.end () && target == cached->second) return m.slot;
+        if (cached != context.interfaceTargets.end () && target == cached->second.code && cached->second.id == m.id)
+            return m.slot;
         // Validate an interface target once per vtable/code pointer, not once per iterator step.
         // A replaced table entry is revalidated; invalid targets never become cache hits.
         context.interfaceTargets.erase (key);
 		if (!entry (table, m.slot)) missing (m.id, "invalid interface target", receiver);
-        context.interfaceTargets[key] = target;
+        context.interfaceTargets.emplace (key, ResolverContext::InterfaceTarget {target, m.id});
 		context.diagnostics.set (m.id, receiver, "interface");
 		return m.slot;
 	}

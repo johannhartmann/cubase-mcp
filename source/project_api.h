@@ -67,6 +67,8 @@ nlohmann::json updateEvents (const nlohmann::json& changes, const TimeMap& tm);
 std::vector<double> tempoRampTimes ();
 /** the tempo when the project's tempo track is switched off (fixed tempo), else nothing */
 std::optional<double> fixedTempo ();
+/** A single tempo and meter read in one host turn, or no result if the full service is needed. */
+std::optional<TimeMap> constantTiming ();
 /** tempo from 'at' (default: song start) to 'until' (default: song end), one undo step */
 nlohmann::json setTempo (const nlohmann::json& args, const TimeMap& tm);
 /** time signature from the bar 'at' on, or remove: true; one undo step */

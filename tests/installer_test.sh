@@ -210,9 +210,10 @@ preflight() { CUBASE_MCP_PKG_HOME="$T/pkg-home" CUBASE_MCP_PKG_ROOT="$T/pkg-root
 POLICY="$T/pkg-home/Library/Application Support/cubase-mcp/access.json"
 preflight
 check "new pkg installation selects assist" grep -q assist "$POLICY"
-echo '{"default":"paused"}' >"$POLICY"
+echo '{"default":"paused","clients":{"test":"full"},"keys":{"test":"fixture-only-123456"},"allow":["save"]}' >"$POLICY"
+cp "$POLICY" "$T/expected-policy"
 preflight
-check "pkg preserves existing policy" grep -q paused "$POLICY"
+check "pkg preserves existing policy and client keys" cmp "$T/expected-policy" "$POLICY"
 mv "$POLICY" "$T/saved-policy"
 preflight
 check "pkg preserves absent policy" test ! -e "$POLICY"

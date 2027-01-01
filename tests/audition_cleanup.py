@@ -23,7 +23,7 @@ def forget(ids, support=None):
     support = support or support_dir()
     path = os.path.join(support, "auditions.json")
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             all_ = json.load(f)
     except (OSError, ValueError):
         return 0

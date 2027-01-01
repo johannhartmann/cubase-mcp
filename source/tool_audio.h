@@ -21,7 +21,8 @@ struct ExecutionContext {
 ExecutionContext& executionContext ();
 struct Cancelled : std::runtime_error
 {
-	Cancelled () : std::runtime_error (clientPaused () ? "stopped: the user paused MCP for Cubase" : "cancelled") {}
+	Cancelled () : std::runtime_error (executionContext ().call && executionContext ().call->accessStopped
+	    ? "stopped: MCP for Cubase was paused or this client's access was revoked" : "cancelled") {}
 };
 struct Render
 {

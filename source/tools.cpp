@@ -21,6 +21,7 @@
 #include "abi_resolver.h"
 #include "audio_analysis.h"
 #include "audio_import.h"
+#include "host_image.h"
 #include "delivery.h"
 #include "time_batch.h"
 #include "review.h"
@@ -3548,7 +3549,15 @@ json Handlers::set_articulations(const json& a) { return checked (P::setArticula
 
 json Handlers::create_part(const json& a) { return checked (P::createPart (a, timeMap ())); }
 
-json Handlers::write_notes(const json& a) { return checked (P::writeNotes (a, timeMap ())); }
+static P::TimeMap noteTiming ()
+{
+#ifndef CUBASE_MCP_TESTHOST
+	if (auto map = P::constantTiming ()) return std::move (*map);
+#endif
+	return timeMap ();
+}
+
+json Handlers::write_notes(const json& a) { return checked (P::writeNotes (a, noteTiming ())); }
 
 json Handlers::edit_notes(const json& a) { return checked (P::editNotes (a, timeMap ())); }
 
@@ -3807,10 +3816,7 @@ json Handlers::import_audio(const json& a) {
 		              {
 			              std::string path = f.value ("path", "");
 			              int count = 0;
-			              FILE* file = fopen (path.c_str (), "rb");
-			              double len = AudioImport::seconds (file, count);
-			              if (file)
-				              fclose (file);
+			              double len = AudioImport::seconds (path, count);
 			              if (count > 2)
 				              throw std::runtime_error ("import_audio supports mono and stereo only: " + path);
 			              channels = std::max (channels, count);
@@ -4065,7 +4071,8 @@ json Handlers::cubase_status(const json&) {
 		              r["host_interfaces"] = {{"IHostClasses", bridge.hasHostClasses ()}, {"IProjectPluginHost", bridge.hasHost ()}};
 		              r.update (Compat::report ());
 #ifdef _WIN32
-		              r["cubase"].update (json {{"major", 16}, {"pid", GetCurrentProcessId ()}, {"entry", "project"}});
+		              r["cubase"].update (json {{"major", HostImage::majorFromVersion (Compat::build ().version)},
+		                                         {"pid", GetCurrentProcessId ()}, {"entry", "project"}});
 #endif
 		              r["cubase"].update (editionInfo ());
 		              r["cubase"]["limits"] = editionLimitsJson ();
@@ -6154,8 +6161,8 @@ static std::string recordChange (const Tool& t, const json& a, const Result& res
 		r.project = P::projectId ();
 		if (RevertPlan::needsFingerprint (r.undo))
         {
-            auto tm = timeMap ();
             auto written = t.name == "write_notes" ? res.structured.value ("track_id", "") : std::string ();
+            auto tm = t.name == "add_track" || !written.empty () ? noteTiming () : timeMap ();
             if (r.ok && !setAtStart.empty () && (t.name == "add_track" || !written.empty ()))
             {
                 gExpectedNotes.prepare (r.project, setAtStart, tm.describe ().dump (), Watch::handEdits (false), written);
