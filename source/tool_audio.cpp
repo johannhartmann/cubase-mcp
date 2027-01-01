@@ -3,6 +3,7 @@
 
 #include "atomic_file.h"
 #include "tool_definition.h"
+#include "tool_access.h"
 #include "tool_audio.h"
 #include "project_api.h"
 #include "delivery.h"
@@ -239,8 +240,7 @@ private:
 			waitForPoll ();
 			if (stop)
 				break;
-			if (!ctx->cancelled && paused ())
-				ctx->cancelled = true; // the user paused MCP for Cubase: stop the render (Cubase removes the partial file)
+			pauseCheck.poll (*ctx);
 			// again every 2 s while the dialog is still there: a press while it is just opening can be lost
 			if (ctx->cancelled && (!pressed || sincePress++ % 8 == 7) && ++attempts <= 40)
 				MacUI::runOnMainAnyMode ([this] { pressed = MacUI::pressSoleButtonOfNewWindow (before) || pressed; }, 1000);
@@ -266,6 +266,7 @@ private:
 	}
 
 	CallContext* ctx;
+	RenderPauseCheck pauseCheck;
 	int stage, stages;
 	double seconds;
 	std::filesystem::path dir;

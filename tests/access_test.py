@@ -147,6 +147,13 @@ try:
     report(not command_denied("Macro", "Zoom to Project"), "macros require all grants")
 
     K1, K2 = "k" * 8 + "0123456789abcdef", "c" * 8 + "fedcba9876543210"
+    # #140: the check inside a running call must honor the same grant as admission.
+    write({"default": "paused", "clients": {"trusted": "full"}, "keys": {"trusted": K1}})
+    err, text, data = call("wait_for_event", {"timeout_s": 1}, client="Trusted 1.2", key=K1)
+    report(not err and (data or {}).get("timed_out"), "a keyed client can wait with a paused default", text[:120])
+    report(refused("wait_for_event", {"timeout_s": 1}, client="Trusted 1.2")[0], "no key means no wait")
+    report(refused("export_mix", {"from": 3, "to": 5}, client="Trusted 1.2", key=K2)[0], "wrong key means no export")
+
     write({"default": "observe", "clients": {"trusted": "full", "trusted-but-careful": "assist", "revoked": "paused"},
            "keys": {"trusted": K1, "trusted-but-careful": K2}})
     report(not refused("run_command", {"category": "Edit", "name": "Undo"}, client="Trusted 1.2", key=K1)[0], "a client by name prefix gets its own mode (full), with its key")

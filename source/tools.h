@@ -68,10 +68,11 @@ bool rendering (int graceMs);
  *  window.sinceMs is a time of steadyMs, the watcher's previous read: a change it notices late is still that call's. */
 TransportClaims::Owner takeTransportClaim (bool running, const TransportClaims::Window& window);
 long long steadyMs ();
-/** Whether the user paused MCP for Cubase (access.json). */
-bool paused ();
-/** Whether this client may do nothing (the user paused MCP for Cubase, or set this client to "paused"). */
-bool pausedFor (const std::string& client);
+bool globallyPaused ();
+/** Automatic polling has no client and follows the default access mode. */
+bool backgroundPaused ();
+/** Effective pause for the authenticated request on this thread. */
+bool clientPaused ();
 
 /** Server instructions returned by initialize. */
 const char* instructions ();

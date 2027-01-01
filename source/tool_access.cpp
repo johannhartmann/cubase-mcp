@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "text_case.h"
+#include "background_read.h"
 #include "tool_access.h"
 #include "tools.h"
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -77,10 +79,15 @@ static AccessConfig accessConfig ()
 	std::string path = accessPath ();
 	bool exists = stat (path.c_str (), &st) == 0;
 #endif
-	if (exists == existed && (!exists || (st.st_mtimespec.tv_sec == seen.tv_sec && st.st_mtimespec.tv_nsec == seen.tv_nsec)) && seen.tv_sec != -1)
+#ifdef __linux__
+	const auto& modified = st.st_mtim;
+#else
+	const auto& modified = st.st_mtimespec;
+#endif
+	if (exists == existed && (!exists || (modified.tv_sec == seen.tv_sec && modified.tv_nsec == seen.tv_nsec)) && seen.tv_sec != -1)
 		return cached;
 	existed = exists;
-	seen = exists ? st.st_mtimespec : timespec {0, 0};
+	seen = exists ? modified : timespec {0, 0};
 	AccessConfig c;
 	if (exists)
 	{
@@ -176,9 +183,20 @@ static Access accessFor (const AccessConfig& c, const std::string& client, const
 	return c.fallback;
 }
 
-static bool accessPaused () { const auto c = accessConfig (); return c.paused || c.fallback == Access::Paused; }
-bool paused () { return accessPaused (); }
-bool pausedFor (const std::string& client) { return accessFor (accessConfig (), client, client == Tools::client () ? tClientKey : "") == Access::Paused; }
+bool globallyPaused () { return accessConfig ().paused; }
+bool backgroundPaused ()
+{
+	const auto c = accessConfig ();
+	return BackgroundRead::paused (c.paused, c.fallback == Access::Paused);
+}
+bool clientPaused () { return accessFor (accessConfig (), client (), tClientKey) == Access::Paused; }
+
+RenderPauseCheck::RenderPauseCheck () : name (client ()), key (tClientKey) {}
+void RenderPauseCheck::poll (CallContext& call) const
+{
+	if (!call.cancelled && accessFor (accessConfig (), name, key) == Access::Paused)
+		call.cancelled = true;
+}
 
 json accessJson ()
 {
