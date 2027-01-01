@@ -41,7 +41,9 @@ extension. Use a dedicated test account without an access.json file or a default
 override. The access test creates a short-lived policy with random client keys, refuses
 an existing policy and removes its policy on exit. Never remove a musician's policy for testing.
 Start with a disposable empty 48 kHz, 120 BPM project and the factory instruments including
-Retrologue. Build the companion live test on macOS. Install FFmpeg with AAC, MP3 and Opus
+Retrologue. Disable automatic opening of plug-in windows in the test profile to
+avoid opening 150 editors during the instrument benchmark. Build the companion
+live test on macOS. Install FFmpeg with AAC, MP3 and Opus
 on the Windows test machine. Playback can be audible.
 
 ```sh

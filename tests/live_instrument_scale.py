@@ -50,10 +50,6 @@ def check_project(before):
 
 def exercise(ids, before, close_times):
     timings = []
-    # Cubase can open a separate editor for every loaded instrument. Keep
-    # these windows out of the measurement without changing user preferences.
-    close = {"category": "Windows", "name": "Close All Plug-in Windows"}
-    supported = close in tool("list_commands", {"filter": close["name"]})["commands"]
     for i in range(150):
         if i % 10 == 0:
             check_project(before)
@@ -67,9 +63,6 @@ def exercise(ids, before, close_times):
         _, row["set_instrument"] = timed("set_instrument", dict(track=tid, plugin="Retrologue"))
         params = [dict(name="Filter Cutoff", normalized=cutoff(i))]
         _, row["set_plugin_params"] = timed("set_plugin_params", dict(track=tid, slot="instrument", params=params))
-        if supported:
-            check_project(before)
-            _, row["close_editors"] = timed("run_command", {**close, "in": "project"})
         _, row["write_notes"] = timed("write_notes", dict(track=tid, start=1, notes=pattern(i)))
         row["total"] = round(1000 * (time.monotonic() - start), 2)
         print("setup_ms", json.dumps(row))
