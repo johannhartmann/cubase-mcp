@@ -284,7 +284,7 @@ static json handleMessage (const json& msg)
 			}
 			if (it != gLegacyCalls.end ())
 			{
-				it->second->cancelled = true;
+				it->second->withdraw ();
 				log ("request %s cancelled by the client", params["requestId"].dump (-1, ' ', false, json::error_handler_t::replace).c_str ());
 			}
 		}
@@ -575,8 +575,8 @@ public:
 	void finish (int status, const json& r)
 	{
 		std::lock_guard<std::mutex> l (m);
-		if (gone || ctx.cancelled)
-			return; // a cancelled request gets no response
+		if (gone || ctx.withdrawn)
+			return;
 		if (sse)
 			sendAll (fd, "event: message\ndata: " + r.dump (-1, ' ', false, json::error_handler_t::replace) + "\n\n");
 		else

@@ -63,11 +63,13 @@ void testRenderAccess (void (*check) (const char*, bool))
 	policy["keys"]["codex"] = "replacement-key-012345";
 	write (policy);
 	check ("key rotation revokes a running export", poll ());
+	check ("access revocation still returns an error to the caller", call.accessStopped && !call.withdrawn);
 	policy["keys"]["codex"] = key;
 	policy["default"] = "observe";
 	write (policy);
 	check ("observe permits polling and cannot undo cancellation", !backgroundPaused () && poll ());
 	call.cancelled = false;
+	call.accessStopped = false;
 	policy["clients"]["codex"] = "paused";
 	write (policy);
 	check ("per-client pause stops the render with polling enabled", !backgroundPaused () && poll ());
@@ -76,5 +78,8 @@ void testRenderAccess (void (*check) (const char*, bool))
 	policy["paused"] = true;
 	write (policy);
 	check ("global pause stops a granted export and polling", globallyPaused () && backgroundPaused () && poll ());
+	check ("pause still returns an error to the caller", call.accessStopped && !call.withdrawn);
+	call.withdraw ();
+	check ("client cancellation wins even after a policy stop", call.withdrawn && call.cancelled);
 	fs::remove_all (home);
 }

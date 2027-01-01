@@ -195,7 +195,10 @@ RenderPauseCheck::RenderPauseCheck () : name (client ()), key (tClientKey) {}
 void RenderPauseCheck::poll (CallContext& call) const
 {
 	if (!call.cancelled && accessFor (accessConfig (), name, key) == Access::Paused)
+	{
+		call.accessStopped = true;
 		call.cancelled = true;
+	}
 }
 
 json accessJson ()
