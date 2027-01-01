@@ -588,6 +588,29 @@ static std::vector<Tool> makeTools ()
 	                    {"pitch", integer ("MIDI pitch")}, {"velocity_min", integer ("Minimum velocity")}, {"velocity_max", integer ("Maximum velocity")},
 	                    {"limit", limit}}),
 	              {true, false, true}, Handlers::find_events, false, false, {M::Never, F::None}});
+	t.push_back (
+	    {"create_vca",
+	     "Create a VCA for selected groups",
+	     "Use set_selection with exact group IDs first. Preview with check_only true. False creates one VCA "
+	     "and renames it. "
+	     "Requires a stopped project. Link options and actual fader response require independent checks. "
+	     "A failed readback may leave a new VCA. Inspect before retrying.",
+	     obj ({{"project_id", str ("Current project id")},
+	           {"vca_name", str ("Unique name for the new fader")},
+	           {"group_ids",
+	            {{"type", "array"},
+	             {"items", str ("Selected group track id")},
+	             {"minItems", 1},
+	             {"maxItems", 64},
+	             {"uniqueItems", true}}},
+	           {"check_only", boolean ("True to preview without creating a VCA")}},
+	          {"project_id", "vca_name", "group_ids", "check_only"}),
+	     {false, true, false},
+	     Handlers::create_vca,
+	     false,
+	     false,
+	     {M::Default, F::None, ToolContract::Command},
+	     Handlers::recover_run_command ()});
 	t.push_back ({"set_selection", "Select tracks, parts or events",
 	              "Give tracks or unique named part/event ids (parts), or a native selection action on the current project. "
 	              "Select tracks by ID even with duplicate names. Parts and named colors require unique names and the managed preset. "

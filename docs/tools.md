@@ -53,6 +53,7 @@ Generated from `tools/list` by `scripts/gen_tool_docs.py`. See the [project and 
 | [`revert_changes`](#revert_changes) | Take a change set back | destructive |
 | [`find_tracks`](#find_tracks) | Find tracks | read-only, idempotent |
 | [`find_events`](#find_events) | Find parts, audio events or MIDI notes | read-only, idempotent |
+| [`create_vca`](#create_vca) | Create a VCA for selected groups | destructive |
 | [`set_selection`](#set_selection) | Select tracks, parts or events |  |
 | [`project_view`](#project_view) | Navigate and organize the project | destructive |
 | [`trace_signal`](#trace_signal) | Trace a channel to its output | read-only, idempotent |
@@ -572,6 +573,19 @@ Search tracks or the whole project. Parts overlap [from,to), notes start in it. 
 | `tracks` | array of string or integer |  | 1-64 distinct track names, indices or ids |
 | `velocity_max` | integer |  | Maximum velocity |
 | `velocity_min` | integer |  | Minimum velocity |
+
+## create_vca
+
+**Create a VCA for selected groups**
+
+Use set_selection with exact group IDs first. Preview with check_only true. False creates one VCA and renames it. Requires a stopped project. Link options and actual fader response require independent checks. A failed readback may leave a new VCA. Inspect before retrying.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `check_only` | boolean | yes | True to preview without creating a VCA |
+| `group_ids` | array of string | yes |  |
+| `project_id` | string | yes | Current project id |
+| `vca_name` | string | yes | Unique name for the new fader |
 
 ## set_selection
 

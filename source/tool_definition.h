@@ -36,6 +36,7 @@ namespace Handlers {
 json find_tracks (const json&);
 json find_events (const json&);
 json set_selection (const json&);
+json create_vca (const json&);
 json project_view (const json&);
 json trace_signal (const json&);
 json manage_inserts (const json&);

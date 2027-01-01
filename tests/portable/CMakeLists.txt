@@ -60,3 +60,7 @@ else()
     target_link_libraries(cubase-mcp-editor-workflows-test PRIVATE Threads::Threads)
 endif()
 add_test(NAME editor-workflows COMMAND cubase-mcp-editor-workflows-test)
+
+add_executable(cubase-mcp-vca-test ${ROOT}/tests/vca_creation_test.cpp)
+target_include_directories(cubase-mcp-vca-test PRIVATE ${ROOT}/source ${ROOT}/third_party)
+add_test(NAME vca-creation COMMAND cubase-mcp-vca-test)
