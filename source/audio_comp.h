@@ -84,10 +84,23 @@ inline json intervals (const json& events)
 	return out;
 }
 
-inline json plan (const json& inventory, const json& args, bool audition = false)
+inline void checkRevision (const json& inventory, const json& args)
 {
 	if (inventory.at ("project_id") != args.at ("project_id")) throw std::runtime_error ("active project changed");
 	if (inventory.at ("revision") != args.at ("revision")) throw std::runtime_error ("stale takes, read get_audio_takes again");
+}
+
+inline void checkMapping (const json& event)
+{
+	if (event.at ("stretch").is_null () || event.at ("pitch_cents").is_null ())
+		throw std::runtime_error ("cannot verify time stretch and pitch on this source");
+	if (event.at ("stretch") != 1.0 || event.at ("pitch_cents") != 0)
+		throw std::runtime_error ("render stretched or pitch-shifted takes before editing");
+}
+
+inline json plan (const json& inventory, const json& args, bool audition = false)
+{
+	checkRevision (inventory, args);
 	auto& events = inventory.at ("events");
 	auto& tracks = inventory.at ("tracks");
 	auto& spans = args.at ("segments");
@@ -112,10 +125,7 @@ inline json plan (const json& inventory, const json& args, bool audition = false
 		const Sample left = a - in / 2, right = b + out - out / 2;
 		const auto start = position (it->at ("start")), end = position (it->at ("end"));
 		if (left < start || right > end) throw std::runtime_error ("insufficient recorded handles within source event");
-		if (it->at ("stretch").is_null () || it->at ("pitch_cents").is_null ())
-			throw std::runtime_error ("cannot verify time stretch and pitch on this source");
-		if (it->at ("stretch") != 1.0 || it->at ("pitch_cents") != 0)
-			throw std::runtime_error ("render stretched or pitch-shifted takes before comping");
+		checkMapping (*it);
 		auto fi = position (it->at ("fade_in")), fo = position (it->at ("fade_out"));
 		if ((fi && left < start + fi && (left != start || in)) ||
 		    (fo && right > end - fo && (right != end || out)))

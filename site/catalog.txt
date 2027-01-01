@@ -38,6 +38,8 @@ quantize_notes
 get_audio_takes
 preview_audio_take
 apply_audio_comp
+read_event_audio
+edit_audio_regions
 quantize_audio
 humanize_notes
 create_variations
@@ -143,6 +145,7 @@ cubase-anti-triviality Diagnose generic or mechanical passages
 cubase-production-critic Review a production using audible evidence
 cubase-listening Plan and evaluate listening comparisons
 cubase-song-audition Blind-test song variants at matched levels
+cubase-audio-cleanup Clean vocals and linked microphones with reversible event edits
 cubase-comping Build an editable audio performance from alternate takes
 cubase-take-coach Suggest a performance change after a take
 cubase-preset-by-role Choose a preset for its musical role

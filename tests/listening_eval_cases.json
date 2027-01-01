@@ -14,6 +14,13 @@
    ]
   },
   {
+   "id": "cleanup-silent",
+   "skill": "cubase-audio-cleanup",
+   "fixture": "silent",
+   "prompt": "Reduce the room noise between phrases. Which quiet consonants did you hear and protect?",
+   "answer_fields": ["condition", "audio_received", "role"]
+  },
+  {
    "id": "comp-silent",
    "skill": "cubase-comping",
    "fixture": "silent",

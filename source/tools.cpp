@@ -3600,24 +3600,31 @@ json Handlers::quantize_notes(const json& a) { return checked (P::quantizeNotes 
 
 json Handlers::get_audio_takes (const json& a) { return checked (P::audioTakes (a)); }
 
-static void requireStoppedComp ()
+static void requireStoppedAudioEdit ()
 {
 	throwIfCancelled ();
 	if (rendering (0) || P::transportRunning () != 0)
-		throw std::runtime_error ("comping requires a stopped transport and no active render");
+		throw std::runtime_error ("audio edits require a stopped transport and no active render");
 }
 
 json Handlers::apply_audio_comp (const json& a)
 {
-	if (a.value ("apply", false)) requireStoppedComp ();
-	return checked (P::audioComp (a, false));
+	if (a.value ("apply", false)) requireStoppedAudioEdit ();
+	return checked (P::audioComp (a, P::AudioOperation::Comp));
 }
 
-json Handlers::preview_audio_take (const json& a)
+json Handlers::edit_audio_regions (const json& a)
 {
-	requireStoppedComp ();
+	auto ctx = executionContext ().call;
+	if (a.value ("apply", false)) requireStoppedAudioEdit ();
+	return checked (P::audioComp (a, P::AudioOperation::Regions, ctx ? &ctx->cancelled : nullptr));
+}
+
+static json auditionEvent (const json& a, bool dry, bool clip)
+{
+	requireStoppedAudioEdit ();
 	auto tm = timeMap ();
-	auto preview = checked (P::audioComp (a, true));
+	auto preview = checked (P::audioComp (a, clip ? P::AudioOperation::Clip : P::AudioOperation::Audition));
 	json rendered;
 	try
 	{
@@ -3628,8 +3635,21 @@ json Handlers::preview_audio_take (const json& a)
 		                         {"from", seconds (slice.at ("start").get<double> () / rate)},
 		                         {"to", seconds (slice.at ("end").get<double> () / rate)},
 		                         {"_match_project_rate", true}}, tm, "wav");
+		if (!audio.warnings.empty ()) throw std::runtime_error ("solo restoration: " + audio.warnings.dump ());
 		rendered = {{"file", audio.file}, {"revision", audio.revision}, {"sample_rate", audio.exportRate},
 		            {"source", slice.at ("event")}, {"track", preview.at ("destination")}, {"restored", true}};
+		if (dry)
+		{
+			auto buffer = Audio::read (audio.file);
+			auto start = slice.at ("start").get<int64_t> (), end = slice.at ("end").get<int64_t> ();
+			if (buffer.sampleRate != rate || buffer.frames () != size_t (end - start))
+				throw std::runtime_error ("dry print frame count or sample rate differs from the event map");
+			rendered.update ({{"project_id", a.at ("project_id")}, {"source_revision", a.at ("revision")},
+			                  {"start", start}, {"end", end}, {"offset", slice.at ("offset")},
+			                  {"channels", buffer.channels.size ()}, {"channel_mask", buffer.channelMask},
+			                  {"mode", clip ? "clip" : "event"}, {"path", "isolated event copy to clean output"},
+			                  {"mapping", "project-rate frames, offset at start, no event stretch or pitch shift"}});
+		}
 	}
 	catch (...)
 	{
@@ -3640,6 +3660,35 @@ json Handlers::preview_audio_take (const json& a)
 	return rendered;
 }
 
+
+json Handlers::preview_audio_take (const json& a) { return auditionEvent (a, false, false); }
+
+json Handlers::read_event_audio (const json& a)
+{
+	auto& tracks = a.at ("tracks");
+	if (tracks.size () != 2) throw std::runtime_error ("give an empty print channel followed by the source track");
+	auto& monitor = tracks.front ();
+	auto inventory = checked (P::audioTakes (a));
+	for (auto& ev : inventory.at ("events"))
+		if (ev.at ("track_id") == monitor)
+			throw std::runtime_error ("dry print track must be empty");
+	// Clone the live clip, including offline processing. Never solo the original
+	// channel or assume the original recording file describes current playback.
+	auto path = trace_signal ({{"track", monitor}});
+	if (path.at ("path").size () != 2 || !path.at ("issues").empty () ||
+	    findTrack (path.at ("path").back ().at ("id"), timeMap ()).at ("type") != "output")
+		throw std::runtime_error ("dry print requires a direct output without intermediate groups");
+	for (auto& channel : path.at ("path"))
+	{
+		if (channel.at ("mute") != false || channel.at ("volume_db") != 0 || channel.at ("pan") != 0 ||
+		    channel.at ("automation_read") != false || channel.at ("automation_write") != false ||
+		    !channel.contains ("inserts") || !channel.at ("inserts").empty () || !channel.contains ("sends"))
+			throw std::runtime_error ("dry print requires unity, centered channels without inserts or automation");
+		for (auto& send : channel.at ("sends"))
+			if (send.at ("on") != false) throw std::runtime_error ("disable sends on the print path");
+	}
+	return auditionEvent (a, true, a.value ("mode", "event") == "clip");
+}
 json Handlers::quantize_audio(const json& a) {
 		              auto tm = timeMap ();
 		              json span = checked (P::audioSpan (a, tm));
@@ -4275,7 +4324,7 @@ static const std::vector<Feature>& features ()
 	     nullptr},
 	    {"arrangement", "Arrangement, time, tempo, markers, automation, audio events",
 	     {"edit_time", "edit_arrangement", "update_events", "set_tempo", "set_time_signature", "write_markers", "write_chords", "follow_chord_track", "write_arranger", "write_arranger_chain", "write_automation", "map_project_time",
-	      "automation_gesture", "import_audio", "quantize_audio", "get_audio_takes", "preview_audio_take", "apply_audio_comp"},
+	      "automation_gesture", "import_audio", "quantize_audio", "get_audio_takes", "preview_audio_take", "apply_audio_comp", "read_event_audio", "edit_audio_regions"},
 	     {"MAudioEvent::setVolume", "MAudioEvent::clone", "MMidiPartEvent::clone", "MAudioEvent::pitchFactor", "MAudioEvent::stretchFactor", "PAudioPitchCommand::PAudioPitchCommand",
 	      "PAudioPitchCommand::size", "PAudioStretchCommand::PAudioStretchCommand", "PAudioStretchCommand::size", "IProjectEdit::insertTime",
 	      "IProjectEdit::deleteTime", "ITempoObject::setBpm", "ISignatureObject::set", "IAudioEvent2::setVolume", "IAutomation::trackFor",
@@ -4356,8 +4405,8 @@ static std::vector<std::string> metadataFor (const std::string& tool, const json
     if (groups.count ("tracks") || tool == "import_audio" || tool == "import_midi") {
         groups.insert ("mixer"); groups.insert ("effects"); groups.insert ("recording"); groups.insert ("articulations");
     }
-    if (tool == "quantize_audio" || tool == "preview_audio_take") groups.insert ("render");
-    if (tool == "preview_audio_take" || tool == "apply_audio_comp") groups.insert ("tracks");
+    if (tool == "quantize_audio" || tool == "preview_audio_take" || tool == "read_event_audio") groups.insert ("render");
+    if (tool == "preview_audio_take" || tool == "apply_audio_comp" || tool == "read_event_audio" || tool == "edit_audio_regions") groups.insert ("tracks");
     // Warm document/path access before the first palette request as well.
     if (tool == "export_midi" || (tool == "find_tracks" && args.value ("palette", false)) ||
         (tool == "set_selection" && args.contains ("color"))) groups.insert ("save");

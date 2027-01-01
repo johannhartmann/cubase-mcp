@@ -46,7 +46,7 @@
 #include <filesystem>
 #include "save_plan.h"
 #include "track_layout.h"
-#include "audio_comp.h"
+#include "audio_regions.h"
 #include <fstream>
 
 using json = nlohmann::json;
@@ -10479,13 +10479,18 @@ std::set<std::string> compSelection (Session& s, const std::set<std::string>* de
 void verifyComp (const TakeInventory& current, json& plan, bool fades)
 {
 	json actual = json::array ();
+	std::map<std::string, const json*> events;
+	for (auto& ev : current.events) events.emplace (ev.at ("id").get<std::string> (), &ev);
+	if (plan.contains ("replace"))
+		for (auto& id : plan.at ("replace"))
+			if (events.count (id.get<std::string> ())) throw std::runtime_error ("source event still present");
 	for (auto& slice : plan.at ("slices"))
 	{
-		auto it = std::find_if (current.events.begin (), current.events.end (), [&] (const json& ev) {
-			return ev.at ("id") == slice.at ("created");
-		});
-		if (it == current.events.end () || it->at ("track_id") != plan.at ("destination") ||
-		    it->at ("muted") != false || (plan.at ("promote") == true && it->at ("priority") != plan.at ("priority")))
+		auto it = events.at (slice.at ("created").get<std::string> ());
+		auto& destination = slice.contains ("track_id") ? slice.at ("track_id") : plan.at ("destination");
+		if (it->at ("track_id") != destination || it->at ("muted") != slice.value ("muted", false) ||
+		    (slice.contains ("gain") && std::abs (it->at ("gain").get<float> () - slice.at ("gain").get<float> ()) > 1e-6f) ||
+		    (plan.at ("promote") == true && it->at ("priority") != plan.at ("priority")))
 			throw std::runtime_error ("comp event playback state did not verify");
 		for (auto key : {"start", "end", "offset", "fade_in", "fade_out"})
 		{
@@ -10514,19 +10519,30 @@ json audioTakes (const json& args)
 	return out;
 }
 
-json audioComp (const json& args, bool audition)
+json audioComp (const json& args, AudioOperation op, const std::atomic<bool>* cancelled)
 {
+	const bool regions = op == AudioOperation::Regions;
+	const bool clip = op == AudioOperation::Clip;
+	const bool audition = clip || op == AudioOperation::Audition;
 	const bool write = audition || args.value ("apply", false);
 	std::set<std::string> selected, created, tracks, lead;
 	void* mark = nullptr;
 	auto out = run ([&] {
 		Session s;
 		TakeInventory inv (s, args);
-		auto plan = Comp::plan (inv.data, args, audition);
+		if (clip)
+		{
+			// Only the temporary copy loses event fades and gain. Validate the
+			// revision against the unmodified inventory before normalizing it.
+			Comp::checkRevision (inv.data, args);
+			for (auto& ev : inv.data["events"]) ev["fade_in"] = ev["fade_out"] = 0;
+		}
+		auto plan = regions ? Comp::regionPlan (inv.data, args) : Comp::plan (inv.data, args, audition);
+		if (plan.value ("unchanged", false)) return plan;
 		auto& slices = plan.at ("slices");
 		bool promote = false;
 		for (auto& ev : inv.events)
-			if (ev.at ("track_id") == plan.at ("destination") && ev.at ("muted") == false &&
+			if (!regions && ev.at ("track_id") == plan.at ("destination") && ev.at ("muted") == false &&
 			    ev.at ("start") < slices.back ().at ("end") && ev.at ("end") > slices.front ().at ("start"))
 				promote = true;
 		// If there is no priority setter, a complete pass can still switch
@@ -10555,15 +10571,26 @@ json audioComp (const json& args, bool audition)
 		plan["applied"] = false;
 		if (!write) return plan;
 		auto top = topOf (inv.lead->po);
-		if (audition || plan.at ("crossfade_samples") != 0)
-		{
+		if (regions || audition || plan.at ("crossfade_samples") != 0)
 			mark = undoCurrent (top);
+		if (plan.at ("crossfade_samples") != 0)
+		{
 			selected = compSelection (s);
 			tracks = trackSet (selectedTrackRows (s));
-			lead.insert (plan.at ("destination").get<std::string> ());
+			if (regions)
+			{
+				for (auto& id : args.at ("tracks")) lead.insert (id.get<std::string> ());
+				for (auto& id : args.at ("sources")) selected.erase (id.get<std::string> ());
+			}
+			else lead.insert (plan.at ("destination").get<std::string> ());
 		}
 		Edit e (s);
-		auto ctx = s.context (inv.lead->po);
+		if (regions)
+			for (auto& id : plan.at ("replace"))
+			{
+				auto src = inv.sources.at (id.get<std::string> ());
+				e.remove (s.context (src->parent->po), src->po);
+			}
 		for (auto& id : plan.at ("mute_sources"))
 		{
 			auto src = inv.sources.at (id.get<std::string> ());
@@ -10572,6 +10599,8 @@ json audioComp (const json& args, bool audition)
 		for (auto& slice : slices)
 		{
 			auto src = inv.sources.at (slice.at ("event").get<std::string> ());
+			if (cancelled && cancelled->load ()) throw std::runtime_error ("cancelled while preparing audio regions");
+			auto ctx = s.context (regions ? src->parent->po : inv.lead->po);
 			auto po = cloneAudioEvent (src->po);
 			auto ae = qiNoRef (po, CubaseHost::kAudioEvent2IID);
 			auto sec = [&] (const char* key) { return slice.at (key).get<double> () / inv.rate; };
@@ -10579,31 +10608,38 @@ json audioComp (const json& args, bool audition)
 			e.check (vcall<int32> (po, Slot::SetStart, ctx, sec ("start"), none), "comp start");
 			e.check (vcall<int32> (po, Slot::SetEnd, ctx, sec ("end"), none), "comp end");
 			e.check (vcall<int32> (po, Slot::SetOffset, ctx, sec ("offset"), none), "comp offset");
-			if (vcall<int32> (po, Slot::IsMuted) & 1)
-				e.check (vcall<int32> (po, Slot::SetMuted, ctx, int32 (0), none), "comp mute");
+			bool mute = slice.value ("muted", false);
+			if (bool (vcall<int32> (po, Slot::IsMuted) & 1) != mute)
+				e.check (vcall<int32> (po, Slot::SetMuted, ctx, int32 (mute), none), "event mute");
+			if (clip) slice["gain"] = 1.0;
+			if (slice.contains ("gain"))
+				e.check (vcall<int32> (ae, AudioSlot::SetVolume, ctx, slice.at ("gain").get<float> (), none), "event gain");
 			if (promote)
 				e.check (vcall<int32> (po, Slot::SetPriority, ctx, plan.at ("priority").get<int32> (), none), "comp priority");
-			// Interior edges must be bare until Cubase constructs the linked fade pair.
-			if (&slice != &slices.front () || !sec ("fade_in"))
-				e.check (vcall<int32> (ae, AudioSlot::SetFadeIn, ctx, 0.0, none), "comp fade-in");
-			if (&slice != &slices.back () || !sec ("fade_out"))
-				e.check (vcall<int32> (ae, AudioSlot::SetFadeOut, ctx, 0.0, none), "comp fade-out");
+			// Keep the native curve at untouched outer edges. Crossfade builds
+			// linked pairs itself and needs bare interior edges on insertion.
+			const bool individual = regions && plan.at ("crossfade_samples") == 0;
+			if (!slice.value ("keep_in", &slice == &slices.front () && sec ("fade_in") > 0))
+				e.check (vcall<int32> (ae, AudioSlot::SetFadeIn, ctx, individual ? sec ("fade_in") : 0.0, none), "event fade-in");
+			if (!slice.value ("keep_out", &slice == &slices.back () && sec ("fade_out") > 0))
+				e.check (vcall<int32> (ae, AudioSlot::SetFadeOut, ctx, individual ? sec ("fade_out") : 0.0, none), "event fade-out");
 			e.insert (ctx, po);
 			slice["created"] = idOf ("prt_", po);
 			created.insert (idOf ("prt_", po));
 		}
-		e.commit (audition ? "MCP: Audition take" : "MCP: Audio comp");
+		if (cancelled && cancelled->load ()) throw std::runtime_error ("cancelled before audio commit");
+		e.commit (regions ? "MCP: Audio regions" : audition ? "MCP: Audition take" : "MCP: Audio comp");
 		plan["applied"] = true;
 		return plan;
 	});
-	if (!write || out.contains ("error")) return out;
+	if (!write || out.contains ("error") || out.value ("unchanged", false)) return out;
 	bool crossfade = out.at ("crossfade_samples") != 0;
 	auto finish = run ([&] {
 		Session s;
 		TakeInventory after (s, args);
 		if (after.data.at ("project_id") != args.at ("project_id")) throw std::runtime_error ("active project changed");
 
-		if (audition || crossfade)
+		if (regions || audition || crossfade)
 		{
 			if (undoStepsSince (topOf (after.lead->po), mark) != 1)
 				throw std::runtime_error ("comp no longer owns the latest undo step");
@@ -10637,6 +10673,7 @@ json audioComp (const json& args, bool audition)
 			{
 				Session s;
 				TakeInventory live (s, args);
+				if (cancelled && cancelled->load ()) return "cancelled before native crossfade";
 				if (live.data.at ("revision") != out.at ("after_revision") || idOf ("", live.mark ()) != out.at ("_mark") ||
 				    compSelection (s) != created || trackSet (selectedTrackRows (s)) != lead)
 					return "comp or selection changed before crossfade";

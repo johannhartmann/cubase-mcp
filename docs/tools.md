@@ -65,6 +65,8 @@ Generated from `tools/list` by `scripts/gen_tool_docs.py`. See the [project and 
 | [`get_audio_takes`](#get_audio_takes) | Inspect native lanes and overlapping audio takes | read-only, idempotent |
 | [`preview_audio_take`](#preview_audio_take) | Audition one audio take |  |
 | [`apply_audio_comp`](#apply_audio_comp) | Assemble editable audio from chosen takes | destructive |
+| [`read_event_audio`](#read_event_audio) | Print a bounded event without the source channel |  |
+| [`edit_audio_regions`](#edit_audio_regions) | Cut and attenuate linked audio events | destructive |
 | [`quantize_audio`](#quantize_audio) | Quantize audio (slice at attacks) | destructive |
 | [`humanize_notes`](#humanize_notes) | Humanize notes | destructive |
 | [`add_track`](#add_track) | Add a track |  |
@@ -760,6 +762,49 @@ Preview or apply contiguous segments in project samples using get_audio_takes ID
 | `segments[].reason` | string |  | Choice or locked phrase |
 | `segments[].start` | integer | yes | First project sample |
 | `tracks` | array of string | yes | Ordered audio track IDs. First is the playback destination. One track for native lanes, or an empty duplicate followed by separate sources. |
+
+## read_event_audio
+
+**Print a bounded event without the source channel**
+
+Print up to 30 seconds from an isolated Cubase event copy on an empty track with a clean output. Returns WAV, revision and project-frame mapping. Check channel format, EQ, pan law and Auto Fades. This is a project-rate print, not raw recording-file samples. Restores the temporary edit via undo.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `mode` | `clip` \| `event` |  | clip omits event gain and fades. event includes them (default). Both audition an unmuted copy. |
+| `project_id` | string | yes | Project from get_audio_takes |
+| `revision` | string | yes | Exact take inventory revision |
+| `segments` | array of objects | yes |  |
+| `segments[].end` | integer | yes | Exclusive end sample |
+| `segments[].event` | string | yes | Source event ID |
+| `segments[].reason` | string |  | Choice or locked phrase |
+| `segments[].start` | integer | yes | First project sample |
+| `tracks` | array of string | yes | Empty clean print track ID, then source track ID. Use this same order for get_audio_takes. |
+
+## edit_audio_regions
+
+**Cut and attenuate linked audio events**
+
+Preview or apply ordered nonoverlapping regions in project samples. Omitted gaps keep their original gain. All channels share the cuts and one undo step. Native linked crossfades add one undo step. Returns verified event IDs, bounds, offsets, gain and fade lengths.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `apply` | boolean |  | False previews without writing. True commits the validated plan. |
+| `crossfade_samples` | integer |  | Total centered overlap at every interior cut. Zero for independent fades. |
+| `curve` | `cubase_default` |  | Required for linked crossfades. Uses the current native preset, verify the curve by rendering. |
+| `project_id` | string | yes | Project from get_audio_takes |
+| `regions` | array of objects | yes |  |
+| `regions[].end` | integer | yes | Exclusive end sample |
+| `regions[].fade_in` | integer |  | Individual fade-in length in samples |
+| `regions[].fade_out` | integer |  | Individual fade-out length in samples |
+| `regions[].gain_db` | number |  | Change from the original event level, -120 to 0 dB |
+| `regions[].mute` | boolean |  | Mute this slice instead of gain or crossfade |
+| `regions[].start` | integer | yes | First project sample |
+| `revision` | string | yes | Exact inventory revision for tracks |
+| `sources` | array of string | yes |  |
+| `tracks` | array of string | yes |  |
+| `trim_end` | integer |  | Optional new exclusive end sample on every source |
+| `trim_start` | integer |  | Optional new first sample on every source |
 
 ## quantize_audio
 

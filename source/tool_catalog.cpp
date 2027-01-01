@@ -756,6 +756,36 @@ static std::vector<Tool> makeTools ()
 	              "The originals remain available. Native crossfades use Cubase's current curves. Verify joins by ear.",
 	              compInput, {false, true, false}, Handlers::apply_audio_comp, false, false, {M::Apply, F::None, ToolContract::Command}});
 
+	auto readEvent = previewInput;
+	readEvent["properties"]["tracks"]["description"] = "Empty clean print track ID, then source track ID. Use this same order for get_audio_takes.";
+	readEvent["properties"]["tracks"]["minItems"] = 2;
+	readEvent["properties"]["tracks"]["maxItems"] = 2;
+	readEvent["properties"]["mode"] = oneOf ({"clip", "event"}, "clip omits event gain and fades. event includes them (default). Both audition an unmuted copy.");
+	t.push_back ({"read_event_audio", "Print a bounded event without the source channel",
+	              "Print up to 30 seconds from an isolated Cubase event copy on an empty track with a clean output. Returns WAV, revision and project-frame mapping. "
+	              "Check channel format, EQ, pan law and Auto Fades. This is a project-rate print, not raw recording-file samples. Restores the temporary edit via undo.",
+	              readEvent, {false, false, false}, Handlers::read_event_audio, false, false, {M::Default, F::None, ToolContract::Command}});
+
+	auto region = obj ({{"start", integer ("First project sample")}, {"end", integer ("Exclusive end sample")},
+	                    {"gain_db", number ("Change from the original event level, -120 to 0 dB")},
+	                    {"mute", boolean ("Mute this slice instead of gain or crossfade")},
+	                    {"fade_in", integer ("Individual fade-in length in samples")},
+	                    {"fade_out", integer ("Individual fade-out length in samples")}}, {"start", "end"});
+	auto edits = obj ({{"tracks", {{"type", "array"}, {"items", str ("Linked source track ID")}, {"minItems", 1}, {"maxItems", 32}}},
+	                  {"sources", {{"type", "array"}, {"items", str ("One event ID per track in track order")}, {"minItems", 1}, {"maxItems", 32}}},
+	                  {"project_id", str ("Project from get_audio_takes")}, {"revision", str ("Exact inventory revision for tracks")},
+	                  {"regions", {{"type", "array"}, {"items", region}, {"maxItems", 128}}},
+	                  {"trim_start", integer ("Optional new first sample on every source")},
+	                  {"trim_end", integer ("Optional new exclusive end sample on every source")},
+	                  {"crossfade_samples", integer ("Total centered overlap at every interior cut. Zero for independent fades.")},
+	                  {"curve", oneOf ({"cubase_default"}, "Required for linked crossfades. Uses the current native preset, verify the curve by rendering.")},
+	                  {"apply", boolean ("False previews without writing. True commits the validated plan.")}},
+	                 {"tracks", "sources", "project_id", "revision", "regions"});
+	t.push_back ({"edit_audio_regions", "Cut and attenuate linked audio events",
+	              "Preview or apply ordered nonoverlapping regions in project samples. Omitted gaps keep their original gain. "
+	              "All channels share the cuts and one undo step. Native linked crossfades add one undo step. Returns verified event IDs, bounds, offsets, gain and fade lengths.",
+	              edits, {false, true, false}, Handlers::edit_audio_regions, false, false, {M::Apply, F::None, ToolContract::Command}});
+
 	t.push_back ({"quantize_audio",
 	              "Quantize audio (slice at attacks)",
 	              "Tighten the timing of an audio track: finds the attacks (drum hits, picked notes) in what the track "
