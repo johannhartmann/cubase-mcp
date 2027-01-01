@@ -311,6 +311,19 @@ static void windowChoice ()
 	       WindowChoice::projectWindow (hidden, "Song", &why) == 0 && why.find ("not shown") != std::string::npos, why);
 	std::vector<Candidate> poolFirst = {{3, "Pool - Song", doc, true}, {4, "MixConsole - Song", doc, true}, {9, "Cubase Pro Project - Song", doc, true}};
 	check ("window: the Pool opened before the project window is still not taken", WindowChoice::projectWindow (poolFirst, "Song") == 9);
+	// Synthetic localized title prefixes and nonmonotone native handles. Only
+	// the product prefix and complete document name identify the project.
+	const std::string song = u8"Pr\u00fcfung - \u6771\u4eac";
+	for (const std::string label : {"Project", "Projekt", "Projet", "Proyecto", "Progetto", "Projeto",
+	                                u8"\u30d7\u30ed\u30b8\u30a7\u30af\u30c8", u8"\u9879\u76ee", u8"\u041f\u0440\u043e\u0435\u043a\u0442"})
+	{
+		const std::string title = "Cubase " + label + " - " + song;
+		std::vector<Candidate> localized {{377, title, false, true}, {95, title, doc, true},
+		                                  {3, "Pool - " + song, doc, true}, {4, title + " A", doc, true}};
+		check ("window: localized project title with a compound name", WindowChoice::projectWindow (localized, song) == 95);
+		localized.emplace_back (Candidate {36, title, doc, true});
+		check ("window: ambiguous localized documents", WindowChoice::projectWindow (localized, song) == 0);
+	}
 	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", false, true}};
 	check ("window: only document windows", WindowChoice::projectWindow (panel, "Song") == 0);
 	check ("window: no project", WindowChoice::projectWindow (w, "", &why) == 0 && why == "no project is open");
