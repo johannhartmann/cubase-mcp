@@ -69,6 +69,7 @@ _phase = "setup"
 _since = time.monotonic()
 _calls = {}
 _lock = threading.Lock()
+_covered = set()
 
 
 def phase(next_name):
@@ -85,7 +86,17 @@ def measure(fn):
     def measured(name, *args, **kwargs):
         start = time.monotonic()
         try:
-            return fn(name, *args, **kwargs)
+            result = fn(name, *args, **kwargs)
+            # A refused call or a disconnected stream is not positive coverage.
+            if os.environ.get("CUBASE_MCP_LIVE_COVERAGE"):
+                final = result[1] if fn.__name__ == "stream_call" else None
+                if fn.__name__ != "stream_call" or (isinstance(final, dict) and "result" in final
+                                                     and not final["result"].get("isError")):
+                    with _lock:
+                        if name not in _covered:
+                            print("COVERED", name, flush=True)
+                            _covered.add(name)
+            return result
         finally:
             elapsed = time.monotonic() - start
             with _lock:

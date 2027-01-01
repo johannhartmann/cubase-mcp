@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Local macOS profiles. Live runs are explicit and use the MCP for Cubase clients."""
+"""Local test profiles. Live runs are explicit and use the MCP for Cubase clients."""
 import argparse
 import hashlib
 import json
@@ -64,12 +64,22 @@ def live_commands(profile, paths, build, companion):
     if subset is not None:
         main.append("--only=" + ",".join(sorted(subset)))
     yield "live", main
+    windows = platform.system() == "Windows"
+    bridge = build / ("bin/cubase-mcp-stdio.exe" if windows else "bin/Release/cubase-mcp-stdio")
+    if profile == "full":
+        yield "access", py + ["tests/live_access.py", "--bridge=" + str(bridge)]
+        for name in ("audio_cleanup", "audio_comp", "organizer", "workflows", "resilience"):
+            yield name, py + [f"tests/live_{name}.py"]
+        yield "musical", py + ["tests/live_workflows.py", "--musical"]
+        if windows:
+            yield "delivery", py + ["tests/windows/live_delivery.py"]
     if subset is None:
         yield "scale", py + ["tests/live_scale.py"]
         yield "instrument", py + ["tests/live_instrument_scale.py"]
     if profile != "fast":
         yield "protocol", py + ["tests/protocol_test.py", "http://127.0.0.1:7720/mcp"]
-        yield "companion", [str(companion), str(build / "bin/Release/cubase-mcp-stdio")]
+        if not windows:
+            yield "companion", [str(companion), str(bridge)]
 
 
 def fingerprint(paths, metadata):
@@ -172,13 +182,26 @@ def main():
     def run(name, cmd):
         start = time.monotonic()
         log = out / (name + ".log")
-        with log.open("w") as stream:
-            code = subprocess.call(cmd, stdout=stream, stderr=subprocess.STDOUT)
+        env = dict(os.environ, PYTHONUTF8="1")
+        if args.profile == "full" and name != "offline":
+            env["CUBASE_MCP_LIVE_COVERAGE"] = "1"
+        with log.open("w", encoding="utf-8") as stream:
+            if name == "access" and args.evidence:
+                # Surface the Key Editor instruction while keeping the diagnostic log.
+                with subprocess.Popen([*cmd, "--manual-review"], stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, env=env, encoding="utf-8") as proc:
+                    for line in proc.stdout:
+                        stream.write(line)
+                        if line.startswith("ACTION "):
+                            print(line, end="", flush=True)
+                    code = proc.wait()
+            else:
+                code = subprocess.call(cmd, stdout=stream, stderr=subprocess.STDOUT, env=env)
         elapsed[name] = round(time.monotonic() - start, 3)
         print(name, elapsed[name], "s", "FAILED" if code else "passed", flush=True)
         (out / "seconds.json").write_text(json.dumps(elapsed, indent=2))
         if code:
-            print(log.read_text(errors="replace")[-2000:], file=sys.stderr)
+            print(log.read_text(encoding="utf-8", errors="replace")[-2000:], file=sys.stderr)
             raise SystemExit(code)
 
     if not args.live_only:
@@ -220,8 +243,12 @@ def main():
         active = live_test.tool("diagnostics", client="cubase-mcp profile", args={})["source_hash"]
         if active != expected:
             parser.error(f"installed MCP build {active} differs from source {expected}")
-        if args.evidence:
+        if args.profile == "full":
             import live_evidence
+            from live_access import check_account
+            check_account()
+            advertised = live_evidence.catalog()
+        if args.evidence:
             host = live_test.tool("cubase_status")["cubase"]
             revision, expected = live_evidence.identity()
             if active != expected or live_evidence.git("status", "--porcelain", "--untracked-files=no"):
@@ -229,7 +256,7 @@ def main():
         for name, cmd in commands:
             run(name, cmd)
             if name == "live":
-                lines = (out / "live.log").read_text().splitlines()
+                lines = (out / "live.log").read_text(encoding="utf-8").splitlines()
                 for line in lines:
                     if line.startswith(("TOTALS ", "OPTIONAL GAPS ")):
                         print(line)
@@ -238,10 +265,15 @@ def main():
                 for phase in sorted(phases, key=lambda x: -x["seconds"])[:8]:
                     print("slowest", phase["phase"], phase["seconds"], "s")
 
+        if args.profile == "full":
+            if advertised != live_evidence.catalog():
+                raise ValueError("tool catalog changed during the live run")
+            tools = live_evidence.coverage(out, elapsed, advertised)
+            (out / "coverage.json").write_text(json.dumps(tools, indent=2), encoding="utf-8")
         if args.evidence:
             if live_evidence.git("rev-parse", "HEAD") != revision:
                 parser.error("checkout changed during the live run")
-            live_evidence.record(out, host, active, elapsed)
+            live_evidence.record(out, host, active, elapsed, tools)
 
 
 if __name__ == "__main__":

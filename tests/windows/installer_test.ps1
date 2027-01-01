@@ -34,15 +34,20 @@ try {
         } else {
             & $setup -CubaseRoot "$app\Cubase $v"
         }
-        if ((Get-Content $names -Raw) -notmatch 'value="MCP for Cubase"') { throw 'Old plug-in name in the Cubase preferences was not updated.' }
+        # Even with an isolated APPDATA the installer defers preferences while a host runs.
+        $expectedName = if ([CubaseCompanion.HostDiscovery]::Running()) { 'Cubase MCP' } else { 'MCP for Cubase' }
+        if (-not (Get-Content $names -Raw).Contains('value="' + $expectedName + '"')) {
+            throw "Unexpected display name in the Cubase preferences, expected $expectedName."
+        }
         $policy = Join-Path $env:LOCALAPPDATA 'cubase-mcp\access.json'
         if ($v -eq 15) {
             if ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'assist') { throw 'New install must select assist' }
             Move-Item $policy "$root\initial.json"
         } elseif ($v -eq 16) {
             if (Test-Path $policy) { throw 'Upgrade added a policy' }
-            Set-Content $policy '{"default":"paused"}' -Encoding ASCII
-        } elseif ((Get-Content $policy -Raw | ConvertFrom-Json).default -ne 'paused') { throw 'Upgrade replaced policy' }
+            Set-Content $policy '{"default":"paused","clients":{"test":"full"},"keys":{"test":"fixture-only-123456"},"allow":["save"]}' -Encoding ASCII
+            $policyHash = (Get-FileHash -LiteralPath $policy).Hash
+        } elseif ((Get-FileHash -LiteralPath $policy).Hash -ne $policyHash) { throw 'Upgrade replaced policy or client keys' }
         $m = Get-Content "$runtime\hosts.json" -Raw | ConvertFrom-Json
         if ($m.bridgeHash -ne (Get-FileHash -LiteralPath "$runtime\cubase-mcp-stdio.exe").Hash) {
             throw 'Manifest contains an invalid bridge hash.'

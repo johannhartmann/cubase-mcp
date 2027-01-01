@@ -90,7 +90,44 @@ class Client:
         return self.result(**options)
 
 
-def exercise(bridge, policy, track, project):
+def first_edit(editor, configure, project):
+    """Keep automatic observation off under default pause. Test the first edit after resume."""
+    track = editor.call("add_track", {"type": "midi", "name": "Coverage First Edit"})["id"]
+    ask = dict(action="arm", track=track, to=13, analyses=["harmony"], settle_s=0.5, **{"from": 9})
+    pitches = [40, 47, 52, 55, 60]
+    try:
+        editor.call("write_notes", dict(track=track, start=9, notes=[
+            dict(pitch=p, start=0, length=4, velocity=80) for p in pitches]))
+        editor.call("review_passage", ask, error="observer is paused")
+        configure(default="observe")
+        for category, name, where in [("Edit", "Select All", "project"),
+                                      ("Editors", "Open Key Editor in Window", "project"),
+                                      ("Edit", "Select All", "focused")]:
+            assert editor.call("run_command", {"category": category, "name": name, "in": where})["executed"]
+            time.sleep(.25)
+        assert editor.call("review_passage", ask)["armed"]
+        print("ACTION Press Up once in the Cubase Key Editor within two minutes.", flush=True)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            review = editor.call("review_passage", dict(action="check", wait_s=4))
+            if review["state"] == "ready":
+                break
+        assert review["state"] == "ready", review
+        voicings = review["analyses"]["harmony"]["voicings"]
+        assert voicings["revision"] and {v["voicing"] for v in voicings["alternatives"]} == {"close", "open"}
+        parts = editor.call("get_notes", dict(track=track))["parts"]
+        assert sorted(n["pitch"] for p in parts for n in p["notes"]) == [p+1 for p in pitches]
+        assert editor.call("review_passage", dict(action="check"))["state"] == "idle"
+        assert editor.call("review_passage", dict(action="status"))["reviews_delivered"] == 1
+        print("PASS first manual edit after resume, no duplicate")
+    finally:
+        editor.call("review_passage", dict(action="disarm"))
+        if editor.call("cubase_status")["project"]["id"] != project:
+            raise RuntimeError("active project changed")
+        editor.call("update_track", dict(track=track, delete=True))
+
+
+def exercise(bridge, policy, track, project, manual):
     writer, reader = secrets.token_hex(24), secrets.token_hex(24)
     keys = {"coverage-editor": writer, "coverage-listener": reader}
 
@@ -130,6 +167,8 @@ def exercise(bridge, policy, track, project):
             assert snapshot(editor.call) == baseline
             assert Path(editor.call("export_mix", window)["file"]).is_file()
         print("PASS global and client pause during export, stdio error, restoration and retry")
+        if manual:
+            first_edit(editor, configure, project)
         configure(default="observe", mode="assist")
         assert editor.call("cubase_status")["access"]["mode"] == "assist"
         editor.call("run_command", {"category": "Edit", "name": "Undo"}, error="consent")
@@ -137,14 +176,19 @@ def exercise(bridge, policy, track, project):
         print("PASS live policy reload and restricted command")
 
 
-def run(bridge):
+def check_account():
     root = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / "Library/Application Support"
     path = root / "cubase-mcp/access.json"
     if path.exists() or path.is_symlink():
         raise FileExistsError("Use a clean test account. Existing access policy will not be modified.")
-    project = tool("cubase_status")["project"]["id"]
     if tool("cubase_status")["access"]["mode"] != "full":
         raise RuntimeError("expected an unconfigured full-access scratch account")
+    return path
+
+
+def run(bridge, manual=False):
+    path = check_account()
+    project = tool("cubase_status")["project"]["id"]
     ok, why = disposable(tool("project_overview"), [], tool("get_markers")["markers"])
     if not ok:
         raise RuntimeError(why)
@@ -154,7 +198,7 @@ def run(bridge):
         track = tool("import_audio", {"track_name": "Coverage", "files": [{"path": wav, "pos": 3}]})["track"]["id"]
         try:
             with temporary_policy(path) as policy:
-                exercise(bridge, policy, track, project)
+                exercise(bridge, policy, track, project, manual)
         finally:
             if tool("cubase_status")["project"]["id"] != project:
                 raise RuntimeError("active project changed")
@@ -165,4 +209,6 @@ def run(bridge):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bridge", required=True, type=Path)
-    run(parser.parse_args().bridge)
+    parser.add_argument("--manual-review", action="store_true", help="wait for a real Key Editor transposition")
+    args = parser.parse_args()
+    run(args.bridge, args.manual_review)

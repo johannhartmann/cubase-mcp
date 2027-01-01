@@ -36,29 +36,53 @@ at desktop and mobile widths and exercises search for the project and mixer tool
 
 ## Live evidence
 
-Use a clean main checkout on macOS and install the matching extension.
-Use an empty disposable 48 kHz, 120 BPM project. Only MCP clients interact with Cubase.
-On macOS provision Retrologue and build the companion live test. Playback can be audible.
+Use a clean checkout of the same main commit on macOS and Windows. Install the matching
+extension. Use a dedicated test account without an access.json file or a default access
+override. The access test creates a short-lived policy with random client keys, refuses
+an existing policy and removes its policy on exit. Never remove a musician's policy for testing.
+Start with a disposable empty 48 kHz, 120 BPM project and the factory instruments including
+Retrologue. Build the companion live test on macOS. Install FFmpeg with AAC, MP3 and Opus
+on the Windows test machine. Playback can be audible.
 
 ```sh
+# macOS
 python3 scripts/test_profile.py full --live-only --evidence
+# Windows
+python scripts/test_profile.py full --build build/win --live-only --evidence
 ```
 
-Windows release testing is manual. No Windows report is required for publication.
-For a local diagnostic, `python scripts/live_evidence.py --windows-read` checks that the
-project and selection remain stable across reads.
+During the access test wait for the ACTION prompt, then press Up once in the Key Editor
+with the five test notes selected. This verifies the first real edit after resuming
+observation. Default pause suspends automatic observation even when a client has a grant
+for an explicit export. A client with a key can still wait for another client's render.
+For a quick diagnostic, `python scripts/live_evidence.py --windows-read` checks stable
+project and selection reads. Publication requires both full profiles.
+
+The full profile runs the standard scenarios, client access, isolated audio prints,
+linked edits, comping, project organization, project and musical workflows, repeated
+renders, scale and protocol checks. The runtime catalog is compared with successful
+calls across the logs. Errors and interrupted streams do not count as coverage.
+Set `CUBASE_MCP_LIVE_ROUNDS` to increase the repeated render count above ten.
+Discard the scratch project afterward. Removing tracks can leave unused media in its pool.
+
+Saving is excluded from that catalog check. For the separate persistence and project
+switch test, create a fresh unsaved project under a folder named `cubase-mcp-scratch`.
+Run `python tests/live_lifecycle.py` and open and activate the printed project copy when
+prompted. Keep the two CPR files and generated audio together until Cubase is closed.
+The test checks the pending edit, MIDI notes, mixer level and re-rendered samples.
+Recording real input remains a separate explicit `--only=record_take` operation.
 
 Review the reported optional gaps and the timings in build/live-history.jsonl. After four prior
 comparable measurements a slowdown over 10% warns. Two consecutive runs over 20% above the
 preceding median flag a regression. Keep history on the same workstation. The full profile
 checks cleanup and reads back 150 independent instruments and 20,000 notes.
 
-Copy the macOS evidence.json file to Darwin.json. Review the compact
+Copy the macOS evidence.json file to Darwin.json and its Windows counterpart to Windows.json. Review the compact
 JSON before submission. Workflow inputs and artifacts are visible to repository readers.
 Do not include raw logs or project data.
 
 ```sh
-gh workflow run evidence.yml --ref main -f mac="$(jq -c . Darwin.json)"
+gh workflow run evidence.yml --ref main -f mac="$(jq -c . Darwin.json)" -f windows="$(jq -c . Windows.json)"
 ```
 
 The workflow validates maintainer-supplied results against the commit, source hash, complete
