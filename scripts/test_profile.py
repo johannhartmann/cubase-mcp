@@ -67,6 +67,7 @@ def live_commands(profile, paths, build, companion):
     windows = platform.system() == "Windows"
     bridge = build / ("bin/cubase-mcp-stdio.exe" if windows else "bin/Release/cubase-mcp-stdio")
     if profile == "full":
+        yield "host", py + ["tests/live_host_selection.py", str(bridge)]
         yield "access", py + ["tests/live_access.py", "--bridge=" + str(bridge)]
         for name in ("audio_cleanup", "audio_comp", "organizer", "workflows", "resilience"):
             yield name, py + [f"tests/live_{name}.py"]

@@ -39,7 +39,7 @@ class Profiles(unittest.TestCase):
         for system in ("Windows", "Darwin"):
             with patch.object(profiles.platform, "system", return_value=system):
                 full = list(profiles.live_commands("full", [], Path("build"), "client"))
-            expected = ["live", "access", "audio_cleanup", "audio_comp", "organizer", "workflows",
+            expected = ["live", "host", "access", "audio_cleanup", "audio_comp", "organizer", "workflows",
                         "resilience", "musical"]
             if system == "Windows":
                 expected.append("delivery")

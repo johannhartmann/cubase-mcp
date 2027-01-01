@@ -60,15 +60,25 @@ def run():
     layout = [{"id": names["Persistence MIDI"], "name": "Stale edit"}]
     pending = call("update_track", {"project_id": project["id"], "layout": layout})
     assert pending["revision"]
+    cursor = call("get_events", {"limit": 1})["cursor"]
     print("ACTION Open and activate this copy in Cubase within 165 seconds:", copy["path"], flush=True)
-    change = call("wait_for_event", {"timeout_s": 165, "types": ["project.closed", "project.opened"]})
-    assert change.get("events"), change
+    deadline = time.monotonic() + 165
+    opened = set()
+    while not opened and time.monotonic() < deadline:
+        change = tool("wait_for_event", {"cursor": cursor, "timeout_s": max(1, int(deadline - time.monotonic())),
+                                         "types": ["project.opened"]})
+        if change.get("timed_out"):
+            break
+        cursor = change["cursor"]
+        opened.update(e["project"]["id"] for e in change["events"] if e["type"] == "project.opened")
+        opened.discard(project["id"])
+    assert opened, "no activation event for a different project"
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         try:
             current = tool("cubase_status")["project"]
             target = tool("save_project", {"dry_run": True})
-            if (current.get("id") != project["id"] and target.get("file")
+            if (current.get("id") in opened and target.get("file")
                     and Path(target["file"]).samefile(copy["path"]) and not (target.get("cannot") or "").startswith("a dialog")):
                 break
         except (ToolError, urllib.error.URLError, FileNotFoundError):

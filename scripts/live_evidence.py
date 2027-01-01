@@ -96,7 +96,7 @@ def check(d, commit, source, os_name):
             raise ValueError("full scale verification missing")
         required = {"live", "scale", "instrument", "protocol", "first10_ms", "last10_ms",
                     "access", "audio_cleanup", "audio_comp", "organizer", "workflows", "musical", "resilience",
-                    "lifecycle", "existing"}
+                    "host", "lifecycle", "existing"}
         required.add("companion" if os_name == "Darwin" else "delivery")
         if not required <= d["metrics"].keys():
             raise ValueError("missing measurements")

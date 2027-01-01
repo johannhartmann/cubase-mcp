@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Read-only live routing check. Usage: python host_selection_live_test.py <bridge.exe>"""
+"""Read-only live routing check. Usage: python tests/live_host_selection.py <bridge>"""
 import json
 from pathlib import Path
 import queue

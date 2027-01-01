@@ -66,7 +66,7 @@ class Quality(unittest.TestCase):
         plan = full_plan()
         names = ["read_event_audio", "export_mix", "wait_for_event", "save_project"]
         metrics = ("live scale instrument protocol first10_ms last10_ms access audio_cleanup audio_comp "
-                   "organizer workflows musical resilience lifecycle existing")
+                   "organizer workflows musical resilience host lifecycle existing")
         data = dict(os="Darwin", commit="a", source_hash="x", cubase="test", arch="arm", edition="pro",
                     performance=[], restored=True, passed=len(plan), failed=0, skipped=[], profile="full", instruments=150, notes=20000,
                     scenarios=dict.fromkeys(plan, "passed"),
@@ -84,7 +84,7 @@ class Quality(unittest.TestCase):
         check_coverage(names, names[:-1], pending_save=True)
         with self.assertRaises(ValueError):
             check_coverage(names, names[:-1])
-        for suite in ("lifecycle", "existing"):
+        for suite in ("host", "lifecycle", "existing"):
             metrics = windows["metrics"].copy()
             del metrics[suite]
             with self.assertRaises(ValueError):
