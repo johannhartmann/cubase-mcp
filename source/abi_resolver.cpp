@@ -408,6 +408,24 @@ Located locate (const void* obj, const MethodDef& m)
 		agreed = side.size () >= 2 && side[0] == side[1];
 	}
 
+	// The priority setter shares its normalized signature with other setters.
+	// Only accept it between the two matching, equally shifted accessors.
+	if (!strcmp (m.id, "IProjectObject2::setPriority"))
+	{
+		auto matchesNeighbor = [&] (int slot) {
+			for (auto* entry : entries)
+				if (entry->slot == slot && entry->anchor)
+					return v.matches (slot + lo, fpsOf (*entry));
+			return false;
+		};
+		if (agreed && matchesNeighbor (m.slot - 1) && matchesNeighbor (m.slot + 1) && v.matches (m.slot + lo, targetFps))
+		{
+			r.slot = m.slot + lo;
+			r.how = lo ? "moved" : "exact";
+		}
+		return r;
+	}
+
 	// 1. confirm the method's own fingerprint where the anchors put it
 	std::vector<int> hits;
 	for (int d = lo; d <= hi; ++d)

@@ -64,6 +64,10 @@ def run():
         unknown = add("midi", "Unknown")
         inactive = add("midi", "Inactive")
         call("set_selection", tracks=[tracks[0]])
+        preview = call("project_view", action="toggle_disabled", tracks=[inactive], project_id=project,
+                       active=False, check_only=True)
+        assert not preview["executed"] and preview["targets"] == [inactive]
+        assert inventory()[inactive]["active"] is True and selection() == [tracks[0]]
         assert activate(inactive, False)["verified"]
         assert not activate(inactive, False)["executed"]
         assert selection() == [tracks[0]]
@@ -162,6 +166,10 @@ def run():
         assert call("update_track", **result["restore_layout"])["verified"]
         assert order() == [a, b, c]
         print("PASS pinned sibling, audio signal path and immediate recovery")
+        prior_selection = selection()
+        assert activate(inactive, True)["verified"]
+        assert inventory()[inactive]["active"] is True and selection() == prior_selection
+        print("PASS explicit reactivation restores the previous selection")
     finally:
         remaining = inventory()
         for track in reversed(created):

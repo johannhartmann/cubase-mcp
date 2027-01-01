@@ -125,6 +125,26 @@ int main ()
 	{
 		FakeCode code;
 		reset (code);
+		auto* predicate = pattern ("MTrackEvent::isDisabled");
+		auto* expected = predicate ? placePattern (code, *predicate) : nullptr;
+		check ("track activation has a resolvable predicate", expected && expected == Abi::function (predicate->id));
+	}
+	{
+		FakeCode code;
+		reset (code);
+		auto vt = vtableOf (code, "N9Steinberg15IProjectObject2E");
+		const Abi::Method setter {"IProjectObject2::setPriority", 17};
+		check ("comp priority setter between matching accessors", resolve (vt, setter, how) == 17);
+		reset (code);
+		vt[18] = code.filler (2000);
+		bool refused = false;
+		try { resolve (vt, setter, how); }
+		catch (const std::exception&) { refused = true; }
+		check ("ambiguous comp setter without next accessor refused", refused);
+	}
+	{
+		FakeCode code;
+		reset (code);
 		auto vt = vtableOf (code, kBinding);
 		bool all = true;
 		for (auto& m : kMethodDefs)

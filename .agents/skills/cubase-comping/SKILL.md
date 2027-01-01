@@ -49,7 +49,10 @@ choices or measurable facts. Never invent a preference.
   both edges of an overlap. Choose cuts with sufficient recorded handles on both sides.
 - Preview `apply_audio_comp` using the same inventory and map. Set `crossfade_samples` to the
   full centered overlap length. Zero makes hard cuts. Inspect offsets, actual bounds and
-  the list of sources to mute. Apply once with `apply: true`. If stale or interrupted, re-read first.
+  the list of sources to mute. For overlapping native lanes, check that `promote` is true and
+  `mute_sources` is empty. If priority control is unavailable, stop and explain the limitation.
+  Muting the competing lanes can leave later phrases silent. Apply once with `apply: true`.
+  If interrupted, wait for the temporary audition to restore its original inventory before editing.
   Never create a second destination or stack another comp to retry a request.
 - Compare `actual` and `verified` against the plan, then check `get_audio_takes` again.
   Listen to every join in isolation and the full result with backing. Check for holes, doubled

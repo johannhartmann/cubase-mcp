@@ -27,6 +27,8 @@ audio track, an ambiguous track and an explicitly disabled MIDI track.
 Intervening renames were separate edit commands. The project guard used a
 mismatched project ID. There was no physical project switch during a write.
 The fixture exercises the deterministic tool sequence and recovery decisions.
-It does not evaluate a model's subjective classification. macOS and Windows
-on Arm live results are pending. A missing native activation predicate leaves
+It does not evaluate a model's subjective classification. On macOS arm64 with Cubase Pro 16.0.10.208, the unsaved 48 kHz fixture
+passed both layout batches, activation preview, disable, repeat, reactivation,
+selection restoration and recovery. The saved palette check needs a saved project.
+Windows on Arm live results are pending. A missing native activation predicate leaves
 `active` null and explicit activation unavailable.
