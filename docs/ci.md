@@ -68,11 +68,12 @@ project with a short, audible locator range. It adds no fixtures and checks the
 track and mixer state after each export.
 Discard the scratch project afterward. Removing tracks can leave unused media in its pool.
 
-Saving is excluded from that catalog check. For the separate persistence and project
-switch test, create a fresh unsaved project under a folder named `cubase-mcp-scratch`.
-Run `python tests/live_lifecycle.py` and open and activate the printed project copy when
-prompted. Keep the two CPR files and generated audio together until Cubase is closed.
-The test checks the pending edit, MIDI notes, mixer level and re-rendered samples.
+At the final ACTION prompt for `--evidence`, close the scratch project and create a
+fresh unsaved project under a folder named `cubase-mcp-scratch`. Press Enter, then
+open and activate the printed project copy when prompted. Keep the two CPR files
+and generated audio together until Cubase is closed. This verifies saving, rejection
+of a stale edit, MIDI notes, mixer level and repeated renders from the reopened copy.
+Without `--evidence`, the full profile leaves saving to `python tests/live_lifecycle.py`.
 Recording real input remains a separate explicit `--only=record_take` operation.
 
 Review the reported optional gaps and the timings in build/live-history.jsonl. After four prior

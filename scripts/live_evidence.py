@@ -47,15 +47,18 @@ def catalog():
         params = dict(cursor=cursor)
 
 
-def check_coverage(advertised, successful):
+def check_coverage(advertised, successful, *, pending_save=False):
     for names in (advertised, successful):
         if (not isinstance(names, list) or not all(isinstance(n, str) and n.isidentifier() for n in names)
                 or len(names) != len(set(names))):
             raise ValueError("invalid tool inventory")
     if not advertised or not successful or not {"export_mix", "read_event_audio", "wait_for_event"} <= set(advertised):
         raise ValueError("incomplete live catalog")
-    # Saving changes the scratch project's identity. It has a separate persistence test.
-    missing = set(advertised) - set(successful) - {"save_project"}
+    missing = set(advertised) - set(successful)
+    if pending_save:
+        missing.discard("save_project")
+    elif "save_project" not in advertised:
+        raise ValueError("missing save_project in live catalog")
     if missing:
         raise ValueError("no successful live call for " + ", ".join(sorted(missing)))
 
@@ -64,7 +67,7 @@ def coverage(out, suites, advertised):
     successful = sorted({line[8:] for name in suites
                          for line in (out / (name + ".log")).read_text(encoding="utf-8").splitlines()
                          if line.startswith("COVERED ")})
-    check_coverage(advertised, successful)
+    check_coverage(advertised, successful, pending_save="lifecycle" not in suites)
     return dict(catalog=advertised, successful=successful)
 
 
@@ -92,7 +95,8 @@ def check(d, commit, source, os_name):
         if d["profile"] != "full" or d["instruments"] != 150 or d["notes"] != 20000:
             raise ValueError("full scale verification missing")
         required = {"live", "scale", "instrument", "protocol", "first10_ms", "last10_ms",
-                    "access", "audio_cleanup", "audio_comp", "organizer", "workflows", "musical", "resilience"}
+                    "access", "audio_cleanup", "audio_comp", "organizer", "workflows", "musical", "resilience",
+                    "lifecycle", "existing"}
         required.add("companion" if os_name == "Darwin" else "delivery")
         if not required <= d["metrics"].keys():
             raise ValueError("missing measurements")
@@ -129,9 +133,10 @@ def record(out, host, source, elapsed, tools):
     live = (out / "live.log").read_text(encoding="utf-8")
     d["manual_review"] = "PASS first manual edit after resume, no duplicate" in (
         out / "access.log").read_text(encoding="utf-8").splitlines()
-    for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument")):
+    for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument"),
+                            ("PASS save, activate copy", "lifecycle"), ("PASS existing project", "existing")):
         if not any(line.startswith(prefix) for line in (out / (logfile + ".log")).read_text(encoding="utf-8").splitlines()):
-            raise ValueError("missing cleanup result for " + logfile)
+            raise ValueError("missing verification for " + logfile)
     if "CLEANUP verified" not in live:
         raise ValueError("missing live cleanup confirmation")
     data = {tag: json.loads(line[len(tag)+1:]) for line in live.splitlines()

@@ -64,12 +64,13 @@ class Quality(unittest.TestCase):
 
     def test_receipt_rejection(self):
         plan = full_plan()
-        names = ["read_event_audio", "export_mix", "wait_for_event"]
-        metrics = "live scale instrument protocol first10_ms last10_ms access audio_cleanup audio_comp organizer workflows musical resilience"
+        names = ["read_event_audio", "export_mix", "wait_for_event", "save_project"]
+        metrics = ("live scale instrument protocol first10_ms last10_ms access audio_cleanup audio_comp "
+                   "organizer workflows musical resilience lifecycle existing")
         data = dict(os="Darwin", commit="a", source_hash="x", cubase="test", arch="arm", edition="pro",
                     performance=[], restored=True, passed=len(plan), failed=0, skipped=[], profile="full", instruments=150, notes=20000,
                     scenarios=dict.fromkeys(plan, "passed"),
-                    catalog=names + ["save_project"], successful=names, manual_review=True,
+                    catalog=names, successful=names, manual_review=True,
                     metrics=dict.fromkeys(metrics.split() + ["companion"], 1))
         check(data, "a", "x", "Darwin")
         windows = dict(data, os="Windows", metrics=dict.fromkeys(metrics.split() + ["delivery"], 1))
@@ -80,6 +81,14 @@ class Quality(unittest.TestCase):
                 check(dict(windows, **diff), "a", "x", "Windows")
         with self.assertRaises(ValueError):
             check_coverage(names, names[1:])
+        check_coverage(names, names[:-1], pending_save=True)
+        with self.assertRaises(ValueError):
+            check_coverage(names, names[:-1])
+        for suite in ("lifecycle", "existing"):
+            metrics = windows["metrics"].copy()
+            del metrics[suite]
+            with self.assertRaises(ValueError):
+                check(dict(windows, metrics=metrics), "a", "x", "Windows")
         for diff in (dict(commit="b"), dict(source_hash="y"), dict(notes=19999), dict(instruments=149),
                      dict(metrics={}), dict(restored=False), dict(scenarios={}), dict(failed=1), dict(performance=["regression live 1.3x"])):
             with self.assertRaises(ValueError):

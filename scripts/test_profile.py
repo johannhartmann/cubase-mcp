@@ -186,9 +186,11 @@ def main():
         if args.profile == "full" and name != "offline":
             env["CUBASE_MCP_LIVE_COVERAGE"] = "1"
         with log.open("w", encoding="utf-8") as stream:
-            if name == "access" and args.evidence:
-                # Surface the Key Editor instruction while keeping the diagnostic log.
-                with subprocess.Popen([*cmd, "--manual-review"], stdout=subprocess.PIPE,
+            if name in {"access", "lifecycle"} and args.evidence:
+                # Surface interactive instructions while keeping the diagnostic log.
+                if name == "access":
+                    cmd = [*cmd, "--manual-review"]
+                with subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, env=env, encoding="utf-8") as proc:
                     for line in proc.stdout:
                         stream.write(line)
@@ -265,6 +267,11 @@ def main():
                 for phase in sorted(phases, key=lambda x: -x["seconds"])[:8]:
                     print("slowest", phase["phase"], phase["seconds"], "s")
 
+        if args.evidence:
+            input("ACTION Close the previous scratch project. Create one new unsaved project under "
+                  "cubase-mcp-scratch and press Enter when it is open. ")
+            run("lifecycle", [sys.executable, "-u", "tests/live_lifecycle.py"])
+            run("existing", [sys.executable, "-u", "tests/live_resilience.py", "--existing"])
         if args.profile == "full":
             if advertised != live_evidence.catalog():
                 raise ValueError("tool catalog changed during the live run")

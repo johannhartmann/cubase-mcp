@@ -30,9 +30,10 @@ def verify(names, rate):
 def run():
     project = tool("cubase_status")["project"]
     dry = tool("save_project", {"dry_run": True})
-    folder = Path(dry["project_folder"]).resolve()
+    folder = Path(dry.get("project_folder") or ".").resolve()
     ok, why = disposable(tool("project_overview"), [], tool("get_markers")["markers"])
-    if not ok or project["count"] != 1 or dry["file"] or "cubase-mcp-scratch" not in folder.parts[-2:]:
+    if (not ok or project["count"] != 1 or dry["file"] or not dry.get("project_folder")
+            or "cubase-mcp-scratch" not in folder.parts[-2:]):
         raise RuntimeError(why or "use one new unsaved project in cubase-mcp-scratch")
 
     def call(name, args=None):
@@ -68,7 +69,7 @@ def run():
             current = tool("cubase_status")["project"]
             target = tool("save_project", {"dry_run": True})
             if (current.get("id") != project["id"] and target.get("file")
-                    and Path(target["file"]).samefile(copy["path"]) and not target.get("cannot", "").startswith("a dialog")):
+                    and Path(target["file"]).samefile(copy["path"]) and not (target.get("cannot") or "").startswith("a dialog")):
                 break
         except (ToolError, urllib.error.URLError, FileNotFoundError):
             pass
