@@ -246,8 +246,8 @@ and opt-in only.
 
 ## Routing: the right skill and the first tool
 
-With about a hundred tools and 34 skills, an agent has to pick the right skill for what a musician says, and a
-sensible first tool. `tests/routing_cases.json` holds 55 such requests in the musician's words, each with the
+With about a hundred tools and 35 skills, an agent has to pick the right skill for what a musician says, and a
+sensible first tool. `tests/routing_cases.json` holds 57 such requests in the musician's words, each with the
 expected skill (`cubase-tool-guide` for plain tool tasks), the first tools that make sense, and, where there is one,
 the neighbouring skill it is easily confused with. No request names a skill.
 

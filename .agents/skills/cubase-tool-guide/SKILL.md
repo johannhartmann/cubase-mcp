@@ -168,6 +168,7 @@ The tool descriptions have the parameters; read the one you call.
 | Arm tracks, inputs, monitoring, click, count-in | `set_recording_setup` (it does not start recording) |
 | Start, stop, locate | `transport` (`locate`, then `record`) |
 | Compare and combine recorded audio takes | `get_audio_takes`, `preview_audio_take`, `apply_audio_comp` with `cubase-comping` |
+| Reduce gaps and even out linked audio events | `read_event_audio`, `edit_audio_regions` with `cubase-audio-cleanup`. A single fade uses `update_events`. |
 | Notice a new take and review it | `review_passage` (opt-in), `wait_for_event`; then `cubase-take-coach` |
 
 ### Listen and measure
@@ -263,6 +264,7 @@ The `debug_*` tools and `raw_request` are for developing MCP for Cubase, not for
 | A mix problem heard in a passage | `cubase-mix-by-ear` |
 | A reference's idea in this song; a passage rebuilt as parts | `cubase-adapt-reference`, `cubase-rebuild-reference` |
 | Build an editable audio comp from lanes or separate takes | `cubase-comping` |
+| Clean recorded vocals or linked microphones | `cubase-audio-cleanup` |
 | Feedback on a recorded take | `cubase-take-coach` |
 | Music to picture cues | `cubase-score-to-picture` |
 | Export, release files, a check before upload | `cubase-delivery` |

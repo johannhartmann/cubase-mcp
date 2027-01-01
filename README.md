@@ -132,7 +132,7 @@ The server accepts local connections. What your assistant sends to its provider 
 
 ## Skills: the assistant's know-how
 
-MCP for Cubase comes with 34 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
+MCP for Cubase comes with 35 skills: instructions that teach the assistant how a producer works — judging a mix by ear,
 writing a bass line that locks to the kick, comparing versions blind, preparing release files. You do not call them;
 ask for what you want and the assistant picks the skill that fits. They come with the installer and the
 [plugin](https://github.com/johannhartmann/cubase-mcp-plugin). See the [skill list](docs/skills.md).

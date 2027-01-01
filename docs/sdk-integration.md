@@ -44,7 +44,7 @@ These groups cover the [tool reference](tools.md). The [MIDI Remote API](https:/
 | get_chords_and_keys write_chords follow_chord_track get_arranger write_arranger write_arranger_chain get_expression_maps set_expression_map delete_expression_map get_articulations set_articulations | No equivalent project model found. ProcessContext provides limited playback context. |
 | analyze_harmony analyze_timing compare_structure review_passage | Analysis can run locally once project data is available. |
 | begin_changes end_changes list_changes revert_changes undo | Local journal and Cubase history. A command binding can invoke Undo but cannot validate selective recovery. |
-| get_audio_takes preview_audio_take apply_audio_comp | No public SDK access to project lanes, event priority, linked fades or temporary playback switching. Rendering requires the host. |
+| get_audio_takes preview_audio_take apply_audio_comp read_event_audio edit_audio_regions | No public SDK access to project lanes, event priority, linked fades or temporary playback switching. Rendering requires the host. |
 | add_track duplicate_track update_track edit_time edit_arrangement update_events quantize_audio | Individual commands may be bound. No general target, transaction or result API found. |
 | get_mixer set_mixer adjust_levels trace_signal get_recording_setup set_recording_setup | MIDI Remote mMixConsole and mRecordEnable cover mapped channels and controls. Routing and full setup snapshots remain host-specific. |
 | list_plugins list_presets load_preset | Public factory metadata and preset streams cover accessible plug-ins. Cubase inventory, MediaBay and instance assignment remain host-specific. |

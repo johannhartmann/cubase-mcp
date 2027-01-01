@@ -71,6 +71,8 @@ json quantize_notes (const json&);
 json get_audio_takes (const json&);
 json preview_audio_take (const json&);
 json apply_audio_comp (const json&);
+json read_event_audio (const json&);
+json edit_audio_regions (const json&);
 json quantize_audio (const json&);
 json humanize_notes (const json&);
 json add_track (const json&);

@@ -90,6 +90,40 @@ use `apply: true` only after approval. Moving, swapping or overwriting requires 
 Only exposed writable parameters and bypass transfer. Automation, side-chain routing and private state
 such as loaded samples can be lost when an instance is replaced.
 
+## Audio cleanup
+
+Ask [cubase-audio-cleanup](../.agents/skills/cubase-audio-cleanup/SKILL.md) to reduce room noise
+between lines, leave breaths and soft attacks intact and level a loud line without moving a fader.
+Use `update_events` for one specified fade.
+
+1. For a dry comparison, use an empty audio track with matching format routed straight to an
+   output. Read `get_audio_takes` with that track first and the source second. Pass the same
+   IDs, project, revision and one half-open segment in project frames to `read_event_audio`.
+   It prints a temporary unmuted event copy and undoes it. This uses undo history and can
+   replace a redo branch. The print omits the original channel and its sends. The print track
+   and output must be centered at unity, without inserts, active sends or automation.
+   Check EQ, pan law, Auto Fades and channel configuration separately.
+2. Use `mode: clip` for detection without event gain or fades, `mode: event` for event playback.
+   The reported rate and channels describe the printed WAV. Offset is in project-rate frames
+   at the first returned sample. This path does not inspect the original file's sample rate or
+   infer available handles beyond the visible event. An unsupported event transform blocks use.
+   The inventory revision guards edit metadata. The render revision identifies the print.
+3. For editing, read a **new** inventory of just the linked source tracks. Give
+   `edit_audio_regions` one unmuted, isolated event ID per track in `sources`. All windows
+   must fit every source. A region such as `{"start":131520,"end":165120,"gain_db":-18}`
+   attenuates relative to each event's current level. Untouched portions retain their original
+   levels. Regions can also mute, cut or set individual fades. Optional `trim_start` and
+   `trim_end` restrict the retained interval. Conflicting existing fades stop the operation.
+4. Preview the full map with `apply` omitted. Each cut can use a centered native overlap
+   with `crossfade_samples` and `curve: cubase_default`. This uses Cubase's current preset.
+   No preference is changed. The readback verifies fade lengths. Verify the shape by rendering.
+   Independent fades and mutes use zero overlap. Reserve the entire overlap in the selected range.
+5. Apply once with the same revision and `apply: true`. All linked replacements use one undo
+   step, plus one for native crossfades. Read the verified result and use a named change set.
+   Never resubmit the same attenuation on newly cut events. Pass previously treated ranges
+   to the detector with `--done`. Compare the dry prints, original files and mix on both
+   sides of every join. See [measurements and remaining checks](testing/audio-cleanup.md).
+
 ## Audio comping
 
 Ask [cubase-comping](../.agents/skills/cubase-comping/SKILL.md) to assemble an editable performance
@@ -123,7 +157,7 @@ See [runtime requirements and live measurements](research/comping.md).
 
 ## What it can do
 
-The catalog includes 108 public tools, including `sing_melody` when Omnivocal is installed.
+The catalog includes 110 public tools, including `sing_melody` when Omnivocal is installed.
 Use `tools/list` to see what the running server offers. The [download catalog](https://johannhartmann.github.io/cubase-mcp/catalog.html)
 lets you search tools and skills.
 The [tool reference](tools.md) also lists five development tools that are disabled by default.

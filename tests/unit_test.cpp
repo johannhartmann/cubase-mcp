@@ -25,7 +25,7 @@
 #include "note_selection.h"
 #include "project_workflows.h"
 #include "track_layout.h"
-#include "audio_comp.h"
+#include "audio_regions.h"
 #include "review.h"
 #include "revert_plan.h"
 #include "recovery_snapshot.h"
@@ -368,6 +368,67 @@ static void noteSelection ()
 	auto range = NoteSelection::select (eight, Filter (), 1.0, 2.0, {});
 	check ("notes: range [1, 2) without a filter", range.selected.size () == 2, ids (range));
 	check ("notes: a pitch filter", NoteSelection::select (eight, Filter (), -1e18, 1e18, {36}).selected.empty ());
+}
+
+static void regionTests ()
+{
+	using namespace CubaseMcp;
+	json a = {{"id", "a"}, {"track_id", "x"}, {"start", 221}, {"end", 600000}, {"offset", 901}, {"gain", .5},
+	          {"muted", false}, {"fade_in", 100}, {"fade_out", 101}, {"pitch_cents", 0}, {"stretch", 1.0}};
+	auto b = a;
+	b.update ({{"id", "b"}, {"track_id", "y"}, {"offset", 1071}, {"gain", .25}});
+	json inv = {{"project_id", "p"}, {"tracks", {"x", "y"}}, {"events", {a, b}}, {"sample_rate", 48000}};
+	inv["revision"] = Comp::revision (inv);
+	json args = {{"project_id", "p"}, {"revision", inv.at ("revision")}, {"sources", {"a", "b"}},
+	             {"regions", json::array ()}, {"curve", "cubase_default"}, {"crossfade_samples", 241}};
+	check ("no new gaps leave event identities alone", Comp::regionPlan (inv, args)["unchanged"] == true);
+	for (int i = 0; i < 100; ++i)
+		args["regions"].push_back ({{"start", 1247 + i * 5000}, {"end", 3104 + i * 5000}, {"gain_db", -18}});
+	auto slices = Comp::regionPlan (inv, args).at ("slices");
+	check ("linked cleanup covers 100 gaps", slices.size () == 402);
+	check ("preserve untouched outside fades", slices[0]["fade_in"] == 100 && slices.back ()["fade_out"] == 101);
+	check ("sub-ms cuts and odd native overlap", slices[0]["end"] == 1368 && slices[1]["start"] == 1127);
+	check ("relative gain on existing levels", std::abs (slices[1]["gain"].get<float> () - .06294627) < 1e-6);
+	bool aligned = true;
+	for (size_t i = 0; i < 201; ++i)
+	{
+		auto& x = slices[i];
+		auto& y = slices[i + 201];
+		if (x["start"] != y["start"] || x["end"] != y["end"] ||
+		    y["offset"].get<int> () - x["offset"].get<int> () != 170) aligned = false;
+	}
+	check ("linked boundaries retain per-channel offsets", aligned);
+	auto rejected = [&] (const json& q) { return !thrown ([&] { Comp::regionPlan (inv, q); }).empty (); };
+	auto bad = args;
+	bad["sources"][1] = "gone";
+	check ("last mic gone before commit", rejected (bad));
+	bad = args;
+	bad["project_id"] = "other";
+	check ("switched project", rejected (bad));
+	bad = args;
+	bad["regions"][0]["start"] = 248;
+	check ("insufficient linked fade handles", rejected (bad));
+	bad = args;
+	bad["regions"][1]["start"] = 2000;
+	check ("overlapping cleanup windows", rejected (bad));
+	bad = args;
+	bad["curve"] = "unknown";
+	check ("no guessed crossfade curve", rejected (bad));
+	bad = args;
+	bad["trim_start"] = 222;
+	check ("cannot move an existing fade", rejected (bad));
+	bad = args;
+	bad["crossfade_samples"] = 0;
+	bad["regions"] = json::array ({{{"start", 600}, {"end", 4000}, {"mute", true}},
+	                               {{"start", 5500}, {"end", 9000}, {"fade_in", 10}, {"fade_out", 20}}});
+	auto parts = Comp::regionPlan (inv, bad).at ("slices");
+	check ("mute and independent fades", parts[1]["muted"] == true && parts[3]["fade_out"] == 20);
+	inv["events"][1]["fade_in"] = 99;
+	inv["revision"] = Comp::revision (inv);
+	check ("fade-only change invalidates complete batch", rejected (args));
+	args["revision"] = inv["revision"];
+	inv["events"][1]["stretch"] = 1.1;
+	check ("reject nonlinear mapping", rejected (args));
 }
 
 static void compTests ()
@@ -3036,6 +3097,7 @@ int main ()
 	noteSelection ();
 	projectWorkflows ();
 	compTests ();
+	regionTests ();
 	organizerTests ();
 	trackRefs ();
 	revertPlan ();

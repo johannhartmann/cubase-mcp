@@ -71,6 +71,7 @@ machine) and reads WAV files. Every answer is JSON on stdout. It gives candidate
 | `cubase-phrase-to-part` | A hummed, sung or beatboxed idea turned into a MIDI part |
 | `cubase-mix-by-ear` | A masked word or a muddy passage: cause found, smallest change tried |
 | `cubase-preset-by-role` | A preset chosen by how it plays under the vocal or in its role |
+| `cubase-audio-cleanup` | Attenuate noise between phrases and adjust event levels across linked mics |
 | `cubase-comping` | Compare recorded takes and build an editable audio comp with native crossfades |
 | `cubase-take-coach` | One performance note per recorded take; observes only |
 | `cubase-orchestrate` | A piano sketch arranged for strings, winds and brass |
@@ -304,6 +305,12 @@ Case `synth-gain`, fixture `gain_only`: no parameter changes. Also test these ca
 
 Restoration must work after cancellation, also while the trial's change set is still open, and must keep a value
 changed by hand after the trial.
+
+### cubase-audio-cleanup
+
+“Lower room tone between vocal lines by 18 dB and soften the loud phrase. Keep the breaths.”
+The assistant compares isolated clips with playback, protects quiet attacks on all microphones
+and previews common sample cuts before editing. See [audio cleanup](capabilities.md#audio-cleanup).
 
 ### cubase-comping
 

@@ -9,6 +9,7 @@
 #include "time_map.h"
 #include "recovery_snapshot.h"
 #include <optional>
+#include <atomic>
 
 #include "nlohmann/json.hpp"
 #include "pluginterfaces/base/funknown.h"
@@ -58,7 +59,8 @@ nlohmann::json copyParts (const nlohmann::json& copies, const nlohmann::json& tr
 nlohmann::json splitParts (const nlohmann::json& ids, double at, const TimeMap& tm);
 /** mute parts and audio events; volume (dB) and fades of audio events: [{id, muted, volume_db, fade_in, fade_out}] */
 nlohmann::json audioTakes (const nlohmann::json& args);
-nlohmann::json audioComp (const nlohmann::json& args, bool audition);
+enum class AudioOperation { Comp, Audition, Clip, Regions };
+nlohmann::json audioComp (const nlohmann::json& args, AudioOperation op, const std::atomic<bool>* cancelled = nullptr);
 nlohmann::json restoreAudition (const nlohmann::json& args, const nlohmann::json& temporary);
 nlohmann::json updateEvents (const nlohmann::json& changes, const TimeMap& tm);
 /** positions (seconds) of the tempo events that ramp from the event before (GetMusicalTrack does not say) */
