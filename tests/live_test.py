@@ -4349,19 +4349,30 @@ def scenario_instrument_params(A):  # issue #64: the instrument of an instrument
             created.remove(tid)
 
 
-def scenario_auditions(track):
+def scenario_auditions(wav):
     import audition_cleanup
+    from wav_samples import left_channel
     bad, why = tool_error("audition_takes", {"action": "reveal", "audition": "aud_live_missing"})
     report(bad and "unknown audition" in why.lower(), "unknown audition cannot be revealed", why[:160])
     takes = []
-    before = tool("get_mixer", {"track": track})["channels"][0]["volume_db"]
+    # Earlier scenarios deliberately leave automation on the main test track.
+    # A fresh source makes the reference pair independent of that test order.
+    track = tool("import_audio", {"track_name": PREFIX + "Audition",
+                                  "files": [{"path": wav, "pos": 1}]})["track"]["id"]
+    created.append(track)
+    peaks = []
     try:
         for label, level in (("loud", 0), ("quiet", -6)):
             tool("set_mixer", {"track": track, "volume_db": level})
             mix = tool("export_mix", {"from": 1, "to": 3, "tracks": [track]})
+            samples, _ = left_channel(mix["file"])
+            peaks.append(max(map(abs, samples)))
             takes.append({"file": mix["file"], "revision": mix["revision"], "label": label})
     finally:
-        tool("set_mixer", {"track": track, "volume_db": before})
+        tool("update_track", {"track": track, "delete": True})
+        created.remove(track)
+    report(min(peaks) > 1e-5 and abs(20 * math.log10(peaks[0] / peaks[1]) - 6) < .15,
+           "audition source WAVs have the requested 6 dB difference", peaks)
     prepared = tool("audition_takes", {"action": "prepare", "takes": takes})
     aid = prepared["audition"]
     try:
@@ -5301,7 +5312,7 @@ def main():
 
     step("instrument params", partial(scenario_instrument_params, A))
 
-    step("audition_takes", partial(scenario_auditions, A))
+    step("audition_takes", partial(scenario_auditions, wav))
 
     # --- a sung demo line (Omnivocal, which comes with Cubase) --------------------------------------------------
     def sing():
