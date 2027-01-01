@@ -85,6 +85,27 @@ def run(folder, rounds):
         return tid
 
     try:
+        # Compare note placement with the independent project read path. Change
+        # both values between writes so stale or assumed timing cannot pass.
+        midi = add("midi", "Coverage Timing")
+        base_tempo, = original["tempo"]
+        base_meter, = original["meter"]
+        n, d = map(int, base_meter["signature"].split("/"))
+        try:
+            call("set_time_signature", at=1, numerator=7, denominator=8)
+            call("set_tempo", at=1, bpm=97)
+            call("write_notes", track=midi, start=3, notes=[dict(pitch=46, start=0, length=1)])
+            part, = call("get_notes", track=midi)["parts"]
+            assert part["notes"][0]["pos"] == "3.1.1.0", part
+            track, = (t for t in call("project_overview")["tracks"] if t["id"] == midi)
+            assert abs(track["parts"][0]["start_s"] - 7 * 60 / 97) < .002, track
+        finally:
+            call("set_tempo", at=1, bpm=base_tempo["bpm"])
+            call("set_time_signature", at=1, numerator=n, denominator=d)
+        call("write_notes", track=midi, start=7, notes=[dict(pitch=55, start=0, length=1)])
+        assert any(note["pitch"] == 55 and note["pos"] == "7.1.1.0"
+                   for part in call("get_notes", track=midi)["parts"] for note in part["notes"])
+        print("PASS MIDI placement at 97 BPM in 7/8 and after restoring project timing")
         # Keep unrelated content, a muted instrument and a bus present across retries.
         bus = add("group", "Coverage Bus")
         inst = add("instrument", "Coverage Keys")

@@ -2860,10 +2860,13 @@ static void audioImport ()
 }
 
 static void audioFileMetadata () {
-    const auto path = std::filesystem::temp_directory_path () / ("cubase-frame-test-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".wav");
+    const auto path = std::filesystem::temp_directory_path () / std::filesystem::u8path (u8"cubase-Pr\u00fcfung-\u6771\u4eac-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".wav");
     Audio::Buffer b; b.sampleRate = 48000; b.channels.assign (2, std::vector<float> (10001));
     for (size_t i = 0; i < b.frames (); ++i) { b.channels[0][i] = float (int (i % 101) - 50) / 100; b.channels[1][i] = -b.channels[0][i]; }
     Audio::writeFloatWav (path.u8string (), b);
+    int channels = 0;
+    const auto duration = AudioImport::seconds (path.u8string (), channels);
+    check ("UTF-8 import path", channels == 2 && std::abs (duration - b.seconds ()) < 1e-9);
     auto read = Audio::read (path.u8string ());
     if (Audio::fileFrames (path.u8string ()) != b.frames () || read.channels != b.channels) ++failures;
     // A truncated final frame is not counted, even if the header claims more.

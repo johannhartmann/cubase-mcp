@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Johann-Peter Hartmann
 #include "audio_analysis.h"
+#include "audio_import.h"
 #include "music_analysis.h"
 
 #include <algorithm>
@@ -57,20 +58,7 @@ double extended80 (const unsigned char* b)
 	return ldexp ((double)mant, exp - 16383 - 63);
 }
 
-struct File
-{
-	FILE* f;
-#ifdef _WIN32
-	explicit File (const std::string& p) : f (_wfopen (std::filesystem::u8path (p).c_str (), L"rb")) {}
-#else
-	explicit File (const std::string& p) : f (fopen (p.c_str (), "rb")) {}
-#endif
-	~File ()
-	{
-		if (f)
-			fclose (f);
-	}
-};
+using AudioImport::File;
 
 int64_t tellFile (FILE* f) {
 #ifdef _WIN32

@@ -9127,6 +9127,46 @@ std::optional<double> fixedTempo ()
 	return r;
 }
 
+std::optional<TimeMap> constantTiming ()
+{
+	// A note batch needs timing both for placement and for the undo fingerprint.
+	// Query the live interfaces each time. No cached timing survives a user edit.
+	std::optional<TimeMap> timing;
+	run ([&] {
+		Session s (Session::Tree::None);
+		auto tempo = musicalTrack (s, MusicSlot::TempoTrack);
+		double bpm;
+		if (tempoTrackOff (tempo.track))
+			bpm = vcall<float> (tempo.track, MusicSlot::FixedTempo);
+		else
+		{
+			auto items = Session::children (tempo.po);
+			if (items.size () != 1 || Session::start (items.front (), tempo.ctx) != 0)
+				return json ();
+			auto event = qiNoRef (items.front (), CubaseHost::kTempoEventCID);
+			if (!event) return json ();
+			bpm = vcall<float> (event, MusicSlot::Bpm);
+		}
+		auto meter = musicalTrack (s, MusicSlot::SignatureTrack);
+		auto items = Session::children (meter.po);
+		if (items.size () != 1 || Session::start (items.front (), meter.ctx) != 0)
+			return json ();
+		auto sig = qiNoRef (items.front (), CubaseHost::kSignatureEventCID);
+		if (!sig) return json ();
+		const int n = vcall<int16> (sig, MusicSlot::Numerator);
+		const int d = vcall<int16> (sig, MusicSlot::Denominator);
+		if (n < 1 || d < 1 || (d & (d - 1)) || !std::isfinite (bpm) || bpm <= 0)
+			return json ();
+		auto track = [] (json event) {
+			return json {{"response", {{"track", {{{"events", {event}}}}}}}};
+		};
+		timing = TimeMap::fromCubase (track ({{"start_time", 0}, {"tempo", bpm}}),
+		                              track ({{"start_time", 0}, {"numerator", n}, {"denominator", d}}));
+		return json ();
+	});
+	return timing;
+}
+
 json setTempo (const json& a, const TimeMap& tm)
 {
 	if (!a.contains ("bpm") || !a["bpm"].is_number ())

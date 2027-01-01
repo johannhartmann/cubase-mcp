@@ -6,8 +6,27 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <string>
 
 namespace AudioImport {
+struct File
+{
+	FILE* f;
+#ifdef _WIN32
+	explicit File (const std::string& p) : f (_wfopen (std::filesystem::u8path (p).c_str (), L"rb")) {}
+#else
+	explicit File (const std::string& p) : f (fopen (p.c_str (), "rb")) {}
+#endif
+	File (const File&) = delete;
+	File& operator= (const File&) = delete;
+	~File ()
+	{
+		if (f)
+			fclose (f);
+	}
+};
+
 // Audio file length (seconds) from WAV/RF64/AIFF headers; < 0 if unknown.
 //------------------------------------------------------------------------
 inline uint32_t le32 (const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -75,5 +94,10 @@ inline double seconds (FILE* f, int& channels)
 		}
 	}
 	return result;
+}
+inline double seconds (const std::string& path, int& channels)
+{
+	File file (path);
+	return seconds (file.f, channels);
 }
 } // namespace AudioImport
