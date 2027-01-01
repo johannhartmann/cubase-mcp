@@ -4349,9 +4349,45 @@ def scenario_instrument_params(A):  # issue #64: the instrument of an instrument
             created.remove(tid)
 
 
-def scenario_auditions():
+def scenario_auditions(track):
+    import audition_cleanup
     bad, why = tool_error("audition_takes", {"action": "reveal", "audition": "aud_live_missing"})
     report(bad and "unknown audition" in why.lower(), "unknown audition cannot be revealed", why[:160])
+    takes = []
+    before = tool("get_mixer", {"track": track})["channels"][0]["volume_db"]
+    try:
+        for label, level in (("loud", 0), ("quiet", -6)):
+            tool("set_mixer", {"track": track, "volume_db": level})
+            mix = tool("export_mix", {"from": 1, "to": 3, "tracks": [track]})
+            takes.append({"file": mix["file"], "revision": mix["revision"], "label": label})
+    finally:
+        tool("set_mixer", {"track": track, "volume_db": before})
+    prepared = tool("audition_takes", {"action": "prepare", "takes": takes})
+    aid = prepared["audition"]
+    try:
+        heard = prepared["takes"]
+        report(len(heard) == 2 and all("label" not in t and "metrics" not in t for t in heard),
+               "audition_takes hides labels and measurements")
+        gains = sorted(t["gain_db"] for t in heard)
+        report(abs(gains[0] + 6.02) < .15 and abs(gains[1]) < .01, "blind playback gain match", gains)
+        tool("preview_audio", {"audition": aid, "take": 1, "kind": "audio", "length_s": .5})
+        vote = tool("audition_takes", {"action": "vote", "audition": aid, "take": 1})
+        bad, why = tool_error("audition_takes", {"action": "reveal", "audition": aid})
+        status = tool("audition_takes", {"action": "status", "audition": aid})
+        report(vote["recorded"]["take"] == 1 and bad and "after the choice" in why and not status["revealed"],
+               "a client vote keeps the musician's comparison blind")
+    finally:
+        report(audition_cleanup.forget([aid]) == 1, "removed the blind audition")
+    aid = tool("audition_takes", {"action": "prepare", "blind": False, "takes": takes})["audition"]
+    try:
+        vote = tool("audition_takes", {"action": "vote", "audition": aid, "take": 1})
+        result = tool("audition_takes", {"action": "reveal", "audition": aid})
+        chosen = next(t for t in result["takes"] if t["take"] == 1)
+        report(vote["recorded"]["take"] == 1 and result["votes"][0]["revision"] == chosen["revision"]
+               and sorted(t["label"] for t in result["takes"]) == ["loud", "quiet"],
+               "audition_takes reveals the exact voted revision")
+    finally:
+        report(audition_cleanup.forget([aid]) == 1, "removed the test audition")
 
 
 def scenario_isolated_sing(sing):
@@ -5265,7 +5301,7 @@ def main():
 
     step("instrument params", partial(scenario_instrument_params, A))
 
-    step("audition_takes", scenario_auditions)
+    step("audition_takes", partial(scenario_auditions, A))
 
     # --- a sung demo line (Omnivocal, which comes with Cubase) --------------------------------------------------
     def sing():

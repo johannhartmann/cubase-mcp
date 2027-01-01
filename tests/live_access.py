@@ -96,12 +96,14 @@ def first_edit(editor, configure, project):
     ask = dict(action="arm", track=track, to=13, analyses=["harmony"], settle_s=0.5, **{"from": 9})
     pitches = [40, 47, 52, 55, 60]
     try:
+        editor.call("create_part", dict(track=track, name="Coverage Chord", start=9, end=10))
         editor.call("write_notes", dict(track=track, start=9, notes=[
             dict(pitch=p, start=0, length=4, velocity=80) for p in pitches]))
         editor.call("review_passage", ask, error="observer is paused")
         configure(default="observe")
-        for category, name, where in [("Edit", "Select All", "project"),
-                                      ("Editors", "Open Key Editor in Window", "project"),
+        part, = editor.call("find_events", dict(tracks=[track], kind="midi"))["events"]
+        editor.call("set_selection", dict(parts=[part["id"]]))
+        for category, name, where in [("Editors", "Open Key Editor in Window", "project"),
                                       ("Edit", "Select All", "focused")]:
             assert editor.call("run_command", {"category": category, "name": name, "in": where})["executed"]
             time.sleep(.25)
@@ -158,6 +160,18 @@ def exercise(bridge, policy, track, project, manual):
         assert editor.call("analyze_audio", {"file": mix["file"]})["level"]["peak_dbfs"] > -40
         assert editor.call("cubase_status")["watcher"]["paused"]
         print("PASS #140 keyed export, audio and concurrent event delivery with default paused")
+        # A long wait must stop when its grant is revoked, even with no matching event.
+        listener.start("wait_for_event", {"timeout_s": 30, "types": ["project.closed"]})
+        time.sleep(.5)
+        keys["coverage-listener"] = secrets.token_hex(24)
+        configure()
+        listener.result(error="paused")
+        assert editor.call("cubase_status")["access"]["mode"] == "full"
+        with connect(keys["coverage-listener"]) as replacement:
+            connected = Client(replacement, "coverage-listener")
+            assert connected.call("cubase_status")["access"]["mode"] == "observe"
+            connected.call("get_mixer")
+        print("PASS pending wait revoked and new bridge reconnected with rotated key")
         baseline = snapshot(editor.call)
         for action in (dict(paused=True), dict(mode="paused")):
             editor.start("export_mix", {"from": "0s", "to": "900s", "tracks": [track]}, progress=True)

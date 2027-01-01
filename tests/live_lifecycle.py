@@ -48,6 +48,7 @@ def run():
     names = {"Persistence Audio": audio["track"]["id"],
              "Persistence MIDI": call("add_track", {"type": "midi", "name": "Persistence MIDI"})["id"]}
     call("set_mixer", {"track": names["Persistence Audio"], "volume_db": -6})
+    call("locators", {"left": 1, "right": 2})
     call("write_notes", {"track": names["Persistence MIDI"], "start": 2, "notes": [
         {"pitch": pitch, "start": 0, "length": 1, "velocity": 63} for pitch in (43, 62, 70)]})
     first = call("save_project", {"path": assets.name})
@@ -58,7 +59,7 @@ def run():
     layout = [{"id": names["Persistence MIDI"], "name": "Stale edit"}]
     pending = call("update_track", {"project_id": project["id"], "layout": layout})
     assert pending["revision"]
-    print("ACTION Open and activate this copy in Cubase within three minutes:", copy["path"], flush=True)
+    print("ACTION Open and activate this copy in Cubase within 165 seconds:", copy["path"], flush=True)
     change = call("wait_for_event", {"timeout_s": 165, "types": ["project.closed", "project.opened"]})
     assert change.get("events"), change
     deadline = time.monotonic() + 90

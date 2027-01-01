@@ -63,6 +63,9 @@ linked edits, comping, project organization, project and musical workflows, repe
 renders, scale and protocol checks. The runtime catalog is compared with successful
 calls across the logs. Errors and interrupted streams do not count as coverage.
 Set `CUBASE_MCP_LIVE_ROUNDS` to increase the repeated render count above ten.
+Use `python tests/live_resilience.py --existing` for repeated exports on a populated
+project with a short, audible locator range. It adds no fixtures and checks the
+track and mixer state after each export.
 Discard the scratch project afterward. Removing tracks can leave unused media in its pool.
 
 Saving is excluded from that catalog check. For the separate persistence and project

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Delivery at different rates and repeated live renders on a populated scratch project."""
+import argparse
 import math
 import os
 from pathlib import Path
@@ -32,6 +33,33 @@ def matrix(folder):
     print("PASS mono and stereo WAV at 44.1, 48 and 96 kHz on Unicode paths")
 
 
+def existing(rounds):
+    """Render the current locator selection without adding fixtures to an existing project."""
+    project = tool("cubase_status")["project"]
+    before = snapshot(tool)
+    if not any(t.get("parts") for t in before["tracks"]):
+        raise RuntimeError("select a populated project for --existing")
+    if not 0 < before["locators"]["right_s"] - before["locators"]["left_s"] <= 30:
+        raise RuntimeError("choose a short audible locator range of at most 30 seconds")
+    window = {"from": before["locators"]["left"], "to": before["locators"]["right"]}
+    durations = []
+    frames = None
+    for _ in range(rounds):
+        if tool("cubase_status")["project"]["id"] != project["id"]:
+            raise RuntimeError("active project changed")
+        start = time.monotonic()
+        mix = tool("export_mix", window)
+        durations.append(time.monotonic() - start)
+        samples, rate = left_channel(mix["file"])
+        if frames is None:
+            frames = len(samples)
+        assert frames and len(samples) == frames and rate == project["sample_rate"]
+        assert all(map(math.isfinite, samples)) and max(map(abs, samples)) > 1e-6
+        assert snapshot(tool) == before
+    print("PASS existing project", len(before["tracks"]), "tracks", frames, "frames", rounds, "renders",
+          "first/last seconds", durations[0], durations[-1])
+
+
 def run(folder, rounds):
     ok, why = disposable(tool("project_overview"), [], tool("get_markers")["markers"])
     if not ok:
@@ -46,8 +74,14 @@ def run(folder, rounds):
         return tool(method, args)
 
     def add(kind, label):
-        tid = call("add_track", type=kind, name=label)["id"]
+        added = call("add_track", type=kind, name=label)
+        tid = added["id"]
         created.append(tid)
+        if kind == "group" and added.get("undo_steps") == 2:
+            previous = {t["id"] for t in original["tracks"]}
+            folder_id, = (t["id"] for t in call("project_overview")["tracks"]
+                          if t["id"] not in previous and t["type"] == "folder")
+            created.insert(0, folder_id)
         return tid
 
     try:
@@ -88,12 +122,22 @@ def run(folder, rounds):
               "first/last seconds", durations[0], durations[-1])
     finally:
         for track in reversed(created):
+            row = next(t for t in call("project_overview")["tracks"] if t["id"] == track)
+            if row["type"] == "folder" and row.get("child_tracks"):
+                raise RuntimeError("unexpected content in the new group folder")
             call("update_track", track=track, delete=True)
-        assert snapshot(tool) == original
+        after = snapshot(tool)
+        assert after == original, [k for k, v in original.items() if after[k] != v]
         print("PASS cleanup")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        matrix(Path(folder))
-        run(Path(folder), max(10, int(os.environ.get("CUBASE_MCP_LIVE_ROUNDS", "10"))))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--existing", action="store_true", help="repeat a short audible locator range without edits")
+    rounds = max(10, int(os.environ.get("CUBASE_MCP_LIVE_ROUNDS", "10")))
+    if parser.parse_args().existing:
+        existing(rounds)
+    else:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            matrix(Path(folder))
+            run(Path(folder), rounds)
