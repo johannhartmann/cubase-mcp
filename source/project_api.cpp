@@ -4368,6 +4368,8 @@ bool stripOf (Node& t, Strip& out)
 }
 
 std::string valueString (void* value);
+json shownNumber (void* v);
+float parsedNormalized (void* v, const std::string& text, bool* understood);
 int busTag (void* bus, const json& dest, const std::string& what);
 void setBus (void* bus, int value, const std::string& what);
 void chooseBus (void* bus, const json& dest, const std::string& what);
@@ -4431,6 +4433,8 @@ json stripJson (Node& t, const Strip& st)
 	{
 		if (void* out = lookupValue (ctl, "outputBus", "VSTBusValue"))
 			j["output"] = vcall<int32> (out, MixSlot::GetValue) != 0 ? json (valueString (out)) : json (nullptr);
+		if (void* d = lookupValue (ctl, "userDelay", nullptr))
+			j["delay_ms"] = shownNumber (d);
 		// the track's R and W buttons (one switch each for all of the channel's lanes)
 		if (void* r = lookupValue (ctl, "readEnable", nullptr))
 		{
@@ -4574,6 +4578,27 @@ json setMixer (const json& args)
 				throw std::runtime_error ("this channel has no output routing");
 			int tag = busTag (out, args["output"], "output");
 			apply.emplace_back ([=] { setBus (out, tag, "output"); });
+		}
+		if (args.contains ("delay_ms"))
+		{
+			void* d = lookupValue (channelController (t), "userDelay", nullptr);
+			if (!d)
+				throw std::runtime_error ("this channel has no track delay control");
+			double ms = strictNumber (args.at ("delay_ms"), "delay_ms");
+			if (std::abs (ms) > 800.0)
+				throw std::runtime_error ("delay_ms: expected -800..800 ms");
+			char buf[32];
+			std::snprintf (buf, sizeof (buf), "%.2f", ms);
+			bool ok = false;
+			float target = parsedNormalized (d, buf, &ok);
+			if (!ok)
+			{
+				std::snprintf (buf, sizeof (buf), "%.2f ms", ms);
+				target = parsedNormalized (d, buf, &ok);
+			}
+			if (!ok)
+				throw std::runtime_error ("delay_ms: Cubase rejected value '" + std::string (buf) + "'");
+			apply.emplace_back ([=] { editValue (d, MixSlot::SetNormalized, target); });
 		}
 		for (const char* k : {"automation_read", "automation_write"})
 			if (args.contains (k))
@@ -4783,6 +4808,108 @@ json restoreSolo (const json& previous)
 		last = result.dump ();
 	}
 	throw std::runtime_error ("mixer restoration failed after export: " + last);
+}
+
+json muteExcluded (const json& tracks, json& recovery)
+{
+	return run ([&] {
+		Session s;
+		if (!tracks.is_array () || tracks.empty ())
+			throw std::runtime_error ("exclude_tracks: a non-empty list of track names or ids");
+		struct Ch
+		{
+			std::string id;
+			std::string name;
+			void* mute;
+			bool wasMuted;
+		};
+		std::vector<Ch> chs;
+		std::set<std::string> seen;
+		json before = json::object (), names = json::array ();
+		for (auto& ref : tracks)
+		{
+			Node& t = s.track (ref);
+			if (t.type == "output" || t.type == "input")
+				throw std::runtime_error ("exclude_tracks: '" + Session::name (t.po) + "' is an output or input bus");
+			Strip st;
+			if (!stripOf (t, st) || !st.mute)
+				throw std::runtime_error ("exclude_tracks: track '" + Session::name (t.po) + "' has no audio mixer mute control");
+			auto id = idOf ("trk_", t.po);
+			if (!seen.insert (id).second) continue;
+			bool wasMuted = vcall<int32> (st.mute, MixSlot::GetValue) != 0;
+			before[id] = wasMuted;
+			names.push_back (Session::name (t.po));
+			chs.push_back ({id, Session::name (t.po), st.mute, wasMuted});
+		}
+		recovery = {{"project", idOf ("prj_", s.project)}, {"before", before}};
+		for (auto& c : chs)
+			if (!c.wasMuted)
+				editValue (c.mute, MixSlot::SetValue, (int32)1);
+		for (auto& c : chs)
+			recovery["applied"][c.id] = vcall<int32> (c.mute, MixSlot::GetValue) != 0;
+		return json {{"before", before}, {"excluded_tracks", names}};
+	});
+}
+
+json restoreMute (const json& previous)
+{
+	json warnings = json::array ();
+	if (previous.is_null ()) return warnings;
+	const auto& before = previous.at ("before");
+	const auto applied = previous.value ("applied", json::object ());
+	std::map<std::string, bool> external;
+	bool inspected = false;
+	std::string last;
+	for (int attempt = 0; attempt < 12; ++attempt)
+	{
+		if (attempt) std::this_thread::sleep_for (std::chrono::milliseconds (50));
+		auto result = run ([&] () -> json {
+			Session s;
+			if (idOf ("prj_", s.project) != previous.at ("project"))
+				return {{"changed_project", true}};
+			std::map<std::string, void*> mutes;
+			for (auto* t : s.tracks ())
+			{
+				auto id = idOf ("trk_", t->po);
+				if (!before.contains (id)) continue;
+				Strip st;
+				if (stripOf (*t, st) && st.mute) mutes.emplace (id, st.mute);
+			}
+			auto on = [] (void* v) { return vcall<int32> (v, MixSlot::GetValue) != 0; };
+			if (!inspected)
+			{
+				for (auto& [id, m] : mutes)
+				{
+					const bool live = on (m);
+					if (applied.contains (id) && live != applied.at (id).get<bool> ())
+					{
+						external[id] = live;
+						warnings.push_back (id + ": mute changed during export, kept current setting");
+					}
+				}
+				inspected = true;
+			}
+			for (auto& [id, m] : mutes)
+			{
+				bool wanted = external.count (id) ? external.at (id) : before.at (id).get<bool> ();
+				if (on (m) != wanted)
+					editValue (m, MixSlot::SetValue, (int32)wanted);
+			}
+			json mismatch = json::array ();
+			for (auto& [id, expected] : before.items ())
+			{
+				auto it = mutes.find (id);
+				if (it == mutes.end ()) { mismatch.push_back (id + " unavailable"); continue; }
+				bool wanted = external.count (id) ? external.at (id) : expected.get<bool> ();
+				if (on (it->second) != wanted) mismatch.push_back (id + " mute");
+			}
+			return mismatch;
+		});
+		if (result.is_array () && result.empty ()) return warnings;
+		if (result.contains ("changed_project")) throw std::runtime_error ("project changed during mute recovery");
+		last = result.dump ();
+	}
+	throw std::runtime_error ("mute restoration failed after export: " + last);
 }
 
 //------------------------------------------------------------------------

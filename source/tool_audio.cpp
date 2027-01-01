@@ -444,15 +444,23 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	while (!exportLock.try_lock_for (std::chrono::milliseconds (100))) throwIfCancelled ();
 	throwIfCancelled ();
 	RenderingScope rendering; // the event watcher leaves the mixer and the transport alone meanwhile
-	json solo; // with 'tracks': only those are audible during the render, the solo state is restored after
-	json recovery, resp;
+	json solo;     // with 'tracks': only those are audible during the render, the solo state is restored after
+	json excluded; // with 'exclude_tracks': only those are muted during the render, the mute state is restored after
+	json recovery, muteRecovery, resp;
 	bool cancelled = false;
 	try
 	{
+		if (a.contains ("tracks") && a.contains ("exclude_tracks"))
+			throw std::runtime_error ("give either 'tracks' or 'exclude_tracks', not both");
 		if (a.contains ("tracks"))
 		{
 			solo = P::soloOnly (a["tracks"], recovery);
 			if (solo.contains ("error")) throw std::runtime_error (solo.at ("error").get<std::string> ());
+		}
+		else if (a.contains ("exclude_tracks"))
+		{
+			excluded = P::muteExcluded (a["exclude_tracks"], muteRecovery);
+			if (excluded.contains ("error")) throw std::runtime_error (excluded.at ("error").get<std::string> ());
 		}
 		namespace fs = std::filesystem;
 		fs::path dir; // of a direct render: known before it starts, so its progress can be read from the file
@@ -497,12 +505,18 @@ Render renderMix (const json& a, const P::TimeMap& tm, const std::string& format
 	catch (...)
 	{
 		P::restoreSolo (recovery);
+		P::restoreMute (muteRecovery);
 		throw;
 	}
 	if (!solo.is_null ())
 	{
 		r.warnings = P::restoreSolo (recovery);
 		r.tracks = solo["tracks"];
+	}
+	if (!excluded.is_null ())
+	{
+		r.warnings = P::restoreMute (muteRecovery);
+		r.excluded = excluded["excluded_tracks"];
 	}
 	r.file = resp.value ("file_path", "");
 	r.format = resp.value ("file_type", fmt);
@@ -2821,6 +2835,8 @@ json Handlers::export_mix(const json& a) {
 		                          {"host_sample_format", r.hostSampleFormat}, {"sample_format", Audio::fileFormat (r.file).sampleFormat}};
 		              if (!r.tracks.is_null ())
 			              out["tracks"] = r.tracks;
+		              if (!r.excluded.is_null ())
+			              out["excluded_tracks"] = r.excluded;
 		              if (!r.warnings.empty ()) out["warnings"] = r.warnings;
 		              if (r.waitedForVoiceMs > 0)
 			              out["waited_for_voice_s"] = std::round (r.waitedForVoiceMs / 100.0) / 10.0;

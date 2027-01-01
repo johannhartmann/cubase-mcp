@@ -301,18 +301,27 @@ The articulations on a MIDI or instrument track, as its expression map names the
 
 **Set articulations**
 
-Set articulations of the track's expression map, by name, as one undo step. notes [{note, articulations}]: the attribute articulations of these notes (note ids from get_notes or get_articulations); the list replaces the note's articulations of this map ([] removes them), at most one per group. directions [{pos, articulation}]: add direction articulations at positions inside parts of the track (they apply until the next direction of their group). remove_directions: ids from get_articulations. A name that the map does not have, a direction given for a note or an attribute given as a direction is refused before anything changes. Cubase plays the articulations through the map: they are never written as keyswitch notes.
+Set articulations of the track's expression map, by name, as one undo step. notes [{note, articulations}]: the attribute articulations of these notes (note ids from get_notes or get_articulations); the list replaces the note's articulations of this map ([] removes them), at most one per group. directions [{pos, articulation}]: add direction articulations at positions inside parts of the track (they apply until the next direction of their group). remove_directions: ids from get_articulations. A name that the map does not have, a direction given for a note or an attribute given as a direction is refused before anything changes. Cubase plays the articulations through the map: they are never written as keyswitch notes. For bulk multi-track updates pass 'items' (array of per-track payloads) instead of 'track'.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `directions` | array of objects |  |  |
 | `directions[].articulation` | string | yes | Name of a direction articulation |
 | `directions[].pos` | number or string | yes | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `items` | array of objects |  | Bulk multi-track articulation updates: [{track, notes?, directions?, remove_directions?}] |
+| `items[].directions` | array of objects |  |  |
+| `items[].directions[].articulation` | string | yes | Name of a direction articulation |
+| `items[].directions[].pos` | number or string | yes | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `items[].notes` | array of objects |  |  |
+| `items[].notes[].articulations` | array of string | yes | Names of attribute articulations ([] removes them) |
+| `items[].notes[].note` | string | yes | Note id |
+| `items[].remove_directions` | array of string |  | Direction ids from get_articulations |
+| `items[].track` | string or integer | yes | Track id, index or name |
 | `notes` | array of objects |  |  |
 | `notes[].articulations` | array of string | yes | Names of attribute articulations ([] removes them) |
 | `notes[].note` | string | yes | Note id |
 | `remove_directions` | array of string |  | Direction ids from get_articulations |
-| `track` | string or integer | yes | Track id, index or name |
+| `track` | string or integer |  | Track id, index or name |
 
 ## create_part
 
@@ -331,14 +340,28 @@ Create an empty MIDI part on a MIDI or instrument track from 'start' to 'end' (d
 
 **Write MIDI notes**
 
-Write notes onto a MIDI or instrument track. Note start is given in beats after 'start' (0, 0.5, 1.25 ...) or as an absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created). lyric puts a syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it.
+Write notes onto a MIDI or instrument track. Note start is given in beats after 'start' (0, 0.5, 1.25 ...) or as an absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created). lyric puts a syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it. For bulk multi-track writes pass 'items' (array of per-track payloads) instead of 'track'/'notes'; omitted start/mode/length/lyric_language in an item inherit top-level values.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `items` | array of objects |  | Bulk multi-track note writes: [{track, start?, length?, mode?, notes, lyric_language?}] |
+| `items[].length` | number |  | Length of the range in beats, > 0 |
+| `items[].lyric_language` | `en` \| `ja` |  | Language of the lyrics (default en) |
+| `items[].mode` | `add` \| `replace` |  | add (default) or replace |
+| `items[].notes` | array of objects | yes |  |
+| `items[].notes[].channel` | number or string |  | 1-16 (default 1) (number or numeric text) |
+| `items[].notes[].length` | number or string |  | Beats (default 1) (number or numeric text) |
+| `items[].notes[].lyric` | string |  | One syllable; a hyphen at its end joins the next one |
+| `items[].notes[].pitch` | number or string | yes | MIDI note number (integer 0-127) or name: 60 = "C3", "F#2", "Bb4" |
+| `items[].notes[].pos` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `items[].notes[].start` | number or string |  | Beats after the range start (default 0) (number or numeric text) |
+| `items[].notes[].velocity` | number or string |  | 1-127 (default 100) (number or numeric text) |
+| `items[].start` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `items[].track` | string or integer | yes | Track id, index or name |
 | `length` | number |  | Length of the range in beats, > 0 (default: up to the end of the last note; required for replace without notes) |
 | `lyric_language` | `en` \| `ja` |  | Language of the lyrics (default en) |
 | `mode` | `add` \| `replace` |  | add (default) or replace |
-| `notes` | array of objects | yes |  |
+| `notes` | array of objects |  |  |
 | `notes[].channel` | number or string |  | 1-16 (default 1) (number or numeric text) |
 | `notes[].length` | number or string |  | Beats (default 1) (number or numeric text) |
 | `notes[].lyric` | string |  | One syllable; a hyphen at its end joins the next one ("ne-", "ver"). Left out or "-": the syllable before goes on |
@@ -346,8 +369,8 @@ Write notes onto a MIDI or instrument track. Note start is given in beats after 
 | `notes[].pos` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
 | `notes[].start` | number or string |  | Beats after the range start (default 0) (number or numeric text) |
 | `notes[].velocity` | number or string |  | 1-127 (default 100) (number or numeric text) |
-| `start` | number or string | yes | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
-| `track` | string or integer | yes | Track id, index or name |
+| `start` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
+| `track` | string or integer |  | Track id, index or name |
 
 ## edit_notes
 
@@ -896,7 +919,7 @@ Rename a track, move it into a folder track (folder: the folder's name or id; nu
 
 **Read the mixer**
 
-Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "-inf" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel feeding them is soloed), output (the group or bus the channel feeds), automation_read / automation_write (the track's R and W buttons); follows_automation lists volume, pan or mute when R is on and the lane exists (playback sets that value from the lane, so a value read during or after playback is the lane's). MIDI-only tracks have no audio channel; they are listed under no_audio_channel.
+Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "-inf" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel feeding them is soloed), output (the group or bus the channel feeds), delay_ms (track delay in ms when supported), automation_read / automation_write (the track's R and W buttons); follows_automation lists volume, pan or mute when R is on and the lane exists (playback sets that value from the lane, so a value read during or after playback is the lane's). MIDI-only tracks have no audio channel; they are listed under no_audio_channel.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -912,6 +935,7 @@ Set mixer values of a track's channel; only the given fields change. volume_db: 
 |---|---|---|---|
 | `automation_read` | boolean |  | Automation read (R): lanes play back |
 | `automation_write` | boolean |  | Automation write (W): changes during playback are recorded |
+| `delay_ms` | number |  | Track delay in milliseconds (-800 .. 800, negative pulls earlier for legato/sample latency) |
 | `mute` | boolean |  | Mute |
 | `output` | string or null |  | Output: group track or output bus name; null = not connected |
 | `pan` | number |  | -100 (left) .. 100 (right) |
@@ -1497,11 +1521,12 @@ Undo the last edit steps in Cubase (or redo them with redo: true), e.g. to go ba
 
 **Render audio to listen**
 
-Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. Reports project, host and file rates and converts to the known project rate if the host differs. The file is kept in the local render cache (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With arranger_chain (a chain name, or "" for the active one) it renders the chain as it plays: its sections in order with their repeats (from and to are left out; a timeline says which section is where).
+Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, so the result can be listened to. Reports project, host and file rates and converts to the known project rate if the host differs. The file is kept in the local render cache (the newest 50 renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With 'exclude_tracks' only those tracks are muted during the render (faster than soloing all other tracks and avoids solo-restore overhead on large templates). With arranger_chain (a chain name, or "" for the active one) it renders the chain as it plays: its sections in order with their repeats (from and to are left out; a timeline says which section is where).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `arranger_chain` | string |  | Render this arranger chain as it plays ("": the active chain) |
+| `exclude_tracks` | array of string or integer |  | Render only these tracks (as they sound in the mix, with their effects, groups and sends), not the whole mix. Cubase solos them for the render and restores the solo buttons after |
 | `format` | `wav` \| `aiff` |  | default wav |
 | `from` | number or string |  | Bar number, bar.beat.sixteenth.tick (2.3.1.0), or seconds (1.5s) |
 | `section` | string |  | Cycle marker name: its range instead of from/to |

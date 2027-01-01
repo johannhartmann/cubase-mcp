@@ -263,7 +263,8 @@ static std::vector<Tool> makeTools ()
 	              "articulation}]: add direction articulations at positions inside parts of the track (they apply until the "
 	              "next direction of their group). remove_directions: ids from get_articulations. A name that the map does "
 	              "not have, a direction given for a note or an attribute given as a direction is refused before anything "
-	              "changes. Cubase plays the articulations through the map: they are never written as keyswitch notes.",
+	              "changes. Cubase plays the articulations through the map: they are never written as keyswitch notes. "
+	              "For bulk multi-track updates pass 'items' (array of per-track payloads) instead of 'track'.",
 	              obj ({{"track", kTrack},
 	                    {"notes", {{"type", "array"},
 	                               {"items", obj ({{"note", str ("Note id")},
@@ -271,8 +272,18 @@ static std::vector<Tool> makeTools ()
 	                                              {"note", "articulations"})}}},
 	                    {"directions", {{"type", "array"},
 	                                    {"items", obj ({{"pos", kPos}, {"articulation", str ("Name of a direction articulation")}}, {"pos", "articulation"})}}},
-	                    {"remove_directions", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Direction ids from get_articulations"}}}},
-	                   {"track"}),
+	                    {"remove_directions", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Direction ids from get_articulations"}}},
+	                    {"items", {{"type", "array"}, {"minItems", 1}, {"maxItems", 64},
+	                               {"description", "Bulk multi-track articulation updates: [{track, notes?, directions?, remove_directions?}]"},
+	                               {"items", obj ({{"track", kTrack},
+	                                               {"notes", {{"type", "array"},
+	                                                          {"items", obj ({{"note", str ("Note id")},
+	                                                                          {"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Names of attribute articulations ([] removes them)"}}}},
+	                                                                         {"note", "articulations"})}}},
+	                                               {"directions", {{"type", "array"},
+	                                                               {"items", obj ({{"pos", kPos}, {"articulation", str ("Name of a direction articulation")}}, {"pos", "articulation"})}}},
+	                                               {"remove_directions", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "Direction ids from get_articulations"}}}},
+	                                              {"track"})}}}}),
 	              {false, true, false},
 	              Handlers::set_articulations,
 	              false,
@@ -298,7 +309,8 @@ static std::vector<Tool> makeTools ()
 	     "absolute 'pos'; length in beats. The notes go into the part under 'start' or the part ending exactly there (which "
 	     "is extended); otherwise a new part spanning whole bars is created. mode 'replace' first removes the notes that start "
 	     "in [start, start + length) - use it to rewrite a section in place. One undo step (two when a part is created). lyric puts a "
-	     "syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it.",
+	     "syllable on a note, as Cubase's Key Editor does: Omnivocal, the singer that comes with Cubase, sings it, and the Score Editor shows it. "
+	     "For bulk multi-track writes pass 'items' (array of per-track payloads) instead of 'track'/'notes'; omitted start/mode/length/lyric_language in an item inherit top-level values.",
 	              obj ({{"track", kTrack},
 	           {"start", kPos},
 	           {"length", number ("Length of the range in beats, > 0 (default: up to the end of the last note; required for replace without notes)")},
@@ -314,8 +326,28 @@ static std::vector<Tool> makeTools ()
 	                    {"channel", midiNumber ("1-16 (default 1)")},
 	                    {"lyric", str ("One syllable; a hyphen at its end joins the next one (\"ne-\", \"ver\"). Left out or \"-\": the syllable before goes on")}},
 	                   {"pitch"})}}},
-	           {"lyric_language", oneOf ({"en", "ja"}, "Language of the lyrics (default en)")}},
-	          {"track", "start", "notes"}),
+	           {"lyric_language", oneOf ({"en", "ja"}, "Language of the lyrics (default en)")},
+	           {"items",
+	            {{"type", "array"}, {"minItems", 1}, {"maxItems", 64},
+	             {"description", "Bulk multi-track note writes: [{track, start?, length?, mode?, notes, lyric_language?}]"},
+	             {"items",
+	              obj ({{"track", kTrack},
+	                    {"start", kPos},
+	                    {"length", number ("Length of the range in beats, > 0")},
+	                    {"mode", oneOf ({"add", "replace"}, "add (default) or replace")},
+	                    {"notes",
+	                     {{"type", "array"},
+	                      {"items",
+	                       obj ({{"pitch", kPitch},
+	                             {"start", midiNumber ("Beats after the range start (default 0)")},
+	                             {"pos", kPos},
+	                             {"length", midiNumber ("Beats (default 1)")},
+	                             {"velocity", midiNumber ("1-127 (default 100)")},
+	                             {"channel", midiNumber ("1-16 (default 1)")},
+	                             {"lyric", str ("One syllable; a hyphen at its end joins the next one")}},
+	                            {"pitch"})}}},
+	                    {"lyric_language", oneOf ({"en", "ja"}, "Language of the lyrics (default en)")}},
+	                   {"track", "notes"})}}}}),
 	              {false, true, false},
 	              Handlers::write_notes,
 	              false,
@@ -902,7 +934,7 @@ static std::vector<Tool> makeTools ()
 	              "Read the mixer",
 	              "Channel settings of audio, instrument and group tracks (all, or one 'track'): volume_db (fader, 0 = unity, "
 	              "\"-inf\" = silent), pan (-100 = left, 0 = centre, 100 = right), mute, solo (buses show solo while a channel "
-	              "feeding them is soloed), output (the group or bus the channel feeds), automation_read / automation_write "
+	              "feeding them is soloed), output (the group or bus the channel feeds), delay_ms (track delay in ms when supported), automation_read / automation_write "
 	              "(the track's R and W buttons); follows_automation lists volume, pan or mute when R is on and the lane exists "
 	              "(playback sets that value from the lane, so a value read during or after playback is the lane's). MIDI-only "
 	              "tracks have no audio "
@@ -931,6 +963,7 @@ static std::vector<Tool> makeTools ()
 	                    {"mute", boolean ("Mute")},
 	                    {"solo", boolean ("Solo")},
 	                    {"output", {{"type", {"string", "null"}}, {"description", "Output: group track or output bus name; null = not connected"}}},
+	                    {"delay_ms", number ("Track delay in milliseconds (-800 .. 800, negative pulls earlier for legato/sample latency)")},
 	                    {"automation_read", boolean ("Automation read (R): lanes play back")},
 	                    {"automation_write", boolean ("Automation write (W): changes during playback are recorded")}},
 	                   {"track"}),
@@ -1738,9 +1771,11 @@ t.push_back ({"list_presets",
 	              "Render the project mix of [from, to) (default: between the locators) to an audio file and return its path, "
 	              "so the result can be listened to. Reports project, host and file rates and converts to the known project rate if the host differs. The file is kept in the local render cache (the newest 50 "
 	              "renders), not in the project folder. With 'tracks' only those tracks are rendered (a stem). With "
+	              "'exclude_tracks' only those tracks are muted during the render (faster than soloing all other tracks and avoids "
+	              "solo-restore overhead on large templates). With "
 	              "arranger_chain (a chain name, or \"\" for the active one) it renders the chain as it plays: its sections "
 	              "in order with their repeats (from and to are left out; a timeline says which section is where).",
-	              obj ({{"from", kPos}, {"to", kPos}, {"tracks", kTracks}, {"format", oneOf ({"wav", "aiff"}, "default wav")},
+	              obj ({{"from", kPos}, {"to", kPos}, {"tracks", kTracks}, {"exclude_tracks", kTracks}, {"format", oneOf ({"wav", "aiff"}, "default wav")},
 	                    {"arranger_chain", str ("Render this arranger chain as it plays (\"\": the active chain)")}}),
 	              {false, false, false},
 	              Handlers::export_mix,

@@ -110,6 +110,10 @@ nlohmann::json setRecordingSetup (const nlohmann::json& args);
  *  Returns the solo state before, for restoreSolo. Throws for tracks without an audio channel. */
 nlohmann::json soloOnly (const nlohmann::json& tracks, nlohmann::json& recovery);
 nlohmann::json restoreSolo (const nlohmann::json& previous);
+/** Mute only these excluded tracks before a mix render without touching any solo state.
+ *  Returns the mute state before, for restoreMute. Throws for buses or tracks without a mute control. */
+nlohmann::json muteExcluded (const nlohmann::json& tracks, nlohmann::json& recovery);
+nlohmann::json restoreMute (const nlohmann::json& previous);
 /** Where plug-in parameter names came from so far (cubase_status): the plug-in via VST3, Cubase's copy, none. */
 nlohmann::json parameterNameSources ();
 nlohmann::json listPlugins (const nlohmann::json& args);

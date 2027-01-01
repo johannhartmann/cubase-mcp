@@ -4242,6 +4242,29 @@ static json checkArgs (const Tool& t, const json& given)
 	}
 	else if (Workflows::batchTools.count (t.name) && a.contains ("tracks") == a.contains ("track"))
 		throw std::runtime_error ("give exactly one of track or tracks");
+	else if (t.name == "write_notes")
+	{
+		if (a.contains ("items"))
+		{
+			if (a.contains ("track") || a.contains ("notes"))
+				throw std::runtime_error ("write_notes: give either 'items' or single-track 'track'/'notes', not both");
+			for (const auto& item : a.at ("items"))
+				if (!item.contains ("start") && !a.contains ("start"))
+					throw std::runtime_error ("write_notes: each item needs 'start' (or pass a top-level 'start')");
+		}
+		else if (!a.contains ("track") || !a.contains ("start") || !a.contains ("notes"))
+			throw std::runtime_error ("write_notes: give 'track', 'start' and 'notes' (or 'items' for bulk writes)");
+	}
+	else if (t.name == "set_articulations")
+	{
+		if (a.contains ("items"))
+		{
+			if (a.contains ("track") || a.contains ("notes") || a.contains ("directions") || a.contains ("remove_directions"))
+				throw std::runtime_error ("set_articulations: give either 'items' or single-track fields, not both");
+		}
+		else if (!a.contains ("track"))
+			throw std::runtime_error ("set_articulations: give 'track' (or 'items' for bulk updates)");
+	}
 	if (t.rangeRequired && !a.contains ("section"))
 	{
 		bool lr = t.input.at ("properties").contains ("left");
@@ -5328,7 +5351,7 @@ Recovery Handlers::recover_set_mixer ()
     return {[] (const json& a) { return P::getMixer ({{"track", a["track"]}, {"_exact", true}})["channels"].at (0); },
 	      [] (const json& a, const json& b, const json&, json& rec) {
 		      json r = {{"track", b["id"]}};
-		      for (const char* f : {"volume_db", "pan", "mute", "solo", "output", "automation_read", "automation_write"})
+		      for (const char* f : {"volume_db", "pan", "mute", "solo", "output", "delay_ms", "automation_read", "automation_write"})
 			      if (a.contains (f))
 				      r[f] = b.value (f, json ());
 		      addRestore (rec, restoreCall ("set_mixer", r));
@@ -8087,7 +8110,19 @@ static Result executeSteps (const std::string& name, const json& args, CallConte
 		auto project = P::projectId ();
 		json steps = json::array (), verification;
 		int firstLeg = -1;
-		if (name == "manage_inserts")
+		if (name == "write_notes" || name == "set_articulations")
+		{
+			for (const auto& raw : args.at ("items"))
+			{
+				json step = raw;
+				if (name == "write_notes")
+					for (const char* k : {"start", "length", "mode", "lyric_language"})
+						if (!step.contains (k) && args.contains (k))
+							step[k] = args.at (k);
+				steps.push_back ({{"tool", name}, {"arguments", std::move (step)}});
+			}
+		}
+		else if (name == "manage_inserts")
 		{
 			auto plan = Handlers::manage_inserts (args);
 			firstLeg = plan.at ("first_leg").get<int> ();
@@ -8280,7 +8315,8 @@ static Result callTool (const std::string& name, const json& args, CallContext* 
 			return r;
 		}
 		if (HostSafety::restartRequired) { r.isError = true; r.text = HostSafety::restartMessage; return r; }
-		if (!underLock && (Workflows::batch (name, args) || name == "adjust_levels" || name == "manage_inserts"))
+		if (!underLock && (Workflows::batch (name, args) || name == "adjust_levels" || name == "manage_inserts" ||
+		                   ((name == "write_notes" || name == "set_articulations") && args.contains ("items"))))
 			return executeSteps (name, checkArgs (*it, args), ctx);
 		if (!it->contract.preservesNotes) gExpectedNotes = {};
 		try { Watch::observeProject (); }
