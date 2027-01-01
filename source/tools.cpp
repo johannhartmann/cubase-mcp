@@ -2335,7 +2335,7 @@ static json reviewPassage (const json& a)
 		rv.listening = std::make_shared<Events::ListenScope> ();
 		auto observation = Watch::lockObservedProject (rv.project, [] {
 			throwIfCancelled ();
-			if (pausedFor (client ())) throw std::runtime_error ("review not armed: paused for this client");
+			if (clientPaused ()) throw std::runtime_error ("review not armed: paused for this client");
 		});
 		rv.cursor = Events::cursorNow ();
 		rv.baseline = reviewSnapshot (rv.trackId, type, rv.from, rv.to, tm);
@@ -2369,7 +2369,7 @@ static json reviewPassage (const json& a)
 				return {{"armed", false}, {"note", "no review armed for this client (action: arm)"}};
 			auto& rv = it->second;
 			reviewFeed (rv);
-			if (pausedFor (client ()))
+			if (clientPaused ())
 				rv.tracker.stop = "MCP for Cubase is paused for this client";
 			else if (P::projectId () != rv.project)
 				rv.tracker.stop = "another project is open";
@@ -7918,7 +7918,7 @@ static json waitForEvent (const json& a)
 	auto stop = [&] {
 		if (ctx && ctx->cancelled)
 			return true;
-		if (paused ())
+		if (clientPaused ())
 			return true;
 		int s = (int)std::chrono::duration<double> (std::chrono::steady_clock::now () - start).count ();
 		if (ctx && ctx->progress && s / 10 > lastBeat)
@@ -7931,7 +7931,7 @@ static json waitForEvent (const json& a)
 	bool got = Events::wait (cursor, (int)(timeout * 1000), filter, stop);
 	if (ctx && ctx->cancelled)
 		throw std::runtime_error ("cancelled");
-	if (paused ())
+	if (clientPaused ())
 		throw std::runtime_error ("the user paused MCP for Cubase while you waited");
 	if (!got)
 		return {{"timed_out", true}, {"cursor", cursor}, {"note", "nothing happened within " + std::to_string ((int)timeout) + " s"}};

@@ -125,12 +125,12 @@ static size_t gTreeOffset = 0;
 static int gMixerPhase = 0;
 static bool gTreeComplete = false;
 static std::atomic<size_t> gMixerRemaining {0};
-static bool allowed () { return gRunning && gEnabled && !Tools::paused (); }
+static bool allowed () { return gRunning && gEnabled && !Tools::backgroundPaused (); }
 void setEnabled (bool enabled) {
     if (gEnabled.exchange (enabled) != enabled) { ++gGeneration; ++gReadRevision; }
 }
 json status () {
-    return {{"stage", gStage.load ()}, {"enabled", gEnabled.load ()}, {"paused", Tools::paused ()}, {"running", gRunning.load ()},
+    return {{"stage", gStage.load ()}, {"enabled", gEnabled.load ()}, {"paused", Tools::backgroundPaused ()}, {"running", gRunning.load ()},
             {"collection_capture", P::watchCaptureStatus ()}, {"passes", gPasses.load ()}, {"ui_jobs", gJobs.load ()}, {"deferred", gDeferred.load ()},
             {"content_sweeps", gContentSweeps.load ()}, {"snapshot_tracks", gSnapshotTracks.load ()}, {"snapshot_notes", gSnapshotNotes.load ()},
             {"notifications", gNotifications.load ()}, {"content_snapshot_complete", gContentComplete.load ()}, {"mixer_sweeps", gMixerSweeps.load ()}, {"mixer_remaining", gMixerRemaining.load ()}, {"max_ui_job_ms", gMaxUiMs.load ()}, {"ui_budget_ms", 16}};
@@ -997,7 +997,7 @@ std::unique_lock<std::timed_mutex> lockObservedProject (const std::string& proje
     while (std::chrono::steady_clock::now () < until)
     {
         checkCancelled ();
-        if (!activation.ready (gRunning, Tools::paused (), gEnabled, BackgroundRead::clockMs ())) {
+        if (!activation.ready (gRunning, Tools::backgroundPaused (), gEnabled, BackgroundRead::clockMs ())) {
             std::this_thread::sleep_for (std::chrono::milliseconds (25));
             continue;
         }

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <thread>
 using namespace CubaseMcp::BackgroundRead;
+void testRenderAccess (void (*check) (const char*, bool));
 static int failed = 0;
 static void check (const char* name, bool pass) { printf ("%s %s\n", pass ? "ok" : "FAIL", name); failed += !pass; }
 static bool refused (const std::function<void ()>& job) { try { job (); return false; } catch (const std::exception&) { return true; } }
@@ -34,9 +35,7 @@ int main () {
       check ("cumulative budget stops remaining host reads", refused (job) && calls == 2); }
     check ("foreign call overrun measured honestly", b.spentMs == 17);
     check ("foreground call remains available", !refused (guarded ([&] { ++calls; })));
-    check ("default paused suspends background work", paused (false, true));
-    check ("global pause overrides active default", paused (true, false));
-    check ("observe does not imply paused", !paused (false, false));
+    testRenderAccess (check);
     check ("schedule follows completion, not start", nextPoll (12000, 1000) == 13000);
     Budget other; other.allowed = [] { return true; };
     { Scope s (&other); check ("nested cleanup scope restores budget", [&] { { Scope cleanup (nullptr); if (current) return false; } return current == &other; } ()); }

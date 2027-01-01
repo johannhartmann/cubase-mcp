@@ -6,6 +6,8 @@ release.
 
 ## [Unreleased]
 
+- Fixed audio exports and event waits for authorized clients when default access is paused. Background polling stays suspended, and global Pause still stops active renders. [#140](https://github.com/johannhartmann/cubase-mcp/issues/140)
+
 ## [1.0.6] - 2026-12-31
 
 ### MCP for Cubase

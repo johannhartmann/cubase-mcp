@@ -136,10 +136,10 @@ static bool eventsRequest (const json& params, std::string& name, json& args, js
 		err = {{"code", -32602}, {"message", "InvalidParams"}, {"data", {{"reason", why}}}};
 		return false;
 	}
-	if (Tools::pausedFor (Tools::client ()))
+	if (Tools::clientPaused ())
 	{
 		err = {{"code", kForbidden}, {"message", "Forbidden"},
-		       {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}};
+		       {"data", {{"reason", Tools::globallyPaused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}};
 		return false;
 	}
 	return true;
@@ -747,11 +747,11 @@ static void streamEvents (Socket fd, const json& msg, bool sseOk)
 	bool gone = false;
 	while (serverRunning ())
 	{
-		if (Tools::pausedFor (client))
+		if (Tools::clientPaused ())
 		{
 			note ("notifications/events/terminated",
 			      {{"error", {{"code", kForbidden}, {"message", "Forbidden"},
-			                  {"data", {{"reason", Tools::paused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}}}});
+			                  {"data", {{"reason", Tools::globallyPaused () ? "the user paused MCP for Cubase" : "the user paused this client’s access to MCP for Cubase"}}}}}});
 			break;
 		}
 		Events::wait (cursor, 1000, filter, [&] { return gone = gone || peerGone (fd); });

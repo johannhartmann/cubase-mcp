@@ -36,8 +36,12 @@ add_test(NAME time-map COMMAND cubase-mcp-time-map-test)
         add_test(NAME live-fixture COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/live_fixture_test.py)
     endif()
 
-add_executable(cubase-mcp-background-read-test ${ROOT}/tests/background_read_test.cpp)
-target_include_directories(cubase-mcp-background-read-test PRIVATE ${ROOT}/source)
+add_executable(cubase-mcp-background-read-test ${ROOT}/tests/background_read_test.cpp
+    ${ROOT}/tests/render_access_test.cpp ${ROOT}/source/tool_access.cpp)
+target_include_directories(cubase-mcp-background-read-test PRIVATE ${ROOT}/source ${ROOT}/third_party)
+if(WIN32)
+    target_compile_definitions(cubase-mcp-background-read-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 add_test(NAME background-read COMMAND cubase-mcp-background-read-test)
 
 add_executable(cubase-mcp-editor-model-test ${ROOT}/tests/settings_editor_model_test.cpp)
