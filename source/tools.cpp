@@ -4084,7 +4084,7 @@ json Handlers::cubase_status(const json&) {
 		              r["access"] = accessJson ();
 		              r["clients"] = clientActivity ();
 		              if (r.value ("cubase", json::object ()).value ("running_in_cubase", false))
-			              r["project"] = P::projectBrief ();
+			              r["project"] = P::projectBrief (true);
 #ifdef _WIN32
 		              Steinberg::CubaseHost::ProjectStatus status;
 		              if (Windows::sync ([&] {

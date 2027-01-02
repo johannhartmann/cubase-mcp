@@ -304,7 +304,7 @@ struct Session
 
 	enum class Tree { None, Tracks, Full };
 	Tree tree;
-	explicit Session (Tree mode = Tree::Tracks) : tree (mode)
+	explicit Session (Tree mode = Tree::Tracks, int32* openProjects = nullptr) : tree (mode)
 	{
 		try
 		{
@@ -313,6 +313,7 @@ struct Session
 			throw std::runtime_error ("Cubase host interfaces not available (is the extension active?)");
 		FUnknown* info = create (CubaseHost::projectInfo);
 #ifdef _WIN32
+		(void)openProjects; // The Windows status probe already reads the count.
 		// Use the same queried subobject as the Windows diagnostic probe.
 		tresult result;
 		auto queried = CubaseHost::query<CubaseHost::IProjectInformation> (info, CubaseHost::projectInfo, result);
@@ -328,8 +329,20 @@ struct Session
 			[&] { return vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0); });
 #else
 		project = vcall<FUnknown*> (info, Slot::ActiveProject);
-		if (!project && vcall<int32> (info, Slot::ProjectCount) == 1)
-			project = vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0);
+		// Read the count from the same host interface, in the same main-thread turn.
+		// Only status needs it when an active project is already available.
+		if (!project || openProjects)
+		{
+			int32 count = -1;
+			try { count = vcall<int32> (info, Slot::ProjectCount); }
+			catch (const std::runtime_error&)
+			{
+				if (!project || BackgroundRead::interrupted ()) throw;
+			}
+			if (openProjects) *openProjects = count;
+			if (!project && count == 1)
+				project = vcall<FUnknown*> (info, Slot::ProjectAt, (int32)0);
+		}
 #endif
 		// MProject is a process-wide singleton: keep the reference rather than risk an over-release
 		if (!project)
@@ -9426,11 +9439,11 @@ json trackIds ()
 	});
 }
 
-json projectBrief ()
+json projectBrief (bool includeProjectCount)
 {
+	int32 count = -1;
 	json r = run ([&] {
-		// Watcher metadata must not enumerate tracks; its paged scan supplies the count.
-		Session s (Session::Tree::None);
+		Session s (Session::Tree::None, includeProjectCount ? &count : nullptr);
 		std::string name = Session::name (s.rootPO);
 		json brief = {{"open", true}, {"id", idOf ("prj_", s.project)}, {"name", name}};
 		// Track counts belong to the completed watcher snapshot, never the status heartbeat.
@@ -9446,10 +9459,11 @@ json projectBrief ()
 	if (r.contains ("error"))
 	{
 		std::string e = r["error"];
-		if (e.find ("no active project") != std::string::npos)
-			return {{"open", false}};
-		return {{"open", nullptr}, {"error", e}};
+		if (e.find ("no active project") == std::string::npos)
+			return {{"open", nullptr}, {"error", e}};
+		r = {{"open", false}};
 	}
+	if (count >= 0) r["count"] = count;
 	return r;
 }
 

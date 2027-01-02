@@ -197,7 +197,7 @@ std::string trackId (const nlohmann::json& selector);
 nlohmann::json trackRows (const nlohmann::json& selectors = nullptr);
 nlohmann::json trackIds ();                // ids of the open project's tracks, in order (cheap: no parts)
 nlohmann::json nativeExport (const std::string& project, int rate, double start, double duration, const std::string& target);
-nlohmann::json projectBrief ();            // {open, id, name, tracks} of the open project; open false without one
+nlohmann::json projectBrief (bool includeProjectCount = false); // active project metadata, optionally the number of open projects
 std::string projectId ();                 // the open project (changes when another project is active)
 nlohmann::json recoveryChannels (const std::map<std::string, bool>& targets);
 std::string fingerprint (const TimeMap& tm, bool stable = false, RecoverySnapshot::Notes* expected = nullptr); // content hash: tracks, parts, notes, markers, tempo, signatures

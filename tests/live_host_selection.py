@@ -48,9 +48,13 @@ if __name__ == "__main__":
     major = int(status["cubase"]["version"].split(".")[0])
     if sys.platform == "win32":
         assert status["cubase"]["major"] == major
+    project = status["project"]
+    assert project["open"] and type(project.get("count")) is int and project["count"] == 1, project
     unknown = major + 1000
     assert http(major)["result"]["structuredContent"]["connected"]
     assert http(unknown)["error"]["code"] == -32000
-    assert stdio(bridge, major)["result"]["structuredContent"]["connected"]
+    routed = stdio(bridge, major)["result"]["structuredContent"]
+    assert routed["connected"] and routed["project"]["id"] == project["id"]
+    assert routed["project"]["count"] == project["count"]
     assert stdio(bridge, unknown)["error"]["code"] == -32000
     print(f"PASS HTTP and stdio accept the running host {major} and refuse a different, unknown selector {unknown}")
