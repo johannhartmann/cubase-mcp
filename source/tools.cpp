@@ -2,6 +2,7 @@
 // Copyright 2026 Johann-Peter Hartmann
 
 #include "host_safety.h"
+#include "vca_creation.h"
 #include "feature_diagnostics.h"
 #include "tool_definition.h"
 #include "tool_access.h"
@@ -3257,7 +3258,7 @@ json Handlers::trace_signal (const json& a)
 	return report;
 }
 
-static json runCommand (const json& a, bool trackToggle);
+static json runCommand (const json& a, bool trackToggle, const json* expectedGroups = nullptr);
 
 static json projectCommand (Workflows::Command command, bool check = false, const json& guard = nullptr)
 {
@@ -3989,7 +3990,7 @@ json Handlers::transport(const json& a) {
 
 json Handlers::run_command (const json& a) { return runCommand (a, false); }
 
-static json runCommand (const json& a, bool trackToggle) {
+static json runCommand (const json& a, bool trackToggle, const json* expectedGroups) {
 		              std::string in = a.value ("in", "focused");
 		              if (in != "focused" && in != "project")
 			              throw std::runtime_error ("in: 'focused' or 'project'");
@@ -4021,6 +4022,9 @@ static json runCommand (const json& a, bool trackToggle) {
 				              return (in == "project" ? "the focus moved away from the project window of '" + project + "'"
 				                                      : std::string ("the focus moved to another window")) +
 				                     " (now: '" + window + "') before the command ran; nothing was run";
+			              if (expectedGroups && (P::projectId () != a.at ("project_id") || P::transportRunning () != 0 ||
+			                                     P::selectedTracksForCommand () != *expectedGroups))
+				              return "VCA project, transport or group selection changed. Nothing was run";
 			              if (trackToggle)
 			              {
 				              if (a.contains ("_activation")) P::verifyActivationTargets (a.at ("_activation"));
@@ -4049,6 +4053,37 @@ static json runCommand (const json& a, bool trackToggle) {
 			              r["window"] = window;
 		              return r;
 	              }
+
+json Handlers::create_vca (const json& a)
+{
+	struct Host
+	{
+		const std::string project;
+		void guard (const std::string& id)
+		{
+			VcaCreation::require (P::projectId () == id && P::transportRunning () == 0 && !rendering (0),
+			                      "Expected stopped project and idle render engine");
+		}
+		json tracks () { return Handlers::project_overview (json::object ()).at ("tracks"); }
+		json mixer () { return Handlers::get_mixer (json::object ()).at ("channels"); }
+		json selection () { return Handlers::get_selection (json::object ()); }
+		json recording () { return Handlers::get_recording_setup (json::object ()).at ("tracks"); }
+		json command (bool check, const json& expected)
+		{
+			return runCommand ({{"project_id", project},
+			                    {"category", "Mixer"},
+			                    {"name", "Add Track To Selected: VCA Fader"},
+			                    {"in", "project"},
+			                    {"check_only", check}},
+			                   false, &expected);
+		}
+		void rename (const std::string& id, const std::string& name)
+		{
+			Handlers::update_track ({{"track", id}, {"name", name}});
+		}
+	} host{a.at ("project_id").get<std::string> ()};
+	return VcaCreation::create (a, host);
+}
 
 json Handlers::list_commands(const json& a) { return checked (Introspect::listCommands (a.value ("filter", ""), (int)num (a.value ("limit", json (100)), 100))); }
 
@@ -4369,7 +4404,7 @@ static const std::vector<Feature>& features ()
 		     if (!HostBridge::instance ().hasHost ())
 			     throw std::runtime_error ("not connected to Cubase");
 	     }},
-	    {"transport", "Transport, locators, undo, Cubase commands", {"transport", "locators", "undo", "run_command", "list_commands", "set_selection", "project_view"}, {},
+	    {"transport", "Transport, locators, undo, Cubase commands", {"transport", "locators", "undo", "run_command", "list_commands", "set_selection", "create_vca", "project_view"}, {},
 	     [] { cubase ({{"command", "Locators"}, {"action", "Get"}}); }},
 	    // no tools of their own to refuse: get_events and wait_for_event work without these, only some events are missing
 	    {"events", "Events from Cubase: edits by hand, mixer, playback, selection (get_events, wait_for_event, events/stream)", {},
