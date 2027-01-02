@@ -7,6 +7,7 @@ release.
 ## [Unreleased]
 
 - Fixed audio exports and event waits for authorized clients when default access is paused. Background polling stays suspended, and global Pause still stops active renders. [#140](https://github.com/johannhartmann/cubase-mcp/issues/140)
+- Corrected 279 Simplified Chinese texts in the Cubase editor, setup utility and installers, contributed by LegendMDZ. [#145](https://github.com/johannhartmann/cubase-mcp/issues/145)
 
 ## [1.0.6] - 2026-12-31
 
