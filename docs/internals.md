@@ -715,7 +715,7 @@ objects. [insp.py](../tools/research/macos/insp.py) is a small Python client.
   The live track color comes from the host, including on unsaved projects.
 - The track toggle checks the selected track types in the project window at dispatch. The host command
   availability hint alone cannot distinguish an active track from a disabled one.
-  Explicit state requests require a resolved disabled predicate. The Windows x64 generator derives
+  Explicit state requests require a resolved disabled predicate. The macOS and Windows x64 generators derive
   its code pattern from the negated predicate in TrackNotDisabledFilter. Missing or ambiguous
   evidence leaves state null and blocks explicit activation only.
 - set_insert changes a channel outside the project edit stack. A snapshot of exposed parameters cannot

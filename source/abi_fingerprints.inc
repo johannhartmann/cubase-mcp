@@ -9278,6 +9278,8 @@ static const uint32_t kFpData[] = {
     0xb9402a88, 0x7200751f, 0x54000000, 0x90000001, 0x91000021, 0x91006282, 0xaa1303e0, 0x52800003,
     0x94000000, 0xf9400288, 0xb4000008, 0xb940d288, 0x7200751f, 0x54000000, 0x90000001, 0x91000021,
     0x91030282, 0xaa1303e0, 0x52800003, 0x94000000, 0x79817682, 0xb4000002, 0x90000001,
+    0x0000000b, 0xd10103ff, 0xa9024ff4, 0xa9037bfd, 0x9100c3fd, 0x39448008, 0x36000008, 0x52800000,
+    0xa9437bfd, 0xa9424ff4, 0x910103ff, 0xd65f03c0,
 };
 static const SlotFingerprints kSlotFps[] = {
     {"N9Steinberg7Binding5ValueE", 5, true, 0, 145},
@@ -9646,6 +9648,7 @@ static const SlotFingerprints kSlotFps[] = {
     {"N9Steinberg15IProjectObject2E", 14, true, 35964, 1},
     {"N9Steinberg15IProjectObject2E", 15, false, 36008, 1},
     {"N9Steinberg15IProjectObject2E", 16, true, 36030, 1},
+    {"N9Steinberg15IProjectObject2E", 17, false, 36008, 1},
     {"N9Steinberg15IProjectObject2E", 18, true, 36071, 1},
     {"N9Steinberg15IProjectObject2E", 20, true, 36109, 1},
     {"N9Steinberg15IProjectObject2E", 21, true, 36152, 1},
@@ -10315,6 +10318,7 @@ static const MethodDef kMethodDefs[] = {
     {"PRangeSelection::isEmpty", "N9Steinberg15PRangeSelectionE", 28},
 };
 static const CodePattern kPatterns[] = {
+    {"MTrackEvent::isDisabled", 0, 0, 0, 74191},
     {"UDesktop::firstDocument", 0x102d53fd4, 0, 0, 70531},
     {"EditorAccessor::rangeSeconds", 0x101742730, 0, 0, 70568},
     {"MMacroCommand::MMacroCommand", 0x1008686b0, 0, 0, 70608},

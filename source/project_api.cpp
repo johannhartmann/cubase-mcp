@@ -10600,33 +10600,16 @@ json audioComp (const json& args, AudioOperation op, const std::atomic<bool>* ca
 		auto plan = regions ? Comp::regionPlan (inv.data, args) : Comp::plan (inv.data, args, audition);
 		if (plan.value ("unchanged", false)) return plan;
 		auto& slices = plan.at ("slices");
-		bool promote = false;
-		for (auto& ev : inv.events)
-			if (!regions && ev.at ("track_id") == plan.at ("destination") && ev.at ("muted") == false &&
-			    ev.at ("start") < slices.back ().at ("end") && ev.at ("end") > slices.front ().at ("start"))
-				promote = true;
-		// If there is no priority setter, a complete pass can still switch
-		// events reversibly. A partial write must leave outside playback intact.
+		// Muted events can still occlude lower-priority lanes in Cubase.
+		// Never substitute muting for a missing priority setter, even for
+		// a full-length pass. Validate every source before opening an edit.
+		const bool promote = !regions && std::any_of (inv.events.begin (), inv.events.end (), [&] (const json& ev) {
+			return ev.at ("track_id") == plan.at ("destination") && ev.at ("start") < slices.back ().at ("end") &&
+			       ev.at ("end") > slices.front ().at ("start");
+		});
 		if (promote)
-		{
-			try
-			{
-				for (auto& slice : slices)
-					Abi::slotOf (inv.sources.at (slice.at ("event").get<std::string> ())->po, Slot::SetPriority);
-			}
-			catch (const std::exception&)
-			{
-				for (auto& ev : inv.events)
-				{
-					if (ev.at ("track_id") != plan.at ("destination") || ev.at ("muted") == true ||
-					    ev.at ("start") >= slices.back ().at ("end") || ev.at ("end") <= slices.front ().at ("start")) continue;
-					if (!audition && (ev.at ("start") < slices.front ().at ("start") || ev.at ("end") > slices.back ().at ("end")))
-						throw std::runtime_error ("partial promotion requires native priority support");
-					plan["mute_sources"].push_back (ev.at ("id"));
-				}
-				promote = false;
-			}
-		}
+			for (auto& slice : slices)
+				Abi::slotOf (inv.sources.at (slice.at ("event").get<std::string> ())->po, Slot::SetPriority);
 		plan["promote"] = promote;
 		plan["applied"] = false;
 		if (!write) return plan;

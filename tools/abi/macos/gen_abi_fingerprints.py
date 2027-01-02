@@ -450,6 +450,21 @@ def bl_target(img, a):
     return a + 4 * imm
 
 
+def track_disabled(img):
+    """Identify the single negated track predicate in TrackNotDisabledFilter."""
+    vt = img.vtable("N9Steinberg22TrackNotDisabledFilterE")
+    targets = set()
+    for slot in range(img.slot_count(vt) if vt else 0):
+        fn = img.slot(vt, slot)
+        words = img.fingerprint(fn, 8)[0]
+        # Forward the track argument, call the predicate and invert its boolean result.
+        if len(words) == 7 and tuple(words[2:5]) == (0xaa0103e0, 0x94000000, 0x52000000):
+            targets.add(bl_target(img, fn + 12))
+    if len(targets) != 1:
+        sys.exit("Missing or ambiguous disabled predicate")
+    return targets.pop()
+
+
 def imm_field(w):
     """(mask, value) of the offset immediate in a load/store/add instruction, or None."""
     if (w & 0x3b000000) == 0x39000000:  # ldr/str unsigned offset: imm12 << size
@@ -695,7 +710,7 @@ def main(path):
             address_points[d[0]] = img.name_of_ti()[ti]
     prefs = []
     patterns = []
-    for pid, addr in FUNCTIONS:
+    for pid, addr in [*FUNCTIONS, ("MTrackEvent::isDisabled", track_disabled(img))]:
         for i, kind, val in pattern_refs(img, addr, 64, address_points):
             prefs.append((pid, i, kind, val))
         f = img.fingerprint(addr, 64)[0]

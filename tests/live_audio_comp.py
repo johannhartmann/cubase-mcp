@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 import wave
 
 from live_test import disposable, stream_call, tool, ToolError
@@ -72,10 +73,19 @@ def exercise(call, ids, paths, events):
     assert audition["restored"] and read() == inventory and state() == before
     progress, result = stream_call("preview_audio_take", preview, token="comp-cancel", close_after_events=1)
     assert progress and result == "closed"
+    # Closing the client socket does not wait for Cubase to undo the temporary edit.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        if read() == inventory and state() == before:
+            break
+        time.sleep(0.05)
     assert read() == inventory and state() == before
     request.update(segments=spans, crossfade_samples=4800)
     plan = call("apply_audio_comp", **request)
     assert not plan["applied"] and read() == inventory
+    if len(ids) == 1:
+        assert plan["promote"] and not plan["mute_sources"]
+        assert plan["priority"] > max(event["priority"] for event in inventory["events"])
     result = call("apply_audio_comp", apply=True, **request)
     assert result["verified"] and len(result["actual"]) == len(spans)
     for expected, actual in zip(plan["slices"], result["actual"]):

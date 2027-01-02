@@ -108,8 +108,12 @@ Removing only its generated events restored the original render bit for bit
 and preserved a later track rename. A mismatched project ID and insufficient
 handles both stopped before editing.
 
-Live measurements are from Windows x64 only. The checked-in macOS fingerprint
-set lacks evidence for the priority setter. Test full-range source switching
-and native crossfades on a Mac with Cubase before claiming live parity.
-Partial promotion requires a resolved setter. Temporary edits use Cubase's
-undo history and can displace an existing redo branch.
+The measurements above are from Windows x64. On macOS, when source events overlap the
+destination, validate the priority setter between the priority and vertical accessors.
+Muting higher-priority events can leave later slices silent even when event readback
+looks correct. If the setter is unavailable, refuse the edit before changing the project.
+Temporary edits use Cubase's undo history and can displace an existing redo branch.
+
+On Apple silicon with Cubase Pro 16.0.10.208, the 48 kHz synthetic test measured
+the same peak error for native lanes and separate tracks, below 8e-9 outside
+the fades and 4.3e-5 inside. Both cases restored the original inventory on undo.
