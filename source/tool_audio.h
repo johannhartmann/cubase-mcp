@@ -29,6 +29,7 @@ struct Render
 	std::string file, format;
 	double from = 0, to = 0; // project seconds
 	nlohmann::json tracks;   // the tracks heard, when not the whole mix
+	nlohmann::json excluded; // the tracks muted during render (exclude_tracks)
 	std::string revision;    // fileRevision of the file in the cache (issue #62)
 	int projectRate = 0, hostRate = 0, exportRate = 0;
 	std::string hostSampleFormat;
