@@ -90,6 +90,7 @@ static void hostImage ()
 {
 	using namespace HostImage;
 	check ("host selector: future major is an identity", majorSelector ("99") == 99 && majorFromName (L"Cubase 99.exe") == 99);
+	check ("status: host major follows the actual build", majorFromVersion ("99.4.0.93") == 99 && majorFromVersion ("unknown") == 0);
 	check ("host selector: malformed and overflowing selectors rejected", majorSelector ("16junk") == 0 && majorSelector ("-1") == 0 && majorSelector ("99999999999999") == 0);
 
 	check ("host name: Cubase versions are not allowlisted", isCubaseExecutable (L"Cubase15.exe") &&
@@ -311,6 +312,19 @@ static void windowChoice ()
 	       WindowChoice::projectWindow (hidden, "Song", &why) == 0 && why.find ("not shown") != std::string::npos, why);
 	std::vector<Candidate> poolFirst = {{3, "Pool - Song", doc, true}, {4, "MixConsole - Song", doc, true}, {9, "Cubase Pro Project - Song", doc, true}};
 	check ("window: the Pool opened before the project window is still not taken", WindowChoice::projectWindow (poolFirst, "Song") == 9);
+	// Synthetic localized title prefixes and nonmonotone native handles. Only
+	// the product prefix and complete document name identify the project.
+	const std::string song = u8"Pr\u00fcfung - \u6771\u4eac";
+	for (const std::string label : {"Project", "Projekt", "Projet", "Proyecto", "Progetto", "Projeto",
+	                                u8"\u30d7\u30ed\u30b8\u30a7\u30af\u30c8", u8"\u9879\u76ee", u8"\u041f\u0440\u043e\u0435\u043a\u0442"})
+	{
+		const std::string title = "Cubase " + label + " - " + song;
+		std::vector<Candidate> localized {{377, title, false, true}, {95, title, doc, true},
+		                                  {3, "Pool - " + song, doc, true}, {4, title + " A", doc, true}};
+		check ("window: localized project title with a compound name", WindowChoice::projectWindow (localized, song) == 95);
+		localized.emplace_back (Candidate {36, title, doc, true});
+		check ("window: ambiguous localized documents", WindowChoice::projectWindow (localized, song) == 0);
+	}
 	std::vector<Candidate> panel = {{5, "Cubase Pro-Projekt - Song", false, true}};
 	check ("window: only document windows", WindowChoice::projectWindow (panel, "Song") == 0);
 	check ("window: no project", WindowChoice::projectWindow (w, "", &why) == 0 && why == "no project is open");
@@ -2847,10 +2861,13 @@ static void audioImport ()
 }
 
 static void audioFileMetadata () {
-    const auto path = std::filesystem::temp_directory_path () / ("cubase-frame-test-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".wav");
+    const auto path = std::filesystem::temp_directory_path () / std::filesystem::u8path (u8"cubase-Pr\u00fcfung-\u6771\u4eac-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".wav");
     Audio::Buffer b; b.sampleRate = 48000; b.channels.assign (2, std::vector<float> (10001));
     for (size_t i = 0; i < b.frames (); ++i) { b.channels[0][i] = float (int (i % 101) - 50) / 100; b.channels[1][i] = -b.channels[0][i]; }
     Audio::writeFloatWav (path.u8string (), b);
+    int channels = 0;
+    const auto duration = AudioImport::seconds (path.u8string (), channels);
+    check ("UTF-8 import path", channels == 2 && std::abs (duration - b.seconds ()) < 1e-9);
     auto read = Audio::read (path.u8string ());
     if (Audio::fileFrames (path.u8string ()) != b.frames () || read.channels != b.channels) ++failures;
     // A truncated final frame is not counted, even if the header claims more.

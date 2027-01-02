@@ -8,6 +8,7 @@ import statistics
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 
@@ -26,6 +27,50 @@ def full_plan():
     return plan("tests/live_test.py", None, {"record_take", "save_project"})
 
 
+def catalog():
+    names = set()
+    cursors = set()
+    params = {}
+    while True:
+        body = dict(jsonrpc="2.0", id=1, method="tools/list", params=params)
+        req = urllib.request.Request("http://127.0.0.1:7720/mcp", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as reply:
+            page = json.load(reply)["result"]
+        names.update(t["name"] for t in page["tools"])
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return sorted(names)
+        if cursor in cursors:
+            raise ValueError("tool catalog pagination loop")
+        cursors.add(cursor)
+        params = dict(cursor=cursor)
+
+
+def check_coverage(advertised, successful, *, pending_save=False):
+    for names in (advertised, successful):
+        if (not isinstance(names, list) or not all(isinstance(n, str) and n.isidentifier() for n in names)
+                or len(names) != len(set(names))):
+            raise ValueError("invalid tool inventory")
+    if not advertised or not successful or not {"export_mix", "read_event_audio", "wait_for_event"} <= set(advertised):
+        raise ValueError("incomplete live catalog")
+    missing = set(advertised) - set(successful)
+    if pending_save:
+        missing.discard("save_project")
+    elif "save_project" not in advertised:
+        raise ValueError("missing save_project in live catalog")
+    if missing:
+        raise ValueError("no successful live call for " + ", ".join(sorted(missing)))
+
+
+def coverage(out, suites, advertised):
+    successful = sorted({line[8:] for name in suites
+                         for line in (out / (name + ".log")).read_text(encoding="utf-8").splitlines()
+                         if line.startswith("COVERED ")})
+    check_coverage(advertised, successful, pending_save="lifecycle" not in suites)
+    return dict(catalog=advertised, successful=successful)
+
+
 def check(d, commit, source, os_name):
     if (d["commit"], d["source_hash"], d["os"]) != (commit, source, os_name):
         raise ValueError("wrong revision, source hash or platform")
@@ -36,7 +81,10 @@ def check(d, commit, source, os_name):
         raise ValueError("missing host identity or cleanup")
     if d["failed"] != 0 or d["passed"] < 1 or not isinstance(d["skipped"], list):
         raise ValueError("incomplete result")
-    if os_name == "Darwin":
+    if os_name in {"Darwin", "Windows"}:
+        check_coverage(d.get("catalog"), d.get("successful"))
+        if d.get("manual_review") is not True:
+            raise ValueError("first manual edit after pause was not verified")
         optional = {"shared_delivery", "map_pool_revert", "change_sets", "articulations", "presets",
                     "sound audition", "lyrics", "review_passage", "sing_melody"}
         gaps = {k for k, result in d["scenarios"].items() if result == "incomplete"}
@@ -46,10 +94,14 @@ def check(d, commit, source, os_name):
             raise ValueError("incomplete scenario coverage")
         if d["profile"] != "full" or d["instruments"] != 150 or d["notes"] != 20000:
             raise ValueError("full scale verification missing")
-        if not {"live", "scale", "instrument", "protocol", "companion", "first10_ms", "last10_ms"} <= d["metrics"].keys():
+        required = {"live", "scale", "instrument", "protocol", "first10_ms", "last10_ms",
+                    "access", "audio_cleanup", "audio_comp", "organizer", "workflows", "musical", "resilience",
+                    "host", "lifecycle", "existing"}
+        required.add("companion" if os_name == "Darwin" else "delivery")
+        if not required <= d["metrics"].keys():
             raise ValueError("missing measurements")
-    elif d["profile"] != "host-read":
-        raise ValueError("Windows host check missing")
+    else:
+        raise ValueError("unsupported evidence platform")
     if not d["metrics"] or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in d["metrics"].values()):
         raise ValueError("invalid timings")
 
@@ -69,40 +121,42 @@ def compare(doc, prior):
             yield f"{flag} {name} {ratio:.2f}x"
 
 
-def record(out, host, source, elapsed, profile="full"):
+def record(out, host, source, elapsed, tools):
     commit, expected = identity()
     if source != expected or git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("only a clean committed build can supply release evidence")
     d = dict(commit=commit, source_hash=source, os=platform.system(), arch=host["arch"],
-             cubase=host["version"], edition=host["edition"], profile=profile,
+             cubase=host["version"], edition=host["edition"], profile="full", **tools,
              machine=(subprocess.check_output(["sysctl", "-n", "hw.model"], text=True).strip()
                       if platform.system() == "Darwin" else platform.processor() or platform.machine()), metrics=dict(elapsed), passed=1, skipped=[], failed=0,
              performance=[], restored=True, timestamp=int(time.time()))
-    if profile == "full":
-        live = (out / "live.log").read_text(encoding="utf-8")
-        for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument")):
-            if not any(line.startswith(prefix) for line in (out / (logfile + ".log")).read_text(encoding="utf-8").splitlines()):
-                raise ValueError("missing cleanup result for " + logfile)
-        if "CLEANUP verified" not in live:
-            raise ValueError("missing live cleanup confirmation")
-        data = {tag: json.loads(line[len(tag)+1:]) for line in live.splitlines()
-                for tag in ("TOTALS", "SCENARIOS", "OPTIONAL GAPS") if line.startswith(tag + " ")}
-        totals = data["TOTALS"]
-        d.update(passed=totals["passed"], failed=totals["failed"], scenarios=data["SCENARIOS"],
-                 skipped=data["OPTIONAL GAPS"], instruments=150, notes=20000)
-        if totals["incomplete"] != list(d["scenarios"].values()).count("incomplete"):
-            raise ValueError("incomplete live scenarios")
-        rows = [json.loads(line[9:])["total"] for line in (out / "instrument.log").read_text(encoding="utf-8").splitlines()
-                if line.startswith("setup_ms ")]
-        if "PASS independent Retrologue states and notes 150 20000" not in (out / "instrument.log").read_text(encoding="utf-8").splitlines():
-            raise ValueError("missing instrument and note readback")
-        if len(rows) != 150:
-            raise ValueError("missing instrument measurements")
-        d["metrics"].update(first10_ms=statistics.median(rows[:10]), last10_ms=statistics.median(rows[-10:]))
-        for suite in ("scale", "instrument"):
-            for line in (out / (suite + ".log")).read_text(encoding="utf-8").splitlines():
-                if line.startswith("METRIC "):
-                    d["metrics"].update({suite + "_" + k: v for k, v in json.loads(line[7:]).items() if v > 0})
+    live = (out / "live.log").read_text(encoding="utf-8")
+    d["manual_review"] = "PASS first manual edit after resume, no duplicate" in (
+        out / "access.log").read_text(encoding="utf-8").splitlines()
+    for prefix, logfile in (("PASS project restored", "scale"), ("PASS restored", "instrument"),
+                            ("PASS save, activate copy", "lifecycle"), ("PASS existing project", "existing")):
+        if not any(line.startswith(prefix) for line in (out / (logfile + ".log")).read_text(encoding="utf-8").splitlines()):
+            raise ValueError("missing verification for " + logfile)
+    if "CLEANUP verified" not in live:
+        raise ValueError("missing live cleanup confirmation")
+    data = {tag: json.loads(line[len(tag)+1:]) for line in live.splitlines()
+            for tag in ("TOTALS", "SCENARIOS", "OPTIONAL GAPS") if line.startswith(tag + " ")}
+    totals = data["TOTALS"]
+    d.update(passed=totals["passed"], failed=totals["failed"], scenarios=data["SCENARIOS"],
+             skipped=data["OPTIONAL GAPS"], instruments=150, notes=20000)
+    if totals["incomplete"] != list(d["scenarios"].values()).count("incomplete"):
+        raise ValueError("incomplete live scenarios")
+    rows = [json.loads(line[9:])["total"] for line in (out / "instrument.log").read_text(encoding="utf-8").splitlines()
+            if line.startswith("setup_ms ")]
+    if "PASS independent Retrologue states and notes 150 20000" not in (out / "instrument.log").read_text(encoding="utf-8").splitlines():
+        raise ValueError("missing instrument and note readback")
+    if len(rows) != 150:
+        raise ValueError("missing instrument measurements")
+    d["metrics"].update(first10_ms=statistics.median(rows[:10]), last10_ms=statistics.median(rows[-10:]))
+    for suite in ("scale", "instrument"):
+        for line in (out / (suite + ".log")).read_text(encoding="utf-8").splitlines():
+            if line.startswith("METRIC "):
+                d["metrics"].update({suite + "_" + k: v for k, v in json.loads(line[7:]).items() if v > 0})
     check(d, commit, expected, platform.system())
     path = out.parent / "live-history.jsonl"
     prior = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
@@ -135,7 +189,10 @@ def windows_read():
         raise ValueError("unstable project or selection")
     out = Path("build/windows-live")
     out.mkdir(parents=True, exist_ok=True)
-    record(out, status["cubase"], source, {"read": time.monotonic() - start}, "host-read")
+    elapsed = round(time.monotonic() - start, 3)
+    report = dict(profile="host-read", source_hash=source, cubase=status["cubase"]["version"], metrics={"read": elapsed})
+    (out / "host-read.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("Windows host read", source, elapsed, "s")
 
 
 if __name__ == "__main__":
@@ -146,7 +203,8 @@ if __name__ == "__main__":
         windows_read()
     else:
         sha, source = identity()
-        receipt = json.loads(Path("Darwin.json").read_text(encoding="utf-8"))
-        check(receipt, sha, source, "Darwin")
-        print("Darwin", receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
-              len(receipt["skipped"]), "optional gaps")
+        for system in ("Darwin", "Windows"):
+            receipt = json.loads(Path(system + ".json").read_text(encoding="utf-8"))
+            check(receipt, sha, source, system)
+            print(system, receipt["cubase"], receipt["profile"], receipt["passed"], "passed",
+                  len(receipt["skipped"]), "optional gaps")

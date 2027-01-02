@@ -1599,8 +1599,14 @@ json writeNotes (const json& args, const TimeMap& tm)
 			}
 		}
 		e.commit (mode == "replace" ? "MCP: Noten ersetzen" : "MCP: Noten schreiben");
+        // A commit can replace the context. Reacquire it once per run of notes in the same part.
+        FUnknown* lastOwner = nullptr;
+        PartCtx ctx;
         for (auto [note, owner] : madeNotes) {
-            auto ctx = partCtx (s, owner, &t);
+            if (owner != lastOwner) {
+                ctx = partCtx (s, owner, &t);
+                lastOwner = owner;
+            }
             auto d = readNote (note, ctx);
             auto n = noteJson (s, note, d, tm, 0);
             n.erase ("name"); n.erase ("start");
@@ -5011,34 +5017,46 @@ std::string paramString (void* v, size_t off)
 
 std::atomic<int> gNamesVst3 {0}, gNamesCubaseCopy {0}, gNamesNone {0};
 
+// Only for one synchronous parameter enumeration on the host thread. Hold the
+// queried interface until the scan ends. Never reuse it across calls or plug-ins.
+struct ParamController
+{
+	void* plugin = nullptr;
+	IPtr<Vst::IEditController> controller;
+};
+
 /** The plug-in's own IEditController behind a VstParamValue (official VST3 interface), or nullptr.
  *  Path, every offset read from Cubase's code (abi_fingerprints.inc, fields): VstParamValue -> plug-in
  *  -> parameter host -> IEditController; confirmed with queryInterface before anything else is called. */
-Steinberg::Vst::IEditController* editControllerOf (void* v, int32& index)
+Steinberg::Vst::IEditController* editControllerOf (void* v, int32& index, ParamController& scan)
 {
 	auto ptrAt = [] (const void* base, size_t off) -> void* {
 		void* p = nullptr;
 		return base && Abi::read ((const char*)base + off, &p, sizeof (p)) ? p : nullptr;
 	};
 	void* plugin = ptrAt (v, Abi::field ("VstParamValue::plugin"));
+	if (!plugin || !Abi::read ((const char*)v + Abi::field ("VstParamValue::index"), &index, sizeof (index)) || index < 0)
+		return nullptr;
+	if (plugin == scan.plugin)
+		return scan.controller.get ();
 	void* host = Abi::plausibleObject (plugin, 3) ? ptrAt (plugin, Abi::field ("PlugIn::parameterHost")) : nullptr;
 	auto* ctl = (Steinberg::FUnknown*)(host ? ptrAt (host, Abi::field ("ParameterHost::editController")) : nullptr);
-	if (!Abi::plausibleObject (ctl, 10) ||
-	    !Abi::read ((const char*)v + Abi::field ("VstParamValue::index"), &index, sizeof (index)) || index < 0)
+	if (!Abi::plausibleObject (ctl, 10))
 		return nullptr;
 
 	Steinberg::Vst::IEditController* ec = nullptr;
 	if (ctl->queryInterface (INLINE_UID_OF (Steinberg::Vst::IEditController), (void**)&ec) != Steinberg::kResultOk || !ec)
 		return nullptr;
-	ec->release (); // owned by the plug-in instance, which outlives this call
+	scan.controller = owned (ec);
+	scan.plugin = plugin;
 	return ec;
 }
 
 /** Name and units from the plug-in itself (IEditController::getParameterInfo). */
-bool vst3ParamInfo (void* v, std::string& title, std::string& units, bool* readOnly = nullptr, int64_t* paramId = nullptr, int32* steps = nullptr)
+bool vst3ParamInfo (ParamController& scan, void* v, std::string& title, std::string& units, bool* readOnly = nullptr, int64_t* paramId = nullptr, int32* steps = nullptr)
 {
 	int32 index = -1;
-	auto* ec = editControllerOf (v, index);
+	auto* ec = editControllerOf (v, index, scan);
 	if (!ec || index >= ec->getParameterCount ())
 		return false;
 	Steinberg::Vst::ParameterInfo info {};
@@ -5109,6 +5127,7 @@ std::vector<Param> paramsOf (void* ctl, int slot, const char* group)
 	std::vector<Param> out;
 	if (slot == 0 && !(ctl = instrumentParamController (ctl)))
 		return out;
+	ParamController scan;
 	for (int i = 0; i < 4096; ++i)
 	{
 		void* v = lookupValue (ctl, slot == 0 ? "param:" + std::to_string (i) : slotValue (group, slot, "param:" + std::to_string (i)), nullptr);
@@ -5120,7 +5139,7 @@ std::vector<Param> paramsOf (void* ctl, int slot, const char* group)
 		bool viaVst3 = false;
 		try
 		{
-			viaVst3 = vst3ParamInfo (v, p.title, p.units, &p.readOnly, &p.id, &p.steps);
+			viaVst3 = vst3ParamInfo (scan, v, p.title, p.units, &p.readOnly, &p.id, &p.steps);
 		}
 		catch (const std::exception&) // a field not found in this build: use Cubase's own copy below
 		{
@@ -7402,7 +7421,8 @@ json fromNorm (const AutoTarget& a, double n)
 	{ // the plug-in's own text for that value (VST3 IEditController::getParamStringByValue)
 		int32 index = -1;
 		Steinberg::Vst::String128 str {};
-		if (auto* ec = editControllerOf (a.plug->value, index);
+		ParamController scan;
+		if (auto* ec = editControllerOf (a.plug->value, index, scan);
 		    ec && a.plug->id >= 0 && ec->getParamStringByValue ((Steinberg::Vst::ParamID)a.plug->id, n, str) == Steinberg::kResultOk)
 		{
 			size_t len = 0;
@@ -9105,6 +9125,46 @@ std::optional<double> fixedTempo ()
 	if (result.is_object () && result.contains ("error"))
 		throw std::runtime_error ("Cannot read project timing: " + result.at ("error").get<std::string> ());
 	return r;
+}
+
+std::optional<TimeMap> constantTiming ()
+{
+	// A note batch needs timing both for placement and for the undo fingerprint.
+	// Query the live interfaces each time. No cached timing survives a user edit.
+	std::optional<TimeMap> timing;
+	run ([&] {
+		Session s (Session::Tree::None);
+		auto tempo = musicalTrack (s, MusicSlot::TempoTrack);
+		double bpm;
+		if (tempoTrackOff (tempo.track))
+			bpm = vcall<float> (tempo.track, MusicSlot::FixedTempo);
+		else
+		{
+			auto items = Session::children (tempo.po);
+			if (items.size () != 1 || Session::start (items.front (), tempo.ctx) != 0)
+				return json ();
+			auto event = qiNoRef (items.front (), CubaseHost::kTempoEventCID);
+			if (!event) return json ();
+			bpm = vcall<float> (event, MusicSlot::Bpm);
+		}
+		auto meter = musicalTrack (s, MusicSlot::SignatureTrack);
+		auto items = Session::children (meter.po);
+		if (items.size () != 1 || Session::start (items.front (), meter.ctx) != 0)
+			return json ();
+		auto sig = qiNoRef (items.front (), CubaseHost::kSignatureEventCID);
+		if (!sig) return json ();
+		const int n = vcall<int16> (sig, MusicSlot::Numerator);
+		const int d = vcall<int16> (sig, MusicSlot::Denominator);
+		if (n < 1 || d < 1 || (d & (d - 1)) || !std::isfinite (bpm) || bpm <= 0)
+			return json ();
+		auto track = [] (json event) {
+			return json {{"response", {{"track", {{{"events", {event}}}}}}}};
+		};
+		timing = TimeMap::fromCubase (track ({{"start_time", 0}, {"tempo", bpm}}),
+		                              track ({{"start_time", 0}, {"numerator", n}, {"denominator", d}}));
+		return json ();
+	});
+	return timing;
 }
 
 json setTempo (const json& a, const TimeMap& tm)

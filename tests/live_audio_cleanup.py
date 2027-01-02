@@ -110,6 +110,44 @@ def exercise(call, ids, paths):
     print("PASS 100 linked regions, delay, source hashes, mixer and sample-exact undo")
 
 
+def isolated_print(call, source, path):
+    monitor = call("add_track", type="audio", name="CleanupPrint")["id"]
+    try:
+        tracks = [monitor, source]
+        row = next(t for t in call("project_overview")["tracks"] if t["id"] == source)
+        call("update_events", changes=[dict(id=row["parts"][0]["id"], volume_db=-6)])
+        call("set_mixer", track=source, volume_db=-12)
+        call("set_mixer", track=monitor, automation_read=False)
+        before = call("get_audio_takes", tracks=tracks)
+        event, = before["events"]
+        start, end = 12000, 60000
+        args = dict(tracks=tracks, project_id=before["project_id"], revision=before["revision"],
+                    segments=[dict(event=event["id"], start=start, end=end)])
+        reference = read_wav(str(path))[1][0][start:end]
+        for mode, gain in (("clip", 1), ("event", 10**(-6/20))):
+            result = call("read_event_audio", mode=mode, **args)
+            rate, audio = read_wav(result["file"])
+            assert result["mode"] == mode and result["restored"] and result["track"] == monitor
+            assert result["source_revision"] == before["revision"] and result["project_id"] == before["project_id"]
+            assert (result["start"], result["end"], result["offset"]) == (start, end, start)
+            assert rate == RATE and len(audio) == 2
+            for channel in audio:
+                assert len(channel) == len(reference)
+                assert max(abs(x - y * gain) for x, y in zip(channel, reference)) < 1e-6
+            assert call("get_audio_takes", tracks=tracks) == before
+        call("set_mixer", track=monitor, volume_db=-3)
+        try:
+            call("read_event_audio", **args)
+        except ToolError as exc:
+            assert "unity" in str(exc), exc
+        else:
+            raise AssertionError("non-unity print path accepted")
+        assert call("get_audio_takes", tracks=tracks) == before
+        print("PASS isolated clip and event samples, offset, channel isolation, dirty path and restoration")
+    finally:
+        call("update_track", track=monitor, delete=True)
+
+
 def run():
     project = tool("cubase_status")["project"]["id"]
     ok, why = disposable(tool("project_overview"), [], tool("get_markers").get("markers", []))
@@ -131,6 +169,7 @@ def run():
                 tid, = (r["id"] for r in rows if r["name"] == p.stem)
                 ids.append(tid)
             exercise(call, ids, paths)
+            isolated_print(call, ids[0], paths[0])
         finally:
             for tid in reversed(ids):
                 call("update_track", track=tid, delete=True)

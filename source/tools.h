@@ -37,6 +37,10 @@ struct CallContext
 	/** progress (increasing), total (0 = unknown), message; may be called from another thread. Empty: not wanted. */
 	std::function<void (double, double, const std::string&)> progress;
 	std::atomic<bool> cancelled {false};
+	// Policy stops are server errors. Only the requesting client can withdraw its reply.
+	std::atomic<bool> accessStopped {false};
+	std::atomic<bool> withdrawn {false};
+	void withdraw () { withdrawn = true; cancelled = true; }
 };
 
 /** ctx may be null. A cancelled call returns isError with "cancelled" (renders stop as soon as Cubase allows). */

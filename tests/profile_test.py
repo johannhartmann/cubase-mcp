@@ -10,12 +10,56 @@ import test_profile as profiles
 from live_checks import plan
 from unittest.mock import patch
 import live_test
+from live_access import temporary_policy
 
 
 class Profiles(unittest.TestCase):
+    def test_scale_requires_the_same_project_after_a_stall(self):
+        import live_instrument_scale as scale
+        busy = {"main_thread": {"responding": False}}
+        before = {"project": "a"}
+        with patch.object(scale.time, "sleep"), patch.object(scale, "tool", side_effect=[
+                busy, {"project": {"id": "a", "count": 1}},
+                busy, {"project": {"id": "b", "count": 1}},
+                {"project": {"id": "a", "count": 2}}, {}]):
+            scale.check_project(before)
+            for _ in range(3):
+                with self.assertRaises(RuntimeError):
+                    scale.check_project(before)
+
+    def test_temporary_policy_ownership(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "access.json"
+            with self.assertRaisesRegex(RuntimeError, "test failure"):
+                with temporary_policy(path) as write:
+                    write(default="paused")
+                    write(default="observe")
+                    raise RuntimeError("test failure")
+            self.assertFalse(path.exists())
+            path.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                with temporary_policy(path) as write:
+                    write(default="paused")
+            self.assertEqual(path.read_bytes(), b"existing")
+            path.unlink()
+            with self.assertRaisesRegex(RuntimeError, "externally changed"):
+                with temporary_policy(path) as write:
+                    write(default="paused")
+                    path.write_bytes(b"external")
+            self.assertEqual(path.read_bytes(), b"external")
+
     def test_scopes(self):
-        full = list(profiles.live_commands("full", [], Path("build"), "client"))
-        self.assertEqual([x[0] for x in full], ["live", "scale", "instrument", "protocol", "companion"])
+        for system in ("Windows", "Darwin"):
+            with patch.object(profiles.platform, "system", return_value=system):
+                full = list(profiles.live_commands("full", [], Path("build"), "client"))
+            expected = ["live", "host", "access", "audio_cleanup", "audio_comp", "organizer", "workflows",
+                        "resilience", "musical"]
+            if system == "Windows":
+                expected.append("delivery")
+            expected += ["scale", "instrument", "protocol"]
+            if system == "Darwin":
+                expected.append("companion")
+            self.assertEqual([x[0] for x in full], expected)
         self.assertFalse(any("--only" in a for a in full[0][1]))
         self.assertIsNone(profiles.selection("regression", ["source/watch.cpp"]))
         self.assertIsNone(profiles.selection("regression", ["unmapped"]))
@@ -31,10 +75,20 @@ class Profiles(unittest.TestCase):
         @live_test.measure
         def failed(name):
             raise live_test.ToolError("expected")
-        with patch.object(live_test, "_calls", {}) as data:
+        with patch.object(live_test, "_calls", {}) as data, patch.object(live_test, "_covered", set()) as covered, \
+                patch.dict(live_test.os.environ, CUBASE_MCP_LIVE_COVERAGE="1"):
             with self.assertRaises(live_test.ToolError):
                 failed("example")
             self.assertEqual(data["example"]["calls"], 1)
+            self.assertFalse(covered)
+            @live_test.measure
+            def stream_call(name, response):
+                return [], response
+            for response in ("closed", {"result": {"isError": True}}, {"error": {}}):
+                stream_call("example", response)
+                self.assertFalse(covered)
+            stream_call("example", {"result": {}})
+            self.assertEqual(covered, {"example"})
             live_test.phase("next")
             self.assertFalse(data)
 

@@ -11,8 +11,7 @@ is up).
 """
 import json
 import os
-import queue
-import threading
+from stdio_client import Bridge
 import socket
 import subprocess
 import sys
@@ -32,61 +31,6 @@ def check(name, ok, detail=""):
         failures += 1
 
 
-class Bridge:
-    def __init__(self, port):
-        self.p = subprocess.Popen([BRIDGE, "--port", str(port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, bufsize=0)
-        self.buf = b""
-        # Windows select() can only wait on sockets. Read the anonymous pipe
-        # in a thread so the same timeout and buffering checks work everywhere.
-        self.chunks = queue.Queue()
-        self.received = set()
-        threading.Thread(target=self._pump, daemon=True).start()
-
-    def _pump(self):
-        while True:
-            data = self.p.stdout.read(65536)
-            self.chunks.put(data)
-            if not data:
-                return
-
-    def send(self, msg):
-        self.p.stdin.write((json.dumps(msg) + "\n").encode())
-
-    def read(self, timeout=10):
-        end = time.time() + timeout
-        while b"\n" not in self.buf:
-            left = end - time.time()
-            if left <= 0:
-                return None
-            try:
-                chunk = self.chunks.get(timeout=left)
-            except queue.Empty:
-                return None
-            if not chunk:
-                return None
-            self.buf += chunk
-        line, self.buf = self.buf.split(b"\n", 1)
-        msg = json.loads(line)
-        self.received.add(msg.get("id"))
-        return msg
-
-    def request(self, msg, timeout=10):
-        self.send(msg)
-        while True:
-            m = self.read(timeout)
-            if m is None or m.get("id") == msg["id"]:
-                return m
-
-    def close(self):
-        self.p.stdin.close()
-        try:
-            return self.p.wait(5)
-        except subprocess.TimeoutExpired:
-            self.p.kill()
-            return None
-
-
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -100,7 +44,7 @@ def main():
     check("--version prints a version", len(v.split(".")) == 3, v)
 
     # handshake era
-    b = Bridge(PORT)
+    b = Bridge(BRIDGE, PORT)
     r = b.request({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                    "params": {"protocolVersion": "2025-11-25", "capabilities": {},
                               "clientInfo": {"name": "stdio_test", "version": "1"}}})
@@ -137,7 +81,7 @@ def main():
     check("bridge exits when stdin closes", b.close() == 0)
 
     # 2026-07-28 era (stateless, version per request)
-    b = Bridge(PORT)
+    b = Bridge(BRIDGE, PORT)
     r = b.request({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {META: "2026-07-28"}}})
     check("server/discover (2026-07-28)", r and "result" in r, r)
     r = b.request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {META: "2026-07-28"}}})
@@ -151,7 +95,7 @@ def main():
 
     # nothing listening: the bridge answers itself, then announces the tools once a server is up
     port = free_port()
-    b = Bridge(port)
+    b = Bridge(BRIDGE, port)
     r = b.request({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "stdio_test", "version": "1"}}})
